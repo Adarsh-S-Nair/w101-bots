@@ -213,6 +213,47 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.log.isHidden())
         self.assertIn("Run failed", w.status.text())
 
+    def test_run_timer_resumes_freezes_and_rolls_over_to_hours(self):
+        from src.trivia_history import Recent
+        w = self.window
+        timer = w.run_timer
+        self.assertTrue(timer.isHidden())
+        self.read_history.return_value = Recent(2, frozenset({"one"}), None, 396.166)
+        w.select("Trivia")
+        self.assertEqual(timer.display, "06:36")
+        self.assertFalse(timer.tick.isActive())
+        with patch("src.launcher_progress.time.monotonic", return_value=1000) as clock:
+            w.action.click()
+            self.assertEqual(self.start_process.call_args.kwargs["trivia_started"], 1000)
+            self.assertTrue(timer.tick.isActive())
+            clock.return_value += 10
+            timer.advance()
+            self.assertEqual(timer.display, "06:46")
+            self.read_history.return_value = Recent(2, frozenset({"one"}), None, 406.166)
+            self.process.poll.return_value = 1
+            w.output.put(None)
+            w.poll()
+            clock.return_value += 1200
+            timer.advance()
+            self.assertFalse(timer.tick.isActive())
+            self.assertEqual(timer.display, "06:46")
+            w.action.click()
+            clock.return_value += 3200
+            timer.advance()
+            self.assertEqual(timer.display, "01:00:06")
+            self.read_history.return_value = Recent(2, frozenset({"one", "two"}), 2000000000, 3606.166)
+            self.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+            self.assertTrue(w.countdown.isVisible())
+            self.assertFalse(timer.tick.isActive())
+            self.assertEqual(timer.display, "01:00:06")
+            w.select("Farming")
+            self.assertTrue(timer.isHidden())
+            self.read_history.return_value = Recent(2)
+            w.select("Trivia")
+            self.assertTrue(timer.isHidden())
+
     def test_partial_progress_and_full_countdown_follow_wall_clock(self):
         from src.trivia_history import Recent
         w = self.window

@@ -43,6 +43,8 @@ def render(app, directory, bot, theme):
                     window.hotkey.stop()
                 window.action.setText("Stop   F8")
                 window.status_text("Running")
+                window.run_timer.show_total(396)
+                window.run_timer.start()
                 window.pin_trivia(True)
                 window.trivia_event(parse_event("Loaded 10 trivia quizzes"))
                 for quiz in range(1, 5):
@@ -55,12 +57,13 @@ def render(app, directory, bot, theme):
                 window.pin_trivia(False)
                 window.lock(False)
                 history.return_value = Recent(10, frozenset(str(i) for i in range(10)),
-                                              time.time() + 21 * 3600 + 43 * 60 + 17)
+                                              time.time() + 21 * 3600 + 43 * 60 + 17, 1018)
                 window.select(bot)
                 capture("countdown")
                 history.return_value = Recent(10, frozenset({"one", "two", "three"}),
-                                              time.time() + 3600)
+                                              time.time() + 3600, 396)
                 window.select(bot)
+                capture("resume")
             window.log.add(Event("info", "Checking the sign-in form", "login.form"))
             window.log.add(Event("success", "Signed in to Wizard101", "login.verified"))
             if bot == "Trivia":

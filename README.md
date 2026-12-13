@@ -52,6 +52,14 @@ quiz fails. **Resume Trivia** skips those quizzes. After a full batch,
 the button becomes a countdown. It returns to **Launch Trivia** at zero.
 The launcher never starts another run on its own.
 
+**Total run time** adds the time spent running trivia across attempts for
+the same account and batch. It includes sign-in and time waiting for you
+during a run. It pauses between attempts and stays visible beside the
+completed batch until reset. A batch starts with its first confirmed quiz,
+including the time spent reaching it. For older runs, the launcher can
+recover durations from `bot_tracking/trivia_execution.json` when both
+the quiz name and confirmation time match.
+
 [KingsIsle](https://kingsisleblog.com/2020/06/03/freekigames-trivia-quizzes-location-change/)
 describes a daily limit of 10 quizzes, with each quiz eligible once per day.
 A [Wizard101 administrator](https://www.wizard101.com/forum/halstons-laboratory/trivia-8ad6a416473e3efb01477d4105256ed6)
@@ -61,7 +69,8 @@ confirmation so the whole set can be repeated. The website determines
 actual eligibility and may reset at a different time.
 
 Progress lives in `%LOCALAPPDATA%\W101 Bot Launcher\trivia.sqlite3`.
-It contains a hash of the account name, quiz identifiers and UTC timestamps.
+It contains a hash of the account name, quiz and attempt identifiers,
+UTC timestamps and elapsed seconds.
 The launcher clears expired entries when it checks progress, including
 after a restart. The countdown only reflects automatic runs on this PC.
 Manual sign-in does not establish which saved account to update.

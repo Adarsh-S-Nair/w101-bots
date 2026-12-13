@@ -1,7 +1,9 @@
 """Local, per-account quiz confirmations. Times are UTC Unix seconds."""
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 import hashlib
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -12,6 +14,7 @@ from typing import FrozenSet, Optional
 RESET_HOURS = 22
 RESET_SECONDS = RESET_HOURS * 3600
 DAILY_LIMIT = 10
+TRACKER_PATH = Path(__file__).resolve().parents[1] / "bot_tracking/trivia_execution.json"
 
 
 class HistoryError(Exception):
@@ -23,6 +26,7 @@ class Recent:
     total: int = 0
     completed: FrozenSet[str] = frozenset()
     next_change: Optional[float] = None
+    elapsed_seconds: float = 0.0
 
     @property
     def full(self):
@@ -34,6 +38,30 @@ def database_path():
     if not local:
         raise HistoryError("Local application storage is unavailable")
     return Path(local) / "W101 Bot Launcher" / "trivia.sqlite3"
+
+
+def _previous_attempts(confirmations):
+    """Older tracker files have no account key. Require a matching quiz AND time."""
+    try:
+        data = json.loads(TRACKER_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("executions"), list):
+        return
+    for run in data["executions"]:
+        try:
+            names = run["execution_summary"]["completed_trivias_list"]
+            start = datetime.fromisoformat(run["start_time"]).timestamp()
+            end = datetime.fromisoformat(run["end_time"]).timestamp()
+            seconds = float(run["duration_seconds"])
+            key = run["execution_id"]
+            if not isinstance(key, str) or not isinstance(names, list) or not 0 < seconds <= RESET_SECONDS:
+                continue
+            matches = [t for quiz, t in confirmations.items() if quiz in names and start <= t <= end]
+            if matches:
+                yield key, max(matches), seconds
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
 
 
 class QuizHistory:
@@ -50,6 +78,10 @@ class QuizHistory:
                 db.execute("""CREATE TABLE IF NOT EXISTS quizzes (
                     profile TEXT NOT NULL, quiz TEXT NOT NULL, completed_at REAL NOT NULL,
                     PRIMARY KEY (profile, quiz))""")
+                db.execute("""CREATE TABLE IF NOT EXISTS attempts (
+                    profile TEXT NOT NULL, execution_id TEXT NOT NULL,
+                    confirmed_at REAL NOT NULL, seconds REAL NOT NULL,
+                    PRIMARY KEY (profile, execution_id))""")
                 yield db
         except (OSError, sqlite3.Error):
             raise HistoryError("Could not access local quiz history") from None
@@ -65,14 +97,33 @@ class QuizHistory:
             # During a partial run each confirmation expires independently.
             latest = max(active.values(), default=0)
             batch = {k for k, t in active.items() if t > latest - RESET_SECONDS}
-            if total and len(batch) >= total and now < latest + RESET_SECONDS:
-                return Recent(total, frozenset(batch), latest + RESET_SECONDS)
-            valid = {k: t for k, t in active.items() if t > now - RESET_SECONDS}
-            if any(t <= now - RESET_SECONDS for t in rows.values()):
+            full = total and len(batch) >= total and now < latest + RESET_SECONDS
+            cutoff = (latest if full else now) - RESET_SECONDS
+            valid = {k: t for k, t in active.items() if t > cutoff}
+            if any(t <= cutoff for t in rows.values()):
                 db.execute("DELETE FROM quizzes WHERE profile = ? AND completed_at <= ?",
-                           (self.profile, now - RESET_SECONDS))
-            due = min(valid.values()) + RESET_SECONDS if valid else None
-            return Recent(total, frozenset(valid), due)
+                           (self.profile, cutoff))
+            db.execute("DELETE FROM attempts WHERE profile = ? AND confirmed_at <= ?",
+                       (self.profile, cutoff))
+            if not valid:
+                return Recent(total)
+            due = (latest if full else min(valid.values())) + RESET_SECONDS
+            attempts = db.execute("SELECT confirmed_at, seconds FROM attempts WHERE profile = ?",
+                                  (self.profile,)).fetchall()
+            if not attempts:
+                for key, stamp, seconds in _previous_attempts(valid):
+                    if db.execute("INSERT OR IGNORE INTO attempts VALUES (?, ?, ?, ?)",
+                                  (self.profile, key, stamp, seconds)).rowcount:
+                        attempts.append((stamp, seconds))
+            elapsed = sum(seconds for stamp, seconds in attempts if stamp in valid.values())
+            return Recent(total, frozenset(valid), due, elapsed)
+
+    def record_time(self, execution_id, seconds):
+        """Checkpoint this attempt against its latest confirmation, including on retries."""
+        with self._database() as db:
+            db.execute("""INSERT OR REPLACE INTO attempts
+                SELECT profile, ?, completed_at, ? FROM quizzes WHERE profile = ?
+                ORDER BY completed_at DESC LIMIT 1""", (execution_id, seconds, self.profile))
 
     def record(self, quiz, now=None):
         if quiz not in self.plan:

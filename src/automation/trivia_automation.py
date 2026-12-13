@@ -203,8 +203,26 @@ class TriviaAutomation(AutomationBase):
 
     def execute(self) -> ActionResult:
         """Run once, stopping on uncertain state and always finalizing tracking."""
+        # On Windows the monotonic clock is shared across processes. Include
+        # Python startup when launched from the desktop, too.
+        started = time.monotonic()
+        try:
+            launch = float(os.environ.pop("W101_TRIVIA_STARTED", ""))
+            if 0 <= launch <= started:
+                started = launch
+        except ValueError:
+            pass
         execution_id = self.execution_tracker.start_execution()["execution_id"]
         completed, skipped, recent = set(), set(), frozenset()
+        history = None
+
+        def checkpoint():
+            if history and (completed or recent) and len(recent) < total:
+                try:
+                    history.record_time(execution_id, time.monotonic() - started)
+                except HistoryError:
+                    logger.warning("Could not save trivia run time")
+
         outcome = ActionResult.failure_result("Run interrupted before completion")
         try:
             total = min(DAILY_LIMIT, len(self.trivia_database))
@@ -220,6 +238,7 @@ class TriviaAutomation(AutomationBase):
                 return outcome
             if self.quiz_history:
                 recent = self.quiz_history.recent().completed
+                history = self.quiz_history
                 if recent:
                     logger.info("Resuming trivia with %d of %d complete", len(recent), total)
             for _ in range(total - len(recent)):
@@ -233,8 +252,9 @@ class TriviaAutomation(AutomationBase):
                     outcome = ActionResult.failure_result("No new verified quiz result; stopping")
                     return outcome
                 completed.add(name)
-                if self.quiz_history:
-                    self.quiz_history.record(name)
+                if history:
+                    history.record(name)
+                    checkpoint()
                 logger.info("Reward flow completed; currency balance was not independently verified")
             outcome = ActionResult.success_result(
                 f"Finished: {len(completed)} quiz flows confirmed, {len(skipped)} already unavailable",
@@ -251,6 +271,7 @@ class TriviaAutomation(AutomationBase):
             outcome = ActionResult.failure_result("Trivia run stopped due to an unexpected error")
             return outcome
         finally:
+            checkpoint()
             self.execution_tracker.complete_execution(
                 execution_id=execution_id, success=outcome.success,
                 trivia_count=len(completed),
@@ -453,7 +474,7 @@ class TriviaAutomation(AutomationBase):
                 logger.warning(f"Trivia database file not found: {trivia_db_path}")
                 return {}
             
-            with open(trivia_db_path, 'r') as file:
+            with open(trivia_db_path, encoding="utf-8") as file:
                 data = yaml.safe_load(file)
                 return data.get('trivias', {})
                 

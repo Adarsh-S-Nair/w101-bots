@@ -1,4 +1,6 @@
 """Use a temporary SQLite store and deterministic UTC instants."""
+from datetime import datetime
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -13,9 +15,63 @@ class HistoryTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name, "quiz.sqlite3")
+        self.tracker = Path(tmp.name, "trivia_execution.json")
+        tracker_path = patch("src.trivia_history.TRACKER_PATH", self.tracker)
+        tracker_path.start()
+        self.addCleanup(tracker_path.stop)
         self.quizzes = ["one", "two", "three"]
         self.now = 1800000000
         self.history = QuizHistory("fake-account", self.quizzes, self.path)
+
+    def test_backfill_old_run_once_using_quiz_and_time_then_resume(self):
+        def attempt(key, start, names):
+            return dict(execution_id=key, success=False, duration_seconds=396.166,
+                        start_time=datetime.fromtimestamp(start).isoformat(),
+                        end_time=datetime.fromtimestamp(start + 396.166).isoformat(),
+                        execution_summary=dict(completed_trivias_list=names))
+
+        # Simulate a pre-timer database and a mixed tracker with a failed run.
+        with sqlite3.connect(self.path) as db:
+            db.execute("CREATE TABLE quizzes (profile TEXT, quiz TEXT, completed_at REAL, "
+                       "PRIMARY KEY (profile, quiz))")
+            db.execute("INSERT INTO quizzes VALUES (?, 'one', ?)", (self.history.profile, self.now))
+        match = attempt("first", self.now - 120, ["one"])
+        self.tracker.write_text(json.dumps({"executions": [
+            None, {}, attempt("past", self.now - 1000, ["one"]),
+            attempt("other", self.now - 120, ["two"]), match, match]}))
+        self.assertEqual(self.history.recent(self.now).elapsed_seconds, 396.166)
+        self.tracker.unlink()
+        resumed = QuizHistory("FAKE-ACCOUNT", self.quizzes, self.path)
+        self.assertEqual(resumed.recent(self.now + 1800).elapsed_seconds, 396.166)
+        resumed.record_time("retry", 14)
+        resumed.record("two", self.now + 2400)
+        resumed.record_time("second", 60)
+        resumed.record_time("second", 65)
+        self.assertAlmostEqual(resumed.recent(self.now + 2500).elapsed_seconds, 475.166)
+        self.assertEqual(resumed.recent(self.now + RESET_SECONDS).elapsed_seconds, 65)
+
+    def test_time_stays_with_account_and_full_batch_until_reset(self):
+        self.history.record_time("no-confirmations", 15)
+        for i, name in enumerate(self.quizzes):
+            self.history.record(name, self.now + 60 * i)
+            self.history.record_time(str(i), 60)
+        other = QuizHistory("other", self.quizzes, self.path)
+        other.record("one", self.now)
+        self.assertEqual(other.recent(self.now).elapsed_seconds, 0)
+        reset = self.now + 120 + RESET_SECONDS
+        self.assertEqual(self.history.recent(reset - 1).elapsed_seconds, 180)
+        self.assertEqual(self.history.recent(reset).elapsed_seconds, 0)
+        self.history.record("one", reset)
+        self.assertEqual(self.history.recent(reset).elapsed_seconds, 0)
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 0)
+
+    def test_damaged_legacy_tracker_preserves_confirmations(self):
+        self.tracker.write_text("incomplete")
+        self.history.record("one", self.now)
+        recent = self.history.recent(self.now)
+        self.assertEqual(recent.completed, {"one"})
+        self.assertEqual(recent.elapsed_seconds, 0)
 
     def test_resume_after_restart_and_expire_individually(self):
         self.history.record("one", self.now)

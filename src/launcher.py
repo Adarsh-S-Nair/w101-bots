@@ -50,8 +50,10 @@ def bot_command(bot, mode=None):
     return args
 
 
-def start_process(command, output):
+def start_process(command, output, *, trivia_started=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if trivia_started is not None:
+        env["W101_TRIVIA_STARTED"] = str(trivia_started)
     # The project's OCR utilities use this Windows installation even when
     # Explorer's environment does not include Tesseract on PATH.
     tesseract = Path(r"C:\Program Files\Tesseract-OCR")

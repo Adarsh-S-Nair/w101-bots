@@ -7,6 +7,7 @@ import ast
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch, call
+import yaml
 from src.trivia_history import DAILY_LIMIT, HistoryError, Recent
 from src.core.action_result import ActionResult
 from src.utils.trivia_image_auth import is_trivia_page_url
@@ -20,7 +21,7 @@ namespace = dict(credentials=Mock(return_value=('tester','dummy')), AccountError
                  try_image_login=Mock(return_value={'authenticated': False, 'reason': 'test'}), config=Mock(), is_chrome_foreground=Mock(return_value=True), sys=Mock(), AutomationBase=object, ActionResult=ActionResult,
                  is_trivia_page_url=is_trivia_page_url,
                  normalize_text=normalize_text, find_answer=find_answer,
-                 logger=Mock(), time=Mock(), pyautogui=Mock(),
+                 logger=Mock(), time=Mock(monotonic=Mock(return_value=100)), os=Mock(environ={}), pyautogui=Mock(),
                  ANSWER_POSITIONS={'first': {'x': -200, 'y': 50}, 'second': {'x': 80, 'y': 50},
                                    'third': {'x': -200, 'y': 90}, 'fourth': {'x': 80, 'y': 90}})
 namespace.update(DAILY_LIMIT=DAILY_LIMIT, HistoryError=HistoryError, QuizHistory=Mock(
@@ -30,6 +31,33 @@ TriviaAutomation = namespace['TriviaAutomation']
 
 
 class MatchingTests(unittest.TestCase):
+    def test_database_has_unique_nonempty_questions_and_answers(self):
+        path = SOURCE.parents[2] / 'config/trivia_database.yaml'
+        # Inspect the mapping nodes before a dict can hide identical YAML keys.
+        def entries(node):
+            seen = set()
+            for key, value in node.value:
+                normalized = normalize_text(key.value)
+                self.assertTrue(normalized, key.start_mark)
+                self.assertNotIn(normalized, seen, key.start_mark)
+                seen.add(normalized)
+                yield key.value, value
+
+        root = yaml.compose(path.read_text(encoding='utf-8'), Loader=yaml.SafeLoader)
+        for quiz, data in entries(dict(entries(root))['trivias']):
+            questions = dict(entries(data))['questions']
+            self.assertTrue(questions.value, quiz)
+            for question, answer in entries(questions):
+                self.assertEqual(answer.tag, 'tag:yaml.org,2002:str', question)
+                self.assertTrue(normalize_text(answer.value), question)
+
+    def test_aquila_birdhouse_answer(self):
+        path = SOURCE.parents[2] / 'config/trivia_database.yaml'
+        data = yaml.safe_load(path.read_text(encoding='utf-8'))
+        questions = data['trivias']['pirate101_aquila_trivia']['questions']
+        question = "Which type of Bird won’t you find in the Birdhouse of Pain?"
+        self.assertEqual(find_answer(questions, question), 'Ebon Stymphalian')
+
     def test_unicode_and_whitespace(self):
         self.assertEqual(normalize_text('  Wizard’s\n NAME '), "wizard's name")
 
@@ -136,7 +164,10 @@ class WorkflowTests(unittest.TestCase):
         self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result('nav'))
         self.bot._complete_single_trivia = Mock(side_effect=[
             ActionResult.success_result('reward'), ActionResult.failure_result('no reward')])
-        self.assertFalse(self.bot.execute().success)
+        with patch.object(namespace['time'], 'monotonic', side_effect=[100, 140, 160]), \
+                patch.dict(namespace['os'].environ, W101_TRIVIA_STARTED='95'):
+            self.assertFalse(self.bot.execute().success)
+        self.assertEqual(self.bot.quiz_history.record_time.call_args_list, [call('test', 45), call('test', 65)])
         self.assertEqual(self.bot._navigate_to_trivia.call_args_list, [call('next'), call('last')])
         self.bot.quiz_history.record.assert_called_once_with('next')
         self.assertEqual(self.bot.execution_tracker.complete_execution.call_args.kwargs['trivia_count'], 1)

@@ -16,7 +16,7 @@ from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settin
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
-from src.launcher_progress import TriviaProgress
+from src.launcher_progress import RunTimer, TriviaProgress
 from src.launcher_theme import colors_for, stylesheet
 from src.launcher_widgets import Selector, TitleBar, button, pixmap
 from src.trivia_history import Recent, launcher_recent
@@ -96,6 +96,8 @@ class Launcher(QWidget):
 
         self.progress = TriviaProgress()
         content.addWidget(self.progress)
+        self.run_timer = RunTimer()
+        content.addWidget(self.run_timer)
         self.mode = Selector("Run mode", OPTIONS["gardening"])
         self.mode.changed.connect(self.change)
         content.addWidget(self.mode)
@@ -154,8 +156,9 @@ class Launcher(QWidget):
         for selector in self.findChildren(Selector):
             selector.recolor(self.colors)
         self.log.recolor(self.colors)
-        self.progress.colors = self.colors
-        self.progress.update()
+        for widget in (self.progress, self.run_timer):
+            widget.colors = self.colors
+            widget.update()
         if self.account.notice.text():
             self.account.message(self.account.notice.text(), self.account.notice_color)
         self.status_text(*self.current_status)
@@ -189,6 +192,7 @@ class Launcher(QWidget):
         self.mode.setVisible(not trivia)
         self.hint.setVisible(not trivia)
         if not trivia:
+            self.run_timer.show_total(0)
             self.mode.set_value(self.settings[self.bot])
             self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
@@ -211,6 +215,8 @@ class Launcher(QWidget):
             self.log.add(Event("warning", "Couldn’t load local quiz progress", "quiz.storage"))
         recent = self.recent
         count = len(recent.completed)
+        if not preserve_run or count:
+            self.run_timer.show_total(recent.elapsed_seconds)
         if recent.full or not preserve_run:
             self.progress.reset(recent.total, count, recent.next_change if recent.full else None)
         self.action.setVisible(not recent.full)
@@ -312,6 +318,7 @@ class Launcher(QWidget):
                            detail=mode or "Automatic"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
+            self.run_timer.start()
             self.pin_trivia(True)
         else:
             self.hint.setText("Press F8 to stop.")
@@ -320,7 +327,8 @@ class Launcher(QWidget):
         self.exited_at = None
         self.eof = False
         try:
-            self.process = start_process(bot_command(self.bot, mode), self.output)
+            self.process = start_process(bot_command(self.bot, mode), self.output,
+                                         trivia_started=self.run_timer.started)
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
                                detail=f"System error {exc.errno}"))
@@ -456,6 +464,9 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success"):
+        if self.run_timer.started is not None:
+            self.run_timer.advance()
+            self.run_timer.show_total(self.run_timer.elapsed)
         if self.closing:
             self.close()
             return

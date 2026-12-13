@@ -1,11 +1,72 @@
 """Event-driven trivia progress. One arc per quiz, one tick per question."""
 from datetime import datetime
+import time
 
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_theme import DARK
+
+
+class RunTimer(QWidget):
+    """Cumulative time for the visible batch. The dial makes one turn a minute."""
+    def __init__(self):
+        super().__init__()
+        self.colors = DARK
+        self.setFixedHeight(50)
+        self.setToolTip("Time spent running this batch, including retries. Pauses between runs.")
+        self.tick = QTimer(self, interval=200)
+        self.tick.timeout.connect(self.advance)
+        self.show_total(0)
+
+    def show_total(self, seconds):
+        self.tick.stop()
+        self.base = seconds
+        self.started = None
+        self.setVisible(seconds > 0)
+        self.advance()
+
+    def start(self):
+        self.started = time.monotonic()
+        self.show()
+        self.tick.start()
+        self.advance()
+
+    def advance(self):
+        self.elapsed = self.base
+        if self.started is not None:
+            self.elapsed += time.monotonic() - self.started
+        hours, rest = divmod(int(self.elapsed), 3600)
+        minutes, seconds = divmod(rest, 60)
+        self.display = (f"{hours:02}:" if hours else "") + f"{minutes:02}:{seconds:02}"
+        self.setAccessibleName(f"Total run time {self.display}")
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        muted = QColor(self.colors["muted"])
+        accent = QColor(self.colors["success"]) if self.started is not None else muted
+        painter.fillRect(0, 12, self.width(), 1, QColor(self.colors["field"]))
+        painter.save()
+        painter.translate(10, 35)
+        painter.setPen(QPen(accent, 1.5, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(-2, -10, 2, -10)
+        painter.drawEllipse(QRectF(-7.5, -7.5, 15, 15))
+        painter.rotate(self.elapsed % 60 * 6)
+        painter.drawLine(0, 0, 0, -4)
+        painter.restore()
+        box = QRectF(28, 20, self.width() - 28, 29)
+        painter.setPen(muted)
+        painter.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, "Total run time")
+        font = self.font()
+        font.setPixelSize(19)
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor(self.colors["text"]))
+        painter.drawText(box, Qt.AlignRight | Qt.AlignVCenter, self.display)
+        painter.end()
 
 
 class TriviaProgress(QWidget):
