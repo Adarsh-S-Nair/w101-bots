@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from launcher import BOTS, Launcher
 from src.launcher import default_settings
-from src.launcher_activity import Event
+from src.launcher_activity import Event, parse_event
 
 
 def render(app, directory, bot, theme):
@@ -34,6 +34,25 @@ def render(app, directory, bot, theme):
             window.toggle_settings()
             capture("settings")
             window.dismiss()
+            if bot == "Trivia":
+                window.lock(True)
+                if hasattr(window, "hotkey"):
+                    window.hotkey.stop()
+                window.action.setText("Stop   F8")
+                window.status_text("Running")
+                window.pin_trivia(True)
+                window.trivia_event(parse_event("Loaded 10 trivia quizzes"))
+                for quiz in range(1, 5):
+                    window.trivia_event(parse_event(f"Opening quiz {quiz} of 10"))
+                    if quiz < 4:
+                        window.trivia_event(parse_event("Reward flow completed"))
+                window.trivia_event(parse_event("Reading trivia question 7"))
+                window.progress.motion.setCurrentTime(window.progress.motion.duration())
+                capture("progress")
+                window.pin_trivia(False)
+                window.lock(False)
+                window.progress.reset()
+                window.select(bot)
             window.log.add(Event("info", "Checking the sign-in form", "login.form"))
             window.log.add(Event("success", "Signed in to Wizard101", "login.verified"))
             window.set_log(True)

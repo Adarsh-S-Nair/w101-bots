@@ -28,8 +28,7 @@ class WindowTests(unittest.TestCase):
         report = patch("src.launcher_feed.REPORT", self.report)
         report.start()
         self.addCleanup(report.stop)
-        settings = dict(theme="Dark", trivia="Manual", gardening="Full workflow",
-                        farming="Already in game", delay="3 seconds")
+        settings = dict(theme="Dark", gardening="Full workflow", farming="Already in game")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
         self.window.show()
@@ -61,8 +60,11 @@ class WindowTests(unittest.TestCase):
         controls["close"].click()
         self.assertFalse(w.isVisible())
 
-    def test_dropdown_and_cancel(self):
+    def test_bot_dropdown_and_game_mode(self):
         w = self.window
+        self.assertFalse(w.mode.isVisible())
+        self.assertTrue(w.progress.isVisible())
+        self.assertFalse(hasattr(w, "delay"))
 
         def choose_last():
             menu = self.app.activePopupWidget()
@@ -74,15 +76,58 @@ class WindowTests(unittest.TestCase):
         w.selector.click()
         self.assertEqual(w.bot, "farming")
         self.assertEqual(w.mode.label.text(), "Already in game")
-        QTimer.singleShot(0, choose_last)
-        w.delay.click()
-        self.assertEqual(w.settings["delay"], "10 seconds")
+        self.assertTrue(w.mode.isVisible())
+        self.assertFalse(w.progress.isVisible())
+        w.mode.set_value("Full workflow")
+        w.mode.changed.emit("Full workflow")
+        self.assertEqual(w.settings["farming"], "Full workflow")
         self.save_settings.assert_called_once()
         w.action.click()
         self.assertFalse(w.selector.isEnabled())
         w.action.click()
+        self.process.stdin.write.assert_called_once_with("STOP\n")
+        self.process.poll.return_value = 1
+        w.output.put(None)
+        w.poll()
         self.assertTrue(w.selector.isEnabled())
-        self.start_process.assert_not_called()
+        self.start_process.assert_called_once()
+
+    def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
+        w = self.window
+        original = w.pos()
+        w.action.click()
+        self.start_process.assert_called_once()
+        self.assertTrue(w.isVisible())
+        self.assertFalse(w.isMinimized())
+        self.assertTrue(w.windowFlags() & Qt.WindowStaysOnTopHint)
+        self.assertTrue(w.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        for line in ("Loaded 10 trivia quizzes", "Opening quiz 1 of 10",
+                     "Reading trivia question 12", "Starting reward claiming process"):
+            w.output.put(line)
+        w.poll()
+        p = w.progress
+        self.assertEqual((p.total, p.completed, p.quiz, p.question), (10, 0, 1, 12))
+        w.output.put("Reward flow completed")
+        w.output.put("Reward flow completed")
+        w.output.put("Opening quiz 2 of 10")
+        w.poll()
+        self.assertEqual((p.completed, p.quiz, p.question), (1, 2, 0))
+        w.output.put("Reading trivia question 4")
+        w.poll()
+        self.assertEqual(p.caption, "Question 4 of 12")
+        w.log.clear()
+        w.stop()
+        self.process.poll.return_value = 1
+        w.output.put(None)
+        w.poll()
+        self.assertEqual(w.pos(), original)
+        self.assertFalse(w.windowFlags() & Qt.WindowStaysOnTopHint)
+        self.assertFalse(w.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        self.assertEqual((p.completed, p.quiz, p.question), (1, 2, 4))
+        w.action.click()
+        self.assertEqual((p.completed, p.quiz, p.question), (0, 0, 0))
+        w.output.put(None)
+        w.poll()
 
     def test_theme_change_preserves_bot_and_closes_settings_with_x(self):
         w = self.window
@@ -141,9 +186,8 @@ class WindowTests(unittest.TestCase):
 
     def test_login_stop_and_failure(self):
         w = self.window
-        w.settings["delay"] = "No delay"
         w.action.click()
-        self.assertTrue(w.isMinimized())
+        self.assertFalse(w.isMinimized())
         w.output.put(LOGIN_PROMPT)
         w.poll()
         self.assertFalse(w.isMinimized())
@@ -167,13 +211,12 @@ class WindowTests(unittest.TestCase):
 
     def test_focus_pause_does_not_take_focus_or_request_login(self):
         w = self.window
-        w.settings["delay"] = "No delay"
         w.action.click()
         with patch("launcher.QApplication.alert") as alert:
             w.output.put("[W101:WARNING:trivia_session:192] Waiting for the original Chrome window")
             w.poll()
             self.assertIn("Waiting for Chrome", w.status.text())
-            self.assertTrue(w.isMinimized())
+            self.assertFalse(w.isMinimized())
             alert.assert_called_once_with(w)
         w.output.put("[W101:INFO:trivia_session:198] Original Chrome window is back")
         w.poll()
@@ -186,9 +229,28 @@ class WindowTests(unittest.TestCase):
         w.poll()
         self.assertIn("login.focus_back", self.report.read_text(encoding="utf-8"))
 
+    def test_missing_session_markers_show_which_check_is_pending(self):
+        w = self.window
+        w.action.click()
+        w.output.put("Clicked first Login")
+        w.output.put("Trivia session check (account_missing)")
+        w.poll()
+        self.assertTrue(w.hint.isVisible())
+        self.assertIn("account name", w.hint.text())
+        w.output.put("Trivia session check (logout_missing)")
+        w.poll()
+        self.assertIn("Log out", w.hint.text())
+        w.output.put("Trivia sign-in verified")
+        w.output.put("Opening quiz 1 of 10")
+        w.poll()
+        self.assertFalse(w.hint.isVisible())
+        self.assertEqual(w.progress.quiz, 1)
+        self.process.poll.return_value = 0
+        w.output.put(None)
+        w.poll()
+
     def test_captcha_handoff_and_diagnostics(self):
         w = self.window
-        w.settings["delay"] = "No delay"
         w.action.click()
         w.output.put("First answer text: PRIVATE")
         w.output.put(CAPTCHA_PROMPT)
@@ -200,7 +262,7 @@ class WindowTests(unittest.TestCase):
         w.output.put("Clicked second Login after CAPTCHA")
         w.poll()
         self.process.stdin.write.assert_not_called()
-        self.assertTrue(w.isMinimized())
+        self.assertFalse(w.isMinimized())
         w.output.put("Trivia sign-in verified")
         w.output.put(None)
         self.process.poll.return_value = 0
@@ -216,7 +278,6 @@ class WindowTests(unittest.TestCase):
 
     def test_question_progress_is_compact_and_expandable(self):
         w = self.window
-        w.settings["delay"] = "No delay"
         w.action.click()
         for i in range(1, 5):
             w.output.put(f"[W101:INFO:trivia_automation:488] Reading trivia question {i}")

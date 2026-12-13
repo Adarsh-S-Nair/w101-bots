@@ -40,12 +40,40 @@ class SessionTests(unittest.TestCase):
 
     def test_requires_account_and_logout(self):
         self.assertEqual(self.wait(), "verified")
-        self.assertEqual(page_state(self.window, "someone else"), "unconfirmed")
+        self.assertEqual(page_state(self.window, "someone else"), "account_missing")
         self.page.descendants.return_value = [self.user]
-        self.assertEqual(self.wait(), "unconfirmed")
+        self.assertEqual(self.wait(), "logout_missing")
         self.page.descendants.return_value = [self.logout]
         self.assertEqual(page_state(self.window, None), "verified")
+        self.assertEqual(self.wait(), "account_missing")
+
+    def test_account_greeting_and_image_link_must_match_the_full_username(self):
+        account = node("Hyperlink", "Welcome back, Tester!", self.page)
+        action = node("Hyperlink", "", self.page)
+        image = node("Image", "Log  Out!", action)
+        self.page.descendants.return_value = [account, action, image]
+        self.assertEqual(self.wait(), "verified")
+        account.element_info.name = "Welcome back, Tester2!"
+        self.assertEqual(self.wait(), "account_missing")
+
+    def test_account_and_logout_require_same_trusted_document(self):
+        frame = node("Document", parent=self.page)
+        frame.iface_value.CurrentValue = "https://www.wizard101.com/account"
+        self.user.parent.return_value = frame
         self.assertEqual(self.wait(), "unconfirmed")
+        self.logout.parent.return_value = frame
+        self.assertEqual(self.wait(), "verified")
+        frame.iface_value.CurrentValue = "https://www.wizard101.com.example.org/account"
+        self.assertEqual(self.wait(), "unconfirmed")
+
+    def test_image_label_requires_an_actual_action(self):
+        graphic = node("Image", "Logout button", self.page)
+        self.page.descendants.return_value = [self.user, graphic]
+        graphic.iface_invoke = None
+        self.assertEqual(self.wait(), "logout_missing")
+        graphic.iface_invoke = Mock()
+        self.assertEqual(self.wait(), "verified")
+        graphic.iface_invoke.Invoke.assert_not_called()
 
     def test_challenge_overrides_positive_markers(self):
         self.page.descendants.return_value.append(self.captcha)
@@ -100,7 +128,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.wait(), "captcha")
         frame.iface_value.CurrentValue = "https://example.org/"
         self.logout.parent.return_value = frame
-        self.assertEqual(self.wait(), "unconfirmed")
+        self.assertEqual(self.wait(), "logout_missing")
 
     def test_wrong_url_or_window_stops(self):
         self.page.iface_value.CurrentValue = TRIVIA_URL + "?wrong"

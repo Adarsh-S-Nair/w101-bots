@@ -203,6 +203,7 @@ class TriviaAutomation(AutomationBase):
         completed, skipped = set(), set()
         outcome = ActionResult.failure_result("Run interrupted before completion")
         try:
+            logger.info("Loaded %d trivia quizzes", len(self.trivia_database))
             for step in (self._open_chrome,
                          lambda: self._interact_with_element("W101_LOGO", action="wait"),
                          self._handle_login_if_needed):

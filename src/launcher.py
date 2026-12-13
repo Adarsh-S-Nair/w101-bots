@@ -10,16 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "data" / "launcher.json"
 MODES = {"Full workflow": [], "Already in game": ["--custom-only"],
          "Game startup only": ["--core-only"]}
-SIGN_INS = ("Automatic", "Manual")
-DELAYS = ("No delay", "3 seconds", "5 seconds", "10 seconds")
-OPTIONS = {"trivia": SIGN_INS, "gardening": tuple(MODES), "farming": tuple(MODES),
-           "delay": DELAYS, "theme": ("Dark", "Light", "System")}
+OPTIONS = {"gardening": tuple(MODES), "farming": tuple(MODES),
+           "theme": ("Dark", "Light", "System")}
 
 
 def default_settings():
-    settings = {key: choices[0] for key, choices in OPTIONS.items()}
-    settings["delay"] = "3 seconds"
-    return settings
+    return {key: choices[0] for key, choices in OPTIONS.items()}
 
 
 def load_settings(path=SETTINGS):
@@ -42,15 +38,13 @@ def save_settings(settings, path=SETTINGS):
     temp.replace(path)
 
 
-def bot_command(bot, mode):
+def bot_command(bot, mode=None):
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
     args = [str(python), "-u", "main.py", "--desktop", "--type", bot]
     if bot == "trivia":
         args.append("--custom-only")
-        if mode == "Manual":
-            args.append("--manual-login")
     else:
         args.extend(MODES[mode])
     return args

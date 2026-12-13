@@ -13,13 +13,19 @@ class Event:
     detail: str = ""
 
 
+@dataclass(frozen=True)
+class ProgressEvent(Event):
+    number: int = 0
+    total: int = 0
+
+
 # Never pass arbitrary stdout, UI text, answers, file paths or exceptions to
 # the activity feed or the copyable report. The original file logger is separate.
 STEPS = {
     "Opening Chrome browser": ("browser.open", "Opening Chrome"),
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
     "Looking for username field": ("login.form", "Checking the sign-in form"),
-    "Clicked first Login": ("login.submitted", "Clicked Log in. Checking your account"),
+    "Clicked first Login": ("login.submitted", "Submitted the login form"),
     "Original Chrome window is back": ("login.focus_back", "Chrome is back. Checking sign-in"),
     "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
     "Clicked second Login after CAPTCHA": ("login.finish", "Clicked Log in after the CAPTCHA"),
@@ -61,6 +67,8 @@ SESSION = {
     "signed_out": "The site still shows Login.",
     "unavailable": "Chrome accessibility information wasn’t available.",
     "unconfirmed": "The signed-in account and logout control weren’t verified.",
+    "account_missing": "Log out is visible. Check the account name in Chrome.",
+    "logout_missing": "Account found. Waiting for the Log out control.",
 }
 
 
@@ -76,6 +84,11 @@ def parse_event(line):
 
     if line.startswith("Trivia sign-in verified"):
         return event("success", "login.verified", "Signed in to Wizard101")
+    check = re.fullmatch(r"Trivia session check \((unconfirmed|account_missing|logout_missing|unavailable|wrong_page)\)", line)
+    if check:
+        title = ("Looking for your username and the Log out button."
+                 if check[1] == "unconfirmed" else SESSION[check[1]])
+        return event("info", "login.check_" + check[1], title)
     if line == "Waiting for the original Chrome window":
         return event("warning", "login.focus_wait", "Waiting for the original Chrome window",
                      "Bring the original trivia window to the front. Sign-in checks will resume.")
@@ -103,14 +116,20 @@ def parse_event(line):
     if state and state[2] in SESSION:
         return event("warning", "login." + state[2], SESSION[state[2]])
     number = re.fullmatch(r"Reading trivia question (\d{1,2})", line)
-    if number:
-        return event("info", "quiz.question", f"Reading question {number[1]} of 12")
+    if number and 1 <= int(number[1]) <= 12:
+        return ProgressEvent("info", f"Reading question {number[1]} of 12", "quiz.question",
+                             source, number=int(number[1]), total=12)
     battle = re.fullmatch(r"=== BATTLE #(\d+) ===", line)
     if battle:
         return event("info", "farm.battle", f"Battle {battle[1]}")
     quiz = re.fullmatch(r"Opening quiz (\d{1,4}) of (\d{1,4})", line)
-    if quiz:
-        return event("info", "quiz.open", f"Opening quiz {quiz[1]} of {quiz[2]}")
+    if quiz and 1 <= int(quiz[1]) <= int(quiz[2]):
+        return ProgressEvent("info", f"Opening quiz {quiz[1]} of {quiz[2]}", "quiz.open",
+                             source, number=int(quiz[1]), total=int(quiz[2]))
+    plan = re.fullmatch(r"Loaded (\d{1,4}) trivia quizzes", line)
+    if plan and int(plan[1]):
+        return ProgressEvent("info", f"{plan[1]} quizzes loaded", "quiz.plan",
+                             source, total=int(plan[1]))
     for prefix, (code, title) in STEPS.items():
         if line.startswith(prefix):
             return event("info", code, title)

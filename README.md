@@ -10,17 +10,22 @@ returns to the selected bot and clears unsaved credentials.
 
 ## Run trivia
 
-1. Click the gear to save your Wizard101 account. Pick **Automatic** to use it or **Manual** to sign in yourself in Chrome.
-2. Choose a start delay and click **Launch Trivia**. The window minimizes and the bot opens Chrome. Keep the trivia tab in front and let the bot control the mouse and keyboard.
-3. In Automatic mode, the bot checks the form and clicks **Log in**. Only a detected CAPTCHA prompts you. Solve it in Chrome and keep the tab in front. When the check clears, the bot activates the second **Log in** button once if needed. If sign-in already succeeded, it skips that button. No launcher confirmation is required.
-4. For manual sign-in, sign in at [Wizard101 Trivia](https://www.wizard101.com/game/trivia), check the account, click **I’m signed in** and focus that tab within five seconds.
+1. Click the gear to save your Wizard101 account.
+2. Click **Launch Trivia**. The bot starts immediately with automatic sign-in. Keep the trivia tab in front and let the bot control the mouse and keyboard.
+3. The bot checks the form and clicks **Log in**. Only a detected CAPTCHA prompts you. Solve it in Chrome and keep the tab in front. When the check clears, the bot activates the second **Log in** button once if needed. If sign-in already succeeded, it skips that button.
+
+The launcher stays visible in the upper right during trivia. Drag the title bar
+if it covers part of the page. The ring counts quizzes after the reward flow
+is confirmed. The 12 ticks show the current question in green and previous
+questions in the foreground color. Counts stay visible until the next run.
+For manual sign-in, use the command-line option below and follow the terminal prompts.
 
 Both paths require the Windows accessibility adapter. Before opening any quiz,
 the bot checks the original Chrome window, exact trivia URL, absence of a
 visible challenge and presence of a logout control. Automatic sign-in also
 checks the configured account when available. If those checks fail, the bot
 stops and shows the reason in Activity. It never solves a CAPTCHA. If a
-completed check remains unrecognizable, press F8 and use Manual mode.
+completed check remains unrecognizable, press F8 and check **Activity**.
 
 Automatic sign-in types your username, presses **Tab**, checks that the
 password field has focus and types your password. It pauses 75–115 ms
@@ -29,9 +34,9 @@ If Chrome loses focus during verification after **Log in**, bring the
 original trivia window back to the front. The bot allows up to two minutes
 away from that window and resumes checking without retyping your password.
 
-Press **F8** during the countdown or a run, or restore the window and click **Stop**.
-The bot may take a moment to finish its current action. The launcher reopens
-when the bot exits. Expand **Activity** for the log. It opens automatically
+Press **F8** during a run or click **Stop**.
+The bot may take a moment to finish its current action. The launcher returns
+to its normal position when the bot exits. Expand **Activity** for the log. It opens automatically
 on failure. Stopping leaves the browser and game open.
 
 Trivia can submit answers and attempt to claim rewards. Stay present and review
@@ -82,7 +87,7 @@ The bot replaces a remembered username, checks the form and enters the
 shared password. Game login supports printable ASCII characters. If the
 form cannot be verified, sign in yourself and choose **Already in game**.
 
-The launcher saves the theme, delay and per-bot selections in `data/launcher.json`.
+The launcher saves the theme and game run modes in `data/launcher.json`.
 Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line
@@ -113,7 +118,7 @@ For direct trivia startup, double-click **run_trivia_bot.bat** or run
 ### Preview without starting a bot
 
 Run `.\venv\Scripts\python.exe -m tools.preview_launcher` to render the launcher,
-settings and activity panels in both themes to `%TEMP%\w101-preview`.
+settings, progress and activity panels in both themes to `%TEMP%\w101-preview`.
 The command uses synthetic data and hidden Qt widgets. It does not read your
 saved account, control the desktop or launch a bot. Optional arguments include
 `--bot Gardening`, `--theme Light` and `--output PATH`.

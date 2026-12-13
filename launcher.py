@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QShortcut
-from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QVBoxLayout, QWidget)
 
 from src.account_settings import AccountSettings
@@ -15,6 +15,7 @@ from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settin
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
+from src.launcher_progress import TriviaProgress
 from src.launcher_theme import colors_for, stylesheet
 from src.launcher_widgets import Selector, TitleBar, button, pixmap
 
@@ -23,10 +24,8 @@ BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
         "Farming": "Repeat battles until stopped."}
 HELP = {
-    "Automatic": "Use your saved Wizard101 account.",
-    "Manual": "Sign in yourself in Chrome, then confirm here.",
     "Full workflow": "Open the game, sign in and run the bot.",
-    "Already in game": "Focus the game window before the countdown ends.",
+    "Already in game": "Keep the game window in front.",
     "Game startup only": "Open the game and sign in without running bot tasks.",
 }
 
@@ -49,8 +48,7 @@ class Launcher(QWidget):
         self.process = None
         self.waiting_on_chrome = False
         self.stopping = self.closing = False
-        self.countdown = QTimer(self, interval=1000)
-        self.countdown.timeout.connect(self.tick)
+        self.pinned = False
         self.monitor = QTimer(self, interval=60)
         self.monitor.timeout.connect(self.poll)
         if sys.platform == "win32":
@@ -91,24 +89,15 @@ class Launcher(QWidget):
         content.addWidget(self.description)
         content.addSpacing(20)
 
-        fields = QGridLayout()
-        fields.setHorizontalSpacing(14)
-        fields.setVerticalSpacing(6)
-        self.mode_label = QLabel(objectName="caption")
-        self.mode = Selector("Sign-in method", OPTIONS["trivia"])
-        self.delay = Selector("Start delay", OPTIONS["delay"])
-        self.delay.set_value(self.settings["delay"])
-        for i, (caption, field) in enumerate(((self.mode_label, self.mode),
-                                               (QLabel("Start delay", objectName="caption"), self.delay))):
-            fields.setColumnStretch(i, 1)
-            fields.addWidget(caption, 0, i)
-            fields.addWidget(field, 1, i)
-            field.changed.connect(self.change)
-        content.addLayout(fields)
+        self.progress = TriviaProgress()
+        content.addWidget(self.progress)
+        self.mode = Selector("Run mode", OPTIONS["gardening"])
+        self.mode.changed.connect(self.change)
+        content.addWidget(self.mode)
         self.hint = QLabel(objectName="muted", wordWrap=True)
         content.addSpacing(8)
         content.addWidget(self.hint)
-        content.addSpacing(19)
+        content.addSpacing(15)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -156,13 +145,15 @@ class Launcher(QWidget):
         for selector in self.findChildren(Selector):
             selector.recolor(self.colors)
         self.log.recolor(self.colors)
+        self.progress.colors = self.colors
+        self.progress.update()
         if self.account.notice.text():
             self.account.message(self.account.notice.text(), self.account.notice_color)
         self.status_text(*self.current_status)
         self.set_log(not self.log.isHidden())
 
     def toggle_settings(self):
-        if self.process or self.countdown.isActive():
+        if self.process:
             return
         opening = self.account.isHidden()
         if opening:
@@ -180,18 +171,20 @@ class Launcher(QWidget):
         self.bot = name.lower()
         self.selector.set_value(name)
         self.description.setText(BOTS[name])
-        label = "Sign-in method" if name == "Trivia" else "Run mode"
-        self.mode_label.setText(label)
-        self.mode.configure(label, OPTIONS[self.bot])
-        self.mode.set_value(self.settings[self.bot])
-        self.hint.setText(HELP[self.settings[self.bot]])
+        trivia = self.bot == "trivia"
+        self.progress.setVisible(trivia)
+        self.mode.setVisible(not trivia)
+        self.hint.setVisible(not trivia)
+        if not trivia:
+            self.mode.set_value(self.settings[self.bot])
+            self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
         self.action.setText(f"Launch {name}")
         self.status_text("Ready")
+        self.fit_window()
 
-    def change(self):
-        mode = self.mode.label.text()
-        self.settings.update({self.bot: mode, "delay": self.delay.label.text()})
+    def change(self, mode):
+        self.settings[self.bot] = mode
         self.hint.setText(HELP[mode])
         try:
             save_settings(self.settings)
@@ -217,29 +210,67 @@ class Launcher(QWidget):
         panel.layout().activate()
         panel.updateGeometry()
         self.shell.layout().activate()
-        self.setFixedSize(466, self.shell.sizeHint().height())
+        width = 466
+        if self.pinned and self.log.isHidden() and self.confirm.isHidden():
+            width = min(400, max(344, self.screen().availableGeometry().width() // 4))
+        self.setFixedSize(width, self.shell.sizeHint().height())
         if self.isVisible():
             area = self.screen().availableGeometry()
+            if self.geometry().right() > area.right():
+                self.move(area.right() - self.width() + 1, self.y())
             if self.geometry().bottom() > area.bottom():
                 self.move(self.x(), max(area.top(), area.bottom() - self.height()))
 
+    def pin_trivia(self, enabled):
+        """Keep progress visible without taking keyboard focus from Chrome."""
+        if self.pinned == enabled:
+            return
+        area = self.screen().availableGeometry()
+        if enabled:
+            self.saved_position = self.pos()
+        self.pinned = enabled
+        flags = Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        self.setWindowFlag(flags, enabled)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, enabled)
+        self.fit_window()
+        if enabled:
+            self.move(area.right() - self.width() - 11, area.top() + 12)
+        else:
+            self.move(self.saved_position)
+        self.show()
+
     def toggle_run(self):
-        if self.process or self.countdown.isActive():
+        if self.process:
             self.stop()
             return
         self.lock(True)
         self.action.setText("Stop   F8")
-        self.hint.setText("The bot controls your mouse and keyboard. Press F8 to stop.")
         self.log.start_run()
+        mode = None if self.bot == "trivia" else self.settings[self.bot]
         self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
-                           detail=f"{self.settings[self.bot]} · {self.settings['delay']}"))
-        delay = self.settings["delay"]
-        self.seconds = 0 if delay == "No delay" else int(delay.split()[0])
-        self.countdown.start()
-        self.tick()
+                           detail=mode or "Automatic"))
+        if self.bot == "trivia":
+            self.progress.reset()
+            self.description.setText("Starting Chrome…")
+            self.pin_trivia(True)
+        else:
+            self.hint.setText("Press F8 to stop.")
+            self.showMinimized()
+        self.output = Queue()
+        self.exited_at = None
+        self.eof = False
+        try:
+            self.process = start_process(bot_command(self.bot, mode), self.output)
+        except OSError as exc:
+            self.log.add(Event("error", "Couldn’t start Python", "process.start",
+                               detail=f"System error {exc.errno}"))
+            self.finish("Launch failed", "error")
+            return
+        self.status_text("Running")
+        self.monitor.start()
 
     def lock(self, busy):
-        for widget in (self.selector, self.mode, self.delay, self.bar.settings):
+        for widget in (self.selector, self.mode, self.bar.settings):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
         if sys.platform == "win32":
@@ -248,25 +279,32 @@ class Launcher(QWidget):
             else:
                 self.hotkey.stop()
 
-    def tick(self):
-        if self.seconds:
-            self.status_text(f"Starting in {self.seconds}s", "warning")
-            self.seconds -= 1
+    def trivia_event(self, event):
+        self.progress.consume(event)
+        if self.stopping:
             return
-        self.countdown.stop()
-        self.output = Queue()
-        self.exited_at = None
-        self.eof = False
-        self.showMinimized()
-        try:
-            self.process = start_process(bot_command(self.bot, self.settings[self.bot]), self.output)
-        except OSError as exc:
-            self.log.add(Event("error", "Couldn’t start Python", "process.start",
-                               detail=f"System error {exc.errno}"))
-            self.finish("Launch failed", "error")
-            return
-        self.status_text("Running")
-        self.monitor.start()
+        if event.code == "login.focus_wait":
+            self.waiting_on_chrome = True
+            self.status_text("Waiting for Chrome", "warning")
+            self.description.setText("Bring the original trivia window to the front.")
+            QApplication.alert(self)
+        elif event.code in ("login.focus_back", "login.finish", "login.verified"):
+            self.waiting_on_chrome = False
+            self.status_text("Running")
+            self.description.setText(event.title)
+            self.hint.hide()
+            self.fit_window()
+        elif event.code.startswith("login.check_"):
+            self.description.setText("Verifying sign-in…")
+            self.hint.setText(event.title)
+            self.hint.setFixedHeight(38)
+            self.hint.show()
+            self.fit_window()
+        elif event.code in ("browser.open", "browser.loaded", "login.form", "login.submitted",
+                             "quiz.open", "reward.start", "reward.returned"):
+            self.description.setText(event.title)
+        elif event.code == "quiz.question":
+            self.description.setText("Answering questions in Chrome.")
 
     def poll(self):
         for _ in range(80):
@@ -284,17 +322,8 @@ class Launcher(QWidget):
                 event = parse_event(line)
                 if event:
                     self.log.add(event)
-                    if not self.stopping and event.code == "login.focus_wait":
-                        self.waiting_on_chrome = True
-                        self.status_text("Waiting for Chrome", "warning")
-                        self.hint.setText("Bring the original Chrome trivia window to the front.")
-                        QApplication.alert(self)
-                    elif not self.stopping and self.waiting_on_chrome and event.code in (
-                            "login.focus_back", "login.finish", "login.verified"):
-                        self.waiting_on_chrome = False
-                        self.status_text("Running")
-                        self.hint.setText("Keep the Chrome trivia tab in front. Press F8 to stop.")
-                        self.showMinimized()
+                    if self.bot == "trivia":
+                        self.trivia_event(event)
         code = self.process.poll()
         if code is None:
             return
@@ -321,8 +350,7 @@ class Launcher(QWidget):
         if captcha:
             self.waiting_on_chrome = True
             self.status_text("CAPTCHA", "warning")
-            self.hint.setText("Complete the CAPTCHA in Chrome and leave the tab in front. "
-                              "The bot will click Log in when the check clears.")
+            self.hint.setText("Complete the CAPTCHA in Chrome. Leave the tab in front for the next Log in click.")
             self.log.add(Event("warning", "Waiting for you to complete the CAPTCHA", "login.captcha_prompt"))
         else:
             self.status_text("Sign in", "warning")
@@ -331,8 +359,13 @@ class Launcher(QWidget):
             self.confirm.setText("I’m signed in")
             self.log.add(Event("warning", "Waiting for you to sign in", "login.prompt"))
         self.hint.setFixedHeight(38)
+        self.hint.show()
         self.confirm.setVisible(not captcha)
-        self.reveal()
+        if captcha:
+            self.description.setText("Waiting for human verification.")
+            QApplication.alert(self)
+        else:
+            self.reveal()
         self.fit_window()
 
     def send(self, command):
@@ -345,7 +378,6 @@ class Launcher(QWidget):
 
     def ready(self):
         self.confirm.hide()
-        self.showMinimized()
         self.status_text("Running")
         self.hint.setText("Focus the Chrome trivia tab.")
         self.send("READY")
@@ -355,10 +387,7 @@ class Launcher(QWidget):
             self.stop()
 
     def stop(self):
-        if self.countdown.isActive():
-            self.countdown.stop()
-            self.finish("Canceled", "warning")
-        elif self.process and not self.stopping:
+        if self.process and not self.stopping:
             self.stopping = True
             self.confirm.hide()
             self.action.setDisabled(True)
@@ -372,10 +401,10 @@ class Launcher(QWidget):
         self.stopping = False
         self.waiting_on_chrome = False
         self.confirm.hide()
+        self.pin_trivia(False)
         self.lock(False)
         self.action.setEnabled(True)
         self.select(self.bot.title())
-        self.fit_window()
         summary = "Run failed" if status.startswith("Failed") else status
         self.status_text(summary, color)
         self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
@@ -392,7 +421,6 @@ class Launcher(QWidget):
             self.closing = True
             self.stop()
         else:
-            self.countdown.stop()
             self.account.reset()
             event.accept()
 

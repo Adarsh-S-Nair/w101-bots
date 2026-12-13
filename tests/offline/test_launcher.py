@@ -24,11 +24,11 @@ class LauncherTests(unittest.TestCase):
 
     def test_trivia_skips_game_startup(self):
         with patch.object(sys, "executable", "some path/pythonw.exe"):
-            args = bot_command("trivia", "Automatic")
+            args = bot_command("trivia")
         self.assertEqual(Path(args[0]).name, "python.exe")
         self.assertEqual(args[1:], ["-u", "main.py", "--desktop", "--type",
                                     "trivia", "--custom-only"])
-        self.assertEqual(bot_command("trivia", "Manual")[-1], "--manual-login")
+        self.assertNotIn("--manual-login", bot_command("trivia", "Manual"))
 
     def test_game_modes(self):
         for game in ("gardening", "farming"):
@@ -41,13 +41,14 @@ class LauncherTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp, "data", "prefs.json")
             default = load_settings(path)
-            prefs = dict(default, trivia="Manual", delay="5 seconds", gardening="Already in game", theme="Light")
-            save_settings(dict(prefs, unrelated="ignored", username="private", password="private"), path)
+            prefs = dict(default, gardening="Already in game", theme="Light")
+            save_settings(dict(prefs, trivia="Manual", delay="5 seconds", unrelated="ignored",
+                               username="private", password="private"), path)
             self.assertEqual(load_settings(path), prefs)
             self.assertNotIn("unrelated", path.read_text())
             self.assertNotIn("private", path.read_text())
             path.write_text('{"delay": -10, "trivia": "Manual", "farming": []}')
-            self.assertEqual(load_settings(path), dict(default, trivia="Manual"))
+            self.assertEqual(load_settings(path), default)
             path.write_text("invalid")
             self.assertEqual(load_settings(path), default)
 

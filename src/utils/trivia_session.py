@@ -1,5 +1,6 @@
 """Check the foreground trivia page and hand human verification to the operator."""
 import logging
+import re
 import sys
 import time
 from urllib.parse import urlparse
@@ -55,12 +56,60 @@ def trivia_page(window):
     return None
 
 
+def _session_document(control, page):
+    """Keep account and sign-out evidence together, even in an embedded site header."""
+    parent = control.parent()
+    for _ in range(32):
+        if parent is None:
+            return None
+        if parent.element_info.control_type == "Document":
+            identity = tuple(parent.element_info.runtime_id)
+            if identity == tuple(page.element_info.runtime_id):
+                return identity
+            url = urlparse(parent.iface_value.CurrentValue)
+            if url.scheme == "https" and url.netloc == "www.wizard101.com":
+                return identity
+            return None
+        parent = parent.parent()
+    return None
+
+
+def _account_label(text, username):
+    # Chrome sometimes exposes a whole greeting or account link as one name.
+    # Match the full account, never a substring in another user's name.
+    text = " ".join(text.split())
+    return bool(re.fullmatch(
+        r"(?:(?:welcome(?: back)?|hello|hi|username|logged in as|signed in as)[,:]?\s+)?"
+        + re.escape(username.strip()) + r"[!.]?", text, re.IGNORECASE))
+
+
+def _action(item):
+    # An image or text node may carry the accessible name of an unlabeled link.
+    for _ in range(4):
+        if item is None or item.element_info.control_type == "Document":
+            return None
+        if item.element_info.control_type in ("Button", "Hyperlink"):
+            return item if item.is_enabled() and item.is_visible() else None
+        if item.element_info.control_type == "Image" and item.is_enabled():
+            # Some image buttons expose Invoke directly. Inspect availability
+            # only. The session check must never activate a sign-out control.
+            try:
+                if item.iface_invoke is not None:
+                    return item
+            except Exception as exc:
+                if not isinstance(exc, AttributeError) and type(exc).__name__ != "NoPatternInterfaceError":
+                    raise
+        item = item.parent()
+    return None
+
+
 def page_state(window, username):
     """Inspect labels, not input values. Never click or type into a challenge."""
     page = trivia_page(window)
     if page is None:
         return "wrong_page"
-    account = logout = login = False
+    accounts, logouts = set(), set()
+    login = False
     challenge = checked = False
     for item in page.descendants():
         role = item.element_info.control_type
@@ -93,24 +142,35 @@ def page_state(window, username):
                 # inside the anchor is checked separately above.
                 if not url.path.endswith("/anchor"):
                     challenge = True
-        if role in ("Button", "Hyperlink") and _in_document(item, page):
-            if name in ("login", "log in", "sign in"):
-                login = True
-            if name in ("logout", "log out", "sign out") and item.is_enabled():
-                logout = True
-        if (username and role == "Text" and item.element_info.name.strip() == username
-                and _in_document(item, page)):
-            account = True
+        if role not in ("Button", "Hyperlink", "Text", "Image", "Header", "Heading"):
+            continue
+        action_name = " ".join(name.split()).rstrip("!.").removesuffix(" button")
+        if action_name in ("login", "log in", "sign in", "logout", "log out", "sign out", "signout"):
+            action = _action(item)
+            document = _session_document(action, page) if action is not None else None
+            if document is not None:
+                if action_name in ("login", "log in", "sign in"):
+                    login = True
+                else:
+                    logouts.add(document)
+        elif username and _account_label(item.element_info.name, username):
+            document = _session_document(item, page)
+            if document is not None:
+                accounts.add(document)
     if challenge and not checked:
         return "captcha"
-    if login and logout:
+    if login and logouts:
         return "unconfirmed"
     if login:
         return "signed_out"
     # Manual sign-in without a configured username requires operator confirmation
     # as well as a positive logout control on the correct page.
-    if logout and (account or not username):
+    if logouts and (accounts & logouts or not username):
         return "verified"
+    if logouts and not accounts:
+        return "account_missing"
+    if accounts and not logouts:
+        return "logout_missing"
     return "unconfirmed"
 
 
