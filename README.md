@@ -154,6 +154,13 @@ Until the first successful check the panel stays empty. A missed check keeps
 the previous reading and timestamp. **No plant reading** means the garden
 routine finished without saving fresh details. Activity shows the reason.
 
+Run `python check_plants.py` to see the recommended next check without
+opening Wizard101. Use `python check_plants.py --schedule` for the saved
+stage and in-game progress. The tracker allows 30 minutes after the estimated
+next stage, retries after six hours if it has no timing data, and recommends
+one hour if the plant is already due. These times are advisory. The launcher
+doesn't start Gardening automatically.
+
 The reader uses local Tesseract with English data and the garden reference
 images. It saves only the last 12 structured readings for this Windows user
 in `%LOCALAPPDATA%\W101 Bot Launcher\garden.json`. Scans are shared across

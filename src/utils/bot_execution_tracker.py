@@ -204,7 +204,7 @@ class BotExecutionTracker:
     
     def get_execution_stats(self) -> Dict[str, Any]:
         """Get execution statistics"""
-        executions = self.tracking_data.get("executions", [])
+        executions = self.get_execution_history(limit=0)
         
         if not executions:
             return {
@@ -286,6 +286,34 @@ class GardeningBotTracker(BotExecutionTracker):
     
     def __init__(self, tracking_dir: str = "bot_tracking"):
         super().__init__("gardening", tracking_dir)
+
+    def get_next_run_time(self) -> Optional[datetime]:
+        """Read the compact gardening record, falling back to older flat schedules."""
+        last = self.tracking_data.get("last_execution") or {}
+        nested = last.get("next_run_time") if isinstance(last, dict) else None
+        for raw in (nested, self.tracking_data.get("next_run_time")):
+            if isinstance(raw, dict):
+                raw = raw.get("iso")
+            if isinstance(raw, str):
+                try:
+                    raw = datetime.fromisoformat(raw)
+                except ValueError:
+                    continue
+            if isinstance(raw, datetime):
+                # The scheduler compares local wall times with datetime.now().
+                return raw.astimezone().replace(tzinfo=None) if raw.tzinfo else raw
+        return None
+
+    def get_execution_history(self, limit: int = 10) -> list:
+        """Current gardening files keep one execution instead of an array."""
+        history = super().get_execution_history(limit)
+        last = self.tracking_data.get("last_execution")
+        if history or not isinstance(last, dict) or last.get("status") == "running":
+            return history
+        duration = last.get("duration")
+        if isinstance(duration, dict) and "duration_seconds" not in last:
+            return [dict(last, duration_seconds=duration.get("seconds"))]
+        return [last]
     
     def complete_execution(self, execution_id: str, success: bool = True, 
                           plant_data: Optional[Dict[str, Any]] = None, 
@@ -485,7 +513,7 @@ class GardeningBotTracker(BotExecutionTracker):
         try:
             all_updates = []
             
-            executions = self.tracking_data.get("executions", [])
+            executions = self.get_execution_history(limit=0)
             logger.debug(f"Found {len(executions)} executions in tracking data")
             
             # Get plant status updates from all executions
@@ -504,9 +532,12 @@ class GardeningBotTracker(BotExecutionTracker):
                     logger.debug(f"Found plant_data in execution: {plant_data.get('current_stage', 'N/A')}")
                     # Add timestamp if not present
                     if "timestamp" not in plant_data:
+                        stamp = execution.get("end_time") or execution.get("start_time", "")
+                        if isinstance(stamp, dict):
+                            stamp = stamp.get("iso", "")
                         plant_data_with_timestamp = {
                             **plant_data,
-                            "timestamp": execution.get("end_time", execution.get("start_time", ""))
+                            "timestamp": stamp
                         }
                     else:
                         plant_data_with_timestamp = plant_data
@@ -538,7 +569,7 @@ class GardeningBotTracker(BotExecutionTracker):
             total_replants = 0
             total_needs_handled = 0
             
-            for execution in self.tracking_data.get("executions", []):
+            for execution in self.get_execution_history(limit=0):
                 actions = execution.get("execution_summary", {}).get("actions_performed", [])
                 total_harvests += actions.count("harvest")
                 total_replants += actions.count("replant")
