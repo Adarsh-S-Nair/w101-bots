@@ -56,6 +56,8 @@ def readings(path=None):
     result = []
     for row in rows[:LIMIT]:
         try:
+            if row.get("source") != "game":
+                continue
             result.append(PlantReading(**{k: tuple(v) if isinstance(v, list) else v
                                           for k, v in row.items()}))
         except (AttributeError, ValueError, TypeError):
@@ -64,6 +66,8 @@ def readings(path=None):
 
 
 def save_reading(reading, path=None):
+    if reading.source != "game":
+        raise ValueError("Only game observations belong in garden history")
     path = path or history_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     records = [reading, *readings(path)[:LIMIT - 1]]

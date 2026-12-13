@@ -62,8 +62,7 @@ class Launcher(QWidget):
         self.reward_request = None
         self.stopping = self.closing = False
         self.pinned = False
-        self.scanning = False
-        self.scan_message = ""
+        self.scan_warning = ""
         self.recent = Recent()
         self.reset_timer = QTimer(self, interval=1000)
         self.reset_timer.timeout.connect(self.update_reset)
@@ -113,7 +112,7 @@ class Launcher(QWidget):
         content.addWidget(self.progress)
         self.run_timer = RunTimer()
         content.addWidget(self.run_timer)
-        self.garden = GardenPanel(lambda: self.toggle_run(scan=True))
+        self.garden = GardenPanel()
         content.addWidget(self.garden)
         self.mode = Selector("Run mode", OPTIONS["farming"])
         self.mode.changed.connect(self.change)
@@ -215,7 +214,6 @@ class Launcher(QWidget):
         if not trivia:
             self.run_timer.show_total(0)
         if self.bot == "gardening":
-            self.garden.load(readings())
             self.refresh_game()
             self.game_timer.start()
         elif self.bot == "farming":
@@ -235,7 +233,9 @@ class Launcher(QWidget):
         if self.bot == "gardening" and not self.process and not self.home.isHidden():
             state = detect_game().kind
             self.hint.setText(GARDEN_STATUS[state])
-            self.garden.scan.setEnabled(state == "client")
+            records = readings()
+            if records != self.garden.records:
+                self.garden.load(records)
 
     def refresh_history(self, preserve_run=False):
         self.reset_timer.stop()
@@ -305,7 +305,7 @@ class Launcher(QWidget):
         panel.updateGeometry()
         self.shell.layout().activate()
         width = 466
-        if self.pinned and not self.scanning and self.log.isHidden() and self.confirm.isHidden():
+        if self.pinned and self.log.isHidden() and self.confirm.isHidden():
             width = min(400, max(344, self.screen().availableGeometry().width() // 4))
         self.setFixedSize(width, self.shell.sizeHint().height())
         if self.isVisible():
@@ -333,7 +333,7 @@ class Launcher(QWidget):
             self.move(self.saved_position)
         self.show()
 
-    def toggle_run(self, *, scan=False):
+    def toggle_run(self):
         if self.process:
             self.stop()
             return
@@ -342,44 +342,39 @@ class Launcher(QWidget):
             if self.recent.full:
                 return
             self.reset_timer.stop()
-        self.scanning = scan and self.bot == "gardening"
-        self.scan_message = ""
+        self.scan_warning = ""
         self.lock(True)
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
         mode = self.settings["farming"] if self.bot == "farming" else None
-        task = "plant scan" if self.scanning else self.bot.title()
-        self.log.add(Event("info", f"Starting {task}", "run.start",
+        self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
                            detail=mode or "Automatic"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
             self.run_timer.start()
             self.pin_monitor(True)
-        elif self.scanning:
-            self.description.setText("In Wizard101, press G and hover over a Couch Potato.")
-            self.hint.setText("Keep the plant details visible. Scanning for up to 30 seconds.")
-            self.pin_monitor(True)
         else:
+            if self.bot == "gardening":
+                self.description.setText("Checking plants and tending your garden…")
+                self.garden.show_index(0)
             self.hint.setText("Press F8 to stop.")
             self.showMinimized()
         self.output = Queue()
         self.exited_at = None
         self.eof = False
         try:
-            self.process = start_process(bot_command(self.bot, mode, scan=self.scanning), self.output,
+            self.process = start_process(bot_command(self.bot, mode), self.output,
                                          trivia_started=self.run_timer.started)
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
                                detail=f"System error {exc.errno}"))
             self.finish("Launch failed", "error")
             return
-        self.status_text("Scanning" if self.scanning else "Running")
+        self.status_text("Running")
         self.monitor.start()
 
     def lock(self, busy):
-        if busy:
-            self.garden.scan.setDisabled(True)
         for widget in (self.selector, self.mode, self.bar.settings):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
@@ -443,8 +438,8 @@ class Launcher(QWidget):
                     if self.bot == "trivia":
                         self.trivia_event(event)
                     elif self.bot == "gardening" and event.code.startswith("garden.scan"):
-                        if event.code != "garden.scan.waiting":
-                            self.scan_message = event.title
+                        self.scan_warning = event.title if event.level == "warning" else ""
+                        self.description.setText(event.title)
                         if event.code == "garden.scan.saved":
                             self.garden.load(readings())
         code = self.process.poll()
@@ -552,23 +547,20 @@ class Launcher(QWidget):
         self.reward_request = None
         self.confirm.hide()
         self.pin_monitor(False)
-        scanned = self.scanning
-        self.scanning = False
         self.lock(False)
         self.action.setEnabled(True)
         self.select(self.bot.title(), preserve_run=True)
         summary = "Run failed" if status.startswith("Failed") else status
         self.status_text(summary, color)
-        if scanned and color == "error" and self.scan_message:
-            self.status_text("No reading", "warning")
-        task = "Plant scan" if scanned else self.bot.title()
-        self.log.add(Event(color, f"{task} · {summary}", "run.end",
+        if self.scan_warning and color == "success":
+            self.status_text("No update", "warning")
+        self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
                            detail=status if summary != status else ""))
         self.log.recording = False
         self.log.copy.setEnabled(True)
         self.reveal()
-        if self.scan_message and status != "Stopped":
-            self.description.setText(self.scan_message)
+        if self.scan_warning and status != "Stopped":
+            self.description.setText(self.scan_warning)
         elif color == "error":
             self.description.setText("Open Activity to see what stopped the run.")
 

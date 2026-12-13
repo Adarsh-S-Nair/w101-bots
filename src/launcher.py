@@ -38,12 +38,10 @@ def save_settings(settings, path=SETTINGS):
     temp.replace(path)
 
 
-def bot_command(bot, mode=None, *, scan=False):
+def bot_command(bot, mode=None):
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
-    if scan and bot == "gardening":
-        return [str(python), "-u", "-m", "tools.scan_garden", "--desktop"]
     args = [str(python), "-u", "main.py", "--desktop", "--type", bot]
     if bot == "trivia":
         args.append("--custom-only")

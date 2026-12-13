@@ -13,10 +13,9 @@ import numpy as np
 
 from src.core.action_result import ActionResult
 from src.garden_status import LIMIT, readings, save_reading
-from src.utils.game_session import GameSession
 from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, TEMPLATES,
                                      _growth_percent, parse_tooltip, read_plant)
-from src.utils.garden_scan import hovered_plant, scan_hover
+from src.utils.garden_scan import garden_menu_open, hovered_plant
 
 
 SAMPLE = """COUCH POTATOES
@@ -110,20 +109,30 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(rows[0].observed_at, 114)
             self.assertNotIn("private", path.read_text())
 
-    def test_manual_wait_never_writes_unreadable_or_unfocused_results(self):
-        with patch("src.utils.garden_scan.detect_game", return_value=GameSession("closed")) as detect, \
-                patch("src.utils.garden_scan.hovered_plant") as capture, \
-                patch("src.utils.garden_scan.save_reading") as save, \
-                patch("src.utils.garden_scan.time.sleep"):
-            self.assertEqual(scan_hover(), "game")
-            detect.return_value = GameSession("client", 44)
-            self.assertEqual(scan_hover(0), "unreadable")
-            capture.assert_not_called()
-            save.assert_not_called()
-            record = parse_tooltip(SAMPLE)
-            capture.side_effect = [None, record]
-            self.assertEqual(scan_hover(), "saved")
-            save.assert_called_once_with(record)
+    def test_images_are_excluded_from_live_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "garden.json"
+            path.write_text('[{"observed_at":1,"stage":"Young","source":"image"}]')
+            self.assertEqual(readings(path), [])
+            with self.assertRaises(ValueError):
+                save_reading(replace(parse_tooltip(SAMPLE), source="image"), path)
+            save_reading(parse_tooltip(SAMPLE), path)
+            self.assertEqual([r.source for r in readings(path)], ["game"])
+
+    def test_menu_detection_uses_only_game_window_at_different_scales(self):
+        area = (-1000, 20, 960, 540)
+        frame = np.zeros((540, 960, 3), dtype=np.uint8)
+        with patch("src.utils.garden_scan.game_area", return_value=area), \
+                patch("PIL.ImageGrab.grab", return_value=frame) as grab:
+            self.assertFalse(garden_menu_open(None, area))
+            grab.assert_called_once_with(bbox=(-1000, 20, -40, 560), all_screens=True)
+            for name, scale in (("seeds", 1), ("utility", 0.75), ("seeds", 0.5)):
+                frame.fill(0)
+                icon = cv2.imread(str(TEMPLATES / f"{name}_gardening_menu.png"))
+                icon = cv2.resize(icon, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                h, w = icon.shape[:2]
+                frame[30:30+h, 44:44+w] = cv2.cvtColor(icon, cv2.COLOR_BGR2RGB)
+                self.assertTrue(garden_menu_open(None, area), (name, scale))
 
     def test_capture_stays_in_client_and_discards_result_after_focus_change(self):
         win = Mock()
@@ -152,15 +161,53 @@ class GardenRunTests(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
         cls.body = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in
-                    ("update_plant_status", "_tracker_data", "_calculate_next_stage")]
+                    ("execute", "update_plant_status", "_tracker_data", "_calculate_next_stage")]
         import yaml
         self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
                         time=Mock(), pyautogui=Mock(), detect_game=Mock(), OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
-                        save_reading=Mock())
+                        save_reading=Mock(), garden_menu_open=Mock(return_value=False))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
         self.bot = self.env["GardeningAutomation"]()
         self.bot._navigate_house_front_and_back_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+
+    def test_run_updates_without_manual_input_after_check_tending_or_replanting(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.harvest_couch_potatoes = Mock(return_value=ok)
+        self.bot.replant_couch_potatoes = Mock(return_value=ok)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "garden.json"
+            self.env["save_reading"] = lambda r: save_reading(r, path)
+            for i, (ready, needs) in enumerate(((False, False), (False, True), (True, False)), 1):
+                self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+                    "ok", data={"couch_potatoes_ready": ready}))
+                self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+                    "ok", data={"needs_detected": needs}))
+                record = replace(parse_tooltip(SAMPLE), observed_at=i)
+                self.env["hovered_plant"].return_value = record
+                self.assertTrue(self.bot.execute().success)
+                self.assertEqual(len(readings(path)), i)
+                self.assertEqual(readings(path)[0], record)
+                self.assertEqual(tracker.update_plant_status.call_count, i)
+            self.bot.handle_plant_needs.assert_called_once()
+            self.bot.replant_couch_potatoes.assert_called_once()
+
+    def test_open_menu_is_left_open_and_focus_loss_stops_input(self):
+        self.env["garden_menu_open"].return_value = True
+        self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
+        self.assertTrue(self.bot.update_plant_status().success)
+        self.env["pyautogui"].press.assert_not_called()
+        self.env["garden_menu_open"].return_value = False
+        area = self.env["game_area"].return_value
+        self.env["game_area"].side_effect = [area, area, None]
+        self.assertFalse(self.bot.update_plant_status().success)
+        self.env["pyautogui"].press.assert_not_called()
+        self.env["pyautogui"].moveTo.assert_called_once()
+        self.env["save_reading"].assert_called_once()
 
     def test_automatic_scan_retries_and_saves_observation(self):
         record = parse_tooltip(SAMPLE)
@@ -170,6 +217,7 @@ class GardenRunTests(unittest.TestCase):
         self.assertEqual(result.data["current_stage"], "young")
         self.assertEqual(result.data["next_stage"], "mature")
         self.assertEqual(result.data["modifiers"]["This house"], 15)
+        self.env["pyautogui"].press.assert_called_once_with("g")
         self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
         self.env["save_reading"].assert_called_once_with(record)
 

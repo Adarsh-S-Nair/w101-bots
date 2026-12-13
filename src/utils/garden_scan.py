@@ -1,12 +1,9 @@
-"""Capture only near the pointer in the foreground Wizard101 game client."""
-import time
+"""Check the Gardening menu and read tooltips inside the foreground game client."""
 
 import cv2
 import numpy as np
 
-from src.garden_status import save_reading
-from src.utils.game_session import detect_game
-from src.utils.garden_reader import read_plant
+from src.utils.garden_reader import TEMPLATES, read_plant
 
 
 def game_area(session):
@@ -19,6 +16,29 @@ def game_area(session):
     _, _, width, height = win32gui.GetClientRect(handle)
     x, y = win32gui.ClientToScreen(handle, (0, 0))
     return x, y, width, height
+
+
+def garden_menu_open(session, area):
+    """Look for either gardening tab in one client frame, including on secondary displays."""
+    from PIL import ImageGrab
+    if game_area(session) != area:
+        return False
+    x, y, width, height = area
+    image = ImageGrab.grab(bbox=(x, y, x+width, y+height), all_screens=True)
+    if game_area(session) != area:
+        return False
+    frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
+    for tab in ("seeds", "utility"):
+        icon = cv2.imread(str(TEMPLATES / f"{tab}_gardening_menu.png"), cv2.IMREAD_GRAYSCALE)
+        if icon is None:
+            continue
+        for scale in (1, 0.75, 0.5, 1.25, 0.625, 0.875):
+            sample = cv2.resize(icon, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            if sample.shape[0] > frame.shape[0] or sample.shape[1] > frame.shape[1]:
+                continue
+            if cv2.matchTemplate(frame, sample, cv2.TM_CCOEFF_NORMED).max() >= 0.86:
+                return True
+    return False
 
 
 def hovered_plant(session):
@@ -38,18 +58,3 @@ def hovered_plant(session):
     if game_area(session) != area:
         return None
     return read_plant(cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR))
-
-
-def scan_hover(timeout=30):
-    """Manual read-only scan. No game launch, navigation, keyboard or mouse input."""
-    session = detect_game()
-    if session.kind != "client":
-        return "game"
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        reading = hovered_plant(session)
-        if reading:
-            save_reading(reading)
-            return "saved"
-        time.sleep(0.45)
-    return "unreadable"

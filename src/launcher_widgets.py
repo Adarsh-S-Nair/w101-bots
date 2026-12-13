@@ -5,15 +5,10 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
 PATHS = {
+    "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>',
     "leaf": '<path d="M12 21v-6C12 9 16 5 22 5c0 6-4 10-10 10Zm0 2C5 17 2 13 2 8c6 0 10 4 10 9ZM6 21h12"/>',
-    "scan": '<path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4m0 6v4a2 2 0 0 1-2 2h-4m-6 0H5a2 2 0 0 1-2-2v-4M3 12h18"/>',
     "older": '<path d="m15 5-7 7 7 7"/>',
     "newer": '<path d="m9 5 7 7-7 7"/>',
-    "plus": '<path d="M4 12h16M12 4v16"/>',
-    "minus": '<path d="M4 12h16"/>',
-    "state": '<path d="M4 20v-5m7 5V9m7 11V4" stroke-width="2.5"/>',
-    "drop": '<path d="M12 2C8 8 5 11 5 14a7 7 0 1 0 14 0c0-3-3-6-7-12Z"/>',
-    "pest": '<rect x="6" y="6" width="12" height="15" rx="6"/><path d="m8 3 2 3m6-3-2 3M3 9l3 2m12 0 3-2M2 15h4m12 0h4M4 21l3-3m10 0 3 3M12 14v6"/>',
     "brand": '<path fill="currentColor" stroke="none" d="M0 5h4l3 10 3-10h3L9 19H5zM11 19l4.5-14h3.7l-4.6 14zM18 19l1.3-4h4L22 19z"/>',
     "minimize": '<path d="M5 12h14"/>',
     "close": '<path d="M5 5l14 14M19 5L5 19"/>',

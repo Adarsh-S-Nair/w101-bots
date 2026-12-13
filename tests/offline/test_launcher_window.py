@@ -121,49 +121,59 @@ class WindowTests(unittest.TestCase):
             self.assertFalse(w.game_timer.isActive())
             self.assertTrue(w.mode.isVisible())
 
-    def test_read_only_garden_scan_and_history(self):
+    def test_garden_auto_updates_preferences_and_history(self):
         from src.garden_status import PlantReading
         from src.utils.game_session import GameSession
         w = self.window
-        with patch("launcher.detect_game", return_value=GameSession("closed")) as detect:
+        g = w.garden
+        with patch("launcher.detect_game", return_value=GameSession("client", 44)):
             w.select("Gardening")
-            self.assertFalse(w.garden.scan.isEnabled())
-            detect.return_value = GameSession("client", 44)
-            w.refresh_game()
-            self.assertTrue(w.garden.scan.isEnabled())
-            w.garden.scan.click()
-            command = self.start_process.call_args.args[0]
-            self.assertEqual(command[1:], ["-u", "-m", "tools.scan_garden", "--desktop"])
-            self.assertFalse(w.isMinimized())
-            self.assertFalse(w.garden.scan.isEnabled())
-            self.assertTrue(w.scanning)
+            self.assertTrue(g.details.isHidden())
+            self.assertFalse(g.findChild(QPushButton, "scan"))
+            w.action.click()
+            self.assertEqual(self.start_process.call_args.args[0][-2:], ["--type", "gardening"])
             self.plants.return_value = [
                 PlantReading(124, "Young", likes=("This house",), needs=("None currently",),
                              pests="None currently", progress=2),
-                PlantReading(123, "Seedling", dislikes=("Stinkweed",), source="image")]
+                PlantReading(123, "Seedling", dislikes=("Stinkweed",), needs=("Water",))]
             w.output.put("Garden scan saved")
+            w.poll()
+            self.assertEqual(g.growth.percent, 2)
             w.output.put(None)
             self.process.poll.return_value = 0
             w.poll()
-            self.assertFalse(w.scanning)
-            self.assertTrue(w.garden.scan.isEnabled())
-            self.assertIn("2% toward Mature", w.garden.values["State"].text())
-            self.assertIn("None currently", w.garden.values["Pests"].text())
-            self.assertEqual(w.garden.values["Dislikes"].text(), "Not seen")
-            w.garden.older.click()
-            self.assertEqual(w.garden.values["Dislikes"].text(), "Stinkweed")
-            self.assertIn("Screenshot", w.garden.stamp.text())
-            w.garden.newer.click()
-            self.assertEqual(w.garden.index, 0)
-            w.garden.scan.click()
+            self.assertIn("Young", g.stage.text())
+            self.assertIn("Mature", g.stage.text())
+            self.assertEqual(g.health.text(), "No needs or pests")
+            self.assertTrue(g.listing.isHidden())
+            height = w.height()
+            g.preferences.click()
+            self.assertTrue(g.listing.isVisible())
+            self.assertGreater(w.height(), height)
+            self.assertEqual(g.values["Likes"].text(), "This house")
+            self.assertEqual(g.values["Dislikes"].text(), "None detected")
+            g.older.click()
+            w.refresh_game()
+            self.assertEqual(g.index, 1)
+            self.assertIn("Needs water", g.health.text())
+            self.assertIn("Pests unknown", g.health.text())
+            self.assertEqual(g.values["Dislikes"].text(), "Stinkweed")
+            g.newer.click()
+            self.assertEqual(g.index, 0)
+            stamp = g.stamp.text()
+            w.action.click()
             w.output.put("Garden scan unreadable")
             w.output.put(None)
-            self.process.poll.return_value = 1
             w.poll()
             self.assertIn("No new reading", w.description.text())
-            self.assertIn("Young", w.garden.values["State"].text())
+            self.assertEqual(g.stamp.text(), stamp)
+            self.assertIn("Young", g.stage.text())
+            self.plants.return_value = [PlantReading(999, "Elder")]
+            w.refresh_game()
+            self.assertEqual(g.stage.text(), "Elder")
+            self.assertTrue(g.growth.complete)
             w.select("Trivia")
-            self.assertTrue(w.garden.isHidden())
+            self.assertTrue(g.isHidden())
 
     def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
         w = self.window

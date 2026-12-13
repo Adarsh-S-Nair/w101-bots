@@ -73,11 +73,11 @@ FAILURES = {
 }
 SCAN = {
     "waiting": ("info", "Looking for Couch Potatoes in Wizard101."),
-    "saved": ("success", "Couch Potatoes scan saved."),
-    "game": ("warning", "Open one Wizard101 game and try again."),
-    "ocr": ("warning", "Check the Tesseract installation and English language data."),
+    "saved": ("success", "Couch Potatoes updated."),
+    "game": ("warning", "No new reading. The game window was unavailable."),
+    "ocr": ("warning", "No new reading. Check Tesseract and its English data."),
     "storage": ("warning", "Couldn’t save the plant scan on this PC."),
-    "unreadable": ("warning", "No new reading. Hover over a plant with Gardening open."),
+    "unreadable": ("warning", "No new reading. Couldn’t read the plant details."),
 }
 SESSION = {
     "missing_local_credentials": "Add a Wizard101 account in Settings.",

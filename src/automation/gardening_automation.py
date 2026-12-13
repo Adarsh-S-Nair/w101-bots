@@ -13,7 +13,7 @@ from src.constants import AssetPaths
 from src.garden_status import save_reading
 from src.utils.game_session import detect_game
 from src.utils.garden_reader import OcrUnavailable
-from src.utils.garden_scan import game_area, hovered_plant
+from src.utils.garden_scan import game_area, garden_menu_open, hovered_plant
 from config import config
 from src.automation.movement_automation import MovementAutomation
 from src.utils.bot_execution_tracker import GardeningBotTracker
@@ -907,25 +907,37 @@ class GardeningAutomation(AutomationBase):
                 logger.warning("Garden scan game")
                 return ActionResult.failure_result("Garden window unavailable")
             x, y, w, h = area
-            pyautogui.press("g")
-            time.sleep(1)
-            for fx, fy in ((0.5, 0.35), (0.5, 0.45), (0.45, 0.4), (0.55, 0.4)):
+            if not garden_menu_open(session, area):
                 if game_area(session) != area:
-                    break
+                    logger.warning("Garden scan game")
+                    return ActionResult.failure_result("Garden window unavailable")
+                pyautogui.press("g")
+                time.sleep(1)
+            for fx, fy in ((0.5, 0.35), (0.5, 0.45), (0.45, 0.4), (0.55, 0.4),
+                           (0.4, 0.5), (0.6, 0.5), (0.5, 0.55)):
+                if game_area(session) != area:
+                    logger.warning("Garden scan game")
+                    return ActionResult.failure_result("Garden window unavailable")
                 px, py = x + round(w*fx), y + round(h*fy)
                 pyautogui.moveTo(px, py)
                 time.sleep(1.5)
                 reading = hovered_plant(session)
                 if reading:
-                    save_reading(reading)
+                    try:
+                        save_reading(reading)
+                    except OSError:
+                        logger.warning("Garden scan storage")
+                        return ActionResult.failure_result("Could not save plant status")
                     logger.info("Garden scan saved")
-                    return ActionResult.success_result("Plant scan saved", data=self._tracker_data(reading))
+                    try:
+                        data = self._tracker_data(reading)
+                    except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError):
+                        logger.warning("Growth estimate unavailable")
+                        data = None
+                    return ActionResult.success_result("Plant scan saved", data=data)
         except OcrUnavailable:
             logger.warning("Garden scan ocr")
             return ActionResult.failure_result("Plant reader unavailable")
-        except OSError:
-            logger.warning("Garden scan storage")
-            return ActionResult.failure_result("Plant scan unavailable")
         except Exception as error:
             logger.debug("Plant scan error (%s)", type(error).__name__)
         logger.warning("Garden scan unreadable")
