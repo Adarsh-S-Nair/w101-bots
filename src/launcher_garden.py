@@ -103,7 +103,7 @@ def health_summary(reading):
 
 
 class PreferenceList(QWidget):
-    """Reveal each plant effect as the section expands."""
+    """Draw active effects or the always-visible list of missing likes."""
     ICONS = {"Garden Gnomes": "gnome", "King Parsley": "crown", "Ultra King Parsley": "crown",
              "This house": "house", "Litter": "bin", "Sandwich Station": "sandwich", "Pixie": "spark"}
     ACTIONS = {"Pixie": "Summon Pixie", "Garden Gnomes": "Tropical Garden Gnome",
@@ -144,12 +144,32 @@ class PreferenceList(QWidget):
                 label = "" if change is None else f"{change:+g}%".replace("-", "−")
                 self.rows.append((item, change, label))
         self.suggestion_start = len(self.rows)
-        if estimate.suggestions:
-            self.rows.append(("Ways to speed up", None, "Potential"))
-            for name, amount in sorted(estimate.suggestions.items(), key=lambda item: -item[1]):
-                self.rows.append((self.ACTIONS.get(name, name), -amount, f"−{amount:g}%"))
+        removals = {name: value for name, value in estimate.suggestions.items() if name in reading.dislikes}
+        if removals:
+            self.rows.append(("Ways to speed up", None, "Potential savings"))
+            self.add_suggestions(removals)
+        self.finish_rows(self.fraction)
+
+    def populate_missing(self, reading, estimate):
+        self.rows.clear()
+        self.suggestion_start = 0
+        if estimate.next_stage:
+            missing = {name: value for name, value in estimate.suggestions.items()
+                       if name not in reading.dislikes}
+            if missing:
+                self.rows.append((f"Missing likes   {len(missing)}", None, "Potential savings"))
+                self.add_suggestions(missing)
+            else:
+                self.rows.append(("All known likes detected", None, None))
+        self.finish_rows(1 if self.rows else 0)
+
+    def add_suggestions(self, suggestions):
+        for name, amount in sorted(suggestions.items(), key=lambda item: -item[1]):
+            self.rows.append((self.ACTIONS.get(name, name), -amount, f"{amount:g}%"))
+
+    def finish_rows(self, fraction):
         self.setAccessibleName(", ".join(f"{name} {label or ''}" for name, _, label in self.rows))
-        self.reveal(self.fraction)
+        self.reveal(fraction)
 
     def reveal(self, fraction):
         self.fraction = fraction
@@ -169,7 +189,7 @@ class PreferenceList(QWidget):
             painter.setOpacity(amount)
             painter.translate(0, index * self.ROW + round((1 - amount) * 6))
             suggested = index >= self.suggestion_start
-            heading = label in (None, "Stage time", "Potential")
+            heading = label in (None, "Stage time", "Potential savings")
             font = self.font()
             font.setPixelSize(12 if heading else 14)
             painter.setFont(font)
@@ -287,6 +307,8 @@ class GardenPanel(QWidget):
         self.expand.setEasingCurve(QEasingCurve.InOutQuad)
         self.expand.valueChanged.connect(self.animate_preferences)
         body.addWidget(self.listing)
+        self.missing = PreferenceList()
+        body.addWidget(self.missing)
         self.colors = DARK
         self.effect_tone = "muted"
         self.load([])
@@ -297,6 +319,7 @@ class GardenPanel(QWidget):
         self.stage.setStyleSheet(f"color: {stage_color}")
         self.counts.setStyleSheet("color: " + colors[self.effect_tone])
         self.listing.recolor(colors)
+        self.missing.recolor(colors)
         self.growth.update()
         for arrow, name in ((self.older, "older"), (self.newer, "newer")):
             arrow.setIcon(QIcon(pixmap(name, colors["muted"], 16)))
@@ -409,6 +432,7 @@ class GardenPanel(QWidget):
             summary, self.tone = health_summary(reading)
             self.health.setText(summary)
             self.listing.populate(reading, estimate)
+            self.missing.populate_missing(reading, estimate)
             change = round((estimate.time_factor - 1) * 100)
             self.effect_tone = "muted"
             if change:

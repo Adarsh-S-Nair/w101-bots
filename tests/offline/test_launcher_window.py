@@ -147,6 +147,9 @@ class WindowTests(unittest.TestCase):
             self.assertIn("Mature", g.stage.text())
             self.assertEqual(g.health.text(), "No needs or pests")
             self.assertTrue(g.listing.isHidden())
+            self.assertTrue(g.missing.isVisible())
+            self.assertIn(("Summon Pixie", -20, "20%"), g.missing.rows)
+            self.assertNotIn("Red Barn Farm", g.missing.accessibleName())
             height = w.height()
             self.assertLessEqual(g.expand.duration(), 180)
             self.assertFalse(g.preferences.toolTip())
@@ -160,8 +163,8 @@ class WindowTests(unittest.TestCase):
             g.expand.setCurrentTime(g.expand.duration())
             self.assertGreater(w.height(), halfway)
             self.assertIn(("This house", -15, "−15%"), g.listing.rows)
-            self.assertIn(("Summon Pixie", -20, "−20%"), g.listing.rows)
-            self.assertNotIn("Red Barn Farm", g.listing.accessibleName())
+            self.assertTrue(g.missing.isVisible())
+            self.assertNotIn("Summon Pixie", g.listing.accessibleName())
             self.assertIn("No dislikes detected", g.listing.accessibleName())
             self.assertEqual(g.counts.text(), "15% less time")
             g.older.click()
@@ -170,7 +173,9 @@ class WindowTests(unittest.TestCase):
             self.assertIn("Needs water", g.health.text())
             self.assertIn("Pests unknown", g.health.text())
             self.assertIn(("Stinkweed", 25, "+25%"), g.listing.rows)
-            self.assertIn(("Remove Stinkweed", -20, "−20%"), g.listing.rows)
+            self.assertIn(("Remove Stinkweed", -20, "20%"), g.listing.rows)
+            self.assertNotIn("Stinkweed", g.missing.accessibleName())
+            self.assertIn("Red Barn Farm", g.missing.accessibleName())
             self.assertEqual(g.counts.text(), "25% more time")
             self.assertIn("Earlier reading", g.note.text())
             g.newer.click()
@@ -194,10 +199,30 @@ class WindowTests(unittest.TestCase):
             self.plants.return_value = [PlantReading(125, "Elder")]
             w.refresh_game()
             self.assertEqual(g.stage.text(), "Elder")
+            self.assertTrue(g.missing.isHidden())
             self.assertNotIn("No new reading", w.description.text())
             self.assertTrue(g.growth.complete)
             w.select("Trivia")
             self.assertTrue(g.isHidden())
+
+    def test_missing_likes_update_with_new_reading_without_expanding(self):
+        from dataclasses import replace
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w, g = self.window, self.window.garden
+        sample = PlantReading(1000, "Young", likes=("Garden Gnomes", "King Parsley",
+                              "Litter", "Sandwich Station", "This house"), progress=6)
+        with patch("launcher.detect_game", return_value=GameSession("client", 44)):
+            self.plants.return_value = [sample]
+            w.select("Gardening")
+            self.assertEqual(g.missing.rows[1:], [("Summon Pixie", -20, "20%")])
+            self.assertEqual(g.counts.text(), "59% less time")
+            self.plants.return_value = [replace(sample, observed_at=1001, likes=sample.likes + ("Pixie",))]
+            w.refresh_game()
+            self.assertTrue(g.listing.isHidden())
+            self.assertIn("All known likes detected", g.missing.accessibleName())
+            self.assertNotIn("Summon Pixie", g.missing.accessibleName())
+            self.assertEqual(g.counts.text(), "67% less time")
 
     def test_countdown_uses_record_time_and_never_promotes_a_stage(self):
         from src.garden_status import PlantReading

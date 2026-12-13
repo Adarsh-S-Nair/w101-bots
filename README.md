@@ -134,9 +134,10 @@ toward the next stage from the green bar. For example, “Young → Mature”
 means the plant is currently Young. Needs and pests appear together.
 “Unknown” means a field was missing or unreadable. Expand **Likes & dislikes**
 to see how each item changes stage time. Each percentage applies to the
-time left after the preceding effects. **Ways to speed up** lists possible
-changes based on the detected preferences. Each suggestion shows the potential
-savings on its own. Only observed effects count toward the timers.
+time left after the preceding effects. **Missing likes** stays visible even
+when the list is collapsed. It shows the known likes missing from the scan,
+ordered by potential time savings while active. Expand the list for any
+dislikes you can remove. Only observed effects count toward the timers.
 
 The dial and next-stage countdown advance together from the last observed
 growth bar. **Until Elder** adds every later stage using the durations and
