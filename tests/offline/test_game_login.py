@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from src.core.action_result import ActionResult
 from src.core.element import BoundingBox
 from src.launcher_activity import parse_event
+from src.utils.game_session import GameSession, detect_game
 
 
 class GameLoginTests(unittest.TestCase):
@@ -18,6 +19,7 @@ class GameLoginTests(unittest.TestCase):
         self.win.GetForegroundWindow.return_value = 42
         self.win.GetAncestor.return_value = 42
         self.system = Mock()
+        self.system.process_iter.return_value = []
         self.system.Process.return_value.exe.return_value = self.config.LAUNCHER_PATH
         self.gui = Mock()
         self.gui.click.side_effect = lambda x, y: setattr(self.gui.position, "return_value", (x, y))
@@ -32,7 +34,7 @@ class GameLoginTests(unittest.TestCase):
             "win32cred": self.vault, "config": SimpleNamespace(config=self.config),
             "src.utils.logger": SimpleNamespace(logger=self.logs),
             "src.detection.ui_detector": SimpleNamespace(UIDetector=lambda: self.detector),
-            "src.automation.enter_game_automation": Mock(),
+            "win32con": SimpleNamespace(GW_OWNER=4, SW_RESTORE=9),
         })
         modules.start()
         self.addCleanup(modules.stop)
@@ -71,7 +73,7 @@ class GameLoginTests(unittest.TestCase):
         launcher.execute = Mock(return_value=ok)
         self.detector.is_element_present.side_effect = [False, True]
         login.click_play_button = Mock(return_value=ok)
-        enter.execute.return_value = ok
+        enter.execute = Mock(return_value=ok)
         with patch("src.core.bot_framework.ProcessUtils.is_wizard101_running", return_value=False):
             return framework.run_core_workflow()
 
@@ -119,6 +121,109 @@ class GameLoginTests(unittest.TestCase):
         self.assertNotIn("sensitive", str(self.logs.mock_calls))
         self.assertEqual(parse_event("Core module LoginAutomation failed: Wizard101 account unavailable").code,
                          "login.storage")
+
+    def processes(self, *names):
+        self.system.process_iter.return_value = [
+            SimpleNamespace(pid=10+i, info={"name": name}) for i, name in enumerate(names)]
+
+    def test_detection_uses_exact_names_and_prefers_client(self):
+        self.processes(None, "Wizard101Helper.exe", "WizardGraphicalClient-crash.exe")
+        self.assertEqual(detect_game(), GameSession("closed"))
+        self.processes("Wizard101.exe")
+        self.assertEqual(detect_game(), GameSession("launcher", 10))
+        self.processes("Wizard101.exe", "WIZARD101GRAPHICALCLIENT.EXE")
+        self.assertEqual(detect_game(), GameSession("client", 11))
+
+    def test_ambiguous_clients_never_launch_or_send_input(self):
+        self.processes("WizardGraphicalClient.exe", "Wizard101GraphicalClient.exe")
+        framework = self.framework("gardening")
+        framework.custom_modules = [Mock()]
+        with patch("subprocess.Popen") as spawn:
+            result = framework.run_complete_workflow()
+        self.assertEqual(parse_event(result.message).code, "game.multiple")
+        spawn.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+        framework.custom_modules[0].execute.assert_not_called()
+
+    def test_minimized_game_restored_and_verified_before_gardening(self):
+        self.processes("WizardGraphicalClient.exe")
+        self.win.GetForegroundWindow.return_value = 0
+        self.win.GetWindow.return_value = 0
+        self.win.IsIconic.return_value = True
+        self.win.EnumWindows.side_effect = lambda callback, windows: callback(42, windows)
+        self.win.SetForegroundWindow.side_effect = lambda handle: setattr(
+            self.win.GetForegroundWindow, "return_value", handle)
+        framework = self.framework("gardening")
+        launcher, login, enter = framework.core_modules
+        self.detector.find_element.side_effect = lambda criteria, silent: criteria.name == "spellbook"
+        self.detector.is_element_present.return_value = False
+        garden = Mock(name="garden")
+        garden.execute.return_value = ActionResult.success_result("ok")
+        framework.custom_modules = [garden]
+        with patch.object(launcher, "execute") as start, patch.object(login, "execute") as submit:
+            self.assertTrue(framework.run_complete_workflow().success)
+        self.win.ShowWindow.assert_called_once_with(42, 9)
+        start.assert_not_called()
+        submit.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+        self.gui.press.assert_not_called()
+        garden.execute.assert_called_once()
+
+    def test_title_character_and_loading_lead_to_spellbook(self):
+        self.processes("WizardGraphicalClient.exe")
+        framework = self.framework("gardening")
+        enter = framework.core_modules[-1]
+        button = Mock()
+        self.detector.find_element.side_effect = [
+            None, None, True,  # title
+            None, button,      # character selection
+            None, True]        # loading and spellbook
+        self.detector.is_element_present.return_value = False
+        enter.click_element = Mock(return_value=ActionResult.success_result("ok"))
+        self.assertTrue(framework.run_core_workflow().success)
+        self.gui.press.assert_called_once_with("space")
+        enter.click_element.assert_called_once_with(button)
+        self.vault.CredRead.assert_not_called()
+
+    def test_focus_loss_after_detection_blocks_play(self):
+        self.processes("WizardGraphicalClient.exe")
+        framework = self.framework("gardening")
+        self.win.GetForegroundWindow.side_effect = [42, 42, 0]
+        self.detector.find_element.side_effect = [None, Mock()]
+        result = framework.run_core_workflow()
+        self.assertEqual(parse_event(result.message).code, "game.focus")
+        self.gui.click.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+
+    def test_unrecognized_client_does_not_start_gardening(self):
+        self.processes("WizardGraphicalClient.exe")
+        framework = self.framework("gardening")
+        self.detector.find_element.side_effect = None
+        self.detector.find_element.return_value = None
+        result = framework.run_core_workflow()
+        self.assertEqual(parse_event(result.message).code, "game.screen")
+        self.gui.press.assert_not_called()
+        self.gui.click.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+
+    def test_existing_launcher_reuses_login_or_signed_in_play(self):
+        self.processes("Wizard101.exe")
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                framework = self.framework("gardening")
+                launcher, login, enter = framework.core_modules
+                login.is_logged_in = Mock(return_value=signed_in)
+                launcher.is_launcher_ready = Mock(return_value=True)
+                ok = ActionResult.success_result("ok")
+                login.execute = Mock(return_value=ok)
+                login.click_play_button = Mock(return_value=ok)
+                enter.execute = Mock(return_value=ok)
+                with patch("subprocess.Popen") as spawn:
+                    self.assertTrue(framework.run_core_workflow().success)
+                spawn.assert_not_called()
+                self.assertEqual(login.execute.called, not signed_in)
+                self.assertEqual(login.click_play_button.called, signed_in)
+                enter.execute.assert_called_once()
 
     def test_running_game_skips_vault(self):
         framework = self.framework("gardening")

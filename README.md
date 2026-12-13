@@ -111,8 +111,14 @@ has more detail and may contain local paths. Review it before sharing.
 
 ## Other bots
 
-**Gardening** navigates to the garden and checks, tends, harvests or replants crops.
-**Farming** runs battles continuously until stopped. For either bot, choose one of these modes.
+**Gardening** checks whether Wizard101 is open. Click **Launch Gardening**
+to start the game, reuse the sign-in window or continue in the current game.
+At character selection it uses the selected wizard. In an open game it
+waits for the spellbook before navigating to the garden. If multiple game
+clients are running, leave only the one you want open. Gardening checks,
+tends, harvests or replants crops.
+
+**Farming** runs battles continuously until stopped. Its run modes are listed below.
 
 | Run mode | What it does |
 | --- | --- |
@@ -123,9 +129,10 @@ has more detail and may contain local paths. Review it before sharing.
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 The bot replaces a remembered username, checks the form and enters the
 shared password. Game login supports printable ASCII characters. If the
-form cannot be verified, sign in yourself and choose **Already in game**.
+form cannot be verified, sign in yourself and launch Gardening again.
+For Farming, choose **Already in game** after signing in yourself.
 
-The launcher saves the theme and game run modes in `data/launcher.json`.
+The launcher saves the theme and Farming mode in `data/launcher.json`.
 Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line

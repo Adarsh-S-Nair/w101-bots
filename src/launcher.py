@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "data" / "launcher.json"
 MODES = {"Full workflow": [], "Already in game": ["--custom-only"],
          "Game startup only": ["--core-only"]}
-OPTIONS = {"gardening": tuple(MODES), "farming": tuple(MODES),
+OPTIONS = {"farming": tuple(MODES),
            "theme": ("Dark", "Light", "System")}
 
 
@@ -45,7 +45,7 @@ def bot_command(bot, mode=None):
     args = [str(python), "-u", "main.py", "--desktop", "--type", bot]
     if bot == "trivia":
         args.append("--custom-only")
-    else:
+    elif bot == "farming":
         args.extend(MODES[mode])
     return args
 

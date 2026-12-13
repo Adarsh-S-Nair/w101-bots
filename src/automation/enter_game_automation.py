@@ -8,7 +8,6 @@ from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
-from src.utils.process_utils import ProcessUtils
 from src.constants import AssetPaths
 from config import config
 
@@ -34,13 +33,55 @@ class EnterGameAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Enter game automation failed", error=e)
     
-    def _handle_already_running_game(self) -> ActionResult:
+    def resume_game(self, session) -> ActionResult:
+        """An open client may be loading, at the title, selecting a wizard, or in game."""
+        templates = AssetPaths.GameTemplates
+
+        def marker(name, image):
+            return ElementSearchCriteria(
+                name=name, element_type=ElementType.IMAGE,
+                template_path=config.get_game_template_path(image),
+                confidence_threshold=0.8, detection_methods=[DetectionMethod.TEMPLATE])
+
+        book = marker("spellbook", templates.SPELLBOOK)
+        title = marker("title_screen", templates.TITLE_SCREEN)
+        play = marker("play_button", templates.PLAY_BUTTON)
+        title_handled = play_handled = False
+        for _ in range(120):
+            if not session.in_front():
+                return ActionResult.failure_result("Wizard101 window unavailable")
+            if self.ui_detector.find_element(book, silent=True):
+                if not session.in_front():
+                    return ActionResult.failure_result("Wizard101 window unavailable")
+                return self._handle_already_running_game(book_visible=True)
+            if not play_handled:
+                button = self.ui_detector.find_element(play, silent=True)
+                if button:
+                    if not session.in_front():
+                        return ActionResult.failure_result("Wizard101 window unavailable")
+                    logger.info("Entering selected wizard")
+                    result = self.click_element(button)
+                    if not result.success:
+                        return result
+                    play_handled = True
+                elif not title_handled and self.ui_detector.find_element(title, silent=True):
+                    if not session.in_front():
+                        return ActionResult.failure_result("Wizard101 window unavailable")
+                    logger.info("Continuing from Wizard101 title screen")
+                    result = self.press_spacebar()
+                    if not result.success:
+                        return result
+                    title_handled = True
+            time.sleep(0.5)
+        return ActionResult.failure_result("Wizard101 game screen unrecognized")
+
+    def _handle_already_running_game(self, *, book_visible=False) -> ActionResult:
         """Handle case where game is already running"""
         try:
-            # Wait for spellbook to verify we're in the game
-            result = self.wait_for_spellbook()
-            if not result.success:
-                return result
+            if not book_visible:
+                result = self.wait_for_spellbook()
+                if not result.success:
+                    return result
             
             # Check for crown shop and close it if present (only after confirming we're in the game)
             result = self._check_and_close_crown_shop()

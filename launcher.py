@@ -20,6 +20,7 @@ from src.launcher_progress import RunTimer, TriviaProgress
 from src.launcher_theme import colors_for, stylesheet
 from src.launcher_widgets import Selector, TitleBar, button, pixmap
 from src.trivia_history import Recent, launcher_recent
+from src.utils.game_session import detect_game
 
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
@@ -29,6 +30,13 @@ HELP = {
     "Full workflow": "Open the game, sign in and run the bot.",
     "Already in game": "Keep the game window in front.",
     "Game startup only": "Open the game and sign in without running bot tasks.",
+}
+GARDEN_STATUS = {
+    "closed": "Wizard101 is closed. It will open automatically.",
+    "launcher": "Wizard101 launcher open. Sign-in will resume there.",
+    "client": "Wizard101 is open. Using the current session.",
+    "multiple": "Multiple windows detected. Keep one game open.",
+    "unknown": "Couldn’t check whether Wizard101 is open.",
 }
 
 
@@ -55,6 +63,8 @@ class Launcher(QWidget):
         self.recent = Recent()
         self.reset_timer = QTimer(self, interval=1000)
         self.reset_timer.timeout.connect(self.update_reset)
+        self.game_timer = QTimer(self, interval=3000)
+        self.game_timer.timeout.connect(self.refresh_game)
         self.monitor = QTimer(self, interval=60)
         self.monitor.timeout.connect(self.poll)
         if sys.platform == "win32":
@@ -99,7 +109,7 @@ class Launcher(QWidget):
         content.addWidget(self.progress)
         self.run_timer = RunTimer()
         content.addWidget(self.run_timer)
-        self.mode = Selector("Run mode", OPTIONS["gardening"])
+        self.mode = Selector("Run mode", OPTIONS["farming"])
         self.mode.changed.connect(self.change)
         content.addWidget(self.mode)
         self.hint = QLabel(objectName="muted", wordWrap=True)
@@ -190,10 +200,15 @@ class Launcher(QWidget):
         self.description.setText(BOTS[name])
         trivia = self.bot == "trivia"
         self.progress.setVisible(trivia)
-        self.mode.setVisible(not trivia)
+        self.game_timer.stop()
+        self.mode.setVisible(self.bot == "farming")
         self.hint.setVisible(not trivia)
         if not trivia:
             self.run_timer.show_total(0)
+        if self.bot == "gardening":
+            self.refresh_game()
+            self.game_timer.start()
+        elif self.bot == "farming":
             self.mode.set_value(self.settings[self.bot])
             self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
@@ -205,6 +220,10 @@ class Launcher(QWidget):
         if trivia:
             self.refresh_history(preserve_run)
         self.fit_window()
+
+    def refresh_game(self):
+        if self.bot == "gardening" and not self.process and not self.home.isHidden():
+            self.hint.setText(GARDEN_STATUS[detect_game().kind])
 
     def refresh_history(self, preserve_run=False):
         self.reset_timer.stop()
@@ -314,7 +333,8 @@ class Launcher(QWidget):
         self.lock(True)
         self.action.setText("Stop   F8")
         self.log.start_run()
-        mode = None if self.bot == "trivia" else self.settings[self.bot]
+        self.game_timer.stop()
+        mode = self.settings["farming"] if self.bot == "farming" else None
         self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
                            detail=mode or "Automatic"))
         if self.bot == "trivia":

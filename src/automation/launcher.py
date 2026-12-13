@@ -64,12 +64,14 @@ class LauncherAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Failed to launch Wizard101", error=e)
     
-    def wait_for_launcher(self, timeout: float = 30.0) -> ActionResult:
+    def wait_for_launcher(self, timeout: float = 30.0, *, signed_in=None) -> ActionResult:
         """Wait for the launcher to fully load"""
         logger.info(f"Waiting for launcher to load (timeout: {timeout}s)")
         
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
+            if signed_in and signed_in():
+                return ActionResult.success_result("Game launcher signed in", data={"signed_in": True})
             if self.is_launcher_ready():
                 return ActionResult.success_result("Launcher loaded successfully")
             time.sleep(0.5)

@@ -32,7 +32,7 @@ class WindowTests(unittest.TestCase):
         history = patch("launcher.launcher_recent", return_value=Recent())
         self.read_history = history.start()
         self.addCleanup(history.stop)
-        settings = dict(theme="Dark", gardening="Full workflow", farming="Already in game")
+        settings = dict(theme="Dark", farming="Already in game")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
         self.window.show()
@@ -95,6 +95,28 @@ class WindowTests(unittest.TestCase):
         w.poll()
         self.assertTrue(w.selector.isEnabled())
         self.start_process.assert_called_once()
+
+    def test_gardening_status_replaces_mode_and_rechecks_on_launch(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        with patch("launcher.detect_game", return_value=GameSession("closed")) as detect:
+            w.select("Gardening")
+            self.assertTrue(w.mode.isHidden())
+            self.assertTrue(w.game_timer.isActive())
+            self.assertIn("closed", w.hint.text())
+            detect.return_value = GameSession("client", 42)
+            w.refresh_game()
+            self.assertIn("current session", w.hint.text())
+            w.action.click()
+            self.assertFalse(w.game_timer.isActive())
+            self.assertEqual(self.start_process.call_args.args[0][-2:], ["--type", "gardening"])
+            self.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+            self.assertTrue(w.game_timer.isActive())
+            w.select("Farming")
+            self.assertFalse(w.game_timer.isActive())
+            self.assertTrue(w.mode.isVisible())
 
     def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
         w = self.window

@@ -31,17 +31,24 @@ class LauncherTests(unittest.TestCase):
         self.assertNotIn("--manual-login", bot_command("trivia", "Manual"))
 
     def test_game_modes(self):
-        for game in ("gardening", "farming"):
-            base = bot_command(game, "Full workflow")
-            self.assertEqual(base[-2:], ["--type", game])
-            self.assertEqual(bot_command(game, "Already in game"), base + ["--custom-only"])
-            self.assertEqual(bot_command(game, "Game startup only"), base + ["--core-only"])
+        garden = bot_command("gardening")
+        self.assertEqual(garden[1:], ["-u", "main.py", "--desktop", "--type", "gardening"])
+        for stale in ("Full workflow", "Already in game", "Game startup only"):
+            self.assertEqual(bot_command("gardening", stale), garden)
+        base = bot_command("farming", "Full workflow")
+        self.assertEqual(base[-2:], ["--type", "farming"])
+        self.assertEqual(bot_command("farming", "Already in game"), base + ["--custom-only"])
+        self.assertEqual(bot_command("farming", "Game startup only"), base + ["--core-only"])
 
     def test_only_known_settings_persist(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp, "data", "prefs.json")
             default = load_settings(path)
-            prefs = dict(default, gardening="Already in game", theme="Light")
+            prefs = dict(default, farming="Already in game", theme="Light")
+            path.parent.mkdir()
+            path.write_text('{"gardening":"Game startup only"}')
+            self.assertEqual(load_settings(path), default)
+            self.assertNotIn("gardening", default)
             save_settings(dict(prefs, trivia="Manual", delay="5 seconds", unrelated="ignored",
                                username="private", password="private"), path)
             self.assertEqual(load_settings(path), prefs)

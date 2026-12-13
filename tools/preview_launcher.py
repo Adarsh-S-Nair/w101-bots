@@ -12,11 +12,13 @@ from launcher import BOTS, Launcher
 from src.launcher import default_settings
 from src.launcher_activity import Event, parse_event
 from src.trivia_history import Recent
+from src.utils.game_session import GameSession
 
 
 def render(app, directory, bot, theme):
     prefs = dict(default_settings(), theme=theme)
     with patch("launcher.load_settings", return_value=prefs), \
+            patch("launcher.detect_game", return_value=GameSession("closed")) as session, \
             patch("launcher.launcher_recent", return_value=Recent()) as history, \
             patch("launcher.save_settings"), patch("src.account.account_name", return_value=None), \
             patch("launcher.start_process", side_effect=AssertionError("No bot in preview")):
@@ -34,6 +36,10 @@ def render(app, directory, bot, theme):
 
         try:
             capture("home")
+            if bot == "Gardening":
+                session.return_value = GameSession("client", 42)
+                window.refresh_game()
+                capture("open")
             window.toggle_settings()
             capture("settings")
             window.dismiss()
