@@ -42,18 +42,26 @@ def render(app, directory, bot, theme):
                 session.return_value = GameSession("client", 42)
                 observations.return_value = [PlantReading(time.time(), "Young", likes=(
                     "Garden Gnomes", "King Parsley", "Litter", "Sandwich Station", "This house"),
-                    needs=("None currently",), pests="None currently", progress=2),
-                    PlantReading(time.time()-3600, "Seedling", dislikes=("Stinkweed",),
+                    needs=("None currently",), pests="None currently", progress=6),
+                    PlantReading(time.time()-3600, "Seedling", likes=("This house", "Litter"),
+                                 dislikes=("Stinkweed",),
                                  needs=("Water", "Music"), pests="Present", progress=68)]
                 window.refresh_game()
                 window.garden.growth.motion.setCurrentTime(360)
                 capture("open")
                 window.garden.preferences.click()
+                window.garden.expand.setCurrentTime(180)
+                capture("opening")
+                window.garden.expand.setCurrentTime(360)
                 capture("expanded")
                 window.garden.preferences.click()
+                window.garden.expand.setCurrentTime(0)
                 window.garden.older.click()
                 window.garden.growth.motion.setCurrentTime(360)
                 capture("needs")
+                window.garden.preferences.click()
+                window.garden.expand.setCurrentTime(360)
+                capture("mixed")
             window.toggle_settings()
             capture("settings")
             window.dismiss()

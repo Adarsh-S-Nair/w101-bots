@@ -5,6 +5,13 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
 PATHS = {
+    "clock": '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    "house": '<path d="M3 10 12 3l9 7v10H3Zm7 10v-7h4v7"/>',
+    "gnome": '<path d="M5 13c1-5 4-9 10-11-1 4 3 6 4 11H5Zm1 0c0 4 2 7 6 9 4-2 6-5 6-9m-8 0a2 2 0 0 0 4 0"/>',
+    "crown": '<path d="M4 16 2 6l6 4 4-7 4 7 6-4-2 10H4Zm1 4h14"/>',
+    "bin": '<path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15m-9 5v6m4-6v6"/>',
+    "sandwich": '<path d="M2 13C3 8 6 5 12 5s9 3 10 8H2Zm1 4h5l3 3 3-3h7M10 9h.1m4 0h.1"/>',
+    "spark": '<path d="M10 4q0 9 9 9-9 0-9 9 0-9-9-9 9 0 9-9Zm9-2v6m-3-3h6"/>',
     "info": '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/>',
     "leaf": '<path d="M12 21v-6C12 9 16 5 22 5c0 6-4 10-10 10Zm0 2C5 17 2 13 2 8c6 0 10 4 10 9ZM6 21h12"/>',
     "older": '<path d="m15 5-7 7 7 7"/>',

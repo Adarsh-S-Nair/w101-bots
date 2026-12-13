@@ -10,7 +10,7 @@ from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
 from src.constants import AssetPaths
-from src.garden_status import save_reading
+from src.garden_status import growth_estimate, save_reading
 from src.utils.game_session import detect_game
 from src.utils.garden_reader import OcrUnavailable, ScanStats
 from src.utils.garden_scan import find_seedling, game_area, garden_menu_open, hover_points, hovered_plant
@@ -972,23 +972,13 @@ class GardeningAutomation(AutomationBase):
                     current_stage=reading.stage.lower() if reading.stage else None)
         if not reading.stage or reading.condition in ("Wilting", "Dead"):
             return data
-        with open("config/plant_database.yaml", encoding="utf-8") as file:
-            plant = yaml.safe_load(file)["plants"]["couch_potatoes"]
-        # All configured liked houses use the same bonus. Keep the visible
-        # "This house" label instead of assigning a particular house name.
-        aliases = {"This house": "Red Barn Farm", "Garden Gnomes": "Tropical Garden Gnome"}
-        modifiers = {}
-        for item in (*reading.likes, *reading.dislikes):
-            for percent, names in plant["growth_modifiers"].items():
-                if aliases.get(item, item) in names:
-                    value = float(percent.rstrip("%"))
-                    if (value < 0) == (item in reading.dislikes):
-                        modifiers[item] = value
-        next_stage, duration = self._calculate_next_stage(
-            data["current_stage"], plant["stages"], modifiers)
-        if duration and reading.progress is not None:
-            duration *= 1 - reading.progress / 100
-        data.update(next_stage=next_stage, time_to_next_hours=duration, modifiers=modifiers)
+        estimate = growth_estimate(reading)
+        # The scheduler treats Elder as ready and checks it again in an hour.
+        if reading.stage == "Elder":
+            data.update(next_stage="elder", time_to_next_hours=0, modifiers=estimate.modifiers)
+        elif estimate.next_stage:
+            data.update(next_stage=estimate.next_stage.lower(), time_to_next_hours=estimate.hours,
+                        modifiers=estimate.modifiers)
         return data
 
     def _wiggle_mouse(self, x: int, y: int) -> ActionResult:
@@ -1014,31 +1004,3 @@ class GardeningAutomation(AutomationBase):
         except Exception as e:
             logger.error(f"Failed to wiggle mouse: {e}")
             return ActionResult.failure_result("Failed to wiggle mouse", error=e)
-
-    def _calculate_next_stage(self, current_stage: str, stages: dict, modifiers: dict) -> tuple:
-        """Calculate next stage and time to reach it"""
-        stage_order = ['seedling', 'young', 'mature', 'elder']
-        
-        try:
-            current_index = stage_order.index(current_stage)
-            if current_index >= len(stage_order) - 1:
-                return 'elder', 0  # Already at final stage
-            
-            next_stage = stage_order[current_index + 1]
-            
-            # Get base time for current stage to next stage
-            stage_key = f"{current_stage}_to_{next_stage}"
-            base_time = stages.get(stage_key, 0)
-            
-            # Apply modifiers multiplicatively (positive modifiers make growth faster = less time)
-            # Each modifier reduces time by its percentage
-            modified_time = base_time
-            for item, percent in modifiers.items():
-                # Apply each modifier: reduce time by the percentage
-                modified_time = modified_time * (1 - percent / 100)
-            
-            return next_stage, modified_time
-            
-        except (ValueError, KeyError) as e:
-            logger.error(f"Failed to calculate next stage: {e}")
-            return None, 0

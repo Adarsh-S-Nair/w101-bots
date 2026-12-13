@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from src.core.action_result import ActionResult
-from src.garden_status import LIMIT, readings, save_reading
+from src.garden_status import LIMIT, growth_estimate, readings, save_reading
 from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, ScanStats, TEMPLATES,
                                      _growth_percent, parse_tooltip, read_plant)
 from src.utils.garden_scan import find_seedling, garden_menu_open, hover_points, hovered_plant
@@ -30,6 +30,17 @@ LIKES: THIS HOUSE"""
 
 
 class ReaderTests(unittest.TestCase):
+    def test_growth_time_combines_likes_dislikes_and_observed_progress(self):
+        reading = replace(parse_tooltip(SAMPLE), progress=6)
+        estimate = growth_estimate(reading)
+        self.assertEqual(estimate.next_stage, "Mature")
+        self.assertAlmostEqual(estimate.time_factor, 0.75 * 0.9 * 0.9 * 0.8 * 0.85)
+        self.assertAlmostEqual(estimate.hours, 29 * 0.94 * estimate.time_factor)
+        slowed = growth_estimate(replace(reading, dislikes=("Stinkweed",)))
+        self.assertAlmostEqual(slowed.hours, estimate.hours * 1.25)
+        self.assertIsNone(growth_estimate(replace(reading, stage="Elder")).hours)
+        self.assertIsNone(growth_estimate(replace(reading, condition="Wilting")).hours)
+
     def test_tooltip_observed_fields_and_destination(self):
         record = parse_tooltip(SAMPLE)
         self.assertEqual(record.stage, "Young")
@@ -208,12 +219,12 @@ class GardenRunTests(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
         cls.body = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in
-                    ("execute", "update_plant_status", "_tracker_data", "_calculate_next_stage")]
+                    ("execute", "update_plant_status", "_tracker_data")]
         import yaml
         self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
                         time=Mock(), pyautogui=Mock(), detect_game=Mock(), OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
-                        save_reading=Mock(), garden_menu_open=Mock(return_value=False),
+                        save_reading=Mock(), garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
                         ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
         self.bot = self.env["GardeningAutomation"]()
@@ -271,6 +282,11 @@ class GardenRunTests(unittest.TestCase):
         self.env["pyautogui"].press.assert_called_once_with("g")
         self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
         self.env["save_reading"].assert_called_once_with(record)
+
+    def test_tracker_uses_same_estimate_and_keeps_elder_schedule(self):
+        reading = replace(parse_tooltip(SAMPLE), progress=40)
+        self.assertEqual(self.bot._tracker_data(reading)["time_to_next_hours"], growth_estimate(reading).hours)
+        self.assertEqual(self.bot._tracker_data(replace(reading, stage="Elder"))["time_to_next_hours"], 0)
 
     def test_in_place_retry_moves_to_next_plant_after_two_missed_frames(self):
         record = parse_tooltip(SAMPLE)

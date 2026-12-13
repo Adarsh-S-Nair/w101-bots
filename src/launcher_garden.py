@@ -1,11 +1,12 @@
 """Latest automatic Couch Potatoes observation and recent history."""
-from datetime import datetime
+import math
+import time
 
-from PySide6.QtCore import Qt, QRectF, QEasingCurve, QVariantAnimation, Signal
+from PySide6.QtCore import QAbstractAnimation, Qt, QRectF, QEasingCurve, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from src.garden_status import STAGES
+from src.garden_status import ITEMS, STAGES, GrowthEstimate, growth_estimate
 from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
 
@@ -89,6 +90,86 @@ def health_summary(reading):
     return f"{needs}   ·   {pests}", tone
 
 
+class PreferenceList(QWidget):
+    """Reveal each plant effect as the section expands."""
+    ICONS = {"Garden Gnomes": "gnome", "King Parsley": "crown", "Ultra King Parsley": "crown",
+             "This house": "house", "Litter": "bin", "Sandwich Station": "sandwich", "Pixie": "spark"}
+    ROW = 30
+
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self.fraction = 0
+        self.colors = DARK
+        self.icons = {}
+        self.setFixedHeight(0)
+        self.hide()
+
+    def recolor(self, colors):
+        if self.icons and self.colors == colors:
+            return
+        self.colors = colors
+        self.icons = {name: pixmap(self.ICONS.get(name, "leaf"), colors["secondary"], 17)
+                      for name in ITEMS}
+        self.update()
+
+    def populate(self, reading, modifiers):
+        self.rows.clear()
+        for name, items in (("Likes", reading.likes), ("Dislikes", reading.dislikes)):
+            if not items:
+                self.rows.append((f"No {name.lower()} detected", None, None))
+                continue
+            self.rows.append((f"{name}   {len(items)}", None, "Stage time"))
+            for item in sorted(items, key=lambda label: -abs(modifiers.get(label, 0))):
+                percent = modifiers.get(item)
+                change = None if percent is None else -percent
+                label = "" if change is None else f"{change:+g}%".replace("-", "−")
+                self.rows.append((item, change, label))
+        self.setAccessibleName(", ".join(f"{name} {label or ''}" for name, _, label in self.rows))
+        self.reveal(self.fraction)
+
+    def reveal(self, fraction):
+        self.fraction = fraction
+        self.setFixedHeight(round((len(self.rows) * self.ROW + 8) * fraction))
+        self.setVisible(fraction > 0)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        for index, (name, change, label) in enumerate(self.rows):
+            delay = 0.64 * index / max(1, len(self.rows) - 1)
+            amount = min(1, max(0, (self.fraction - delay) / 0.36))
+            if not amount:
+                break
+            painter.save()
+            painter.setOpacity(amount)
+            painter.translate(0, index * self.ROW + round((1 - amount) * 6))
+            heading = label is None or label == "Stage time"
+            font = self.font()
+            font.setPixelSize(12 if heading else 14)
+            painter.setFont(font)
+            painter.setPen(QColor(self.colors["muted" if heading else "text"]))
+            if not heading:
+                painter.drawPixmap(0, 6, self.icons[name])
+            painter.drawText(0 if heading else 28, 0, self.width()-150, self.ROW,
+                             Qt.AlignLeft | Qt.AlignVCenter, name)
+            if change is not None:
+                color = QColor(self.colors["success" if change < 0 else "warning"])
+                # Five segments span the largest configured effect (25%).
+                for tick in range(5):
+                    bar = QRectF(self.width()-127 + tick*14, 13, 10, 4)
+                    painter.fillRect(bar, QColor(self.colors["track"]))
+                    bar.setWidth(10 * min(1, max(0, abs(change)*amount/5 - tick)))
+                    painter.fillRect(bar, color)
+                painter.setPen(color)
+            if label:
+                painter.drawText(0, 0, self.width()-2, self.ROW,
+                                 Qt.AlignRight | Qt.AlignVCenter, label)
+            painter.restore()
+        painter.end()
+
+
 class GardenPanel(QWidget):
     resized = Signal()
 
@@ -107,10 +188,20 @@ class GardenPanel(QWidget):
         info.addWidget(QLabel("Couch Potatoes", objectName="crop"))
         self.stage = QLabel(objectName="plantCaption", wordWrap=True)
         info.addWidget(self.stage)
-        self.stamp = QLabel(objectName="plantTime")
+        self.clock = QLabel()
+        self.remaining = QLabel(objectName="plantTime")
+        self.remaining.setToolTip("Estimated from the growth bar and detected likes and dislikes. "
+                                  "The next gardening run confirms the stage.")
+        self.note = QLabel(objectName="timeNote")
+        self.deadline = None
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.tick)
         history = QHBoxLayout()
-        history.setSpacing(4)
-        history.addWidget(self.stamp, 1)
+        history.setSpacing(6)
+        history.addWidget(self.clock)
+        history.addWidget(self.remaining)
+        history.addWidget(self.note)
+        history.addStretch()
         self.older = button("older", "", lambda: self.show_index(self.index + 1))
         self.newer = button("newer", "", lambda: self.show_index(self.index - 1))
         for control, name in ((self.older, "Older reading"), (self.newer, "Newer reading")):
@@ -143,9 +234,11 @@ class GardenPanel(QWidget):
         self.preferences = button("preferences", "", self.toggle_preferences)
         self.preferences.setFixedHeight(46)
         self.preferences.setCheckable(True)
+        self.preferences.setToolTip("Each effect applies to the remaining stage time. "
+                                    "The combined effect is rounded.")
         row = QHBoxLayout(self.preferences)
         row.setContentsMargins(0, 0, 4, 0)
-        row.addWidget(QLabel("Plant preferences", objectName="plantCaption"))
+        row.addWidget(QLabel("Likes & dislikes", objectName="plantCaption"))
         row.addStretch()
         self.counts = QLabel(objectName="muted")
         self.chevron = QLabel()
@@ -153,44 +246,93 @@ class GardenPanel(QWidget):
         row.addSpacing(8)
         row.addWidget(self.chevron)
         body.addWidget(self.preferences)
-        self.listing = QWidget()
-        columns = QHBoxLayout(self.listing)
-        columns.setContentsMargins(0, 2, 0, 12)
-        columns.setSpacing(18)
-        self.values = {}
-        for name in ("Likes", "Dislikes"):
-            col = QVBoxLayout()
-            col.setSpacing(7)
-            col.addWidget(QLabel(name, objectName="muted"))
-            value = QLabel()
-            self.values[name] = value
-            col.addWidget(value)
-            col.addStretch()
-            columns.addLayout(col, 1)
-        self.listing.hide()
+        self.listing = PreferenceList()
+        self.expand = QVariantAnimation(self, duration=360)
+        self.expand.setStartValue(0.0)
+        self.expand.setEndValue(1.0)
+        self.expand.setEasingCurve(QEasingCurve.InOutCubic)
+        self.expand.valueChanged.connect(self.animate_preferences)
         body.addWidget(self.listing)
         self.colors = DARK
+        self.effect_tone = "muted"
         self.load([])
 
     def recolor(self, colors):
         self.colors = self.growth.colors = colors
         stage_color = colors["error" if self.growth.tone == "error" else "secondary"]
         self.stage.setStyleSheet(f"color: {stage_color}")
-        for value in self.values.values():
-            tone = "muted" if value.text() == "None detected" else "text"
-            value.setStyleSheet("color: " + colors[tone])
+        self.clock.setPixmap(pixmap("clock", colors["success"], 16))
+        self.counts.setStyleSheet("color: " + colors[self.effect_tone])
+        self.listing.recolor(colors)
         self.growth.update()
         for arrow, name in ((self.older, "older"), (self.newer, "newer")):
             arrow.setIcon(QIcon(pixmap(name, colors["muted"], 16)))
         symbol = "check" if self.tone == "success" else "info"
         self.indicator.setPixmap(pixmap(symbol, colors[self.tone], 18))
-        direction = "up" if self.preferences.isChecked() else "down"
-        self.chevron.setPixmap(pixmap(direction, colors["muted"], 16))
+        self.rotate_chevron(self.listing.fraction)
+
+    def rotate_chevron(self, fraction):
+        icon = pixmap("down", self.colors["muted"], 16)
+        canvas = icon.copy()
+        canvas.fill(Qt.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.translate(8, 8)
+        painter.rotate(-180 * fraction)
+        painter.drawPixmap(-8, -8, icon)
+        painter.end()
+        self.chevron.setPixmap(canvas)
 
     def toggle_preferences(self):
-        self.listing.setVisible(self.preferences.isChecked())
-        self.recolor(self.colors)
+        opening = self.preferences.isChecked()
+        self.expand.setDirection(QAbstractAnimation.Forward if opening else QAbstractAnimation.Backward)
+        if self.expand.state() != QAbstractAnimation.Running:
+            self.expand.start()
+
+    def animate_preferences(self, fraction):
+        self.rotate_chevron(fraction)
+        self.listing.reveal(fraction)
+        self.resize_panel()
+
+    def resize_panel(self):
+        # Refresh both nested size hints before the frameless shell fixes its height.
+        self.details.layout().activate()
+        self.details.updateGeometry()
+        self.layout().activate()
+        self.updateGeometry()
         self.resized.emit()
+
+    def tick(self):
+        left = max(0, math.ceil(self.deadline - time.time())) if self.deadline else 0
+        if not left:
+            self.timer.stop()
+            self.clock.hide()
+            self.remaining.hide()
+            if self.index:
+                self.note.setText(f"Earlier reading   ·   {self.index + 1} of {len(self.records)}")
+            else:
+                self.note.setText("Estimate elapsed" if self.deadline else "")
+            self.note.setVisible(bool(self.note.text()))
+            return
+        days, rest = divmod(left, 86400)
+        hours, rest = divmod(rest, 3600)
+        minutes, seconds = divmod(rest, 60)
+        prefix = f"{days}d " if days else ""
+        self.remaining.setText(f"{prefix}{hours:02d}:{minutes:02d}:{seconds:02d}")
+        self.note.setText("est. remaining")
+        self.note.show()
+        self.clock.show()
+        self.remaining.show()
+        if self.isVisible() and not self.timer.isActive():
+            self.timer.start()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.tick()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
 
     def load(self, records):
         self.records = records
@@ -201,7 +343,7 @@ class GardenPanel(QWidget):
         reading = self.records[self.index] if self.records else None
         self.growth.show_reading(reading)
         self.details.setVisible(bool(reading))
-        self.stamp.setVisible(bool(reading))
+        self.deadline = None
         self.tone = "muted"
         if reading:
             stage = reading.stage or "Stage unknown"
@@ -211,25 +353,33 @@ class GardenPanel(QWidget):
                 target = STAGES[STAGES.index(reading.stage) + 1]
                 stage += f"   →   {target}"
             self.stage.setText(stage)
-            when = datetime.fromtimestamp(reading.observed_at).strftime("%b %d, %I:%M %p")
-            prefix = "Earlier reading" if self.index else "Last checked"
-            self.stamp.setText(f"{prefix}   {when}")
+            try:
+                estimate = growth_estimate(reading)
+            except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError):
+                estimate = GrowthEstimate({})
+            if (not self.index and reading.progress is not None and estimate.hours is not None
+                    and not reading.condition):
+                self.deadline = reading.observed_at + estimate.hours * 3600
             summary, self.tone = health_summary(reading)
             self.health.setText(summary)
-            counts = []
-            for name, value in self.values.items():
-                items = getattr(reading, name.lower())
-                value.setText("\n".join(items) or "None detected")
-                if items:
-                    noun = name.lower() if len(items) > 1 else name.lower()[:-1]
-                    counts.append(f"{len(items)} {noun}")
-            self.counts.setText("   ·   ".join(counts) or "None detected")
-            self.preferences.setAccessibleName("Plant preferences, " + self.counts.text())
+            self.listing.populate(reading, estimate.modifiers)
+            change = round((estimate.time_factor - 1) * 100)
+            self.effect_tone = "muted"
+            if change:
+                self.effect_tone = "success" if change < 0 else "warning"
+                self.counts.setText(f"{abs(change)}% {'less' if change < 0 else 'more'} time")
+            elif reading.likes or reading.dislikes:
+                amounts = ((len(reading.likes), "like"), (len(reading.dislikes), "dislike"))
+                self.counts.setText("   ·   ".join(f"{n} {word}{'s' if n != 1 else ''}" for n, word in amounts))
+            else:
+                self.counts.setText("None detected")
+            self.preferences.setAccessibleName("Likes and dislikes, " + self.counts.text())
         else:
             self.stage.setText("Plant details update automatically after each gardening run.")
+        self.tick()
         self.older.setVisible(len(self.records) > 1)
         self.newer.setVisible(len(self.records) > 1)
         self.older.setEnabled(self.index < len(self.records)-1)
         self.newer.setEnabled(self.index > 0)
         self.recolor(self.colors)
-        self.resized.emit()
+        self.resize_panel()

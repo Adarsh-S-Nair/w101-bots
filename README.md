@@ -132,8 +132,17 @@ recognized plant details can update the dashboard.
 The launcher shows one observed plant per run. The dial estimates progress
 toward the next stage from the green bar. For example, “Young → Mature”
 means the plant is currently Young. Needs and pests appear together.
-“Unknown” means a field was missing or unreadable. Expand **Plant preferences**
-for the detected likes and dislikes, or use the arrows to compare readings.
+“Unknown” means a field was missing or unreadable. Expand **Likes & dislikes**
+to see how each item changes stage time. Each percentage applies to the
+time left after the preceding effects, so the total combines them multiplicatively.
+Use the arrows to compare readings.
+
+The countdown uses the latest observed progress, the time of the reading
+and the stage durations and effects in `config/plant_database.yaml`. It resumes
+when you reopen the launcher. It assumes conditions stay the same. The timer
+is hidden if progress is unreadable, growth has stopped or you're viewing
+history. When the estimate runs out, the next scan confirms the actual stage.
+
 Until the first successful check the panel stays empty. A missed check keeps
 the previous reading and timestamp. **No plant reading** means the garden
 routine finished without saving fresh details. Activity shows the reason.

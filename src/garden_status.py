@@ -1,10 +1,11 @@
 """Only structured observations of a single hovered plant may reach the launcher."""
 from dataclasses import asdict, dataclass
 import json
+import math
 import os
 from pathlib import Path
 import time
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 STAGES = ("Seedling", "Young", "Mature", "Elder")
 CONDITIONS = ("Wilting", "Dead", "Ready to harvest")
@@ -40,6 +41,47 @@ class PlantReading:
                 raise ValueError("Unknown plant label")
         if not any((self.stage, self.condition, self.likes, self.dislikes, self.needs, self.pests)):
             raise ValueError("Empty plant reading")
+
+
+@dataclass(frozen=True)
+class GrowthEstimate:
+    modifiers: Dict[str, float]
+    next_stage: Optional[str] = None
+    hours: Optional[float] = None
+
+    @property
+    def time_factor(self):
+        return math.prod(1 - percent / 100 for percent in self.modifiers.values())
+
+
+def growth_estimate(reading):
+    """Use the same stage times and multiplicative modifiers in the bot and launcher."""
+    import yaml
+    path = Path(__file__).resolve().parents[1] / "config" / "plant_database.yaml"
+    try:
+        plant = yaml.safe_load(path.read_text(encoding="utf-8"))["plants"]["couch_potatoes"]
+    except yaml.YAMLError as exc:
+        raise ValueError("Invalid plant database") from exc
+    # All configured liked houses have the same bonus. Keep the observed label.
+    aliases = {"This house": "Red Barn Farm", "Garden Gnomes": "Tropical Garden Gnome"}
+    modifiers = {}
+    for item in (*reading.likes, *reading.dislikes):
+        for percent, names in plant["growth_modifiers"].items():
+            if aliases.get(item, item) in names:
+                value = float(percent.rstrip("%"))
+                if math.isfinite(value) and value < 100 and (value < 0) == (item in reading.dislikes):
+                    modifiers[item] = value
+    estimate = GrowthEstimate(modifiers)
+    if reading.stage not in STAGES[:-1] or reading.condition in ("Wilting", "Dead"):
+        return estimate
+    target = STAGES[STAGES.index(reading.stage) + 1]
+    base = float(plant["stages"][f"{reading.stage.lower()}_to_{target.lower()}"])
+    if not math.isfinite(base) or base <= 0:
+        return estimate
+    # The scheduler can use a full-stage interval for a missing progress bar.
+    # Only show a countdown when the bar was actually read.
+    hours = base * estimate.time_factor * (1 - (reading.progress or 0) / 100)
+    return GrowthEstimate(modifiers, target, hours) if math.isfinite(hours * 3600) else estimate
 
 
 def history_path():

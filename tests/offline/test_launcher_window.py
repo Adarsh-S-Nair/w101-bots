@@ -148,19 +148,33 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(g.listing.isHidden())
             height = w.height()
             g.preferences.click()
+            self.assertEqual(g.expand.state(), QAbstractAnimation.Running)
+            g.expand.setCurrentTime(180)
             self.assertTrue(g.listing.isVisible())
             self.assertGreater(w.height(), height)
-            self.assertEqual(g.values["Likes"].text(), "This house")
-            self.assertEqual(g.values["Dislikes"].text(), "None detected")
+            halfway = w.height()
+            g.expand.setCurrentTime(360)
+            self.assertGreater(w.height(), halfway)
+            self.assertIn(("This house", -15, "−15%"), g.listing.rows)
+            self.assertIn("No dislikes detected", g.listing.accessibleName())
+            self.assertEqual(g.counts.text(), "15% less time")
             g.older.click()
             w.refresh_game()
             self.assertEqual(g.index, 1)
             self.assertIn("Needs water", g.health.text())
             self.assertIn("Pests unknown", g.health.text())
-            self.assertEqual(g.values["Dislikes"].text(), "Stinkweed")
+            self.assertIn(("Stinkweed", 25, "+25%"), g.listing.rows)
+            self.assertEqual(g.counts.text(), "25% more time")
+            self.assertIn("Earlier reading", g.note.text())
             g.newer.click()
             self.assertEqual(g.index, 0)
-            stamp = g.stamp.text()
+            g.preferences.click()
+            g.expand.setCurrentTime(180)
+            self.assertEqual(w.height(), halfway)
+            g.expand.setCurrentTime(0)
+            self.assertTrue(g.listing.isHidden())
+            self.assertEqual(w.height(), height)
+            deadline = g.deadline
             w.action.click()
             w.output.put("Garden scan unreadable")
             w.output.put(None)
@@ -168,7 +182,7 @@ class WindowTests(unittest.TestCase):
             self.assertIn("No new reading", w.description.text())
             self.assertEqual(w.current_status, ("No plant reading", "warning"))
             self.assertIn("Gardening · No plant reading", w.log.history[-1])
-            self.assertEqual(g.stamp.text(), stamp)
+            self.assertEqual(g.deadline, deadline)
             self.assertIn("Young", g.stage.text())
             self.plants.return_value = [PlantReading(999, "Elder")]
             w.refresh_game()
@@ -177,6 +191,36 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(g.growth.complete)
             w.select("Trivia")
             self.assertTrue(g.isHidden())
+
+    def test_countdown_uses_record_time_and_never_promotes_a_stage(self):
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w, g = self.window, self.window.garden
+        with patch("launcher.detect_game", return_value=GameSession("closed")), \
+                patch("src.launcher_garden.time.time", return_value=4600) as now:
+            self.plants.return_value = [PlantReading(1000, "Young", progress=50),
+                                        PlantReading(900, "Seedling", progress=50)]
+            w.select("Gardening")
+            self.assertEqual(g.remaining.text(), "13:30:00")
+            self.assertTrue(g.timer.isActive())
+            now.return_value += 61
+            g.tick()
+            self.assertEqual(g.remaining.text(), "13:28:59")
+            g.older.click()
+            self.assertFalse(g.timer.isActive())
+            self.assertTrue(g.remaining.isHidden())
+            g.newer.click()
+            self.assertEqual(g.remaining.text(), "13:28:59")
+            now.return_value = g.deadline
+            g.tick()
+            self.assertEqual(g.note.text(), "Estimate elapsed")
+            self.assertEqual(g.records[0].stage, "Young")
+            self.assertFalse(g.timer.isActive())
+            for reading in [PlantReading(1000, "Elder"), PlantReading(1000, "Young"),
+                            PlantReading(1000, "Mature", condition="Dead", progress=10)]:
+                g.load([reading])
+                self.assertTrue(g.remaining.isHidden())
+                self.assertTrue(g.note.isHidden())
 
     def test_first_missed_reading_explains_the_empty_panel(self):
         from src.utils.game_session import GameSession
