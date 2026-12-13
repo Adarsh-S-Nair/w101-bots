@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 if importlib.util.find_spec("PySide6"):
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QPushButton
     from launcher import Launcher
     from src.launcher_control import LOGIN_PROMPT
 
@@ -37,15 +37,21 @@ class WindowTests(unittest.TestCase):
     def test_frame_and_activity(self):
         w = self.window
         self.assertTrue(w.windowFlags() & Qt.FramelessWindowHint)
-        self.assertTrue(w.log.isHidden())
-        w.bar.maximize.click()
-        self.assertTrue(w.isMaximized())
-        self.assertFalse(w.log.isHidden())
-        w.bar.maximize.click()
-        self.assertFalse(w.isMaximized())
+        self.assertFalse(w.windowFlags() & Qt.WindowMaximizeButtonHint)
+        controls = {b.objectName(): b for b in w.bar.findChildren(QPushButton)}
+        self.assertEqual(set(controls), {"minimize", "close"})
+        compact = w.size()
+        controls["minimize"].click()
+        self.assertTrue(w.isMinimized())
+        w.reveal()
         self.assertTrue(w.log.isHidden())
         w.activity.click()
         self.assertFalse(w.log.isHidden())
+        self.assertGreater(w.height(), compact.height())
+        w.activity.click()
+        self.assertEqual(w.size(), compact)
+        controls["close"].click()
+        self.assertFalse(w.isVisible())
 
     def test_dropdown_and_cancel(self):
         w = self.window

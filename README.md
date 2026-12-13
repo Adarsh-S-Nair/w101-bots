@@ -2,8 +2,8 @@
 
 On Windows, double-click **Launch W101.bat**. The launcher uses the project's
 `venv` or `.venv` and opens on **Trivia**. Opening the launcher does not run a bot.
-Click the bot name to switch bots. Drag the top bar to move the window or
-double-click it to maximize and restore.
+Click the bot name to switch bots. Drag the top bar to move the window.
+The window expands when you open **Activity** or need to confirm sign-in.
 
 ## Run trivia
 

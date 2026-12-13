@@ -4,7 +4,7 @@ from queue import Empty, Queue
 import sys
 import time
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QPlainTextEdit, QVBoxLayout, QWidget)
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
 from src.launcher_control import LOGIN_PROMPT
-from src.launcher_widgets import (AMBER, INK, MINT, RED, Selector, TitleBar,
+from src.launcher_widgets import (AMBER, GREEN, RED, Selector, TitleBar,
                                   button, pixmap)
 
 TITLE = "W101 Bot Launcher"
@@ -60,46 +60,33 @@ class Launcher(QWidget):
         self.shell = QFrame(objectName="shell")
         outer.addWidget(self.shell)
         layout = QVBoxLayout(self.shell)
-        layout.setContentsMargins(1, 1, 1, 1)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
-        body = QWidget()
-        body.setMaximumWidth(760)
-        center = QHBoxLayout()
-        center.addStretch(0)
-        center.addWidget(body, 1)
-        center.addStretch(0)
-        layout.addLayout(center, 1)
-        content = QVBoxLayout(body)
-        content.setContentsMargins(28, 23, 28, 16)
+        content = QVBoxLayout()
+        layout.addLayout(content)
+        content.setContentsMargins(24, 17, 24, 20)
         content.setSpacing(0)
 
         header = QHBoxLayout()
-        self.emblem = QLabel(objectName="botIcon", alignment=Qt.AlignCenter)
-        self.emblem.setFixedSize(54, 54)
-        header.addWidget(self.emblem)
-        header.addSpacing(10)
-        details = QVBoxLayout()
-        self.selector = Selector("Switch bot", None, BOTS, heading=True)
+        self.selector = Selector("Switch bot", BOTS, heading=True)
         self.selector.changed.connect(self.select)
-        details.addWidget(self.selector)
-        self.description = QLabel(objectName="muted")
-        self.description.setContentsMargins(6, 0, 0, 0)
-        details.addWidget(self.description)
-        header.addLayout(details)
+        header.addWidget(self.selector)
         header.addStretch()
-        self.status = QLabel()
+        self.status = QLabel(objectName="status")
         header.addWidget(self.status)
         content.addLayout(header)
-        content.addSpacing(25)
+        self.description = QLabel(objectName="muted")
+        content.addWidget(self.description)
+        content.addSpacing(20)
 
         fields = QGridLayout()
         fields.setHorizontalSpacing(14)
-        fields.setVerticalSpacing(8)
+        fields.setVerticalSpacing(6)
         self.mode_label = QLabel(objectName="caption")
-        self.mode = Selector("Sign-in method", "user", OPTIONS["trivia"])
-        self.delay = Selector("Start delay", "clock", OPTIONS["delay"])
+        self.mode = Selector("Sign-in method", OPTIONS["trivia"])
+        self.delay = Selector("Start delay", OPTIONS["delay"])
         self.delay.set_value(self.settings["delay"])
         for i, (caption, field) in enumerate(((self.mode_label, self.mode),
                                                (QLabel("Start delay", objectName="caption"), self.delay))):
@@ -109,57 +96,46 @@ class Launcher(QWidget):
             field.changed.connect(self.change)
         content.addLayout(fields)
         self.hint = QLabel(objectName="muted", wordWrap=True)
-        content.addSpacing(10)
+        content.addSpacing(8)
         content.addWidget(self.hint)
-        content.addSpacing(23)
-        self.confirm = button("confirm", "I’m signed in", self.ready, "check", INK)
-        self.confirm.setFixedHeight(44)
+        content.addSpacing(19)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.activity = button("activity", " Activity", self.toggle_log)
+        actions.addWidget(self.activity)
+        self.clear = button("clear", "Clear", lambda: self.log.clear())
+        actions.addWidget(self.clear)
+        actions.addStretch()
+        self.confirm = button("confirm", "I’m signed in", self.ready)
         self.confirm.hide()
         self.action = button("launch", "", self.toggle_run)
-        self.action.setFixedHeight(47)
-        actions = QHBoxLayout()
-        actions.setSpacing(10)
-        actions.addWidget(self.confirm, 2)
-        actions.addWidget(self.action, 1)
+        for control in (self.confirm, self.action):
+            control.setFixedHeight(36)
+            actions.addWidget(control)
         content.addLayout(actions)
-
-        footer = QHBoxLayout()
-        footer.setSpacing(6)
-        self.activity = button("activity", " Activity", self.toggle_log, "activity")
-        footer.addWidget(self.activity)
-        self.chevron = button("chevron", "", self.toggle_log)
-        self.chevron.setAccessibleName("Toggle activity")
-        footer.addWidget(self.chevron)
-        self.clear = button("clear", "Clear", lambda: self.log.clear())
-        footer.addWidget(self.clear)
-        footer.addStretch()
-        footer.addWidget(QLabel("F8", objectName="key"), 0, Qt.AlignVCenter)
-        footer.addWidget(QLabel("Stop bot", objectName="muted"))
-        content.addSpacing(12)
-        content.addLayout(footer)
         self.log = QPlainTextEdit(objectName="log", readOnly=True, maximumBlockCount=600)
-        self.log.setMinimumHeight(135)
+        self.log.setFixedHeight(178)
         self.log.setPlaceholderText("Run details will appear here.")
-        content.addWidget(self.log, 1)
-        self.set_log(False)
+        self.log_gap = QFrame()
+        self.log_gap.setFixedHeight(14)
+        content.addWidget(self.log_gap)
+        content.addWidget(self.log)
         self.select("Trivia")
-        self.status_text("Ready")
-        self.setMinimumWidth(514)
-        self.resize(514, 406)
+        self.set_log(False)
+        self.setFocus()
 
     def select(self, name):
         self.bot = name.lower()
         self.selector.set_value(name)
-        self.emblem.setPixmap(pixmap(self.bot, MINT, 28))
         self.description.setText(BOTS[name])
-        label, symbol = ("Sign-in method", "user") if name == "Trivia" else ("Run mode", "mode")
+        label = "Sign-in method" if name == "Trivia" else "Run mode"
         self.mode_label.setText(label)
-        self.mode.configure(label, symbol, OPTIONS[self.bot])
+        self.mode.configure(label, OPTIONS[self.bot])
         self.mode.set_value(self.settings[self.bot])
         self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
-        self.action.setText(f"  Launch {name}")
-        self.action.setIcon(QIcon(pixmap("play", INK)))
+        self.action.setText(f"Launch {name}")
         self.status_text("Ready")
 
     def change(self):
@@ -172,9 +148,8 @@ class Launcher(QWidget):
             self.write(f"Couldn't save preferences. {exc}")
             self.set_log(True)
 
-    def status_text(self, text, color=MINT):
+    def status_text(self, text, color=GREEN):
         self.status.setText(f'<span style="color:{color}">●</span> &nbsp;{text}')
-        self.status.setStyleSheet("font-size: 13px; color: #c6c8ce;")
 
     def write(self, line):
         self.log.appendPlainText(time.strftime("%H:%M:%S  ") + line)
@@ -185,11 +160,15 @@ class Launcher(QWidget):
     def set_log(self, visible):
         self.clear.setVisible(visible)
         self.log.setVisible(visible)
-        self.chevron.setIcon(QIcon(pixmap("up" if visible else "down", size=15)))
+        self.log_gap.setVisible(visible)
+        self.activity.setIcon(QIcon(pixmap("up" if visible else "down", size=15)))
         self.activity.setAccessibleName("Hide activity" if visible else "Show activity")
-        if self.isVisible() and not self.isMaximized():
-            self.layout().activate()
-            self.resize(self.width(), 606 if visible else 406)
+        self.fit_window()
+
+    def fit_window(self):
+        self.shell.layout().activate()
+        self.setFixedSize(466, self.shell.sizeHint().height())
+        if self.isVisible():
             area = self.screen().availableGeometry()
             if self.geometry().bottom() > area.bottom():
                 self.move(self.x(), max(area.top(), area.bottom() - self.height()))
@@ -199,8 +178,7 @@ class Launcher(QWidget):
             self.stop()
             return
         self.lock(True)
-        self.action.setText("  Stop")
-        self.action.setIcon(QIcon(pixmap("stop", RED)))
+        self.action.setText("Stop   F8")
         self.hint.setText("The bot controls your mouse and keyboard. Press F8 to stop.")
         self.write(f"Starting {self.bot.title()} · {self.settings[self.bot]}")
         delay = self.settings["delay"]
@@ -281,6 +259,7 @@ class Launcher(QWidget):
         self.hint.setFixedHeight(38)
         self.confirm.show()
         self.reveal()
+        self.fit_window()
 
     def send(self, command):
         try:
@@ -312,7 +291,7 @@ class Launcher(QWidget):
             self.status_text("Stopping", AMBER)
             self.send("STOP")
 
-    def finish(self, status, color=MINT):
+    def finish(self, status, color=GREEN):
         if self.closing:
             self.close()
             return
@@ -321,6 +300,7 @@ class Launcher(QWidget):
         self.lock(False)
         self.action.setEnabled(True)
         self.select(self.bot.title())
+        self.fit_window()
         self.status_text(status, color)
         self.write(f"{self.bot.title()} · {status}")
         self.reveal()
@@ -335,20 +315,6 @@ class Launcher(QWidget):
         else:
             self.countdown.stop()
             event.accept()
-
-    def changeEvent(self, event):
-        if event.type() == QEvent.WindowStateChange:
-            maximized = self.isMaximized()
-            restyle(self.shell, "expanded", maximized)
-            glyph = "restore" if maximized else "maximize"
-            self.bar.maximize.setIcon(QIcon(pixmap(glyph)))
-            self.bar.maximize.setAccessibleName(glyph.title())
-            if maximized and not event.oldState() & Qt.WindowMaximized:
-                self.log_before_maximize = not self.log.isHidden()
-                self.set_log(True)
-            elif not maximized and event.oldState() & Qt.WindowMaximized:
-                self.set_log(self.log_before_maximize)
-        super().changeEvent(event)
 
 
 def main():
