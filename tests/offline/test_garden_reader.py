@@ -36,10 +36,30 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(estimate.next_stage, "Mature")
         self.assertAlmostEqual(estimate.time_factor, 0.75 * 0.9 * 0.9 * 0.8 * 0.85)
         self.assertAlmostEqual(estimate.hours, 29 * 0.94 * estimate.time_factor)
+        self.assertAlmostEqual(estimate.stage_hours, 29 * estimate.time_factor)
+        self.assertAlmostEqual(estimate.elder_hours, (29 * 0.94 + 216) * estimate.time_factor)
+        self.assertEqual(estimate.suggestions, {"Pixie": 20})
         slowed = growth_estimate(replace(reading, dislikes=("Stinkweed",)))
         self.assertAlmostEqual(slowed.hours, estimate.hours * 1.25)
         self.assertIsNone(growth_estimate(replace(reading, stage="Elder")).hours)
         self.assertIsNone(growth_estimate(replace(reading, condition="Wilting")).hours)
+
+    def test_elder_includes_all_future_stages_without_assuming_suggestions(self):
+        reading = replace(parse_tooltip(SAMPLE), stage="Seedling", progress=40, likes=("Litter",))
+        estimate = growth_estimate(reading)
+        self.assertAlmostEqual(estimate.elder_hours, (13 * 0.60 + 29 + 216) * 0.90)
+        self.assertIn("King Parsley", estimate.suggestions)
+        self.assertNotIn("Ultra King Parsley", estimate.suggestions)
+        self.assertNotIn("Litter", estimate.suggestions)
+        for likes in [("King Parsley",), ("Ultra King Parsley",), ("King Parsley", "Ultra King Parsley")]:
+            estimate = growth_estimate(replace(reading, likes=likes))
+            self.assertAlmostEqual(estimate.time_factor, 0.90)
+            self.assertNotIn("King Parsley", estimate.suggestions)
+            self.assertNotIn("Ultra King Parsley", estimate.suggestions)
+        mature = growth_estimate(replace(reading, stage="Mature"))
+        self.assertEqual(mature.elder_hours, mature.hours)
+        self.assertIsNone(growth_estimate(replace(reading, stage="Elder")).elder_hours)
+        self.assertFalse(growth_estimate(replace(reading, stage="Elder")).suggestions)
 
     def test_tooltip_observed_fields_and_destination(self):
         record = parse_tooltip(SAMPLE)

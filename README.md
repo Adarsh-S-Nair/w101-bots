@@ -134,14 +134,17 @@ toward the next stage from the green bar. For example, “Young → Mature”
 means the plant is currently Young. Needs and pests appear together.
 “Unknown” means a field was missing or unreadable. Expand **Likes & dislikes**
 to see how each item changes stage time. Each percentage applies to the
-time left after the preceding effects, so the total combines them multiplicatively.
-Use the arrows to compare readings.
+time left after the preceding effects. **Ways to speed up** lists possible
+changes based on the detected preferences. Each suggestion shows the potential
+savings on its own. Only observed effects count toward the timers.
 
-The countdown uses the latest observed progress, the time of the reading
-and the stage durations and effects in `config/plant_database.yaml`. It resumes
-when you reopen the launcher. It assumes conditions stay the same. The timer
-is hidden if progress is unreadable, growth has stopped or you're viewing
-history. When the estimate runs out, the next scan confirms the actual stage.
+The dial and next-stage countdown advance together from the last observed
+growth bar. **Until Elder** adds every later stage using the durations and
+effects in `config/plant_database.yaml`. At Mature the two estimates coincide,
+so only one timer appears. The estimates resume when you reopen the launcher
+and assume the current effects stay active. A scan confirms actual stage changes.
+Timers are hidden when progress is unreadable or growth has stopped. Use the
+arrows to compare earlier readings, which keep the original observed percentage.
 
 Until the first successful check the panel stays empty. A missed check keeps
 the previous reading and timestamp. **No plant reading** means the garden

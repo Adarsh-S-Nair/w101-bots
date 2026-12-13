@@ -36,13 +36,18 @@ class Growth(QWidget):
                 self.complete = True
             elif reading.stage in STAGES[:-1]:
                 self.percent = reading.progress
-        hint = ""
+        self.target = None
         if self.percent is not None:
-            target = STAGES[STAGES.index(reading.stage) + 1]
-            hint = f"About {self.percent}% toward {target}"
+            self.target = STAGES[STAGES.index(reading.stage) + 1]
             self.motion.start()
-        self.setAccessibleName(hint or "Couch Potatoes")
-        self.setToolTip(hint)
+        self.setAccessibleName(f"{self.percent}% toward {self.target}" if self.target else "Couch Potatoes")
+        self.update()
+
+    def show_progress(self, percent):
+        if self.percent == percent:
+            return
+        self.percent = percent
+        self.setAccessibleName(f"Estimated {percent:g}% toward {self.target}")
         self.update()
 
     def paintEvent(self, event):
@@ -50,11 +55,17 @@ class Growth(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         accent = QColor(self.colors[self.tone])
         painter.translate(47, 47)
-        filled = 50 if self.complete else round((self.percent or 0) * self.motion.currentValue() / 2)
+        filled = 50 if self.complete else (self.percent or 0) * self.motion.currentValue() / 2
         painter.save()
         for tick in range(50):
-            painter.setPen(QPen(accent if tick < filled else QColor(self.colors["track"]), 2))
-            painter.drawLine(0, -45, 0, -36 if tick % 5 == 0 else -39)
+            end = -36 if tick % 5 == 0 else -39
+            painter.setPen(QPen(QColor(self.colors["track"]), 2))
+            painter.drawLine(0, -45, 0, end)
+            if tick < filled:
+                painter.setOpacity(min(1, filled - tick))
+                painter.setPen(QPen(accent, 2))
+                painter.drawLine(0, -45, 0, end)
+                painter.setOpacity(1)
             painter.rotate(7.2)
         painter.restore()
         if self.percent is None:
@@ -62,11 +73,12 @@ class Growth(QWidget):
             painter.drawPixmap(-16, -16, pixmap(symbol, accent.name(), 32))
         else:
             font = self.font()
-            font.setPixelSize(20)
+            label = f"{self.percent:g}%"
+            font.setPixelSize(17 if len(label) > 4 else 20)
             font.setBold(True)
             painter.setFont(font)
             painter.setPen(QColor(self.colors["text"]))
-            painter.drawText(QRectF(-36, -20, 72, 40), Qt.AlignCenter, f"{self.percent}%")
+            painter.drawText(QRectF(-36, -20, 72, 40), Qt.AlignCenter, label)
         painter.end()
 
 
@@ -94,7 +106,9 @@ class PreferenceList(QWidget):
     """Reveal each plant effect as the section expands."""
     ICONS = {"Garden Gnomes": "gnome", "King Parsley": "crown", "Ultra King Parsley": "crown",
              "This house": "house", "Litter": "bin", "Sandwich Station": "sandwich", "Pixie": "spark"}
-    ROW = 30
+    ACTIONS = {"Pixie": "Summon Pixie", "Garden Gnomes": "Tropical Garden Gnome",
+               "This house": "Red Barn Farm", "Stinkweed": "Remove Stinkweed"}
+    ROW = 28
 
     def __init__(self):
         super().__init__()
@@ -111,11 +125,15 @@ class PreferenceList(QWidget):
         self.colors = colors
         self.icons = {name: pixmap(self.ICONS.get(name, "leaf"), colors["secondary"], 17)
                       for name in ITEMS}
+        self.icons.update({action: self.icons[name] for name, action in self.ACTIONS.items()})
         self.update()
 
-    def populate(self, reading, modifiers):
+    def populate(self, reading, estimate):
         self.rows.clear()
+        modifiers = estimate.modifiers
         for name, items in (("Likes", reading.likes), ("Dislikes", reading.dislikes)):
+            if "King Parsley" in items and "Ultra King Parsley" in items:
+                items = tuple(item for item in items if item != "Ultra King Parsley")
             if not items:
                 self.rows.append((f"No {name.lower()} detected", None, None))
                 continue
@@ -125,6 +143,11 @@ class PreferenceList(QWidget):
                 change = None if percent is None else -percent
                 label = "" if change is None else f"{change:+g}%".replace("-", "−")
                 self.rows.append((item, change, label))
+        self.suggestion_start = len(self.rows)
+        if estimate.suggestions:
+            self.rows.append(("Ways to speed up", None, "Potential"))
+            for name, amount in sorted(estimate.suggestions.items(), key=lambda item: -item[1]):
+                self.rows.append((self.ACTIONS.get(name, name), -amount, f"−{amount:g}%"))
         self.setAccessibleName(", ".join(f"{name} {label or ''}" for name, _, label in self.rows))
         self.reveal(self.fraction)
 
@@ -145,20 +168,23 @@ class PreferenceList(QWidget):
             painter.save()
             painter.setOpacity(amount)
             painter.translate(0, index * self.ROW + round((1 - amount) * 6))
-            heading = label is None or label == "Stage time"
+            suggested = index >= self.suggestion_start
+            heading = label in (None, "Stage time", "Potential")
             font = self.font()
             font.setPixelSize(12 if heading else 14)
             painter.setFont(font)
             painter.setPen(QColor(self.colors["muted" if heading else "text"]))
             if not heading:
-                painter.drawPixmap(0, 6, self.icons[name])
-            painter.drawText(0 if heading else 28, 0, self.width()-150, self.ROW,
+                painter.drawPixmap(0, 5, self.icons[name])
+            painter.drawText(0 if heading else 28, 0, self.width()-(100 if suggested else 170), self.ROW,
                              Qt.AlignLeft | Qt.AlignVCenter, name)
-            if change is not None:
+            if suggested and not heading:
+                painter.setPen(QColor(self.colors["info"]))
+            elif change is not None:
                 color = QColor(self.colors["success" if change < 0 else "warning"])
                 # Five segments span the largest configured effect (25%).
                 for tick in range(5):
-                    bar = QRectF(self.width()-127 + tick*14, 13, 10, 4)
+                    bar = QRectF(self.width()-127 + tick*14, 12, 10, 4)
                     painter.fillRect(bar, QColor(self.colors["track"]))
                     bar.setWidth(10 * min(1, max(0, abs(change)*amount/5 - tick)))
                     painter.fillRect(bar, color)
@@ -185,22 +211,9 @@ class GardenPanel(QWidget):
         info = QVBoxLayout()
         info.setSpacing(4)
         info.addStretch()
-        info.addWidget(QLabel("Couch Potatoes", objectName="crop"))
-        self.stage = QLabel(objectName="plantCaption", wordWrap=True)
-        info.addWidget(self.stage)
-        self.clock = QLabel()
-        self.remaining = QLabel(objectName="plantTime")
-        self.remaining.setToolTip("Estimated from the growth bar and detected likes and dislikes. "
-                                  "The next gardening run confirms the stage.")
-        self.note = QLabel(objectName="timeNote")
-        self.deadline = None
-        self.timer = QTimer(self, interval=1000)
-        self.timer.timeout.connect(self.tick)
         history = QHBoxLayout()
         history.setSpacing(6)
-        history.addWidget(self.clock)
-        history.addWidget(self.remaining)
-        history.addWidget(self.note)
+        history.addWidget(QLabel("Couch Potatoes", objectName="crop"))
         history.addStretch()
         self.older = button("older", "", lambda: self.show_index(self.index + 1))
         self.newer = button("newer", "", lambda: self.show_index(self.index - 1))
@@ -210,6 +223,28 @@ class GardenPanel(QWidget):
             control.setToolTip(name)
             history.addWidget(control)
         info.addLayout(history)
+        self.times = QHBoxLayout()
+        self.times.setSpacing(12)
+        self.stage = QLabel(objectName="plantCaption", wordWrap=True)
+        self.remaining = QLabel(objectName="plantTime")
+        self.note = QLabel(objectName="timeNote")
+        self.elder_label = QLabel("Until Elder", objectName="plantCaption")
+        self.elder_remaining = QLabel(objectName="elderTime")
+        current = QVBoxLayout()
+        current.setSpacing(2)
+        current.addWidget(self.stage)
+        current.addWidget(self.remaining)
+        current.addWidget(self.note)
+        self.times.addLayout(current, 1)
+        elder = QVBoxLayout()
+        elder.setSpacing(2)
+        elder.addWidget(self.elder_label)
+        elder.addWidget(self.elder_remaining)
+        self.times.addLayout(elder)
+        info.addLayout(self.times)
+        self.deadline = self.elder_deadline = None
+        self.timer = QTimer(self, interval=1000)
+        self.timer.timeout.connect(self.tick)
         info.addStretch()
         hero.addLayout(info, 1)
         layout.addLayout(hero)
@@ -234,8 +269,7 @@ class GardenPanel(QWidget):
         self.preferences = button("preferences", "", self.toggle_preferences)
         self.preferences.setFixedHeight(46)
         self.preferences.setCheckable(True)
-        self.preferences.setToolTip("Each effect applies to the remaining stage time. "
-                                    "The combined effect is rounded.")
+        self.preferences.setFocusPolicy(Qt.TabFocus)
         row = QHBoxLayout(self.preferences)
         row.setContentsMargins(0, 0, 4, 0)
         row.addWidget(QLabel("Likes & dislikes", objectName="plantCaption"))
@@ -247,10 +281,10 @@ class GardenPanel(QWidget):
         row.addWidget(self.chevron)
         body.addWidget(self.preferences)
         self.listing = PreferenceList()
-        self.expand = QVariantAnimation(self, duration=360)
+        self.expand = QVariantAnimation(self, duration=160)
         self.expand.setStartValue(0.0)
         self.expand.setEndValue(1.0)
-        self.expand.setEasingCurve(QEasingCurve.InOutCubic)
+        self.expand.setEasingCurve(QEasingCurve.InOutQuad)
         self.expand.valueChanged.connect(self.animate_preferences)
         body.addWidget(self.listing)
         self.colors = DARK
@@ -261,7 +295,6 @@ class GardenPanel(QWidget):
         self.colors = self.growth.colors = colors
         stage_color = colors["error" if self.growth.tone == "error" else "secondary"]
         self.stage.setStyleSheet(f"color: {stage_color}")
-        self.clock.setPixmap(pixmap("clock", colors["success"], 16))
         self.counts.setStyleSheet("color: " + colors[self.effect_tone])
         self.listing.recolor(colors)
         self.growth.update()
@@ -302,28 +335,39 @@ class GardenPanel(QWidget):
         self.updateGeometry()
         self.resized.emit()
 
-    def tick(self):
-        left = max(0, math.ceil(self.deadline - time.time())) if self.deadline else 0
-        if not left:
-            self.timer.stop()
-            self.clock.hide()
-            self.remaining.hide()
-            if self.index:
-                self.note.setText(f"Earlier reading   ·   {self.index + 1} of {len(self.records)}")
-            else:
-                self.note.setText("Estimate elapsed" if self.deadline else "")
-            self.note.setVisible(bool(self.note.text()))
-            return
+    @staticmethod
+    def format_time(left):
         days, rest = divmod(left, 86400)
         hours, rest = divmod(rest, 3600)
         minutes, seconds = divmod(rest, 60)
         prefix = f"{days}d " if days else ""
-        self.remaining.setText(f"{prefix}{hours:02d}:{minutes:02d}:{seconds:02d}")
-        self.note.setText("est. remaining")
-        self.note.show()
-        self.clock.show()
-        self.remaining.show()
-        if self.isVisible() and not self.timer.isActive():
+        return f"≈ {prefix}{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+    def tick(self):
+        now = time.time()
+        left = elder_left = 0
+        if self.deadline is not None:
+            reading = self.records[0]
+            # Both clocks and the dial advance from the same observed point, even
+            # across a restart or a sleeping computer. History stays as scanned.
+            now = max(now, reading.observed_at)
+            left = max(0, math.ceil(self.deadline - now))
+            elder_left = max(0, math.ceil(self.elder_deadline - now))
+            progress = reading.progress + 100 * (now - reading.observed_at) / self.stage_seconds
+            self.growth.show_progress(min(99.9, round(progress, 1)) if left else 100)
+        self.remaining.setVisible(left > 0)
+        if left:
+            self.remaining.setText(self.format_time(left))
+        if self.elder_deadline != self.deadline:
+            self.elder_remaining.setText(self.format_time(elder_left) if elder_left else "Estimate elapsed")
+        if self.index:
+            self.note.setText(f"Earlier reading   ·   {self.index + 1} of {len(self.records)}")
+        else:
+            self.note.setText("Estimate elapsed" if self.deadline and not left else "")
+        self.note.setVisible(bool(self.note.text()))
+        if not elder_left:
+            self.timer.stop()
+        elif self.isVisible() and not self.timer.isActive():
             self.timer.start()
 
     def showEvent(self, event):
@@ -343,7 +387,7 @@ class GardenPanel(QWidget):
         reading = self.records[self.index] if self.records else None
         self.growth.show_reading(reading)
         self.details.setVisible(bool(reading))
-        self.deadline = None
+        self.deadline = self.elder_deadline = None
         self.tone = "muted"
         if reading:
             stage = reading.stage or "Stage unknown"
@@ -360,9 +404,11 @@ class GardenPanel(QWidget):
             if (not self.index and reading.progress is not None and estimate.hours is not None
                     and not reading.condition):
                 self.deadline = reading.observed_at + estimate.hours * 3600
+                self.stage_seconds = estimate.stage_hours * 3600
+                self.elder_deadline = reading.observed_at + estimate.elder_hours * 3600
             summary, self.tone = health_summary(reading)
             self.health.setText(summary)
-            self.listing.populate(reading, estimate.modifiers)
+            self.listing.populate(reading, estimate)
             change = round((estimate.time_factor - 1) * 100)
             self.effect_tone = "muted"
             if change:
@@ -376,6 +422,10 @@ class GardenPanel(QWidget):
             self.preferences.setAccessibleName("Likes and dislikes, " + self.counts.text())
         else:
             self.stage.setText("Plant details update automatically after each gardening run.")
+        show_elder = self.elder_deadline != self.deadline
+        self.elder_label.setVisible(show_elder)
+        self.elder_remaining.setVisible(show_elder)
+        self.times.setStretch(1, int(show_elder))
         self.tick()
         self.older.setVisible(len(self.records) > 1)
         self.newer.setVisible(len(self.records) > 1)

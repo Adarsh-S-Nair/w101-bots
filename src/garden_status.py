@@ -1,5 +1,5 @@
 """Only structured observations of a single hovered plant may reach the launcher."""
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
@@ -48,6 +48,9 @@ class GrowthEstimate:
     modifiers: Dict[str, float]
     next_stage: Optional[str] = None
     hours: Optional[float] = None
+    stage_hours: Optional[float] = None
+    elder_hours: Optional[float] = None
+    suggestions: Dict[str, float] = field(default_factory=dict)
 
     @property
     def time_factor(self):
@@ -64,24 +67,38 @@ def growth_estimate(reading):
         raise ValueError("Invalid plant database") from exc
     # All configured liked houses have the same bonus. Keep the observed label.
     aliases = {"This house": "Red Barn Farm", "Garden Gnomes": "Tropical Garden Gnome"}
-    modifiers = {}
-    for item in (*reading.likes, *reading.dislikes):
-        for percent, names in plant["growth_modifiers"].items():
-            if aliases.get(item, item) in names:
-                value = float(percent.rstrip("%"))
-                if math.isfinite(value) and value < 100 and (value < 0) == (item in reading.dislikes):
-                    modifiers[item] = value
+    rates = {name: float(percent.rstrip("%")) for percent, names in plant["growth_modifiers"].items()
+             for name in names}
+    modifiers, suggestions = {}, {}
+    for item in ITEMS:
+        value = rates.get(aliases.get(item, item), 0)
+        if not math.isfinite(value) or not value or value >= 100:
+            continue
+        # Both parsley variants give the same single like.
+        if item == "Ultra King Parsley" and "King Parsley" in reading.likes:
+            continue
+        if item in (reading.likes if value > 0 else reading.dislikes):
+            modifiers[item] = value
+        elif value > 0 and item != "Ultra King Parsley" and item not in reading.dislikes:
+            if item != "King Parsley" or "Ultra King Parsley" not in reading.likes:
+                suggestions[item] = value
     estimate = GrowthEstimate(modifiers)
     if reading.stage not in STAGES[:-1] or reading.condition in ("Wilting", "Dead"):
         return estimate
-    target = STAGES[STAGES.index(reading.stage) + 1]
-    base = float(plant["stages"][f"{reading.stage.lower()}_to_{target.lower()}"])
-    if not math.isfinite(base) or base <= 0:
+    # Removing a 25% time penalty saves 20% of the currently penalized duration.
+    for name, percent in modifiers.items():
+        if percent < 0:
+            suggestions[name] = round(100 * (1 - 1 / (1 - percent / 100)), 1)
+    stages = STAGES[STAGES.index(reading.stage):]
+    durations = [float(plant["stages"][f"{a.lower()}_to_{b.lower()}"]) * estimate.time_factor
+                 for a, b in zip(stages, stages[1:])]
+    if min(durations) <= 0 or not math.isfinite(sum(durations) * 3600):
         return estimate
     # The scheduler can use a full-stage interval for a missing progress bar.
     # Only show a countdown when the bar was actually read.
-    hours = base * estimate.time_factor * (1 - (reading.progress or 0) / 100)
-    return GrowthEstimate(modifiers, target, hours) if math.isfinite(hours * 3600) else estimate
+    hours = durations[0] * (1 - (reading.progress or 0) / 100)
+    return GrowthEstimate(modifiers, next_stage=stages[1], hours=hours, stage_hours=durations[0],
+                          elder_hours=hours + sum(durations[1:]), suggestions=suggestions)
 
 
 def history_path():
