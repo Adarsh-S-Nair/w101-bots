@@ -6,12 +6,15 @@ import threading
 
 LOGIN_PROMPT = "[W101:CONFIRM_LOGIN]"
 CAPTCHA_PROMPT = "[W101:CAPTCHA]"
+REWARD_PROMPT = "[W101:CONFIRM_REWARD]"
 
 
 class DesktopControl:
     def __init__(self):
         self.waiting = threading.Event()
         self.confirmed = threading.Event()
+        self.reward_number = 0
+        self.pending_reward = None
 
     def start(self):
         if not sys.stdin or sys.stdin.isatty():
@@ -26,12 +29,30 @@ class DesktopControl:
                     break
                 if command.strip() == b"READY" and self.waiting.is_set():
                     self.confirmed.set()
+                pending = self.pending_reward
+                if pending and command.strip() == pending[0]:
+                    pending[1].set()
         # Also stop if the launcher closes. Let the bot release keys and record
         # interrupted runs through its normal KeyboardInterrupt/finally handlers.
         _thread.interrupt_main()
 
     def notify_captcha(self):
         print(CAPTCHA_PROMPT, flush=True)
+
+    def confirm_reward(self, visible):
+        """Keep checking Chrome while the user handles a delayed reward."""
+        self.reward_number += 1
+        collected = threading.Event()
+        # A late click for a screen that just cleared cannot accept the next quiz.
+        self.pending_reward = (f"COLLECTED {self.reward_number}".encode(), collected)
+        try:
+            print(REWARD_PROMPT, self.reward_number, flush=True)
+            while not collected.wait(0.5):
+                if visible():
+                    return "screen"
+            return "manual"
+        finally:
+            self.pending_reward = None
 
     def confirm_login(self):
         self.confirmed.clear()

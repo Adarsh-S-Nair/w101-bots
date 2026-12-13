@@ -54,6 +54,12 @@ def render(app, directory, bot, theme):
                 window.trivia_event(parse_event("Reading trivia question 7"))
                 window.progress.motion.setCurrentTime(window.progress.motion.duration())
                 capture("progress")
+                window.trivia_event(parse_event("Reading trivia question 12"))
+                window.trivia_event(parse_event("Clicked second reward button"))
+                window.ask_reward("1")
+                window.progress.motion.setCurrentTime(window.progress.motion.duration())
+                capture("reward")
+                window.trivia_event(parse_event("Reward flow completed"))
                 window.pin_trivia(False)
                 window.lock(False)
                 history.return_value = Recent(10, frozenset(str(i) for i in range(10)),

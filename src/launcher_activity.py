@@ -49,6 +49,7 @@ FAILURES = {
     "Unsupported game login characters": ("game.characters", "Check the saved account characters"),
     "No module named": ("setup.package", "A Python package is missing"),
     "Failed to open Chrome": ("browser.open_failed", "Chrome could not open"),
+    "Original trivia window unavailable": ("browser.focus_lost", "Bring the trivia window back before resuming"),
     "W101 Logo not found": ("browser.logo", "Couldn’t recognize the trivia page"),
     "Trivia database is empty": ("quiz.database", "No quizzes were loaded"),
     "Quiz page not recognized": ("quiz.banner", "Check the quiz page in Chrome"),
@@ -96,9 +97,11 @@ def parse_event(line):
         return event("info", "login.check_" + check[1], title)
     if line == "Waiting for the original Chrome window":
         return event("warning", "login.focus_wait", "Waiting for the original Chrome window",
-                     "Bring the original trivia window to the front. Sign-in checks will resume.")
+                     "Bring the original trivia window to the front to continue.")
     if line.startswith("Game sign-in verified"):
         return event("success", "game.verified", "Signed in to the game launcher")
+    if line == "Reward confirmed by user":
+        return event("success", "reward.manual", "You confirmed the reward")
     if line.startswith("Reward flow completed"):
         return event("success", "reward.returned", "Quiz finished", "Currency balance not verified.")
     selection = re.fullmatch(r"Answer selection (empty|spans multiple lines) at option (first|second|third|fourth)", line)

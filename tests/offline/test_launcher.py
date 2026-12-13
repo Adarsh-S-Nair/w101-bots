@@ -1,13 +1,13 @@
 """Launcher tests that never start a real bot, load .env or touch the desktop."""
 from pathlib import Path
-from queue import Queue
+from queue import Empty, Queue
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from src.launcher import bot_command, load_settings, save_settings, start_process
-from src.launcher_control import LOGIN_PROMPT
+from src.launcher_control import LOGIN_PROMPT, REWARD_PROMPT
 from src.launcher_activity import parse_event
 
 
@@ -51,6 +51,40 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(load_settings(path), default)
             path.write_text("invalid")
             self.assertEqual(load_settings(path), default)
+
+    def test_late_reward_confirmation_cannot_apply_to_next_quiz(self):
+        script = """
+from src.launcher_control import DesktopControl
+control = DesktopControl()
+control.start()
+print(control.confirm_reward(lambda: True))
+print(control.confirm_reward(lambda: False))
+try:
+    control.confirm_reward(lambda: False)
+except KeyboardInterrupt:
+    print('stopped')
+"""
+        lines = Queue()
+        with start_process([sys.executable, "-u", "-c", script], lines) as process:
+            try:
+                self.assertEqual(lines.get(timeout=5), REWARD_PROMPT + " 1")
+                self.assertEqual(lines.get(timeout=5), "screen")
+                self.assertEqual(lines.get(timeout=5), REWARD_PROMPT + " 2")
+                process.stdin.write("READY\nCOLLECTED 1\n")
+                process.stdin.flush()
+                with self.assertRaises(Empty):
+                    lines.get(timeout=0.7)
+                process.stdin.write("COLLECTED 2\n")
+                process.stdin.flush()
+                self.assertEqual(lines.get(timeout=5), "manual")
+                self.assertEqual(lines.get(timeout=5), REWARD_PROMPT + " 3")
+                process.stdin.write("STOP\n")
+                process.stdin.flush()
+                self.assertEqual(lines.get(timeout=5), "stopped")
+                self.assertEqual(process.wait(timeout=5), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
 
     def test_control_channel(self):
         script = """

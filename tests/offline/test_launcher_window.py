@@ -11,7 +11,7 @@ if importlib.util.find_spec("PySide6"):
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
     from launcher import Launcher
-    from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
+    from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "Install requirements-launcher.txt")
@@ -346,6 +346,38 @@ class WindowTests(unittest.TestCase):
         self.process.poll.return_value = 0
         w.output.put(None)
         w.poll()
+
+    def test_reward_review_keeps_timer_running_until_worker_confirms(self):
+        w = self.window
+        w.action.click()
+        for line in ("Opening quiz 1 of 10", "Clicked second reward button", REWARD_PROMPT + " 1"):
+            w.output.put(line)
+        w.poll()
+        self.assertTrue(w.run_timer.tick.isActive())
+        self.assertEqual(w.progress.completed, 0)
+        self.assertTrue(w.confirm.isVisible())
+        self.assertIn("CAPTCHA", w.hint.text())
+        self.assertEqual(w.confirm.text(), "Reward collected")
+        self.process.stdin.write.assert_not_called()
+        w.output.put("Reward flow completed")
+        w.output.put("Opening quiz 2 of 10")
+        w.poll()
+        self.assertTrue(w.confirm.isHidden())
+        self.assertTrue(w.hint.isHidden())
+        self.assertEqual(w.progress.completed, 1)
+        self.process.stdin.write.assert_not_called()
+        w.output.put(REWARD_PROMPT + " 2")
+        w.poll()
+        w.confirm.click()
+        self.process.stdin.write.assert_called_once_with("COLLECTED 2\n")
+        self.assertEqual(w.progress.completed, 1)
+        w.output.put("Reward confirmed by user")
+        w.output.put("Reward flow completed")
+        w.output.put(None)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.progress.completed, 2)
+        self.assertIn("reward.manual", self.report.read_text(encoding="utf-8"))
 
     def test_captcha_handoff_and_diagnostics(self):
         w = self.window

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
 from src.account_settings import AccountSettings
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
-from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
+from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
 from src.launcher_progress import RunTimer, TriviaProgress
@@ -49,6 +49,7 @@ class Launcher(QWidget):
         self.colors = colors_for(self.settings["theme"])
         self.process = None
         self.waiting_on_chrome = False
+        self.reward_request = None
         self.stopping = self.closing = False
         self.pinned = False
         self.recent = Recent()
@@ -356,11 +357,14 @@ class Launcher(QWidget):
             self.status_text("Waiting for Chrome", "warning")
             self.description.setText("Bring the original trivia window to the front.")
             QApplication.alert(self)
-        elif event.code in ("login.focus_back", "login.finish", "login.verified"):
+        elif event.code in ("login.focus_back", "login.finish", "login.verified",
+                             "reward.returned", "quiz.open"):
+            self.reward_request = None
             self.waiting_on_chrome = False
+            self.confirm.hide()
+            self.hint.hide()
             self.status_text("Running")
             self.description.setText(event.title)
-            self.hint.hide()
             self.fit_window()
         elif event.code.startswith("login.check_"):
             self.description.setText("Verifying sign-in…")
@@ -369,8 +373,7 @@ class Launcher(QWidget):
             self.hint.show()
             self.fit_window()
         elif event.code in ("browser.open", "browser.loaded", "login.form", "login.submitted",
-                             "quiz.open", "quiz.resume", "reward.start", "reward.first",
-                             "reward.second", "reward.returned"):
+                             "quiz.resume", "reward.start", "reward.first", "reward.second"):
             self.description.setText(event.title)
         elif event.code == "quiz.question":
             self.description.setText("Answering questions in Chrome.")
@@ -387,6 +390,11 @@ class Launcher(QWidget):
             if line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
                 if not self.stopping:
                     self.ask_login(captcha=line == CAPTCHA_PROMPT)
+            elif line.startswith(REWARD_PROMPT + " "):
+                request = line[len(REWARD_PROMPT) + 1:]
+                if (self.bot == "trivia" and not self.stopping
+                        and request.isascii() and request.isdecimal() and len(request) <= 4):
+                    self.ask_reward(request)
             elif line:
                 event = parse_event(line)
                 if event:
@@ -437,6 +445,21 @@ class Launcher(QWidget):
             self.reveal()
         self.fit_window()
 
+    def ask_reward(self, request):
+        self.reward_request = request
+        self.status_text("Check reward", "warning")
+        self.description.setText("Waiting for reward confirmation in Chrome.")
+        self.hint.setText("Complete any CAPTCHA in Chrome. If you received the reward "
+                          "and the launcher is still waiting, click Reward collected.")
+        self.hint.setFixedHeight(54)
+        self.hint.show()
+        self.confirm.setText("Reward collected")
+        self.confirm.show()
+        self.log.add(Event("warning", "Check your reward in Chrome", "reward.prompt",
+                           detail="Waiting for the result screen or your confirmation."))
+        self.fit_window()
+        QApplication.alert(self)
+
     def send(self, command):
         try:
             self.process.stdin.write(command + "\n")
@@ -447,6 +470,14 @@ class Launcher(QWidget):
 
     def ready(self):
         self.confirm.hide()
+        if self.reward_request is not None:
+            self.send(f"COLLECTED {self.reward_request}")
+            self.reward_request = None
+            self.hint.hide()
+            self.status_text("Running")
+            self.description.setText("Saving quiz progress…")
+            self.fit_window()
+            return
         self.status_text("Running")
         self.hint.setText("Focus the Chrome trivia tab.")
         self.send("READY")
@@ -472,6 +503,7 @@ class Launcher(QWidget):
             return
         self.stopping = False
         self.waiting_on_chrome = False
+        self.reward_request = None
         self.confirm.hide()
         self.pin_trivia(False)
         self.lock(False)

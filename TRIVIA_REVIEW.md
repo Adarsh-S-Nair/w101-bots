@@ -15,8 +15,9 @@ Windows changes were performed while developing this update.
   transitions stop the run.
 - Reward-flow failure propagates all the way to the run result. A visible return
   to the quiz flow is distinguished from independently verified currency credit.
-- An unconfirmed reward screen stops with `needs_human`; no CAPTCHA solver,
-  fingerprint spoofing, proxy switching, or safeguard bypass was added.
+- After both claim clicks, a delayed result prompts for review. The desktop
+  keeps checking for the return screen while the user handles verification.
+  Explicit confirmation applies only to that quiz. Stopping leaves it uncounted.
 - Password prefixes and password length are no longer logged. Automatic sign-in uses the saved Windows credential or legacy configuration through
   field-bound Windows UI Automation. No real credential values were accessed during development.
 - Failed clipboard copy cannot accidentally reuse old clipboard content.

@@ -74,8 +74,7 @@ UI_ELEMENTS = {
     },
     "TAKE_ANOTHER_QUIZ": {
         "name": "Take Another Quiz Button",
-        "template": AssetPaths.TriviaTemplates.TAKE_ANOTHER_QUIZ_BUTTON,
-        "timeout": 15.0
+        "template": AssetPaths.TriviaTemplates.TAKE_ANOTHER_QUIZ_BUTTON
     },
     "GOOGLE_SEARCH_ICON": {
         "name": "Google Search Icon",
@@ -89,6 +88,7 @@ class TriviaAutomation(AutomationBase):
     """Automation module for Wizard101 trivia bot"""
 
     manual_login = False
+    trivia_window = None
 
     def confirm_login(self) -> bool:
         """Require explicit operator confirmation before checking the foreground tab."""
@@ -134,7 +134,7 @@ class TriviaAutomation(AutomationBase):
         
         Args:
             element_key: Key in UI_ELEMENTS dictionary
-            action: "wait" (just wait to appear), "click" (wait and click), "wait_disappear"
+            action: "wait", "click", "wait_disappear", or "check" (single silent check)
             **kwargs: Overrides for configuration values (timeout, etc.)
         """
         if element_key not in UI_ELEMENTS:
@@ -155,6 +155,11 @@ class TriviaAutomation(AutomationBase):
             detection_methods=[DetectionMethod.TEMPLATE]
         )
         
+        if action == "check":
+            if self.ui_detector.find_element(criteria, silent=True):
+                return ActionResult.success_result(f"{name} found")
+            return ActionResult.failure_result(f"{name} absent")
+
         if action == "wait_disappear":
             logger.info(f"Waiting for {name} to disappear...")
             return self.wait_for_element_to_disappear(criteria, timeout=timeout, check_interval=0.1)
@@ -360,6 +365,8 @@ class TriviaAutomation(AutomationBase):
             import pyautogui
             
             # Click on address bar (Ctrl+L)
+            if self.trivia_window and chrome_handle() != self.trivia_window:
+                return ActionResult.failure_result("Original trivia window unavailable")
             pyautogui.hotkey('ctrl', 'l')
             time.sleep(0.1)
             
@@ -439,6 +446,7 @@ class TriviaAutomation(AutomationBase):
                 state = source
 
         if state == "verified":
+            self.trivia_window = handle
             self.quiz_history = None if self.manual_login else QuizHistory(username, self.trivia_database)
             logger.info("Trivia sign-in verified")
             return ActionResult.success_result(
@@ -487,6 +495,16 @@ class TriviaAutomation(AutomationBase):
         for name in self.trivia_database:
             if name in completed_trivias or name in skipped_trivias:
                 continue
+            # Confirmation may have come from outside Chrome. Do not send
+            # navigation keys to the launcher or another foreground window.
+            if self.trivia_window and chrome_handle() != self.trivia_window:
+                logger.warning("Waiting for the original Chrome window")
+                for _ in range(120):
+                    time.sleep(0.5)
+                    if chrome_handle() == self.trivia_window:
+                        break
+                else:
+                    return ActionResult.failure_result("Original trivia window unavailable")
             logger.info("Opening quiz %d of %d", len(completed_trivias) + 1,
                         min(DAILY_LIMIT, len(self.trivia_database)))
             result = self._navigate_to_trivia(name)
@@ -700,6 +718,31 @@ class TriviaAutomation(AutomationBase):
     def _answers_match(self, extracted_answer, correct_answer):
         return bool(normalize_text(extracted_answer)) and normalize_text(extracted_answer) == normalize_text(correct_answer)
 
+    def confirm_reward(self, visible):
+        """Terminal fallback. The desktop supplies its own interruptible prompt."""
+        if not sys.stdin or not sys.stdin.isatty():
+            return None
+        print("Check the reward in Chrome and complete any CAPTCHA yourself.")
+        try:
+            reply = input("Only after receiving the reward, type COLLECTED. Anything else stops: ")
+        except EOFError:
+            return None
+        return "manual" if reply.strip() == "COLLECTED" else None
+
+    def _reward_confirmation(self):
+        def visible():
+            if self.trivia_window and chrome_handle() != self.trivia_window:
+                return False
+            return self._interact_with_element("TAKE_ANOTHER_QUIZ", action="check").success
+
+        # Slow pages, verification and a different final screen all look like
+        # a missing button. Never retry a claim or infer credit from its absence.
+        for _ in range(10):
+            if visible():
+                return "screen"
+            time.sleep(0.4)
+        return self.confirm_reward(visible)
+
     def _handle_reward_claiming(self) -> ActionResult:
         """Handle the reward claiming process after trivia completion"""
         try:
@@ -717,14 +760,16 @@ class TriviaAutomation(AutomationBase):
                 return ActionResult.failure_result("Second reward button not confirmed")
             logger.info("Clicked second reward button")
             
-            # Wait for take another quiz button to confirm reward flow is complete
-            wait_result = self._interact_with_element("TAKE_ANOTHER_QUIZ", action="wait")
-            if not wait_result.success:
+            confirmation = self._reward_confirmation()
+            if confirmation not in ("screen", "manual"):
                 return ActionResult.failure_result(
                     "Reward flow not confirmed. Complete any human verification manually; stopped",
                     data={"needs_human": True, "reward_verified": False})
-            
-            return ActionResult.success_result("Reward flow completed; balance unverified", data={"reward_flow_confirmed": True, "reward_balance_verified": False})
+            if confirmation == "manual":
+                logger.info("Reward confirmed by user")
+            return ActionResult.success_result("Reward flow completed; balance unverified", data={
+                "reward_flow_confirmed": True, "reward_balance_verified": False,
+                "confirmation": confirmation})
             
         except Exception as e:
             logger.error(f"Error in reward claiming process: {e}")

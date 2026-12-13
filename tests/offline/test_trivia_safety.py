@@ -133,11 +133,68 @@ class WorkflowTests(unittest.TestCase):
         self.bot._handle_reward_claiming.assert_called_once()
 
     def test_reward_timeout_needs_human(self):
+        self.bot.confirm_reward = Mock(return_value=None)
         self.bot._interact_with_element.side_effect = [ActionResult.success_result('a'),
-            ActionResult.success_result('b'), ActionResult.failure_result('timeout')]
+            ActionResult.success_result('b')] + [ActionResult.failure_result('absent')] * 10
         result = TriviaAutomation._handle_reward_claiming(self.bot)
         self.assertFalse(result.success)
         self.assertTrue(result.data['needs_human'])
+        self.bot.confirm_reward.assert_called_once()
+
+    def test_delayed_return_after_captcha_never_repeats_claim(self):
+        success = ActionResult.success_result('found')
+        self.bot._interact_with_element.side_effect = (
+            [success, success] + [ActionResult.failure_result('absent')] * 11 + [success])
+
+        def review(visible):
+            self.assertFalse(visible())
+            self.assertTrue(visible())
+            return 'screen'
+
+        self.bot.confirm_reward = review
+        result = TriviaAutomation._handle_reward_claiming(self.bot)
+        self.assertTrue(result.success)
+        self.assertEqual(result.data['confirmation'], 'screen')
+        clicks = [c for c in self.bot._interact_with_element.call_args_list if c.kwargs['action'] == 'click']
+        self.assertEqual(clicks, [call('CLAIM_REWARD_1', action='click'), call('CLAIM_REWARD_2', action='click')])
+
+    def test_last_reward_confirmed_by_user_saves_once_and_finishes_batch(self):
+        self.bot.trivia_database = dict.fromkeys(str(i) for i in range(10))
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(10, frozenset(str(i) for i in range(9)))
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result('nav'))
+        self.bot._complete_single_trivia = lambda name: TriviaAutomation._handle_reward_claiming(self.bot)
+        self.bot._interact_with_element.side_effect = lambda key, action: (
+            ActionResult.failure_result('absent') if key == 'TAKE_ANOTHER_QUIZ'
+            else ActionResult.success_result('found'))
+
+        def review(visible):
+            self.bot.quiz_history.record.assert_not_called()
+            return 'manual'
+
+        self.bot.confirm_reward = review
+        self.assertTrue(self.bot.execute().success)
+        self.bot.quiz_history.record.assert_called_once_with('9')
+        summary = self.bot.execution_tracker.complete_execution.call_args.kwargs
+        self.assertTrue(summary['success'])
+        self.assertEqual(summary['execution_summary']['previously_completed'], 9)
+        self.assertEqual(summary['trivia_count'], 1)
+
+    def test_missing_claim_never_offers_manual_credit(self):
+        self.bot.confirm_reward = Mock()
+        self.bot._interact_with_element.side_effect = [
+            ActionResult.success_result('first'), ActionResult.failure_result('missing')]
+        self.assertFalse(TriviaAutomation._handle_reward_claiming(self.bot).success)
+        self.bot.confirm_reward.assert_not_called()
+
+    def test_away_from_original_chrome_no_display_check_or_navigation(self):
+        self.bot.trivia_window = 123
+        self.bot.confirm_reward = Mock(return_value=None)
+        self.bot._navigate_to_trivia = Mock()
+        self.assertIsNone(self.bot._reward_confirmation())
+        self.bot._interact_with_element.assert_not_called()
+        self.assertFalse(self.bot._find_and_complete_single_trivia(set(), set()).success)
+        self.bot._navigate_to_trivia.assert_not_called()
 
     def test_question_twelve_looks_for_reward_instead_of_button_edge(self):
         self.bot._handle_reward_claiming = TriviaAutomation._handle_reward_claiming.__get__(self.bot)
@@ -149,7 +206,7 @@ class WorkflowTests(unittest.TestCase):
         wait = call('SUBMIT_BUTTON', action='wait_disappear')
         self.assertEqual(self.bot._interact_with_element.call_args_list, [click, wait] * 11 + [
             click, call('CLAIM_REWARD_1', action='click'), call('CLAIM_REWARD_2', action='click'),
-            call('TAKE_ANOTHER_QUIZ', action='wait')])
+            call('TAKE_ANOTHER_QUIZ', action='check')])
 
     def test_earlier_timeout_never_clicks_reward(self):
         self.bot._interact_with_element.side_effect = [

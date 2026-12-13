@@ -94,6 +94,7 @@ def main():
                     if args.desktop:
                         module.confirm_login = control.confirm_login
                         module.notify_captcha = control.notify_captcha
+                        module.confirm_reward = control.confirm_reward
         
         # Run based on arguments
         if args.core_only:

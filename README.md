@@ -18,8 +18,14 @@ The launcher stays visible in the upper right during trivia. Drag the title bar
 if it covers part of the page. The ring counts quizzes after the reward flow
 is confirmed. The 12 ticks show the current question in green and previous
 questions in the foreground color. On the last question the bot looks for
-the full **Claim Your Reward** button. It counts a quiz only after both
-claim steps and the **Take Another Quiz** confirmation.
+the full **Claim Your Reward** button. After both claim steps, the launcher
+looks for **Take Another Quiz**. If that takes a few seconds, it shows
+**Check reward** and keeps watching while you complete any CAPTCHA in Chrome.
+If the site confirms your reward and the launcher is still waiting, click
+**Reward collected**. This records one quiz and continues the batch. If
+you are unsure, click **Stop** or press **F8** to leave it unconfirmed.
+The terminal version asks you to type `COLLECTED` for manual confirmation.
+
 For manual sign-in, use the command-line option below and follow the terminal prompts.
 
 Both paths require the Windows accessibility adapter. Before opening any quiz,
