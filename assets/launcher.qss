@@ -1,5 +1,5 @@
 QWidget { font: 13px "Segoe UI"; color: $text; background: transparent; }
-#shell { background: $surface; border: 1px solid $border; }
+#shell { background: $surface; border: 1px solid $border; border-radius: 12px; }
 #muted, #activity, #copy, #clear, #notice { color: $muted; }
 #status { color: $secondary; font-size: 12px; }
 #caption { color: $secondary; font-weight: 500; }
@@ -12,6 +12,7 @@ QLineEdit:focus { background: $focus; }
 QPushButton { border: none; padding: 0; }
 QPushButton:hover { background: $hover; }
 QPushButton:focus { background: $focus; }
+#close { border-top-right-radius: 11px; }
 QPushButton#field { background: $field; }
 QPushButton#field:hover { background: $hover; }
 QPushButton#field:focus { background: $focus; }
