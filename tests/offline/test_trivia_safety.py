@@ -6,7 +6,8 @@ loads credentials), or execution trackers (which write history) in this suite.
 import ast
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
+from src.trivia_history import DAILY_LIMIT, HistoryError, Recent
 from src.core.action_result import ActionResult
 from src.utils.trivia_image_auth import is_trivia_page_url
 from src.utils.trivia_matching import normalize_text, find_answer
@@ -22,6 +23,8 @@ namespace = dict(credentials=Mock(return_value=('tester','dummy')), AccountError
                  logger=Mock(), time=Mock(), pyautogui=Mock(),
                  ANSWER_POSITIONS={'first': {'x': -200, 'y': 50}, 'second': {'x': 80, 'y': 50},
                                    'third': {'x': -200, 'y': 90}, 'fourth': {'x': 80, 'y': 90}})
+namespace.update(DAILY_LIMIT=DAILY_LIMIT, HistoryError=HistoryError, QuizHistory=Mock(
+    return_value=Mock(recent=Mock(return_value=Recent()))))
 exec(compile(module, str(SOURCE), 'exec'), namespace)
 TriviaAutomation = namespace['TriviaAutomation']
 
@@ -46,6 +49,7 @@ class MatchingTests(unittest.TestCase):
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.bot = TriviaAutomation.__new__(TriviaAutomation)
+        self.bot.quiz_history = None
         self.bot.trivia_database = {'quiz': {'questions': {'question': 'answer'}}}
         self.bot.execution_tracker = Mock()
         self.bot.execution_tracker.start_execution.return_value = {'execution_id': 'test'}
@@ -106,6 +110,36 @@ class WorkflowTests(unittest.TestCase):
         result = TriviaAutomation._handle_reward_claiming(self.bot)
         self.assertFalse(result.success)
         self.assertTrue(result.data['needs_human'])
+
+    def test_question_twelve_looks_for_reward_instead_of_button_edge(self):
+        self.bot._handle_reward_claiming = TriviaAutomation._handle_reward_claiming.__get__(self.bot)
+        self.bot._extract_trivia_content.side_effect = [ActionResult.success_result('q',
+            {'question_text': f'q{i}', 'question_position': (0, 0)}) for i in range(12)]
+        self.bot._find_answer_for_question = Mock(return_value='answer')
+        self.assertTrue(self.bot._complete_single_trivia('quiz').success)
+        click = call('SUBMIT_BUTTON', action='click')
+        wait = call('SUBMIT_BUTTON', action='wait_disappear')
+        self.assertEqual(self.bot._interact_with_element.call_args_list, [click, wait] * 11 + [
+            click, call('CLAIM_REWARD_1', action='click'), call('CLAIM_REWARD_2', action='click'),
+            call('TAKE_ANOTHER_QUIZ', action='wait')])
+
+    def test_earlier_timeout_never_clicks_reward(self):
+        self.bot._interact_with_element.side_effect = [
+            ActionResult.success_result('clicked'), ActionResult.failure_result('timeout')]
+        self.assertFalse(self.bot._complete_single_trivia('quiz').success)
+        self.bot._handle_reward_claiming.assert_not_called()
+
+    def test_persists_only_new_confirmations_before_later_failure(self):
+        self.bot.trivia_database = dict.fromkeys(['old', 'next', 'last'])
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(3, frozenset({'old'}))
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result('nav'))
+        self.bot._complete_single_trivia = Mock(side_effect=[
+            ActionResult.success_result('reward'), ActionResult.failure_result('no reward')])
+        self.assertFalse(self.bot.execute().success)
+        self.assertEqual(self.bot._navigate_to_trivia.call_args_list, [call('next'), call('last')])
+        self.bot.quiz_history.record.assert_called_once_with('next')
+        self.assertEqual(self.bot.execution_tracker.complete_execution.call_args.kwargs['trivia_count'], 1)
 
     def test_reward_ui_not_balance_proof(self):
         result = TriviaAutomation._handle_reward_claiming(self.bot)

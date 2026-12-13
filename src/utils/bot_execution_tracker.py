@@ -7,6 +7,7 @@ import os
 from datetime import datetime, timedelta
 from typing import Dict, Optional, Any, List
 from src.utils.logger import logger
+from src.trivia_history import RESET_HOURS
 
 
 class BotExecutionTracker:
@@ -234,7 +235,7 @@ class BotExecutionTracker:
 
 
 class TriviaBotTracker(BotExecutionTracker):
-    """Specialized tracker for trivia bot with 20-hour intervals"""
+    """Summaries of trivia runs. Per-quiz timestamps live in QuizHistory."""
     
     def __init__(self, tracking_dir: str = "bot_tracking"):
         super().__init__("trivia", tracking_dir)
@@ -270,9 +271,9 @@ class TriviaBotTracker(BotExecutionTracker):
         history.append(completed)
         self.tracking_data["executions"] = history[-100:]
         self.tracking_data["last_execution"] = completed
-        if success:
+        if success and (trivia_count or not summary.get("previously_completed")):
             self.tracking_data["last_successful_execution"] = completed
-            self.tracking_data["next_run_time"] = (end + timedelta(hours=20)).isoformat()
+            self.tracking_data["next_run_time"] = (end + timedelta(hours=RESET_HOURS)).isoformat()
         if not self._save_tracking_data():
             raise OSError("Could not persist trivia execution result")
         return {"execution_id": execution_id, "end_time": end,

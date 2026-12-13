@@ -3,9 +3,9 @@ from collections import deque
 from dataclasses import asdict
 import json
 
-from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtCore import QAbstractAnimation, Qt, QTimer, QSize, QVariantAnimation
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QHeaderView, QLabel, QStyledItemDelegate,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
@@ -14,6 +14,41 @@ from src.launcher_widgets import button
 
 LABELS = {"success": "Done", "warning": "Check", "error": "Error", "info": "Step"}
 REPORT = ROOT / "logs" / "launcher-latest.jsonl"
+
+
+class ActivityRows(QStyledItemDelegate):
+    """Stagger visible rows on open and animate only the newest step during a run."""
+    def __init__(self, rows):
+        super().__init__(rows)
+        self.rows = rows
+        self.motion = QVariantAnimation(self)
+        self.motion.setStartValue(0.0)
+        self.motion.setEndValue(1.0)
+        self.motion.valueChanged.connect(lambda _: rows.viewport().update())
+        self.reveal_all = False
+
+    def reveal(self, all_rows=False):
+        self.motion.stop()
+        if not self.rows.isVisible() or not self.rows.topLevelItemCount():
+            return
+        self.reveal_all = all_rows
+        self.motion.setDuration(420 if all_rows else 260)
+        self.motion.start()
+
+    def paint(self, painter, option, index):
+        if (self.motion.state() != QAbstractAnimation.State.Running or index.parent().isValid()
+                or not self.reveal_all and index.row() != self.rows.topLevelItemCount() - 1):
+            return super().paint(painter, option, index)
+        elapsed = self.motion.currentTime()
+        if self.reveal_all:
+            elapsed -= min(5, max(0, option.rect.top() // 33)) * 32
+        fraction = 1 - (1 - min(1, max(0, elapsed / 260))) ** 3
+        painter.save()
+        painter.setClipRect(option.rect)
+        painter.setOpacity(0.25 + 0.75 * fraction)
+        painter.translate(0, round(7 * (1 - fraction)))
+        super().paint(painter, option, index)
+        painter.restore()
 
 
 class ActivityPanel(QWidget):
@@ -32,6 +67,9 @@ class ActivityPanel(QWidget):
         tools.addWidget(button("clear", "Clear", self.clear))
         layout.addLayout(tools)
         self.rows = QTreeWidget(objectName="events")
+        self.animator = ActivityRows(self.rows)
+        self.rows.setItemDelegate(self.animator)
+        self.rows.setAnimated(True)
         self.rows.setColumnCount(3)
         self.rows.setHeaderHidden(True)
         self.rows.setRootIsDecorated(False)
@@ -51,6 +89,14 @@ class ActivityPanel(QWidget):
         self.recording = False
         self.clear()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.animator.reveal(all_rows=True)
+
+    def hideEvent(self, event):
+        self.animator.motion.stop()
+        super().hideEvent(event)
+
     def start_run(self):
         self.clear()
         self.copy.setEnabled(False)  # The active bot also uses the clipboard.
@@ -62,6 +108,7 @@ class ActivityPanel(QWidget):
             self.recording = False
 
     def clear(self):
+        self.animator.motion.stop()
         self.rows.clear()
         self.history.clear()
         self.caption.setText("No recent activity")
@@ -121,3 +168,4 @@ class ActivityPanel(QWidget):
         self.style_row(row)
         child.setSizeHint(0, QSize(0, 49 if event.detail else 30))
         self.rows.scrollToBottom()
+        self.animator.reveal()

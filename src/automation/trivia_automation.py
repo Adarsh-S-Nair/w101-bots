@@ -21,6 +21,7 @@ from src.utils.trivia_matching import normalize_text, find_answer
 from src.utils.foreground_browser import is_chrome_foreground
 from src.utils.trivia_session import chrome_handle, wait_for_session
 from src.account import credentials, AccountError
+from src.trivia_history import DAILY_LIMIT, HistoryError, QuizHistory
 from src.utils.trivia_image_auth import is_trivia_page_url, try_image_login
 
 # Constants for answer positions (pixels to move from question area)
@@ -59,12 +60,14 @@ UI_ELEMENTS = {
     },
     "CLAIM_REWARD_1": {
         "name": "Claim Your Reward Button",
+        "confidence": 0.90,
         "template": AssetPaths.TriviaTemplates.CLAIM_YOUR_REWARD_BUTTON,
         "timeout": 15.0,
         "post_click_delay": 0.0
     },
     "CLAIM_REWARD_2": {
         "name": "Second Claim Your Reward Button",
+        "confidence": 0.90,
         "template": AssetPaths.TriviaTemplates.SECOND_CLAIM_YOUR_REWARD_BUTTON,
         "timeout": 15.0,
         "post_click_delay": 0.0
@@ -106,10 +109,11 @@ class TriviaAutomation(AutomationBase):
         self.screenshot_manager = ScreenshotManager()
         self.trivia_database = self._load_trivia_database()
         self.execution_tracker = TriviaBotTracker()
+        self.quiz_history = None
         self.current_question_count = 0
     
     def is_time_to_run(self) -> bool:
-        """Check if it's time to run the trivia bot based on the 20-hour schedule"""
+        """Check the estimated trivia schedule."""
         return self.execution_tracker.is_time_to_run()
     
     def get_next_run_time(self):
@@ -200,10 +204,11 @@ class TriviaAutomation(AutomationBase):
     def execute(self) -> ActionResult:
         """Run once, stopping on uncertain state and always finalizing tracking."""
         execution_id = self.execution_tracker.start_execution()["execution_id"]
-        completed, skipped = set(), set()
+        completed, skipped, recent = set(), set(), frozenset()
         outcome = ActionResult.failure_result("Run interrupted before completion")
         try:
-            logger.info("Loaded %d trivia quizzes", len(self.trivia_database))
+            total = min(DAILY_LIMIT, len(self.trivia_database))
+            logger.info("Loaded %d trivia quizzes", total)
             for step in (self._open_chrome,
                          lambda: self._interact_with_element("W101_LOGO", action="wait"),
                          self._handle_login_if_needed):
@@ -213,17 +218,24 @@ class TriviaAutomation(AutomationBase):
             if not self.trivia_database:
                 outcome = ActionResult.failure_result("Trivia database is empty")
                 return outcome
-            for _ in range(len(self.trivia_database)):
-                outcome = self._find_and_complete_single_trivia(completed, skipped)
+            if self.quiz_history:
+                recent = self.quiz_history.recent().completed
+                if recent:
+                    logger.info("Resuming trivia with %d of %d complete", len(recent), total)
+            for _ in range(total - len(recent)):
+                outcome = self._find_and_complete_single_trivia(completed | recent, skipped)
                 if not outcome.success:
                     return outcome
                 if (outcome.data or {}).get("exhausted"):
                     break
                 name = (outcome.data or {}).get("trivia_name")
-                if not name or name in completed:
+                if not name or name in completed or name in recent:
                     outcome = ActionResult.failure_result("No new verified quiz result; stopping")
                     return outcome
                 completed.add(name)
+                if self.quiz_history:
+                    self.quiz_history.record(name)
+                logger.info("Reward flow completed; currency balance was not independently verified")
             outcome = ActionResult.success_result(
                 f"Finished: {len(completed)} quiz flows confirmed, {len(skipped)} already unavailable",
                 data={"completed_trivias": sorted(completed), "skipped_trivias": sorted(skipped)})
@@ -231,6 +243,9 @@ class TriviaAutomation(AutomationBase):
         except (KeyboardInterrupt, SystemExit):
             outcome = ActionResult.failure_result("Trivia run interrupted")
             raise
+        except HistoryError:
+            outcome = ActionResult.failure_result("Could not access local quiz history")
+            return outcome
         except Exception as error:
             logger.error("Trivia run stopped (%s)", type(error).__name__)
             outcome = ActionResult.failure_result("Trivia run stopped due to an unexpected error")
@@ -240,6 +255,7 @@ class TriviaAutomation(AutomationBase):
                 execution_id=execution_id, success=outcome.success,
                 trivia_count=len(completed),
                 execution_summary={"message": outcome.message,
+                                   "previously_completed": len(recent),
                                    "completed_trivias_list": sorted(completed),
                                    "skipped_trivias": len(skipped)})
 
@@ -402,6 +418,7 @@ class TriviaAutomation(AutomationBase):
                 state = source
 
         if state == "verified":
+            self.quiz_history = None if self.manual_login else QuizHistory(username, self.trivia_database)
             logger.info("Trivia sign-in verified")
             return ActionResult.success_result(
                 "Confirmed account and trivia page", data={"authenticated": True,
@@ -449,7 +466,8 @@ class TriviaAutomation(AutomationBase):
         for name in self.trivia_database:
             if name in completed_trivias or name in skipped_trivias:
                 continue
-            logger.info("Opening quiz %d of %d", len(completed_trivias) + 1, len(self.trivia_database))
+            logger.info("Opening quiz %d of %d", len(completed_trivias) + 1,
+                        min(DAILY_LIMIT, len(self.trivia_database)))
             result = self._navigate_to_trivia(name)
             if not result.success:
                 return result
@@ -491,6 +509,10 @@ class TriviaAutomation(AutomationBase):
             result = self._interact_with_element("SUBMIT_BUTTON", action="click")
             if not result.success:
                 return result
+            # The thin green submit edge also matches the reward button.
+            # On the last answer wait for the full reward image directly.
+            if number == 12:
+                break
             result = self._interact_with_element("SUBMIT_BUTTON", action="wait_disappear")
             if not result.success:
                 return ActionResult.failure_result("Answer transition unconfirmed; stopped")
@@ -665,12 +687,14 @@ class TriviaAutomation(AutomationBase):
             # Wait for and click the first claim reward button
             result = self._interact_with_element("CLAIM_REWARD_1", action="click")
             if not result.success:
-                return result
+                return ActionResult.failure_result("First reward button not confirmed")
+            logger.info("Clicked first reward button")
             
             # Wait for and click the second claim reward button
             result = self._interact_with_element("CLAIM_REWARD_2", action="click")
             if not result.success:
-                return result
+                return ActionResult.failure_result("Second reward button not confirmed")
+            logger.info("Clicked second reward button")
             
             # Wait for take another quiz button to confirm reward flow is complete
             wait_result = self._interact_with_element("TAKE_ANOTHER_QUIZ", action="wait")
@@ -679,7 +703,6 @@ class TriviaAutomation(AutomationBase):
                     "Reward flow not confirmed. Complete any human verification manually; stopped",
                     data={"needs_human": True, "reward_verified": False})
             
-            logger.info("Reward flow completed; currency balance was not independently verified")
             return ActionResult.success_result("Reward flow completed; balance unverified", data={"reward_flow_confirmed": True, "reward_balance_verified": False})
             
         except Exception as e:

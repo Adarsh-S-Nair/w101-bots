@@ -7,7 +7,7 @@ Windows changes were performed while developing this update.
 ## Changes
 
 - Run tracking is finalized on every exit, including initialization errors and interrupts.
-- Failed runs persist to disk; only successful runs advance the 20-hour eligibility clock. Legacy successful-only timestamps are migrated.
+- Run summaries include failures. Confirmed quizzes persist individually for automatic runs. The launcher uses a [22-hour reset estimate](https://www.wizard101.com/forum/halstons-laboratory/trivia-8ad6a416473e3efb01477d4105256ed6) from the last confirmation for a complete batch.
 - Page errors and missing visual elements no longer count as completed quizzes.
 - Questions and answers match conservatively (case, whitespace, Unicode), not by
   80% word overlap. Unknown or ambiguous questions stop the run.

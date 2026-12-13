@@ -1,5 +1,6 @@
 """Windows desktop launcher. Open with Launch W101.bat or python launcher.py."""
 import ctypes
+import math
 from queue import Empty, Queue
 import sys
 import time
@@ -18,6 +19,7 @@ from src.launcher_feed import ActivityPanel
 from src.launcher_progress import TriviaProgress
 from src.launcher_theme import colors_for, stylesheet
 from src.launcher_widgets import Selector, TitleBar, button, pixmap
+from src.trivia_history import Recent, launcher_recent
 
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
@@ -49,6 +51,9 @@ class Launcher(QWidget):
         self.waiting_on_chrome = False
         self.stopping = self.closing = False
         self.pinned = False
+        self.recent = Recent()
+        self.reset_timer = QTimer(self, interval=1000)
+        self.reset_timer.timeout.connect(self.update_reset)
         self.monitor = QTimer(self, interval=60)
         self.monitor.timeout.connect(self.poll)
         if sys.platform == "win32":
@@ -107,6 +112,10 @@ class Launcher(QWidget):
         self.confirm = button("confirm", "I’m signed in", self.ready)
         self.confirm.hide()
         self.action = button("launch", "", self.toggle_run)
+        self.countdown = QLabel(objectName="countdown")
+        self.countdown.setFixedHeight(36)
+        self.countdown.hide()
+        actions.addWidget(self.countdown)
         for control in (self.confirm, self.action):
             control.setFixedHeight(36)
             actions.addWidget(control)
@@ -162,12 +171,16 @@ class Launcher(QWidget):
             self.account.reset()
         self.home.setVisible(not opening)
         self.account.setVisible(opening)
+        if not opening and self.bot == "trivia":
+            self.status_text("Ready")
+            self.description.setText(BOTS["Trivia"])
+            self.refresh_history()
         self.bar.editing(opening)
         self.escape.setEnabled(opening)
         self.setFocus()
         self.fit_window()
 
-    def select(self, name):
+    def select(self, name, *, preserve_run=False):
         self.bot = name.lower()
         self.selector.set_value(name)
         self.description.setText(BOTS[name])
@@ -181,7 +194,50 @@ class Launcher(QWidget):
         self.hint.setFixedHeight(20)
         self.action.setText(f"Launch {name}")
         self.status_text("Ready")
+        self.reset_timer.stop()
+        self.countdown.hide()
+        self.action.show()
+        if trivia:
+            self.refresh_history(preserve_run)
         self.fit_window()
+
+    def refresh_history(self, preserve_run=False):
+        self.reset_timer.stop()
+        try:
+            self.recent = launcher_recent()
+        except Exception:
+            # Storage/provider errors must never expose account data in Activity.
+            self.recent = Recent()
+            self.log.add(Event("warning", "Couldn’t load local quiz progress", "quiz.storage"))
+        recent = self.recent
+        count = len(recent.completed)
+        if recent.full or not preserve_run:
+            self.progress.reset(recent.total, count, recent.next_change if recent.full else None)
+        self.action.setVisible(not recent.full)
+        self.countdown.setVisible(recent.full)
+        self.action.setText("Resume Trivia" if count else "Launch Trivia")
+        if recent.full:
+            self.status_text("Completed")
+        if recent.next_change is not None:
+            self.reset_timer.start()
+            if recent.full:
+                self.show_remaining(max(0, math.ceil(recent.next_change - time.time())))
+
+    def update_reset(self):
+        if self.process or self.bot != "trivia" or self.recent.next_change is None:
+            return
+        remaining = math.ceil(self.recent.next_change - time.time())
+        if remaining <= 0:
+            self.status_text("Ready")
+            self.refresh_history()
+            self.fit_window()
+        elif self.recent.full:
+            self.show_remaining(remaining)
+
+    def show_remaining(self, remaining):
+        hours, seconds = divmod(remaining, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        self.countdown.setText(f"Next run in  {hours:02}:{minutes:02}:{seconds:02}")
 
     def change(self, mode):
         self.settings[self.bot] = mode
@@ -243,6 +299,11 @@ class Launcher(QWidget):
         if self.process:
             self.stop()
             return
+        if self.bot == "trivia":
+            self.refresh_history()
+            if self.recent.full:
+                return
+            self.reset_timer.stop()
         self.lock(True)
         self.action.setText("Stop   F8")
         self.log.start_run()
@@ -250,7 +311,6 @@ class Launcher(QWidget):
         self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
                            detail=mode or "Automatic"))
         if self.bot == "trivia":
-            self.progress.reset()
             self.description.setText("Starting Chrome…")
             self.pin_trivia(True)
         else:
@@ -301,7 +361,8 @@ class Launcher(QWidget):
             self.hint.show()
             self.fit_window()
         elif event.code in ("browser.open", "browser.loaded", "login.form", "login.submitted",
-                             "quiz.open", "reward.start", "reward.returned"):
+                             "quiz.open", "quiz.resume", "reward.start", "reward.first",
+                             "reward.second", "reward.returned"):
             self.description.setText(event.title)
         elif event.code == "quiz.question":
             self.description.setText("Answering questions in Chrome.")
@@ -404,7 +465,7 @@ class Launcher(QWidget):
         self.pin_trivia(False)
         self.lock(False)
         self.action.setEnabled(True)
-        self.select(self.bot.title())
+        self.select(self.bot.title(), preserve_run=True)
         summary = "Run failed" if status.startswith("Failed") else status
         self.status_text(summary, color)
         self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
@@ -413,7 +474,7 @@ class Launcher(QWidget):
         self.log.copy.setEnabled(True)
         self.reveal()
         if color == "error":
-            self.set_log(True)
+            self.description.setText("Open Activity to see what stopped the run.")
 
     def closeEvent(self, event):
         if self.process:

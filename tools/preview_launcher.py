@@ -1,5 +1,6 @@
 """Render the real Qt components with synthetic data, without desktop interaction."""
 import argparse
+import time
 from pathlib import Path
 import tempfile
 from unittest.mock import patch
@@ -10,11 +11,13 @@ from PySide6.QtWidgets import QApplication
 from launcher import BOTS, Launcher
 from src.launcher import default_settings
 from src.launcher_activity import Event, parse_event
+from src.trivia_history import Recent
 
 
 def render(app, directory, bot, theme):
     prefs = dict(default_settings(), theme=theme)
     with patch("launcher.load_settings", return_value=prefs), \
+            patch("launcher.launcher_recent", return_value=Recent()) as history, \
             patch("launcher.save_settings"), patch("src.account.account_name", return_value=None), \
             patch("launcher.start_process", side_effect=AssertionError("No bot in preview")):
         window = Launcher()
@@ -51,11 +54,22 @@ def render(app, directory, bot, theme):
                 capture("progress")
                 window.pin_trivia(False)
                 window.lock(False)
-                window.progress.reset()
+                history.return_value = Recent(10, frozenset(str(i) for i in range(10)),
+                                              time.time() + 21 * 3600 + 43 * 60 + 17)
+                window.select(bot)
+                capture("countdown")
+                history.return_value = Recent(10, frozenset({"one", "two", "three"}),
+                                              time.time() + 3600)
                 window.select(bot)
             window.log.add(Event("info", "Checking the sign-in form", "login.form"))
             window.log.add(Event("success", "Signed in to Wizard101", "login.verified"))
+            if bot == "Trivia":
+                window.log.add(parse_event("Opening quiz 3 of 10"))
+                window.log.add(parse_event("Reading trivia question 12"))
+                window.log.add(parse_event("Starting reward claiming process"))
+                window.log.add(parse_event("Reward flow completed"))
             window.set_log(True)
+            window.log.animator.motion.setCurrentTime(420)
             capture("activity")
         finally:
             window.close()

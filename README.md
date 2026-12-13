@@ -17,7 +17,9 @@ returns to the selected bot and clears unsaved credentials.
 The launcher stays visible in the upper right during trivia. Drag the title bar
 if it covers part of the page. The ring counts quizzes after the reward flow
 is confirmed. The 12 ticks show the current question in green and previous
-questions in the foreground color. Counts stay visible until the next run.
+questions in the foreground color. On the last question the bot looks for
+the full **Claim Your Reward** button. It counts a quiz only after both
+claim steps and the **Take Another Quiz** confirmation.
 For manual sign-in, use the command-line option below and follow the terminal prompts.
 
 Both paths require the Windows accessibility adapter. Before opening any quiz,
@@ -36,12 +38,33 @@ away from that window and resumes checking without retyping your password.
 
 Press **F8** during a run or click **Stop**.
 The bot may take a moment to finish its current action. The launcher returns
-to its normal position when the bot exits. Expand **Activity** for the log. It opens automatically
-on failure. Stopping leaves the browser and game open.
+to its normal position when the bot exits. **Activity** starts collapsed.
+Open it to see the latest steps or diagnose a failure. Stopping leaves the browser and game open.
 
 Trivia can submit answers and attempt to claim rewards. Stay present and review
 the site's rules before running it. A completed run does not verify the account
 balance. See [the trivia review](TRIVIA_REVIEW.md) for limitations.
+
+## Resume trivia and estimate the next run
+
+Automatic sign-in saves each confirmed quiz immediately, even if a later
+quiz fails. **Resume Trivia** skips those quizzes. After a full batch,
+the button becomes a countdown. It returns to **Launch Trivia** at zero.
+The launcher never starts another run on its own.
+
+[KingsIsle](https://kingsisleblog.com/2020/06/03/freekigames-trivia-quizzes-location-change/)
+describes a daily limit of 10 quizzes, with each quiz eligible once per day.
+A [Wizard101 administrator](https://www.wizard101.com/forum/halstons-laboratory/trivia-8ad6a416473e3efb01477d4105256ed6)
+estimates about 22 hours. The launcher uses that estimate for each quiz
+in a partial batch. For a full batch, it waits 22 hours from the last
+confirmation so the whole set can be repeated. The website determines
+actual eligibility and may reset at a different time.
+
+Progress lives in `%LOCALAPPDATA%\W101 Bot Launcher\trivia.sqlite3`.
+It contains a hash of the account name, quiz identifiers and UTC timestamps.
+The launcher clears expired entries when it checks progress, including
+after a restart. The countdown only reflects automatic runs on this PC.
+Manual sign-in does not establish which saved account to update.
 
 ## Manage the shared Wizard101 account
 
@@ -118,7 +141,7 @@ For direct trivia startup, double-click **run_trivia_bot.bat** or run
 ### Preview without starting a bot
 
 Run `.\venv\Scripts\python.exe -m tools.preview_launcher` to render the launcher,
-settings, progress and activity panels in both themes to `%TEMP%\w101-preview`.
+settings, progress, countdown and activity panels in both themes to `%TEMP%\w101-preview`.
 The command uses synthetic data and hidden Qt widgets. It does not read your
 saved account, control the desktop or launch a bot. Optional arguments include
 `--bot Gardening`, `--theme Light` and `--output PATH`.

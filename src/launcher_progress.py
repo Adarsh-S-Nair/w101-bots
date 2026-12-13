@@ -1,4 +1,6 @@
 """Event-driven trivia progress. One arc per quiz, one tick per question."""
+from datetime import datetime
+
 from PySide6.QtCore import QEasingCurve, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -18,10 +20,12 @@ class TriviaProgress(QWidget):
         self.motion.valueChanged.connect(self.update_frame)
         self.reset()
 
-    def reset(self):
+    def reset(self, total=0, completed=0, reset_at=None):
         self.motion.stop()
         self.fraction = 1.0
-        self.total = self.completed = self.quiz = self.question = 0
+        self.total, self.completed = total, completed
+        self.quiz = self.question = 0
+        self.reset_at = reset_at
         self.refresh()
 
     def update_frame(self, value):
@@ -31,6 +35,9 @@ class TriviaProgress(QWidget):
     def consume(self, event):
         if event.code == "quiz.plan":
             self.total = event.total
+        elif event.code == "quiz.resume":
+            self.reset(event.total, event.number)
+            return
         elif event.code == "quiz.open":
             self.total, self.quiz, self.question = event.total, event.number, 0
         elif event.code == "quiz.question":
@@ -47,11 +54,18 @@ class TriviaProgress(QWidget):
 
     def refresh(self):
         self.finished = self.quiz > 0 and self.quiz == self.completed
-        if self.quiz:
+        if self.reset_at:
+            self.title = "All quizzes complete"
+            due = datetime.fromtimestamp(self.reset_at).strftime("%a, %I:%M %p").replace(" 0", " ")
+            self.caption = f"Estimated reset · {due}"
+        elif self.quiz:
             self.title = f"Quiz {self.quiz} of {self.total}"
             self.caption = f"Question {self.question} of 12" if self.question else "Opening quiz…"
             if self.finished:
                 self.caption = "12 questions complete"
+        elif self.completed:
+            self.title = f"{self.completed} of {self.total} complete"
+            self.caption = "Resume with the next quiz"
         else:
             self.title = f"{self.total} quizzes" if self.total else "Quiz progress"
             self.caption = "12 questions per quiz"
@@ -94,8 +108,12 @@ class TriviaProgress(QWidget):
         text((5, 46, 76, 20), "done", 12, muted, True)
         x = 108
         width = self.width() - x
-        text((x, 7, width, 24), self.title, 16, ink, bold=True)
-        text((x, 33, width, 20), self.caption, 13, muted)
+        summary = self.completed and not self.quiz
+        text((x, 18 if summary else 7, width, 24), self.title, 16, ink, bold=True)
+        text((x, 45 if summary else 33, width, 20), self.caption, 13, muted)
+        if summary:
+            painter.end()
+            return
         length = (width - 11 * 4) / 12
         for i in range(12):
             tick = QRectF(x + i * (length + 4), 67, length, 5)

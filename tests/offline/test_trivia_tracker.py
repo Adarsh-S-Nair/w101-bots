@@ -8,12 +8,13 @@ from typing import Dict, Optional, Any, List
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
+from src.trivia_history import RESET_HOURS
 
 path = Path(__file__).resolve().parents[2] / 'src/utils/bot_execution_tracker.py'
 tree = ast.parse(path.read_text())
 tree.body = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in
              ('BotExecutionTracker', 'TriviaBotTracker')]
-ns = dict(json=json, os=os, datetime=datetime, timedelta=timedelta,
+ns = dict(json=json, os=os, datetime=datetime, timedelta=timedelta, RESET_HOURS=RESET_HOURS,
           Dict=Dict, Optional=Optional, Any=Any, List=List, logger=Mock())
 exec(compile(tree, str(path), 'exec'), ns)
 Tracker = ns['TriviaBotTracker']

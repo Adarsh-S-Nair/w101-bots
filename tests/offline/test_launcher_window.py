@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 if importlib.util.find_spec("PySide6"):
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QAbstractAnimation, Qt, QTimer
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
     from launcher import Launcher
@@ -28,6 +28,10 @@ class WindowTests(unittest.TestCase):
         report = patch("src.launcher_feed.REPORT", self.report)
         report.start()
         self.addCleanup(report.stop)
+        from src.trivia_history import Recent
+        history = patch("launcher.launcher_recent", return_value=Recent())
+        self.read_history = history.start()
+        self.addCleanup(history.stop)
         settings = dict(theme="Dark", gardening="Full workflow", farming="Already in game")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
@@ -206,8 +210,61 @@ class WindowTests(unittest.TestCase):
         w.output.put(None)
         w.poll()
         self.assertIn("quiz.unknown", self.report.read_text(encoding="utf-8"))
-        self.assertTrue(w.log.isVisible())
+        self.assertTrue(w.log.isHidden())
         self.assertIn("Run failed", w.status.text())
+
+    def test_partial_progress_and_full_countdown_follow_wall_clock(self):
+        from src.trivia_history import Recent
+        w = self.window
+        now = 1800000000
+        with patch("launcher.time.time", return_value=now) as clock:
+            self.read_history.return_value = Recent(2, frozenset({"one"}), now + 3600)
+            w.select("Trivia")
+            self.assertEqual(w.progress.completed, 1)
+            self.assertEqual(w.action.text(), "Resume Trivia")
+            w.action.click()
+            self.assertEqual(w.progress.completed, 1)
+            self.read_history.return_value = Recent(2, frozenset({"one", "two"}), now + 3661)
+            self.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+            self.assertTrue(w.action.isHidden())
+            self.assertTrue(w.countdown.isVisible())
+            self.assertIn("01:01:01", w.countdown.text())
+            self.assertEqual(w.progress.completed, 2)
+            w.toggle_run()
+            self.start_process.assert_called_once()
+            w.select("Farming")
+            self.assertTrue(w.countdown.isHidden())
+            self.assertTrue(w.action.isVisible())
+            w.select("Trivia")
+            clock.return_value += 1
+            w.update_reset()
+            self.assertIn("01:01:00", w.countdown.text())
+            self.read_history.return_value = Recent(2)
+            clock.return_value += 3660
+            w.update_reset()
+            self.assertTrue(w.action.isVisible())
+            self.assertEqual(w.action.text(), "Launch Trivia")
+            self.assertEqual(w.progress.completed, 0)
+            self.assertTrue(w.countdown.isHidden())
+            self.assertFalse(w.reset_timer.isActive())
+
+    def test_activity_animates_only_when_visible(self):
+        from src.launcher_activity import parse_event
+        panel = self.window.log
+        animation = panel.animator.motion
+        panel.add(parse_event("Opening quiz 1 of 10"))
+        self.assertEqual(animation.state(), QAbstractAnimation.State.Stopped)
+        self.window.activity.click()
+        self.assertEqual(animation.state(), QAbstractAnimation.State.Running)
+        self.assertTrue(panel.animator.reveal_all)
+        panel.add(parse_event("Reading trivia question 5"))
+        self.assertFalse(panel.animator.reveal_all)
+        animation.setCurrentTime(120)
+        self.window.grab()
+        self.window.activity.click()
+        self.assertEqual(animation.state(), QAbstractAnimation.State.Stopped)
 
     def test_focus_pause_does_not_take_focus_or_request_login(self):
         w = self.window

@@ -30,6 +30,8 @@ STEPS = {
     "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
     "Clicked second Login after CAPTCHA": ("login.finish", "Clicked Log in after the CAPTCHA"),
     "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
+    "Clicked first reward button": ("reward.first", "First claim sent"),
+    "Clicked second reward button": ("reward.second", "Checking for reward confirmation"),
     "Starting launcher automation": ("game.start", "Opening Wizard101"),
     "Starting login automation": ("game.login", "Checking the Wizard101 login form"),
     "Login button clicked successfully": ("game.submitted", "Submitted the game login"),
@@ -55,6 +57,9 @@ FAILURES = {
     "Answer option not found": ("quiz.option", "Couldn’t match the answer on screen"),
     "Answer transition unconfirmed": ("quiz.transition", "The next question didn’t appear"),
     "Reward flow not confirmed": ("reward.unconfirmed", "Check the reward screen in Chrome"),
+    "First reward button not confirmed": ("reward.first_missing", "Couldn’t find the first reward button"),
+    "Second reward button not confirmed": ("reward.second_missing", "Check the second claim step in Chrome"),
+    "Could not access local quiz history": ("quiz.storage", "Couldn’t read or save local quiz progress"),
     "Sign-in could not be verified": ("login.blocked", "Couldn’t verify sign-in. No quizzes started"),
 }
 SESSION = {
@@ -130,6 +135,10 @@ def parse_event(line):
     if plan and int(plan[1]):
         return ProgressEvent("info", f"{plan[1]} quizzes loaded", "quiz.plan",
                              source, total=int(plan[1]))
+    resumed = re.fullmatch(r"Resuming trivia with (\d{1,4}) of (\d{1,4}) complete", line)
+    if resumed and 0 < int(resumed[1]) <= int(resumed[2]):
+        return ProgressEvent("info", f"{resumed[1]} of {resumed[2]} quizzes already complete",
+                             "quiz.resume", source, number=int(resumed[1]), total=int(resumed[2]))
     for prefix, (code, title) in STEPS.items():
         if line.startswith(prefix):
             return event("info", code, title)
