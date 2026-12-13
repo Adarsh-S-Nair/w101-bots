@@ -1,11 +1,12 @@
 """Image-selected credential entry and Login submission."""
 import logging
+import random
 import sys
 import time
 from pathlib import Path
 from urllib.parse import urlparse
-from src.utils.foreground_browser import is_chrome_foreground
 from src.utils.trivia_auth import ChromeLogin, UnsafeLoginState, label
+from src.utils.trivia_session import chrome_handle
 
 logger = logging.getLogger("w101_bot")
 
@@ -18,12 +19,21 @@ def is_trivia_page_url(value):
             and url.path == "/game/trivia" and not url.query and not url.fragment)
 
 
+def type_character(character):
+    """Send literal Unicode key events, including punctuation, without a key-string parser."""
+    from pywinauto.keyboard import KeyAction
+    # Windows keyboard input uses UTF-16 units, including pairs for non-BMP text.
+    data = character.encode('utf-16-le')
+    for i in range(0, len(data), 2):
+        KeyAction(chr(int.from_bytes(data[i:i + 2], 'little'))).run()
+
+
 class ImageLogin:
     # Regions are (left, top, width, height) relative to the login template.
     USER = (54, 75, 118, 23)
     PASSWORD = (54, 103, 118, 23)
     BUTTON = (35, 131, 149, 23)
-    KEY_INTERVAL_SECONDS = 0.05
+    KEY_INTERVAL_SECONDS = (0.075, 0.115)
 
     def __init__(self, gui, desktop, window, foreground_matches, template, sleep=time.sleep):
         self.gui, self.desktop = gui, desktop
@@ -120,37 +130,38 @@ class ImageLogin:
                 raise UnsafeLoginState()
             self.guard()
 
-        self.wait_for_field(focus)
+        # Only the username receives programmatic focus. The password must
+        # receive focus from Tab, on the exact control identified beforehand.
+        if not password:
+            self.wait_for_field(focus)
         self.wait_for_field(focused)
         self.stage = f'image_{field_name}_entry'
         logger.info("Entering password" if password else "Entering username")
-        # Use the verified field directly when Chrome exposes a writable UIA
-        # pattern. Don't retry a partially completed write through another API.
+        # Use the value pattern only for its read-only flag.
         try:
             pattern = control.iface_value
         except Exception as exc:
             if not isinstance(exc, AttributeError) and type(exc).__name__ != 'NoPatternInterfaceError':
                 raise
             pattern = None
-        if pattern is not None:
-            if pattern.CurrentIsReadOnly:
-                raise UnsafeLoginState()
-            focused()
-            pattern.SetValue(value)
-            validate()
-            return
-        if not value.isascii():
+        if pattern is not None and pattern.CurrentIsReadOnly:
             raise UnsafeLoginState()
         focused()
         self.gui.hotkey('ctrl', 'a', _pause=False)
         # Recheck the destination before typing each character.
         for index, character in enumerate(value):
             if index:
-                self.sleep(self.KEY_INTERVAL_SECONDS)
+                self.sleep(random.uniform(*self.KEY_INTERVAL_SECONDS))
             focused()
-            self.gui.write(character, _pause=False)
-        validate()
-        self.guard()
+            type_character(character)
+        if not password:
+            self.stage = 'image_password_focus'
+            self.sleep(random.uniform(0.12, 0.18))
+            focused()
+            self.gui.press('tab', _pause=False)
+            self.sleep(random.uniform(0.10, 0.16))
+        else:
+            focused()
 
     def run(self, username, password):
         if not username or not password:
@@ -190,24 +201,19 @@ class ImageLogin:
         return {'authenticated': False, 'reason': 'image_login_submitted'}
 
 
-def try_image_login(username, password, template):
+def try_image_login(username, password, template, handle):
     stage = 'image_accessibility_setup'
     login = None
     try:
-        if sys.platform != 'win32' or not is_chrome_foreground():
+        if sys.platform != 'win32' or not handle or chrome_handle() != handle:
             return {'authenticated': False, 'reason': 'chrome_not_foreground'}
-        import ctypes
-        from ctypes import wintypes
         import pyautogui
         from pywinauto import Desktop
-        # Bind the session to the Chrome window that is currently active.
-        user32 = ctypes.WinDLL('user32', use_last_error=True)
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        handle = user32.GetForegroundWindow()
+        # Keep sign-in and post-click verification bound to the same window.
         desktop = Desktop(backend='uia')
         window = desktop.window(handle=handle).wrapper_object()
         login = ImageLogin(pyautogui, desktop, window,
-                           lambda: is_chrome_foreground() and user32.GetForegroundWindow() == handle,
+                           lambda: chrome_handle() == handle,
                            Path(template))
         return login.run(username, password)
     except Exception:

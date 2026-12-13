@@ -152,12 +152,14 @@ def _window(handle):
     return Desktop(backend="uia").window(handle=handle).wrapper_object()
 
 
-def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, attempts=16):
+def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, attempts=16,
+                     focus_attempts=240):
     """Require two consecutive positive checks. Navigation/focus changes reset them."""
     if not handle:
         return "wrong_window"
     previous, state = None, "unconfirmed"
     remaining = attempts
+    missed = 0
     while remaining > 0:
         if previous is not None:
             sleep(0.5)
@@ -180,6 +182,25 @@ def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, 
             # Keep waiting while the user solves it. No input or blind retries.
             previous = state
             continue
+        if state == "wrong_window":
+            # Focus changes (including browser popups) aren't failed checks.
+            # Allow two minutes away from Chrome without switching windows.
+            if focus_attempts <= 0:
+                return state
+            focus_attempts -= 1
+            missed += 1
+            if missed == 3:
+                logger.warning("Waiting for the original Chrome window")
+            previous = state
+            continue
+        if missed:
+            if missed >= 3:
+                logger.info("Original Chrome window is back")
+            # A focus change invalidates any single positive observation.
+            remaining = max(remaining, 2)
+            missed = 0
+        if state != previous:
+            logger.info("Trivia session check (%s)", state)
         if state == "captcha" or state == previous == "verified":
             return state
         remaining -= 1

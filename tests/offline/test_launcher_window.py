@@ -165,6 +165,27 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.log.isVisible())
         self.assertIn("Run failed", w.status.text())
 
+    def test_focus_pause_does_not_take_focus_or_request_login(self):
+        w = self.window
+        w.settings["delay"] = "No delay"
+        w.action.click()
+        with patch("launcher.QApplication.alert") as alert:
+            w.output.put("[W101:WARNING:trivia_session:192] Waiting for the original Chrome window")
+            w.poll()
+            self.assertIn("Waiting for Chrome", w.status.text())
+            self.assertTrue(w.isMinimized())
+            alert.assert_called_once_with(w)
+        w.output.put("[W101:INFO:trivia_session:198] Original Chrome window is back")
+        w.poll()
+        self.assertIn("Running", w.status.text())
+        self.assertFalse(w.waiting_on_chrome)
+        self.assertFalse(w.confirm.isVisible())
+        self.process.stdin.write.assert_not_called()
+        self.process.poll.return_value = 0
+        w.output.put(None)
+        w.poll()
+        self.assertIn("login.focus_back", self.report.read_text(encoding="utf-8"))
+
     def test_captcha_handoff_and_diagnostics(self):
         w = self.window
         w.settings["delay"] = "No delay"

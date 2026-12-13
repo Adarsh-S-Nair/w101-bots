@@ -22,6 +22,13 @@ checks the configured account when available. If those checks fail, the bot
 stops and shows the reason in Activity. It never solves a CAPTCHA. If a
 completed check remains unrecognizable, press F8 and use Manual mode.
 
+Automatic sign-in types your username, presses **Tab**, checks that the
+password field has focus and types your password. It pauses 75–115 ms
+between characters. Losing focus during typing stops entry immediately.
+If Chrome loses focus during verification after **Log in**, bring the
+original trivia window back to the front. The bot allows up to two minutes
+away from that window and resumes checking without retyping your password.
+
 Press **F8** during the countdown or a run, or restore the window and click **Stop**.
 The bot may take a moment to finish its current action. The launcher reopens
 when the bot exits. Expand **Activity** for the log. It opens automatically

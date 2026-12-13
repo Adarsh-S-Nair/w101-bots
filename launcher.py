@@ -284,7 +284,13 @@ class Launcher(QWidget):
                 event = parse_event(line)
                 if event:
                     self.log.add(event)
-                    if self.waiting_on_chrome and event.code in ("login.finish", "login.verified"):
+                    if not self.stopping and event.code == "login.focus_wait":
+                        self.waiting_on_chrome = True
+                        self.status_text("Waiting for Chrome", "warning")
+                        self.hint.setText("Bring the original Chrome trivia window to the front.")
+                        QApplication.alert(self)
+                    elif not self.stopping and self.waiting_on_chrome and event.code in (
+                            "login.focus_back", "login.finish", "login.verified"):
                         self.waiting_on_chrome = False
                         self.status_text("Running")
                         self.hint.setText("Keep the Chrome trivia tab in front. Press F8 to stop.")

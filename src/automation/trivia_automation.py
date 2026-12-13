@@ -380,7 +380,7 @@ class TriviaAutomation(AutomationBase):
                 return ActionResult.failure_result(str(error))
             try:
                 auth = try_image_login(username, password,
-                                       config.get_trivia_template_path("login_field.png"))
+                                       config.get_trivia_template_path("login_field.png"), handle)
             finally:
                 del password
             source = auth["reason"]

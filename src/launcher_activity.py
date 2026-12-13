@@ -20,6 +20,7 @@ STEPS = {
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
     "Looking for username field": ("login.form", "Checking the sign-in form"),
     "Clicked first Login": ("login.submitted", "Clicked Log in. Checking your account"),
+    "Original Chrome window is back": ("login.focus_back", "Chrome is back. Checking sign-in"),
     "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
     "Clicked second Login after CAPTCHA": ("login.finish", "Clicked Log in after the CAPTCHA"),
     "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
@@ -75,6 +76,9 @@ def parse_event(line):
 
     if line.startswith("Trivia sign-in verified"):
         return event("success", "login.verified", "Signed in to Wizard101")
+    if line == "Waiting for the original Chrome window":
+        return event("warning", "login.focus_wait", "Waiting for the original Chrome window",
+                     "Bring the original trivia window to the front. Sign-in checks will resume.")
     if line.startswith("Game sign-in verified"):
         return event("success", "game.verified", "Signed in to the game launcher")
     if line.startswith("Reward flow completed"):
@@ -90,7 +94,9 @@ def parse_event(line):
         if stage and stage[1].startswith("image_") and stage[2] == "image_or_focus_guard":
             detail = f"{stage[1]} · {stage[2]}"
         title = "Couldn’t verify the login form"
-        if stage and stage[1] in ("image_password_entry", "image_password_focus"):
+        if stage and stage[1] == "image_password_focus":
+            title = "Couldn’t confirm password field focus"
+        elif stage and stage[1] == "image_password_entry":
             title = "Password entry stopped before Log in"
         return event("warning", "login.form_check", title, detail)
     state = re.fullmatch(r"(Waiting for manual sign-in|Sign-in verification stopped) \(([a-z_]+)\)", line)

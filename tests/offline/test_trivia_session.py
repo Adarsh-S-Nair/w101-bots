@@ -105,8 +105,40 @@ class SessionTests(unittest.TestCase):
     def test_wrong_url_or_window_stops(self):
         self.page.iface_value.CurrentValue = TRIVIA_URL + "?wrong"
         self.assertEqual(self.wait(), "wrong_page")
-        with patch("src.utils.trivia_session.chrome_handle", return_value=99):
-            self.assertEqual(wait_for_session(19, "tester", sleep=Mock()), "wrong_window")
+        with patch("src.utils.trivia_session.chrome_handle", return_value=99), \
+                self.assertLogs("w101_bot", level="WARNING"):
+            self.assertEqual(wait_for_session(19, "tester", sleep=Mock(), focus_attempts=3), "wrong_window")
+
+    def test_focus_loss_longer_than_old_timeout_resumes_only_in_original_window(self):
+        # One positive check, twenty polls with another window in front, then
+        # two fresh positive checks. No typing, submission or window switching.
+        handles = [19, 19] + [99] * 20 + [19] * 4
+        with patch("src.utils.trivia_session.chrome_handle", side_effect=handles), \
+                patch("src.utils.trivia_session._window", return_value=self.window) as lookup, \
+                self.assertLogs("w101_bot", level="INFO") as logs:
+            result = wait_for_session(19, "tester", sleep=Mock(), attempts=2)
+        self.assertEqual(result, "verified")
+        self.assertEqual(lookup.call_count, 3)
+        self.assertTrue(all(c.args == (19,) for c in lookup.call_args_list))
+        self.assertEqual(sum("Waiting for the original Chrome window" in s for s in logs.output), 1)
+        self.assertEqual(sum("Original Chrome window is back" in s for s in logs.output), 1)
+        self.submit.iface_invoke.Invoke.assert_not_called()
+        self.window.set_focus.assert_not_called()
+
+    def test_challenge_after_focus_recovery_still_requires_user(self):
+        self.page.descendants.return_value = self.form + [self.captcha]
+        self.captcha.get_toggle_state.return_value = 0
+        with patch("src.utils.trivia_session.chrome_handle", side_effect=[None] * 20 + [19, 19]), \
+                patch("src.utils.trivia_session._window", return_value=self.window), \
+                self.assertLogs("w101_bot", level="WARNING"):
+            self.assertEqual(wait_for_session(19, "tester", sleep=Mock()), "captcha")
+        self.captcha.click.assert_not_called()
+        self.submit.iface_invoke.Invoke.assert_not_called()
+
+    def test_missing_window_never_verifies_or_submits(self):
+        with patch("src.utils.trivia_session._window") as lookup:
+            self.assertEqual(wait_for_session(None, "tester", sleep=Mock()), "wrong_window")
+            lookup.assert_not_called()
 
     def test_late_challenge_cancels_transient_success(self):
         self.page.descendants.side_effect = [[self.user, self.logout], [self.captcha]]
