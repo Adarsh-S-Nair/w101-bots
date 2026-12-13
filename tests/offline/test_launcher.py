@@ -41,10 +41,11 @@ class LauncherTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp, "data", "prefs.json")
             default = load_settings(path)
-            prefs = dict(default, trivia="Manual", delay="5 seconds", gardening="Already in game")
-            save_settings(dict(prefs, unrelated="ignored"), path)
+            prefs = dict(default, trivia="Manual", delay="5 seconds", gardening="Already in game", theme="Light")
+            save_settings(dict(prefs, unrelated="ignored", username="private", password="private"), path)
             self.assertEqual(load_settings(path), prefs)
             self.assertNotIn("unrelated", path.read_text())
+            self.assertNotIn("private", path.read_text())
             path.write_text('{"delay": -10, "trivia": "Manual", "farming": []}')
             self.assertEqual(load_settings(path), dict(default, trivia="Manual"))
             path.write_text("invalid")

@@ -2,18 +2,33 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
-from src import trivia_account as account
-from src.launcher_widgets import GREEN, MUTED, RED, button
+from src import account
+from src.launcher import OPTIONS
+from src.launcher_widgets import Selector, button
 
 
 class AccountSettings(QWidget):
-    def __init__(self, back):
+    def __init__(self, theme, change_theme):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 18, 24, 20)
         layout.setSpacing(8)
-        layout.addWidget(QLabel("Trivia account", objectName="settingsTitle"))
-        layout.addWidget(QLabel("Automatic sign-in  ·  Windows Credential Manager", objectName="muted"))
+        appearance = QHBoxLayout()
+        appearance.addWidget(QLabel("Theme", objectName="caption"))
+        appearance.addStretch()
+        self.theme = Selector("Theme", OPTIONS["theme"])
+        self.theme.setFixedWidth(160)
+        self.theme.set_value(theme)
+        self.theme.changed.connect(change_theme)
+        appearance.addWidget(self.theme)
+        layout.addLayout(appearance)
+        layout.addSpacing(9)
+        line = QWidget(objectName="divider")
+        line.setFixedHeight(1)
+        layout.addWidget(line)
+        layout.addSpacing(9)
+        layout.addWidget(QLabel("Wizard101 account", objectName="settingsTitle"))
+        layout.addWidget(QLabel("Shared by Trivia, Gardening and Farming.", objectName="muted"))
         layout.addSpacing(6)
         self.username = QLineEdit(placeholderText="Wizard101 username")
         self.password = QLineEdit(placeholderText="Password")
@@ -26,7 +41,7 @@ class AccountSettings(QWidget):
             layout.addWidget(QLabel(caption, objectName="caption"))
             layout.addWidget(widget)
             widget.textEdited.connect(self.cancel_remove)
-        self.notice = QLabel(wordWrap=True, textFormat=Qt.PlainText)
+        self.notice = QLabel(wordWrap=True, textFormat=Qt.PlainText, objectName="notice")
         self.notice.setFixedHeight(44)
         layout.addWidget(self.notice)
         actions = QHBoxLayout()
@@ -35,13 +50,13 @@ class AccountSettings(QWidget):
         self.save.setFixedHeight(36)
         actions.addWidget(self.remove)
         actions.addStretch()
-        actions.addWidget(button("cancel", "Back", back))
         actions.addWidget(self.save)
         layout.addLayout(actions)
         self.confirming = False
 
-    def message(self, text, color=MUTED):
-        self.notice.setStyleSheet(f"color: {color}")
+    def message(self, text, color="muted"):
+        self.notice.setStyleSheet(f"color: {self.window().colors[color]}")
+        self.notice_color = color
         self.notice.setText(text)
 
     def refresh(self):
@@ -49,7 +64,7 @@ class AccountSettings(QWidget):
         try:
             name = account.account_name()
         except account.AccountError as error:
-            self.message(str(error), RED)
+            self.message(str(error), "error")
             self.save.setEnabled(False)
             self.remove.hide()
             return
@@ -58,9 +73,9 @@ class AccountSettings(QWidget):
         self.username.setText(name or "")
         self.password.setPlaceholderText("Enter a new password to replace it" if name else "Password")
         if name is None:
-            self.message("Uses environment or .env credentials if configured. Saving here takes priority and leaves .env unchanged.")
+            self.message("Windows Credential Manager will store your sign-in on this PC.")
         elif name:
-            self.message("Saved for your Windows user on this PC. Changes here only update the launcher’s copy.")
+            self.message("Stored in Windows Credential Manager on this PC. Saving updates the account for all bots.")
         else:
             self.message("No saved account. Automatic sign-in won’t use older .env credentials.")
 
@@ -73,18 +88,18 @@ class AccountSettings(QWidget):
 
     def reset(self):
         self.cancel_remove()
-        self.username.clear()
+        self.username.setText("")
         self.password.setText("")
 
     def store(self):
         try:
             account.save_account(self.username.text(), self.password.text())
         except account.AccountError as error:
-            self.message(str(error), RED)
+            self.message(str(error), "error")
         else:
             self.refresh()
             if self.save.isEnabled():
-                self.message("Account saved for automatic trivia sign-in.", GREEN)
+                self.message("Account saved for all bots.", "success")
         finally:
             self.password.setText("")
 
@@ -93,11 +108,11 @@ class AccountSettings(QWidget):
             self.confirming = True
             self.remove.setText("Confirm removal")
             self.save.setEnabled(False)
-            self.message("Remove the saved account from this PC? This won’t change your Wizard101 account or .env.", RED)
+            self.message("Remove sign-in for all bots on this PC? Your Wizard101 account and .env will stay unchanged.", "error")
             return
         try:
             account.remove_account()
         except account.AccountError as error:
-            self.message(str(error), RED)
+            self.message(str(error), "error")
         else:
             self.refresh()

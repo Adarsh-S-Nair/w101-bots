@@ -59,14 +59,15 @@ class BotFramework:
             logger.info("Starting Core Bot Workflow...")
             logger.info("=" * 50)
             
-            # Validate configuration
-            config.validate_config()
+            # An existing game session and browser-only runs need no game launcher.
+            game_already_running = bool(self.core_modules) and ProcessUtils.is_wizard101_running()
+            if self.core_modules and not game_already_running:
+                config.validate_config()
             config.setup_directories()
             
             logger.info("Configuration validated successfully")
             
             # Check initial state once at the beginning
-            game_already_running = ProcessUtils.is_wizard101_running()
             logger.info(f"Initial game state: {'Already running' if game_already_running else 'Fresh startup required'}")
             
             # Execute core modules in sequence based on initial state

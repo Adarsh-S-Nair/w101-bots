@@ -162,10 +162,7 @@ class Config:
     
     def validate_config(self):
         """Validate that required configuration is present"""
-        # Check credentials
-        if not self.USERNAME or not self.PASSWORD:
-            raise ValueError("Wizard101 credentials not found in .env file")
-        
+        # The sign-in step resolves the shared account only when needed.
         # Check launcher path
         if not os.path.exists(self.LAUNCHER_PATH):
             raise FileNotFoundError(f"Wizard101 launcher not found at: {self.LAUNCHER_PATH}")

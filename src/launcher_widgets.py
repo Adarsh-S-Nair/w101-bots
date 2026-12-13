@@ -4,22 +4,22 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
-GREEN = "#65cc98"
-MUTED = "#a5a7b1"
-RED = "#ff918d"
-AMBER = "#ffc882"
-
 PATHS = {
     "brand": '<path fill="currentColor" stroke="none" d="M0 5h4l3 10 3-10h3L9 19H5zM11 19l4.5-14h3.7l-4.6 14zM18 19l1.3-4h4L22 19z"/>',
     "minimize": '<path d="M5 12h14"/>',
     "close": '<path d="M5 5l14 14M19 5L5 19"/>',
+    "settings": ('<circle cx="12" cy="12" r="3.3"/>'
+                 '<path d="M10 2h4l.6 2.5 2 .9 2.3-1.3 2.9 3-1.3 2.2.9 2 2.1.7v3.8'
+                 'l-2.5.7-.8 1.9 1.1 2.1-2.9 2.9-2.2-1.3-1.9.8-.7 2.4h-4l-.7-2.4'
+                 '-1.9-.8-2.2 1.3-2.9-2.9 1.1-2.1-.8-1.9-2.5-.7V12l2.5-.7.9-2'
+                 '-1.3-2.2 2.9-3 2.3 1.3 2-.9Z" transform="translate(2 1) scale(.83)"/>'),
     "down": '<path d="m6 9 6 6 6-6"/>',
     "up": '<path d="m6 15 6-6 6 6"/>',
     "check": '<path d="m5 12 5 5L20 7"/>',
 }
 
 
-def pixmap(name, color=MUTED, size=18):
+def pixmap(name, color, size=18):
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
            f'fill="none" stroke="{color}" stroke-width="1.75" stroke-linejoin="round" '
            f'stroke-linecap="round">{PATHS[name]}</svg>').replace("currentColor", color)
@@ -32,13 +32,10 @@ def pixmap(name, color=MUTED, size=18):
     return image
 
 
-def button(name, label, callback, icon=None, color=MUTED):
+def button(name, label, callback):
     widget = QPushButton(label, objectName=name)
     widget.setCursor(Qt.PointingHandCursor)
     widget.clicked.connect(callback)
-    if icon:
-        widget.setIcon(QIcon(pixmap(icon, color)))
-        widget.setIconSize(QSize(17, 17))
     return widget
 
 
@@ -49,22 +46,36 @@ class TitleBar(QWidget):
         layout.setContentsMargins(22, 0, 0, 0)
         layout.setSpacing(0)
         self.setFixedHeight(42)
-        mark = QLabel()
-        mark.setPixmap(pixmap("brand", "#e2e5eb", 19))
-        layout.addWidget(mark)
+        self.mark = QLabel()
+        layout.addWidget(self.mark)
         layout.addSpacing(8)
-        layout.addWidget(QLabel("<b>W101</b> <span style='color:#a5a7b1'>Launcher</span>"))
+        layout.addWidget(QLabel("<b>W101</b>"))
+        layout.addSpacing(4)
+        layout.addWidget(QLabel("Launcher", objectName="muted"))
         layout.addStretch()
-        self.settings = button("settings", "Settings", window.toggle_settings)
-        self.settings.setFixedSize(76, 32)
-        layout.addWidget(self.settings)
-        layout.addSpacing(6)
-        for name, callback in (("minimize", window.showMinimized), ("close", window.close)):
-            control = button(name, "", callback, name)
+        self.controls = {}
+        for name, callback in (("settings", window.toggle_settings),
+                               ("minimize", window.showMinimized), ("close", window.dismiss)):
+            control = button(name, "", callback)
             control.setFocusPolicy(Qt.TabFocus)
             control.setAccessibleName(name.title())
+            control.setToolTip(name.title())
+            control.setIconSize(QSize(18, 18))
             control.setFixedSize(42, 41)
             layout.addWidget(control)
+            self.controls[name] = control
+        self.settings = self.controls["settings"]
+
+    def editing(self, opened):
+        self.settings.setVisible(not opened)
+        label = "Close settings" if opened else "Close launcher"
+        self.controls["close"].setAccessibleName(label)
+        self.controls["close"].setToolTip(label)
+
+    def recolor(self, colors):
+        self.mark.setPixmap(pixmap("brand", colors["text"], 19))
+        for name, control in self.controls.items():
+            control.setIcon(QIcon(pixmap(name, colors["secondary"])))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -87,7 +98,6 @@ class Selector(QPushButton):
         layout.setSpacing(9)
         self.label = QLabel()
         self.arrow = QLabel()
-        self.arrow.setPixmap(pixmap("down", MUTED, 20 if heading else 16))
         layout.addWidget(self.label)
         if not heading:
             layout.addStretch()
@@ -102,6 +112,10 @@ class Selector(QPushButton):
         self.choices = choices
         self.setToolTip(title)
 
+    def recolor(self, colors):
+        self.arrow.setPixmap(pixmap("down", colors["muted"], 20 if self.heading else 16))
+        self.check = QIcon(pixmap("check", colors["text"]))
+
     def set_value(self, value):
         self.label.setText(value)
         self.setAccessibleName(f"{self.title}, {value}")
@@ -114,7 +128,7 @@ class Selector(QPushButton):
         menu.setMinimumWidth(max(190, self.width()))
         for value in self.choices:
             selected = value == self.label.text()
-            icon = QIcon(pixmap("check", "#e2e5eb")) if selected else QIcon()
+            icon = self.check if selected else QIcon()
             action = menu.addAction(icon, value)
             if selected:
                 menu.setActiveAction(action)

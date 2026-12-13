@@ -10,9 +10,8 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QHeaderView, QLabel,
 
 from src.launcher import ROOT
 from src.launcher_activity import timestamp
-from src.launcher_widgets import AMBER, GREEN, MUTED, RED, button
+from src.launcher_widgets import button
 
-COLORS = {"success": GREEN, "warning": AMBER, "error": RED, "info": "#90b7fa"}
 LABELS = {"success": "Done", "warning": "Check", "error": "Error", "info": "Step"}
 REPORT = ROOT / "logs" / "launcher-latest.jsonl"
 
@@ -67,6 +66,17 @@ class ActivityPanel(QWidget):
         self.history.clear()
         self.caption.setText("No recent activity")
 
+    def recolor(self, colors):
+        self.colors = colors
+        for i in range(self.rows.topLevelItemCount()):
+            self.style_row(self.rows.topLevelItem(i))
+
+    def style_row(self, row):
+        level = row.data(1, Qt.UserRole)
+        row.setForeground(0, QColor(self.colors[level]))
+        row.setForeground(2, QColor(self.colors["muted"]))
+        row.child(0).setForeground(0, QColor(self.colors["muted"]))
+
     def copy_details(self):
         if self.history:
             QApplication.clipboard().setText("\n".join(self.history))
@@ -98,8 +108,7 @@ class ActivityPanel(QWidget):
                 self.rows.takeTopLevelItem(0)
         row = QTreeWidgetItem(self.rows, [LABELS[event.level], event.title, stamp[11:19]])
         row.setData(0, Qt.UserRole, event.code)
-        row.setForeground(0, QColor(COLORS[event.level]))
-        row.setForeground(2, QColor(MUTED))
+        row.setData(1, Qt.UserRole, event.level)
         row.setTextAlignment(2, Qt.AlignCenter)
         row.setSizeHint(0, QSize(55, 33))
         row.setToolTip(1, event.title)
@@ -109,6 +118,6 @@ class ActivityPanel(QWidget):
         if event.detail:
             detail = event.detail + "\n" + detail
         child.setText(0, detail)
-        child.setForeground(0, QColor(MUTED))
+        self.style_row(row)
         child.setSizeHint(0, QSize(0, 49 if event.detail else 30))
         self.rows.scrollToBottom()

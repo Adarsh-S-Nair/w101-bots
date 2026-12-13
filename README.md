@@ -4,10 +4,13 @@ On Windows, double-click **Launch W101.bat**. The launcher uses the project's
 `venv` or `.venv` and opens on **Trivia**. Opening the launcher does not run a bot.
 Click the bot name to switch bots. Drag the top bar to move the window.
 The window expands when you open **Activity** or need to confirm sign-in.
+Click the gear to manage the shared account and choose **Dark**, **Light**
+or **System**. Theme changes save immediately. In settings, **×** or **Esc**
+returns to the selected bot and clears unsaved credentials.
 
 ## Run trivia
 
-1. Open **Settings** to save your trivia account. Pick **Automatic** to use it or **Manual** to sign in yourself in Chrome.
+1. Click the gear to save your Wizard101 account. Pick **Automatic** to use it or **Manual** to sign in yourself in Chrome.
 2. Choose a start delay and click **Launch Trivia**. The window minimizes and the bot opens Chrome. Keep the trivia tab in front and let the bot control the mouse and keyboard.
 3. In Automatic mode, the bot checks the form and clicks **Log in**. Only a detected CAPTCHA prompts you. Solve it in Chrome and keep the tab in front. When the check clears, the bot activates the second **Log in** button once if needed. If sign-in already succeeded, it skips that button. No launcher confirmation is required.
 4. For manual sign-in, sign in at [Wizard101 Trivia](https://www.wizard101.com/game/trivia), check the account, click **I’m signed in** and focus that tab within five seconds.
@@ -28,18 +31,20 @@ Trivia can submit answers and attempt to claim rewards. Stay present and review
 the site's rules before running it. A completed run does not verify the account
 balance. See [the trivia review](TRIVIA_REVIEW.md) for limitations.
 
-## Manage the trivia account
+## Manage the shared Wizard101 account
 
-**Settings** saves one username and password in Windows Credential Manager
-under `W101 Bot Launcher/Trivia` for this Windows user on this PC. To replace
+Trivia, Gardening and Farming share one username and password for automatic
+sign-in, including runs started from the command line. The launcher keeps
+the original Windows Credential Manager entry `W101 Bot Launcher/Trivia`
+so an account you already saved works for all three bots. To replace
 the saved pair, enter both fields and click **Save account**. The password
 field opens empty. Use **Remove** and confirm to delete the launcher’s copy.
 These actions do not change your password on the website.
 
-Before the first save, Automatic mode can use the existing environment or
-`.env` values. After removal, it does not silently switch back to them.
+Before the first save, all bots can use the existing environment or
+`.env` values. After removal, the bots do not silently switch back to them.
 The launcher never edits `.env`, so any existing plaintext password there
-remains. The game bots still use their own existing environment configuration.
+remains.
 The vault password is never placed in launcher preferences, command arguments,
 environment variables, the clipboard or activity reports. Treat other apps
 running under your Windows account as trusted. They may access saved credentials.
@@ -65,7 +70,12 @@ has more detail and may contain local paths. Review it before sharing.
 | Already in game | Skips startup and runs the bot in the current game window |
 | Game startup only | Starts the game and signs in without running bot tasks |
 
-The launcher saves the delay and per-bot selections in `data/launcher.json`.
+When game startup requires sign-in, keep the Wizard101 launcher in front.
+The bot replaces a remembered username, checks the form and enters the
+shared password. Game login supports printable ASCII characters. If the
+form cannot be verified, sign in yourself and choose **Already in game**.
+
+The launcher saves the theme, delay and per-bot selections in `data/launcher.json`.
 Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line
@@ -84,10 +94,19 @@ python -m venv venv
 ```
 
 The last install adds the Windows accessibility adapter for trivia.
-For game workflows, configure the launcher path and credentials
-using `env.example` as a guide. OCR features also use the Tesseract executable.
+For game workflows, check the launcher path in `config/config.yaml` or set
+`WIZARD101_LAUNCHER_PATH`. Save your account using the gear.
+OCR features also use the Tesseract executable.
 
 For direct trivia startup, double-click **run_trivia_bot.bat** or run
 `.\venv\Scripts\python.exe main.py --type trivia --custom-only`. Add
 `--manual-login` to skip automatic sign-in. For the offline tests, run
 `.\venv\Scripts\python.exe -m unittest discover tests/offline`.
+
+### Preview without starting a bot
+
+Run `.\venv\Scripts\python.exe -m tools.preview_launcher` to render the launcher,
+settings and activity panels in both themes to `%TEMP%\w101-preview`.
+The command uses synthetic data and hidden Qt widgets. It does not read your
+saved account, control the desktop or launch a bot. Optional arguments include
+`--bot Gardening`, `--theme Light` and `--output PATH`.

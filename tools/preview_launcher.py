@@ -1,0 +1,60 @@
+"""Render the real Qt components with synthetic data, without desktop interaction."""
+import argparse
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from launcher import BOTS, Launcher
+from src.launcher import default_settings
+from src.launcher_activity import Event
+
+
+def render(app, directory, bot, theme):
+    prefs = dict(default_settings(), theme=theme)
+    with patch("launcher.load_settings", return_value=prefs), \
+            patch("launcher.save_settings"), patch("src.account.account_name", return_value=None), \
+            patch("launcher.start_process", side_effect=AssertionError("No bot in preview")):
+        window = Launcher()
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.select(bot)
+        window.show()
+
+        def capture(view):
+            app.processEvents()
+            target = directory / f"{bot.lower()}-{theme.lower()}-{view}.png"
+            if not window.grab().save(str(target)):
+                raise OSError(f"Failed to render {target}")
+            print(target)
+
+        try:
+            capture("home")
+            window.toggle_settings()
+            capture("settings")
+            window.dismiss()
+            window.log.add(Event("info", "Checking the sign-in form", "login.form"))
+            window.log.add(Event("success", "Signed in to Wizard101", "login.verified"))
+            window.set_log(True)
+            capture("activity")
+        finally:
+            window.close()
+            window.deleteLater()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bot", choices=BOTS, default="Trivia")
+    parser.add_argument("--theme", choices=["Dark", "Light", "Both"], default="Both")
+    parser.add_argument("--output", type=Path, default=Path(tempfile.gettempdir(), "w101-preview"))
+    args = parser.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)
+    app = QApplication([])
+    app.setStyle("Fusion")
+    for theme in ("Dark", "Light") if args.theme == "Both" else (args.theme,):
+        render(app, args.output, args.bot, theme)
+
+
+if __name__ == "__main__":
+    main()

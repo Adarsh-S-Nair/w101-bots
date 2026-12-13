@@ -1,7 +1,8 @@
-"""A single per-Windows-user trivia account. Never export the vault secret."""
+"""Shared Wizard101 sign-in for browser and game bots."""
 import os
 from pathlib import Path
 
+# Keep both original storage keys so existing accounts and removals carry over.
 TARGET = "W101 Bot Launcher/Trivia"
 
 
@@ -43,11 +44,11 @@ def account_name():
 
 
 def credentials(legacy):
-    """Read only in the trivia worker, immediately before automatic sign-in."""
+    """Resolve both fields together in the worker, never via launcher arguments."""
     record = _read()
     if record is None:
         if _marker().exists():
-            raise AccountError("No saved trivia account. Open Settings to add one.")
+            raise AccountError("Wizard101 account unavailable. Open Settings to add one.")
         return legacy.USERNAME, legacy.PASSWORD
     try:
         return record["UserName"], record["CredentialBlob"].decode("utf-16-le")

@@ -13,7 +13,13 @@ MODES = {"Full workflow": [], "Already in game": ["--custom-only"],
 SIGN_INS = ("Automatic", "Manual")
 DELAYS = ("No delay", "3 seconds", "5 seconds", "10 seconds")
 OPTIONS = {"trivia": SIGN_INS, "gardening": tuple(MODES), "farming": tuple(MODES),
-           "delay": DELAYS}
+           "delay": DELAYS, "theme": ("Dark", "Light", "System")}
+
+
+def default_settings():
+    settings = {key: choices[0] for key, choices in OPTIONS.items()}
+    settings["delay"] = "3 seconds"
+    return settings
 
 
 def load_settings(path=SETTINGS):
@@ -21,8 +27,7 @@ def load_settings(path=SETTINGS):
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         saved = {}
-    settings = {"trivia": SIGN_INS[0], "gardening": "Full workflow",
-                "farming": "Full workflow", "delay": "3 seconds"}
+    settings = default_settings()
     if isinstance(saved, dict):
         for key, choices in OPTIONS.items():
             if saved.get(key) in choices:

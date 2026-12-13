@@ -9,7 +9,7 @@ from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
-from src.utils.process_utils import ProcessUtils
+from src.utils.game_login import GameLogin, UnverifiedForm, launcher_window
 from src.constants import AssetPaths
 from config import config
 
@@ -29,6 +29,8 @@ class LauncherAutomation(AutomationBase):
             if self.initial_game_state:
                 logger.info("Game is already running - skipping launcher automation")
                 return ActionResult.success_result("Game already running - launcher automation skipped")
+            if launcher_window(config.LAUNCHER_PATH):
+                return self.wait_for_launcher()
             
             # Launch the game
             result = self.launch_game()
@@ -66,57 +68,13 @@ class LauncherAutomation(AutomationBase):
         """Wait for the launcher to fully load"""
         logger.info(f"Waiting for launcher to load (timeout: {timeout}s)")
         
-        # Wait a bit for the launcher process to start
-        import time
-        time.sleep(3.0)
-        
-        # Define multiple criteria for detecting that launcher is ready
-        # Try different elements that might indicate the launcher is loaded
-        
-        # Look for login elements to confirm launcher is ready
-        # Try to find the password field first (most reliable indicator)
-        password_field_criteria = ElementSearchCriteria(
-            name="password_field",
-            element_type=ElementType.INPUT_FIELD,
-            template_path=config.get_launcher_template_path(AssetPaths.LauncherTemplates.PASSWORD_FIELD),
-            confidence_threshold=0.7,
-            metadata={"description": "Password field to confirm launcher is ready"}
-        )
-        
-        # Try to find the password field first
-        result = self.wait_for_element(password_field_criteria, timeout=timeout, check_interval=2.0)
-        
-        if result.success:
-            logger.info("Launcher loaded successfully - password field found")
-            return ActionResult.success_result("Launcher loaded successfully")
-        
-        # If password field not found, try to find the login button as fallback
-        logger.warning("Password field not found, trying login button as fallback...")
-        
-        login_button_criteria = ElementSearchCriteria(
-            name="login_button",
-            element_type=ElementType.BUTTON,
-            template_path=config.get_launcher_template_path(AssetPaths.LauncherTemplates.LOGIN_BUTTON),
-            confidence_threshold=0.6,
-            metadata={"description": "Login button as fallback to confirm launcher is ready"}
-        )
-        
-        result = self.wait_for_element(login_button_criteria, timeout=10.0, check_interval=2.0)
-        
-        if result.success:
-            logger.info("Launcher loaded successfully - login button found as fallback")
-            return ActionResult.success_result("Launcher loaded successfully")
-        
-        # If still not found, try a simple approach - wait for launcher window to be visible
-        logger.warning("UI elements not detected, using fallback method...")
-        
-        # Simple fallback: wait a fixed time and assume it's ready
-        # This is not ideal but better than failing completely
-        logger.info("Using fallback: assuming launcher is ready after delay")
-        time.sleep(5.0)  # Give it a bit more time
-        
-        return ActionResult.success_result("Launcher assumed ready (fallback method)")
-    
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.is_launcher_ready():
+                return ActionResult.success_result("Launcher loaded successfully")
+            time.sleep(0.5)
+        return ActionResult.failure_result("Game login form unverified")
+
     def click_play_button(self) -> ActionResult:
         """Click the play button to start the game"""
         try:
@@ -167,17 +125,12 @@ class LauncherAutomation(AutomationBase):
             return ActionResult.failure_result("Failed to unfocus fields", error=e)
     
     def is_launcher_ready(self) -> bool:
-        """Check if launcher is ready for interaction"""
-        # Simple check - look for the login button
-        login_criteria = ElementSearchCriteria(
-            name="login_button",
-            element_type=ElementType.BUTTON,
-            template_path=config.get_launcher_template_path(AssetPaths.LauncherTemplates.LOGIN_BUTTON),
-            confidence_threshold=0.7
-        )
-        
-        return self.ui_detector.is_element_present(login_criteria)
-    
+        """Wait for a matching field in either initial focus state."""
+        try:
+            return bool(GameLogin(config, self.ui_detector).password_field())
+        except UnverifiedForm:
+            return False
+
     def close(self):
         """Clean up and close the launcher"""
         if self.launcher_process:

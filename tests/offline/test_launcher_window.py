@@ -28,7 +28,7 @@ class WindowTests(unittest.TestCase):
         report = patch("src.launcher_feed.REPORT", self.report)
         report.start()
         self.addCleanup(report.stop)
-        settings = dict(trivia="Manual", gardening="Full workflow",
+        settings = dict(theme="Dark", trivia="Manual", gardening="Full workflow",
                         farming="Already in game", delay="3 seconds")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
@@ -84,11 +84,41 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.selector.isEnabled())
         self.start_process.assert_not_called()
 
+    def test_theme_change_preserves_bot_and_closes_settings_with_x(self):
+        w = self.window
+        w.select("Farming")
+        self.assertFalse(w.bar.settings.icon().isNull())
+        self.assertEqual(w.bar.settings.text(), "")
+        self.assertEqual(w.colors["primary"], "#ffffff")
+        self.assertEqual(w.colors["ink"], "#000000")
+        with patch("src.account.account_name", return_value=None):
+            w.bar.settings.click()
+            self.assertTrue(w.bar.settings.isHidden())
+            self.assertEqual(w.bar.controls["close"].accessibleName(), "Close settings")
+            w.account.username.setText("private-user")
+            w.account.password.setText("private-value")
+            w.account.theme.set_value("Light")
+            w.account.theme.changed.emit("Light")
+            self.save_settings.assert_called_once()
+            self.assertNotIn("private", str(self.save_settings.call_args))
+            self.assertEqual(w.settings["theme"], "Light")
+            self.assertEqual(w.colors["primary"], "#000000")
+            self.assertEqual(w.colors["ink"], "#ffffff")
+            w.bar.controls["close"].click()
+            self.assertTrue(w.isVisible())
+            self.assertTrue(w.bar.settings.isVisible())
+            self.assertEqual(w.bot, "farming")
+            self.assertFalse(w.account.password.text())
+            w.bar.settings.click()
+            self.app.processEvents()
+            QTest.keyClick(w, Qt.Key_Escape)
+            self.assertTrue(w.home.isVisible())
+
     def test_account_settings_never_show_saved_password(self):
         w = self.window
-        with patch("src.trivia_account.account_name", return_value="tester"), \
-                patch("src.trivia_account.save_account") as save, \
-                patch("src.trivia_account.remove_account") as remove:
+        with patch("src.account.account_name", return_value="tester"), \
+                patch("src.account.save_account") as save, \
+                patch("src.account.remove_account") as remove:
             w.bar.settings.click()
             panel = w.account
             self.assertFalse(w.home.isVisible())
@@ -105,7 +135,7 @@ class WindowTests(unittest.TestCase):
             panel.remove.click()
             remove.assert_called_once()
             panel.password.setText("dummy")
-            w.bar.settings.click()
+            w.bar.controls["close"].click()
             self.assertFalse(panel.password.text())
             self.save_settings.assert_not_called()
 

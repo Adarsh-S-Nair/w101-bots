@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from src import trivia_account as account
+from src import account
 
 
 class AccountTests(unittest.TestCase):

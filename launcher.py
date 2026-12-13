@@ -15,15 +15,15 @@ from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settin
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
-from src.launcher_widgets import (AMBER, GREEN, RED, Selector, TitleBar,
-                                  button, pixmap)
+from src.launcher_theme import colors_for, stylesheet
+from src.launcher_widgets import Selector, TitleBar, button, pixmap
 
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
         "Farming": "Repeat battles until stopped."}
 HELP = {
-    "Automatic": "Manage your trivia account in Settings.",
+    "Automatic": "Use your saved Wizard101 account.",
     "Manual": "Sign in yourself in Chrome, then confirm here.",
     "Full workflow": "Open the game, sign in and run the bot.",
     "Already in game": "Focus the game window before the countdown ends.",
@@ -44,8 +44,8 @@ class Launcher(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
         self.setWindowIcon(QIcon(str(ROOT / "assets/launcher.ico")))
-        self.setStyleSheet((ROOT / "assets/launcher.qss").read_text(encoding="utf-8"))
         self.settings = load_settings()
+        self.colors = colors_for(self.settings["theme"])
         self.process = None
         self.waiting_on_chrome = False
         self.stopping = self.closing = False
@@ -68,7 +68,9 @@ class Launcher(QWidget):
         layout.setSpacing(0)
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
-        self.account = AccountSettings(self.toggle_settings)
+        self.account = AccountSettings(self.settings["theme"], self.change_theme)
+        self.escape = QShortcut("Escape", self, activated=self.toggle_settings)
+        self.escape.setEnabled(False)
         self.account.hide()
         layout.addWidget(self.account)
         self.home = QWidget()
@@ -123,8 +125,41 @@ class Launcher(QWidget):
         self.log = ActivityPanel()
         content.addWidget(self.log)
         self.select("Trivia")
-        self.set_log(False)
+        self.log.hide()
+        self.apply_theme()
+        QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.setFocus()
+
+    def dismiss(self):
+        if self.account.isHidden():
+            self.close()
+        else:
+            self.toggle_settings()
+
+    def system_theme_changed(self):
+        if self.settings["theme"] == "System":
+            self.apply_theme()
+
+    def change_theme(self, theme):
+        self.settings["theme"] = theme
+        self.apply_theme()
+        try:
+            save_settings(self.settings)
+        except OSError:
+            self.account.message("Couldn’t save the theme preference.", "error")
+
+    def apply_theme(self):
+        self.colors = colors_for(self.settings["theme"])
+        self.setStyleSheet(stylesheet(self.colors))
+        self.selector.set_value(self.bot.title())
+        self.bar.recolor(self.colors)
+        for selector in self.findChildren(Selector):
+            selector.recolor(self.colors)
+        self.log.recolor(self.colors)
+        if self.account.notice.text():
+            self.account.message(self.account.notice.text(), self.account.notice_color)
+        self.status_text(*self.current_status)
+        self.set_log(not self.log.isHidden())
 
     def toggle_settings(self):
         if self.process or self.countdown.isActive():
@@ -136,7 +171,9 @@ class Launcher(QWidget):
             self.account.reset()
         self.home.setVisible(not opening)
         self.account.setVisible(opening)
-        self.bar.settings.setText("Launcher" if opening else "Settings")
+        self.bar.editing(opening)
+        self.escape.setEnabled(opening)
+        self.setFocus()
         self.fit_window()
 
     def select(self, name):
@@ -162,15 +199,16 @@ class Launcher(QWidget):
             self.log.add(Event("warning", "Couldn’t save preferences", "settings.write"))
             self.set_log(True)
 
-    def status_text(self, text, color=GREEN):
-        self.status.setText(f'<span style="color:{color}">●</span> &nbsp;{text}')
+    def status_text(self, text, color="success"):
+        self.current_status = text, color
+        self.status.setText(f'<span style="color:{self.colors[color]}">●</span> &nbsp;{text}')
 
     def toggle_log(self):
         self.set_log(self.log.isHidden())
 
     def set_log(self, visible):
         self.log.setVisible(visible)
-        self.activity.setIcon(QIcon(pixmap("up" if visible else "down", size=15)))
+        self.activity.setIcon(QIcon(pixmap("up" if visible else "down", self.colors["muted"], 15)))
         self.activity.setAccessibleName("Hide activity" if visible else "Show activity")
         self.fit_window()
 
@@ -212,7 +250,7 @@ class Launcher(QWidget):
 
     def tick(self):
         if self.seconds:
-            self.status_text(f"Starting in {self.seconds}s", AMBER)
+            self.status_text(f"Starting in {self.seconds}s", "warning")
             self.seconds -= 1
             return
         self.countdown.stop()
@@ -225,7 +263,7 @@ class Launcher(QWidget):
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
                                detail=f"System error {exc.errno}"))
-            self.finish("Launch failed", RED)
+            self.finish("Launch failed", "error")
             return
         self.status_text("Running")
         self.monitor.start()
@@ -262,9 +300,9 @@ class Launcher(QWidget):
         self.process.stdin.close()
         self.process = None
         if self.stopping:
-            self.finish("Stopped", AMBER)
+            self.finish("Stopped", "warning")
         elif code:
-            self.finish(f"Failed (exit {code})", RED)
+            self.finish(f"Failed (exit {code})", "error")
         else:
             self.finish("Completed")
 
@@ -276,12 +314,12 @@ class Launcher(QWidget):
     def ask_login(self, captcha=False):
         if captcha:
             self.waiting_on_chrome = True
-            self.status_text("CAPTCHA", AMBER)
+            self.status_text("CAPTCHA", "warning")
             self.hint.setText("Complete the CAPTCHA in Chrome and leave the tab in front. "
                               "The bot will click Log in when the check clears.")
             self.log.add(Event("warning", "Waiting for you to complete the CAPTCHA", "login.captcha_prompt"))
         else:
-            self.status_text("Sign in", AMBER)
+            self.status_text("Sign in", "warning")
             self.hint.setText("Check your account in Chrome. Click “I’m signed in” here, then "
                               "focus the trivia tab within 5 seconds.")
             self.confirm.setText("I’m signed in")
@@ -313,15 +351,15 @@ class Launcher(QWidget):
     def stop(self):
         if self.countdown.isActive():
             self.countdown.stop()
-            self.finish("Canceled", AMBER)
+            self.finish("Canceled", "warning")
         elif self.process and not self.stopping:
             self.stopping = True
             self.confirm.hide()
             self.action.setDisabled(True)
-            self.status_text("Stopping", AMBER)
+            self.status_text("Stopping", "warning")
             self.send("STOP")
 
-    def finish(self, status, color=GREEN):
+    def finish(self, status, color="success"):
         if self.closing:
             self.close()
             return
@@ -334,13 +372,12 @@ class Launcher(QWidget):
         self.fit_window()
         summary = "Run failed" if status.startswith("Failed") else status
         self.status_text(summary, color)
-        level = "error" if color == RED else "warning" if color == AMBER else "success"
-        self.log.add(Event(level, f"{self.bot.title()} · {summary}", "run.end",
+        self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
                            detail=status if summary != status else ""))
         self.log.recording = False
         self.log.copy.setEnabled(True)
         self.reveal()
-        if color == RED:
+        if color == "error":
             self.set_log(True)
 
     def closeEvent(self, event):

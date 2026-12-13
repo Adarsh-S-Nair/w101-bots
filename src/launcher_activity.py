@@ -24,6 +24,8 @@ STEPS = {
     "Clicked second Login after CAPTCHA": ("login.finish", "Clicked Log in after the CAPTCHA"),
     "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
     "Starting launcher automation": ("game.start", "Opening Wizard101"),
+    "Starting login automation": ("game.login", "Checking the Wizard101 login form"),
+    "Login button clicked successfully": ("game.submitted", "Submitted the game login"),
     "Starting gardening automation": ("garden.start", "Checking your garden"),
     "Starting replanting process": ("garden.replant", "Replanting crops"),
     "Plant needs detected": ("garden.tend", "Tending plants"),
@@ -32,7 +34,10 @@ STEPS = {
     "Starting continuous farming": ("farm.start", "Starting the battle loop"),
 }
 FAILURES = {
-    "Trivia account unavailable": ("login.storage", "Check your saved account in Settings"),
+    "Wizard101 account unavailable": ("login.storage", "Check your saved account in Settings"),
+    "Game login form unverified": ("game.form", "Keep the Wizard101 login window in front"),
+    "Game sign-in unconfirmed": ("game.unconfirmed", "Check sign-in in the Wizard101 launcher"),
+    "Unsupported game login characters": ("game.characters", "Check the saved account characters"),
     "No module named": ("setup.package", "A Python package is missing"),
     "Failed to open Chrome": ("browser.open_failed", "Chrome could not open"),
     "W101 Logo not found": ("browser.logo", "Couldn’t recognize the trivia page"),
@@ -46,7 +51,7 @@ FAILURES = {
     "Sign-in could not be verified": ("login.blocked", "Couldn’t verify sign-in. No quizzes started"),
 }
 SESSION = {
-    "missing_local_credentials": "Add a trivia account in Settings.",
+    "missing_local_credentials": "Add a Wizard101 account in Settings.",
     "unsupported_credential_characters": "Check your account details in Settings.",
     "chrome_not_foreground": "Chrome wasn’t in front during sign-in.",
     "wrong_page": "Open the exact Wizard101 trivia page.",
@@ -70,6 +75,8 @@ def parse_event(line):
 
     if line.startswith("Trivia sign-in verified"):
         return event("success", "login.verified", "Signed in to Wizard101")
+    if line.startswith("Game sign-in verified"):
+        return event("success", "game.verified", "Signed in to the game launcher")
     if line.startswith("Reward flow completed"):
         return event("success", "reward.returned", "Quiz finished", "Currency balance not verified.")
     selection = re.fullmatch(r"Answer selection (empty|spans multiple lines) at option (first|second|third|fourth)", line)

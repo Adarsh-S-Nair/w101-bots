@@ -20,7 +20,7 @@ from src.constants import AssetPaths, AutomationConstants
 from src.utils.trivia_matching import normalize_text, find_answer
 from src.utils.foreground_browser import is_chrome_foreground
 from src.utils.trivia_session import chrome_handle, wait_for_session
-from src.trivia_account import credentials, AccountError
+from src.account import credentials, AccountError
 from src.utils.trivia_image_auth import is_trivia_page_url, try_image_login
 
 # Constants for answer positions (pixels to move from question area)
@@ -376,7 +376,7 @@ class TriviaAutomation(AutomationBase):
             try:
                 username, password = credentials(config)
             except AccountError as error:
-                logger.error("Trivia account unavailable")
+                logger.error("Wizard101 account unavailable")
                 return ActionResult.failure_result(str(error))
             try:
                 auth = try_image_login(username, password,
