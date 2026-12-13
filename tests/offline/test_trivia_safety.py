@@ -147,6 +147,18 @@ class AuthenticationAndInterruptTests(unittest.TestCase):
 
 class ManualContinuationTests(unittest.TestCase):
     setUp = WorkflowTests.setUp
+    def test_desktop_manual_mode_skips_credentials_and_still_checks_page(self):
+        self.bot.manual_login = True
+        self.bot.confirm_login = Mock(return_value=True)
+        self.bot._foreground_is_trivia_page = Mock(return_value=False)
+        with patch.dict(namespace, try_auto_login=Mock()) as env:
+            result = TriviaAutomation._handle_login_if_needed(self.bot)
+            env['try_auto_login'].assert_not_called()
+        self.bot.confirm_login.assert_called_once()
+        self.bot._foreground_is_trivia_page.assert_called_once()
+        self.assertFalse(result.success)
+        self.assertTrue(result.data['needs_human'])
+
     def test_noninteractive_stops(self):
         namespace['sys'].stdin.isatty.return_value = False
         self.assertFalse(TriviaAutomation._handle_login_if_needed(self.bot).success)

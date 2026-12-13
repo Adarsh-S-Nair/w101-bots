@@ -1,0 +1,38 @@
+QWidget { font: 14px "Segoe UI"; color: #f5f5f7; background: transparent; }
+#shell { background: #191a1e; border: 1px solid #38393f; border-radius: 17px; }
+#shell[expanded="true"] { border-radius: 0; }
+#bar { border-bottom: 1px solid #2b2c31; }
+#muted, #activity, #clear { color: #a5a7b1; font-size: 13px; }
+#caption { color: #cdcfd5; font-size: 13px; font-weight: 500; }
+#key { background: #25262b; color: #c7c9cf; border-radius: 5px; border: 1px solid #393b41;
+       padding: 1px 6px 2px; font: bold 11px "Segoe UI"; }
+#botIcon { background: #203830; border-radius: 15px; }
+#heading QLabel { font-size: 26px; font-weight: 650; }
+QPushButton { border: 1px solid transparent; border-radius: 7px; }
+QPushButton:hover { background: #2a2b30; }
+QPushButton:focus { border-color: #5c6766; }
+QPushButton#close:hover { background: #813b42; }
+QPushButton#field { background: #242529; border: 1px solid #36373c; border-radius: 10px; }
+QPushButton#field:hover { background: #282a2f; border-color: #505259; }
+QPushButton#field:focus { border-color: #70ebc0; }
+QPushButton#field:disabled { background: #1e1f23; border-color: #2b2c31; }
+#field QLabel:disabled { color: #90929e; }
+#launch, #confirm { background: #70ebc0; border-radius: 11px; color: #101715; font-size: 15px; font-weight: 600; }
+#launch:hover, #confirm:hover { background: #91f3d0; }
+#launch:pressed, #confirm:pressed { background: #55cca4; }
+#launch[busy="true"] { background: #452c30; color: #ffaca7; }
+#launch[busy="true"]:hover { background: #563438; }
+#launch:disabled { color: #bc9391; }
+#activity, #clear { padding: 5px; }
+#activity:hover, #clear:hover { color: #f5f5f7; }
+#log { background: #111215; color: #c3c5ce; border: 1px solid #2c2d32;
+       font: 12px "Consolas"; border-radius: 9px; padding: 8px; }
+QScrollBar:vertical { width: 8px; background: transparent; }
+QScrollBar::handle:vertical { background: #45474e; border-radius: 4px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QMenu { background: #26272c; padding: 5px; border: 1px solid #414249; border-radius: 11px; }
+QMenu::item { padding: 9px 20px 9px 9px; border-radius: 6px; }
+QMenu::item:selected { background: #35373e; }
+QMenu::icon { padding-left: 6px; }
+QToolTip { color: white; background: #303137; border: none; padding: 4px; }

@@ -462,9 +462,11 @@ class GardeningAutomation(AutomationBase):
                 
                 # Press the key for the specified duration
                 if duration > 0:
-                    pyautogui.keyDown(key)
-                    time.sleep(duration)
-                    pyautogui.keyUp(key)
+                    try:
+                        pyautogui.keyDown(key)
+                        time.sleep(duration)
+                    finally:
+                        pyautogui.keyUp(key)
                 else:
                     pyautogui.press(key)
                 

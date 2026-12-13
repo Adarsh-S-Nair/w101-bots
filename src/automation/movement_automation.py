@@ -132,9 +132,11 @@ class MovementAutomation(AutomationBase):
             logger.info(f"Pressing key '{key}' for {duration} seconds")
             
             # Press and hold the key
-            pyautogui.keyDown(key)
-            time.sleep(duration)
-            pyautogui.keyUp(key)
+            try:
+                pyautogui.keyDown(key)
+                time.sleep(duration)
+            finally:
+                pyautogui.keyUp(key)
             
             logger.info(f"Successfully pressed key '{key}' for {duration} seconds")
             return ActionResult.success_result(f"Pressed key '{key}' for {duration} seconds")

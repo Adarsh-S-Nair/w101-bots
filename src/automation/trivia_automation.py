@@ -84,6 +84,21 @@ UI_ELEMENTS = {
 class TriviaAutomation(AutomationBase):
     """Automation module for Wizard101 trivia bot"""
     
+    manual_login = False
+
+    def confirm_login(self) -> bool:
+        """Require explicit operator confirmation before checking the foreground tab."""
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
+        print("Confirm your intended account is visibly signed in and no CAPTCHA or verification is pending.")
+        print("Then return here and type READY. After Enter, you have 5 seconds to focus that Chrome tab.")
+        print("Do not type a username or password here. Any other response cancels.")
+        try:
+            return input("Confirmation: ").strip() == "READY"
+        except EOFError:
+            return False
+
     def __init__(self, ui_detector):
         super().__init__(ui_detector)
         self.name = "Trivia Automation"
@@ -344,24 +359,18 @@ class TriviaAutomation(AutomationBase):
     
     def _handle_login_if_needed(self) -> ActionResult:
         """Try verified UIA auto-login, otherwise offer an explicit manual fallback."""
-        auth = try_auto_login(config.USERNAME, config.PASSWORD)
+        if self.manual_login:
+            auth = {"reason": "manual_login_selected", "authenticated": False}
+        else:
+            auth = try_auto_login(config.USERNAME, config.PASSWORD)
         if auth["authenticated"]:
             return ActionResult.success_result("Account sign-in verified through accessibility",
                                                data={"authentication_source": "verified_uia"})
-        logger.info("Automatic sign-in unavailable or unconfirmed (%s); manual fallback required", auth["reason"])
+        logger.info("Waiting for manual sign-in (%s)", auth["reason"])
         blocked = ActionResult.failure_result(
             "Manual login confirmation required; automatic sign-in did not confirm success",
             data={"needs_human": True, "authenticated": False})
-        if not sys.stdin.isatty():
-            return blocked
-        print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
-        print("Confirm your intended account is visibly signed in and no CAPTCHA or verification is pending.")
-        print("Then return here and type READY. After Enter, you have 5 seconds to focus that Chrome tab.")
-        print("Do not type a username or password here. Any other response cancels.")
-        try:
-            if input("Confirmation: ").strip() != "READY":
-                return blocked
-        except EOFError:
+        if not self.confirm_login():
             return blocked
         time.sleep(5)
         if not self._foreground_is_trivia_page():

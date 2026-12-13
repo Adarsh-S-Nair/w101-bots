@@ -81,11 +81,10 @@ class FarmingAutomation(AutomationBase):
         logger.info("Starting to spin in circle (holding 'w' and 'a' keys)")
         logger.info("Waiting for first enemy...")
         
-        # Start spinning
-        pyautogui.keyDown('w')
-        pyautogui.keyDown('a')
-        
         try:
+            pyautogui.keyDown('w')
+            pyautogui.keyDown('a')
+
             # Get the first enemy template path
             from config import config
             first_enemy_path = config.get_farming_template_path(AssetPaths.FarmingTemplates.FIRST_ENEMY)

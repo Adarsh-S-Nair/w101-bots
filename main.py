@@ -15,6 +15,8 @@ from src.utils.logger import logger
 
 def safe_input(prompt="Press Enter to exit..."):
     """Safely handle input with fallback for non-interactive environments"""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
     try:
         return input(prompt)
     except (EOFError, KeyboardInterrupt):
@@ -51,7 +53,12 @@ def main():
         help="List available automation types and exit"
     )
     
+    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--manual-login", action="store_true",
+                        help="Sign in to trivia in Chrome yourself")
     args = parser.parse_args()
+    if args.manual_login and args.type != "trivia":
+        parser.error("--manual-login is only available for trivia")
     
     try:
         # List available types if requested
@@ -64,8 +71,20 @@ def main():
                 print(f"  - {automation_type}: {info.get('module_count', 0)} modules")
             return 0
         
+        if args.desktop:
+            from src.launcher_control import DesktopControl
+            control = DesktopControl()
+            control.start()
+
         # Create and run the bot
         bot = ModularBot(args.type)
+        if args.type == "trivia":
+            from src.automation.trivia_automation import TriviaAutomation
+            for module in bot.framework.custom_modules:
+                if isinstance(module, TriviaAutomation):
+                    module.manual_login = args.manual_login
+                    if args.desktop:
+                        module.confirm_login = control.confirm_login
         
         # Run based on arguments
         if args.core_only:
