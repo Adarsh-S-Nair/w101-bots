@@ -236,6 +236,10 @@ class Launcher(QWidget):
             records = readings()
             if records != self.garden.records:
                 self.garden.load(records)
+                if records and self.scan_warning:
+                    self.scan_warning = ""
+                    self.description.setText(BOTS["Gardening"])
+                    self.status_text("Ready")
 
     def refresh_history(self, preserve_run=False):
         self.reset_timer.stop()
@@ -551,11 +555,14 @@ class Launcher(QWidget):
         self.action.setEnabled(True)
         self.select(self.bot.title(), preserve_run=True)
         summary = "Run failed" if status.startswith("Failed") else status
-        self.status_text(summary, color)
         if self.scan_warning and color == "success":
-            self.status_text("No update", "warning")
+            summary, color = "No plant reading", "warning"
+            if not self.garden.records:
+                self.garden.stage.setText("No plant details saved yet. The next run will check again.")
+                self.fit_window()
+        self.status_text(summary, color)
         self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
-                           detail=status if summary != status else ""))
+                           detail=status if status.startswith("Failed") else ""))
         self.log.recording = False
         self.log.copy.setEnabled(True)
         self.reveal()

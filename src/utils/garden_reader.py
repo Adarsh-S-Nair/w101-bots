@@ -1,5 +1,5 @@
 """Read the gardening tooltip locally. No screen pixels or raw OCR in reports."""
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +22,14 @@ NEXT = {"young": "Seedling", "mature": "Young", "elder": "Mature"}
 
 class OcrUnavailable(Exception):
     pass
+
+
+@dataclass
+class ScanStats:
+    """Counts only. Never retain screen pixels or OCR output between attempts."""
+    frames: int = 0
+    panels: int = 0
+    titles: int = 0
 
 
 def _label(text):
@@ -147,18 +155,25 @@ def _growth_percent(panel):
     return round(100 * green.mean())
 
 
-def _panels(frame):
-    """Find parchment-colored panels before trying a whole cursor crop."""
+def _panels(frame, *, live=False):
+    """Find tooltip rectangles anywhere in the client. Only OCR whole offline crops."""
     hue = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     # Isolate the inner edge of the red frame even against brown soil.
-    red = cv2.inRange(hue, (164, 130, 55), (179, 255, 175))
+    red = cv2.inRange(hue, (164, 110, 45), (179, 255, 190))
+    red |= cv2.inRange(hue, (0, 110, 45), (4, 255, 190))
+    red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     contours, _ = cv2.findContours(red, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = []
     for contour in sorted(contours, key=cv2.contourArea, reverse=True):
         x, y, w, h = cv2.boundingRect(contour)
         if w >= 185 and h >= 80 and 0.45 < w/h < 5 and cv2.contourArea(contour) > w*h*0.93:
+            if any(abs(x-bx) + abs(y-by) < 0.07*w for bx, by in boxes):
+                continue
+            boxes.append((x, y))
             inset = max(2, round(w*0.023))
             yield frame[y+inset:y+h-inset, x+inset:x+w-inset], 6
-            break
+            if len(boxes) == 3:
+                break
     mask = cv2.inRange(hue, (6, 35, 95), (38, 220, 255))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 7))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
@@ -170,24 +185,56 @@ def _panels(frame):
             panels.append((w*h, x, y, w, h))
     for _, x, y, w, h in sorted(panels, reverse=True)[:2]:
         yield frame[y:y+h, x:x+w], 6
-    yield frame, 11
+    if not live:
+        yield frame, 11
 
 
-def read_plant(frame):
+def _panel_text(gray, mode):
+    """Try solid dark lettering first, then normalize scale and contrast for faded text."""
+    ink = cv2.threshold(gray, 85, 255, cv2.THRESH_BINARY)[1]
+    if gray.shape[1] < 600:
+        ink = cv2.resize(ink, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+    yield _ocr(cv2.copyMakeBorder(ink, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255), mode)
+    if mode == 6:
+        scale = 640 / gray.shape[1]
+        resized = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+        ink = cv2.threshold(resized, 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[1]
+        yield _ocr(cv2.copyMakeBorder(ink, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255), mode)
+
+
+def read_plant(frame, *, stats=None):
     """BGR in, one validated reading or None out. Never combine different plants."""
-    for panel, mode in _panels(frame):
+    if stats is not None:
+        stats.frames += 1
+    for panel, mode in _panels(frame, live=stats is not None):
         gray = cv2.cvtColor(panel, cv2.COLOR_BGR2GRAY)
-        # Dark lettering on a textured tan background.
-        ink = cv2.threshold(gray, 85, 255, cv2.THRESH_BINARY)[1]
-        if gray.shape[1] < 600:
-            ink = cv2.resize(ink, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
-        ink = cv2.copyMakeBorder(ink, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
-        text = _ocr(ink, mode)
-        if not re.search("cou[cg]h", text.lower()):
-            continue
-        reading = parse_tooltip(text, _match_likes(gray))
-        if reading:
+        if stats is not None:
+            # Ignore expanses of ground and menu chrome that match the parchment hue.
+            if gray.shape[1] > 1550 or gray.shape[0] > 1400:
+                continue
+            if not 0.015 < np.mean(gray < 85) < 0.55 or np.mean(gray > 125) < 0.35:
+                continue
+            stats.panels += 1
+        best, best_score, likes = None, 0, None
+        for text in _panel_text(gray, mode):
+            if not re.search(r"cou[cg]h[^a-z]+potato", text.lower()):
+                continue
+            if likes is None:
+                if stats is not None:
+                    stats.titles += 1
+                likes = tuple(_match_likes(gray))
+            reading = parse_tooltip(text, likes)
+            if not reading:
+                continue
             if reading.stage in STAGES[:-1] and "progress" in text.lower():
                 reading = replace(reading, progress=_growth_percent(panel))
-            return reading
+            # Keep a single, independently verified pass. Don't merge contradictory text.
+            score = sum(map(bool, (reading.stage, reading.condition, reading.needs,
+                                   reading.pests, reading.likes, reading.dislikes)))
+            if score > best_score:
+                best, best_score = reading, score
+            if reading.stage and reading.needs and reading.pests:
+                break
+        if best:
+            return best
     return None

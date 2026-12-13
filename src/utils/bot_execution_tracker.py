@@ -349,7 +349,9 @@ class GardeningBotTracker(BotExecutionTracker):
         def fmt_iso(dt: datetime) -> str:
             return dt.isoformat()
 
-        # Build last_execution payload per requirements
+        status = "completed" if success else "failed"
+        if success and summary.get("plant_scan") == "missed":
+            status = "partial"
         last_execution = {
             "execution_id": execution_id,
             "bot_type": self.bot_type,
@@ -377,7 +379,7 @@ class GardeningBotTracker(BotExecutionTracker):
                 "iso": fmt_iso(next_run_time),
                 "display": fmt_display(next_run_time)
             },
-            "status": "completed" if success else "failed",
+            "status": status,
             "success": success
         }
 

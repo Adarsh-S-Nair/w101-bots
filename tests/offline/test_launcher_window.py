@@ -166,14 +166,34 @@ class WindowTests(unittest.TestCase):
             w.output.put(None)
             w.poll()
             self.assertIn("No new reading", w.description.text())
+            self.assertEqual(w.current_status, ("No plant reading", "warning"))
+            self.assertIn("Gardening · No plant reading", w.log.history[-1])
             self.assertEqual(g.stamp.text(), stamp)
             self.assertIn("Young", g.stage.text())
             self.plants.return_value = [PlantReading(999, "Elder")]
             w.refresh_game()
             self.assertEqual(g.stage.text(), "Elder")
+            self.assertNotIn("No new reading", w.description.text())
             self.assertTrue(g.growth.complete)
             w.select("Trivia")
             self.assertTrue(g.isHidden())
+
+    def test_first_missed_reading_explains_the_empty_panel(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        with patch("launcher.detect_game", return_value=GameSession("client", 44)):
+            w.select("Gardening")
+            w.action.click()
+            w.output.put("[W101:WARNING:gardening_automation:950] Garden scan missing")
+            w.output.put("Plant scan metrics: menu=True attempts=10 frames=20 panels=0 titles=0")
+            w.output.put(None)
+            self.process.poll.return_value = 0
+            w.poll()
+            self.assertIn("No plant tooltip", w.description.text())
+            self.assertIn("No plant details saved", w.garden.stage.text())
+            self.assertIn("frames=20", w.log.history[-2])
+            self.assertIn("No plant reading", w.log.history[-1])
+            self.assertFalse(w.garden.records)
 
     def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
         w = self.window

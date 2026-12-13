@@ -13,9 +13,9 @@ import numpy as np
 
 from src.core.action_result import ActionResult
 from src.garden_status import LIMIT, readings, save_reading
-from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, TEMPLATES,
+from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, ScanStats, TEMPLATES,
                                      _growth_percent, parse_tooltip, read_plant)
-from src.utils.garden_scan import garden_menu_open, hovered_plant
+from src.utils.garden_scan import find_seedling, garden_menu_open, hover_points, hovered_plant
 
 
 SAMPLE = """COUCH POTATOES
@@ -87,8 +87,12 @@ class ReaderTests(unittest.TestCase):
             panel[top:top+h, 30:30+w] = image
         for scale in (1, 0.5):
             image = cv2.resize(panel, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-            image = cv2.copyMakeBorder(image, 50, 35, 90, 90, cv2.BORDER_CONSTANT, value=(30, 125, 48))
-            record = read_plant(image)
+            # Tooltip shown far outside the old 720px cursor crop on an ultrawide client.
+            image = cv2.copyMakeBorder(image, 50, 35, 2650, 90, cv2.BORDER_CONSTANT, value=(30, 125, 48))
+            stats = ScanStats()
+            record = read_plant(image, stats=stats)
+            self.assertEqual(stats.frames, 1)
+            self.assertGreaterEqual(stats.titles, 1)
             self.assertEqual(record.stage, "Mature")
             self.assertEqual(set(record.likes), set(LIKE_IMAGES.values()))
             self.assertEqual(record.dislikes, ("Stinkweed",))
@@ -151,8 +155,51 @@ class ReaderTests(unittest.TestCase):
             client.in_front.return_value = True
             grab.side_effect = lambda **kwargs: setattr(client.in_front, "return_value", False)
             self.assertIsNone(hovered_plant(client))
-            grab.assert_called_once_with(bbox=(200, 150, 1120, 950), all_screens=True)
+            grab.assert_called_once_with(bbox=(200, 150, 1800, 1050), all_screens=True)
             read.assert_not_called()
+
+    def test_only_tooltip_regions_go_to_ocr_in_game(self):
+        empty = np.full((810, 1420, 3), (80, 140, 210), dtype=np.uint8)
+        with patch("src.utils.garden_reader._ocr") as ocr:
+            stats = ScanStats()
+            self.assertIsNone(read_plant(empty, stats=stats))
+            self.assertEqual(stats, ScanStats(frames=1))
+            ocr.assert_not_called()
+
+    def test_retry_uses_normalized_panel_when_first_ocr_misses_title_or_stage(self):
+        frame = np.full((450, 950, 3), (30, 125, 48), dtype=np.uint8)
+        frame[80:380, 200:700] = (119, 184, 238)
+        cv2.putText(frame, "COUCH POTATOES", (220, 140), cv2.FONT_HERSHEY_DUPLEX, 1.3, (0, 0, 0), 3)
+        for first in ("Unreadable title", "Couch Potatoes\nNeeds: Music"):
+            with patch("src.utils.garden_reader._ocr", side_effect=[first, SAMPLE]) as ocr:
+                stats = ScanStats()
+                plant = read_plant(frame, stats=stats)
+                self.assertEqual(plant.stage, "Young")
+                self.assertEqual(plant.needs, ("None currently",))
+                self.assertEqual(ocr.call_args.args[0].shape[1], 640 + 28)
+                self.assertEqual(stats, ScanStats(frames=1, panels=1, titles=1))
+
+    def test_planted_position_first_and_all_hover_points_inside_game(self):
+        config = {"planted_potato_click": {"x": 2043, "y": 573},
+                  "spell_casting": {"target_x": 1750, "target_y": 530}}
+        points = list(hover_points((0, 0, 3440, 1440), config))
+        self.assertEqual(points[:2], [(2043, 573), (1750, 530)])
+        points = list(hover_points((-1800, 75, 1600, 900), config))
+        self.assertTrue(points)
+        self.assertTrue(all(-1800 < x < -200 and 75 < y < 975 for x, y in points))
+
+    def test_visible_seedling_takes_priority_over_fallback_positions(self):
+        area = (-1800, 75, 1600, 900)
+        plot = np.zeros((525, 800, 3), dtype=np.uint8)
+        icon = cv2.imread(str(TEMPLATES / "planted_couch_potato.png"))
+        h, w = icon.shape[:2]
+        with patch("src.utils.garden_scan.game_area", return_value=area), \
+                patch("PIL.ImageGrab.grab", return_value=plot):
+            self.assertIsNone(find_seedling(None, area))
+            plot[130:130+h, 230:230+w] = cv2.cvtColor(icon, cv2.COLOR_BGR2RGB)
+            point = find_seedling(None, area)
+            self.assertEqual(point, (-1400+230+w//2, 225+130+h//2))
+            self.assertEqual(next(hover_points(area, {}, point)), point)
 
 
 class GardenRunTests(unittest.TestCase):
@@ -166,9 +213,11 @@ class GardenRunTests(unittest.TestCase):
         self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
                         time=Mock(), pyautogui=Mock(), detect_game=Mock(), OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
-                        save_reading=Mock(), garden_menu_open=Mock(return_value=False))
+                        save_reading=Mock(), garden_menu_open=Mock(return_value=False),
+                        ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
         self.bot = self.env["GardeningAutomation"]()
+        self.bot.garden_config = {}
         self.bot._navigate_house_front_and_back_to_garden = Mock(return_value=ActionResult.success_result("ok"))
 
     def test_run_updates_without_manual_input_after_check_tending_or_replanting(self):
@@ -195,6 +244,8 @@ class GardenRunTests(unittest.TestCase):
                 self.assertEqual(tracker.update_plant_status.call_count, i)
             self.bot.handle_plant_needs.assert_called_once()
             self.bot.replant_couch_potatoes.assert_called_once()
+            self.assertEqual(self.bot.navigate_to_garden.call_count, 3)
+            self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
 
     def test_open_menu_is_left_open_and_focus_loss_stops_input(self):
         self.env["garden_menu_open"].return_value = True
@@ -203,10 +254,10 @@ class GardenRunTests(unittest.TestCase):
         self.env["pyautogui"].press.assert_not_called()
         self.env["garden_menu_open"].return_value = False
         area = self.env["game_area"].return_value
-        self.env["game_area"].side_effect = [area, area, None]
+        self.env["game_area"].side_effect = [area, None]
         self.assertFalse(self.bot.update_plant_status().success)
         self.env["pyautogui"].press.assert_not_called()
-        self.env["pyautogui"].moveTo.assert_called_once()
+        self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
         self.env["save_reading"].assert_called_once()
 
     def test_automatic_scan_retries_and_saves_observation(self):
@@ -219,6 +270,14 @@ class GardenRunTests(unittest.TestCase):
         self.assertEqual(result.data["modifiers"]["This house"], 15)
         self.env["pyautogui"].press.assert_called_once_with("g")
         self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
+        self.env["save_reading"].assert_called_once_with(record)
+
+    def test_in_place_retry_moves_to_next_plant_after_two_missed_frames(self):
+        record = parse_tooltip(SAMPLE)
+        self.env["hovered_plant"].side_effect = [None, None, record]
+        self.assertTrue(self.bot.update_plant_status().success)
+        self.assertEqual(self.env["pyautogui"].moveTo.call_count, 4)
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
         self.env["save_reading"].assert_called_once_with(record)
 
     def test_missed_hover_and_missing_ocr_leave_last_scan_alone(self):

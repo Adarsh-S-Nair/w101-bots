@@ -120,10 +120,14 @@ tends, harvests or replants crops.
 
 ### Check Couch Potatoes
 
-At the end of each normal Gardening run, even when no plants need tending,
-the bot returns to the plot, checks for the Gardening menu and hovers over
-the plants automatically. It tries up to seven positions for a readable
-Couch Potatoes tooltip. Keep Wizard101 in front while the bot runs.
+When starting at Red Barn Farm, the bot uses the outside starting point to
+line up its route to the garden. It checks plant status right at the plot,
+without another trip to the house for the scan. Keep Wizard101 in front.
+
+The bot looks for a visible seedling, tries the planting and spell positions
+from `config/garden_config.yaml`, then searches nearby. It checks each hover
+twice and looks for the tooltip anywhere in the game window. Only the
+recognized plant details can update the dashboard.
 
 The launcher shows one observed plant per run. The dial estimates progress
 toward the next stage from the green bar. For example, “Young → Mature”
@@ -131,7 +135,8 @@ means the plant is currently Young. Needs and pests appear together.
 “Unknown” means a field was missing or unreadable. Expand **Plant preferences**
 for the detected likes and dislikes, or use the arrows to compare readings.
 Until the first successful check the panel stays empty. A missed check keeps
-the previous reading and timestamp.
+the previous reading and timestamp. **No plant reading** means the garden
+routine finished without saving fresh details. Activity shows the reason.
 
 The reader uses local Tesseract with English data and the garden reference
 images. It saves only the last 12 structured readings for this Windows user

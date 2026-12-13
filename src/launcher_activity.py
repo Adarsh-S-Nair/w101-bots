@@ -77,6 +77,9 @@ SCAN = {
     "game": ("warning", "No new reading. The game window was unavailable."),
     "ocr": ("warning", "No new reading. Check Tesseract and its English data."),
     "storage": ("warning", "Couldn’t save the plant scan on this PC."),
+    "capture": ("warning", "No new reading. Couldn’t capture the game window."),
+    "menu": ("warning", "No new reading. Gardening controls weren’t detected."),
+    "missing": ("warning", "No new reading. No plant tooltip appeared."),
     "unreadable": ("warning", "No new reading. Couldn’t read the plant details."),
 }
 SESSION = {
@@ -110,6 +113,12 @@ def parse_event(line):
     if key != line and key in SCAN:
         kind, title = SCAN[key]
         return event(kind, "garden.scan." + key, title)
+    metrics = re.fullmatch(r"Plant scan metrics: menu=(True|False) attempts=(\d{1,3}) "
+                           r"frames=(\d{1,3}) panels=(\d{1,3}) titles=(\d{1,3})", line)
+    if metrics and metrics[5] == "0":
+        return event("info", "garden.diagnostics", f"Checked {metrics[2]} garden positions",
+                     f"Menu detected={metrics[1]}, frames={metrics[3]}, panels={metrics[4]}, "
+                     f"Couch Potatoes titles={metrics[5]}")
     check = re.fullmatch(r"Trivia session check \((unconfirmed|account_missing|logout_missing|unavailable|wrong_page)\)", line)
     if check:
         title = ("Looking for your username and the Log out button."

@@ -12,8 +12,8 @@ from src.utils.logger import logger
 from src.constants import AssetPaths
 from src.garden_status import save_reading
 from src.utils.game_session import detect_game
-from src.utils.garden_reader import OcrUnavailable
-from src.utils.garden_scan import game_area, garden_menu_open, hovered_plant
+from src.utils.garden_reader import OcrUnavailable, ScanStats
+from src.utils.garden_scan import find_seedling, game_area, garden_menu_open, hover_points, hovered_plant
 from config import config
 from src.automation.movement_automation import MovementAutomation
 from src.utils.bot_execution_tracker import GardeningBotTracker
@@ -85,23 +85,22 @@ class GardeningAutomation(AutomationBase):
                 plant_data = status_result.data
                 # Update plant status in tracker
                 self.execution_tracker.update_plant_status(plant_data)
-            else:
-                logger.warning("Plant status update encountered an issue at end of run")
-
-            logger.info("Gardening automation completed successfully")
-            
-            # Complete execution tracking with success
-            completion_info = self.execution_tracker.complete_execution(
+            # A missed reading shouldn't trigger a repeat of harvest or planting.
+            self.execution_tracker.complete_execution(
                 execution_id=execution_id,
                 success=True,
                 plant_data=plant_data,
                 actions_performed=actions_performed,
                 execution_summary={
                     "actions_count": len(actions_performed),
-                    "plant_ready": couch_potatoes_ready
+                    "plant_ready": couch_potatoes_ready,
+                    "plant_scan": "saved" if status_result.success else "missed"
                 }
             )
             
+            if not status_result.success:
+                logger.warning("Gardening finished without a new plant reading")
+                return ActionResult.success_result("Gardening finished without a new plant reading")
             return ActionResult.success_result("Gardening automation completed successfully")
         except Exception as e:
             logger.error(f"Error in gardening automation: {e}")
@@ -892,36 +891,47 @@ class GardeningAutomation(AutomationBase):
             return ActionResult.failure_result("Failed to plant all seeds", error=e)
     
     def update_plant_status(self) -> ActionResult:
-        """Try several nearby hover points after the normal return to the plot."""
+        """Read the current plot in place. All workflow branches end at the plants."""
         logger.info("Garden scan waiting")
+        stats = ScanStats()
+        attempts = 0
+        menu = False
         try:
             session = detect_game()
-            if not game_area(session):
-                logger.warning("Garden scan game")
-                return ActionResult.failure_result("Garden window unavailable")
-            if not self._navigate_house_front_and_back_to_garden().success:
-                logger.warning("Garden scan unreadable")
-                return ActionResult.failure_result("Could not return to garden")
             area = game_area(session)
             if not area:
                 logger.warning("Garden scan game")
                 return ActionResult.failure_result("Garden window unavailable")
-            x, y, w, h = area
-            if not garden_menu_open(session, area):
+            menu = garden_menu_open(session, area)
+            if not menu:
                 if game_area(session) != area:
                     logger.warning("Garden scan game")
                     return ActionResult.failure_result("Garden window unavailable")
                 pyautogui.press("g")
                 time.sleep(1)
-            for fx, fy in ((0.5, 0.35), (0.5, 0.45), (0.45, 0.4), (0.55, 0.4),
-                           (0.4, 0.5), (0.6, 0.5), (0.5, 0.55)):
+                menu = garden_menu_open(session, area)
+            seedling = find_seedling(session, area)
+            for px, py in hover_points(area, self.garden_config, seedling):
+                attempts += 1
+                # A small final movement triggers hover when the pointer already
+                # sits on the target after casting a spell or planting a seed.
                 if game_area(session) != area:
                     logger.warning("Garden scan game")
                     return ActionResult.failure_result("Garden window unavailable")
-                px, py = x + round(w*fx), y + round(h*fy)
+                pyautogui.moveTo(px-3, py+2)
+                if game_area(session) != area:
+                    logger.warning("Garden scan game")
+                    return ActionResult.failure_result("Garden window unavailable")
                 pyautogui.moveTo(px, py)
-                time.sleep(1.5)
-                reading = hovered_plant(session)
+                # Sample once as the tooltip appears and again after it settles.
+                for delay in (0.75, 0.85):
+                    time.sleep(delay)
+                    if game_area(session) != area:
+                        logger.warning("Garden scan game")
+                        return ActionResult.failure_result("Garden window unavailable")
+                    reading = hovered_plant(session, stats)
+                    if reading:
+                        break
                 if reading:
                     try:
                         save_reading(reading)
@@ -939,8 +949,20 @@ class GardeningAutomation(AutomationBase):
             logger.warning("Garden scan ocr")
             return ActionResult.failure_result("Plant reader unavailable")
         except Exception as error:
-            logger.debug("Plant scan error (%s)", type(error).__name__)
-        logger.warning("Garden scan unreadable")
+            logger.warning("Plant scan error (%s)", type(error).__name__)
+            logger.warning("Garden scan capture")
+            return ActionResult.failure_result("Plant scan interrupted")
+        finally:
+            logger.info("Plant scan metrics: menu=%s attempts=%d frames=%d panels=%d titles=%d",
+                        menu, attempts, stats.frames, stats.panels, stats.titles)
+        if not stats.frames:
+            logger.warning("Garden scan capture")
+        elif not stats.panels and not menu:
+            logger.warning("Garden scan menu")
+        elif not stats.panels:
+            logger.warning("Garden scan missing")
+        else:
+            logger.warning("Garden scan unreadable")
         return ActionResult.failure_result("No readable Couch Potatoes tooltip")
 
     def _tracker_data(self, reading):
