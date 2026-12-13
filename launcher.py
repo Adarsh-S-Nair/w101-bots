@@ -7,11 +7,13 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QPlainTextEdit, QVBoxLayout, QWidget)
+                               QLabel, QVBoxLayout, QWidget)
 
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
-from src.launcher_control import LOGIN_PROMPT
+from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
+from src.launcher_activity import Event, parse_event
+from src.launcher_feed import ActivityPanel
 from src.launcher_widgets import (AMBER, GREEN, RED, Selector, TitleBar,
                                   button, pixmap)
 
@@ -104,8 +106,6 @@ class Launcher(QWidget):
         actions.setSpacing(8)
         self.activity = button("activity", " Activity", self.toggle_log)
         actions.addWidget(self.activity)
-        self.clear = button("clear", "Clear", lambda: self.log.clear())
-        actions.addWidget(self.clear)
         actions.addStretch()
         self.confirm = button("confirm", "I’m signed in", self.ready)
         self.confirm.hide()
@@ -114,12 +114,7 @@ class Launcher(QWidget):
             control.setFixedHeight(36)
             actions.addWidget(control)
         content.addLayout(actions)
-        self.log = QPlainTextEdit(objectName="log", readOnly=True, maximumBlockCount=600)
-        self.log.setFixedHeight(178)
-        self.log.setPlaceholderText("Run details will appear here.")
-        self.log_gap = QFrame()
-        self.log_gap.setFixedHeight(14)
-        content.addWidget(self.log_gap)
+        self.log = ActivityPanel()
         content.addWidget(self.log)
         self.select("Trivia")
         self.set_log(False)
@@ -144,23 +139,18 @@ class Launcher(QWidget):
         self.hint.setText(HELP[mode])
         try:
             save_settings(self.settings)
-        except OSError as exc:
-            self.write(f"Couldn't save preferences. {exc}")
+        except OSError:
+            self.log.add(Event("warning", "Couldn’t save preferences", "settings.write"))
             self.set_log(True)
 
     def status_text(self, text, color=GREEN):
         self.status.setText(f'<span style="color:{color}">●</span> &nbsp;{text}')
 
-    def write(self, line):
-        self.log.appendPlainText(time.strftime("%H:%M:%S  ") + line)
-
     def toggle_log(self):
         self.set_log(self.log.isHidden())
 
     def set_log(self, visible):
-        self.clear.setVisible(visible)
         self.log.setVisible(visible)
-        self.log_gap.setVisible(visible)
         self.activity.setIcon(QIcon(pixmap("up" if visible else "down", size=15)))
         self.activity.setAccessibleName("Hide activity" if visible else "Show activity")
         self.fit_window()
@@ -180,7 +170,9 @@ class Launcher(QWidget):
         self.lock(True)
         self.action.setText("Stop   F8")
         self.hint.setText("The bot controls your mouse and keyboard. Press F8 to stop.")
-        self.write(f"Starting {self.bot.title()} · {self.settings[self.bot]}")
+        self.log.start_run()
+        self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
+                           detail=f"{self.settings[self.bot]} · {self.settings['delay']}"))
         delay = self.settings["delay"]
         self.seconds = 0 if delay == "No delay" else int(delay.split()[0])
         self.countdown.start()
@@ -209,7 +201,8 @@ class Launcher(QWidget):
         try:
             self.process = start_process(bot_command(self.bot, self.settings[self.bot]), self.output)
         except OSError as exc:
-            self.write(str(exc))
+            self.log.add(Event("error", "Couldn’t start Python", "process.start",
+                               detail=f"System error {exc.errno}"))
             self.finish("Launch failed", RED)
             return
         self.status_text("Running")
@@ -224,11 +217,13 @@ class Launcher(QWidget):
             if line is None:
                 self.eof = True
                 break
-            if line == LOGIN_PROMPT:
+            if line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
                 if not self.stopping:
-                    self.ask_login()
+                    self.ask_login(captcha=line == CAPTCHA_PROMPT)
             elif line:
-                self.write(line)
+                event = parse_event(line)
+                if event:
+                    self.log.add(event)
         code = self.process.poll()
         if code is None:
             return
@@ -251,12 +246,20 @@ class Launcher(QWidget):
         self.raise_()
         self.activateWindow()
 
-    def ask_login(self):
-        self.status_text("Sign in", AMBER)
-        self.write("Confirm the account at https://www.wizard101.com/game/trivia.")
-        self.hint.setText("Check your account in Chrome. Click “I’m signed in” here, then "
-                          "focus the trivia tab within 5 seconds.")
-        self.hint.setFixedHeight(38)
+    def ask_login(self, captcha=False):
+        if captcha:
+            self.status_text("CAPTCHA", AMBER)
+            self.hint.setText("Complete the CAPTCHA yourself in Chrome. Click Finish login "
+                              "here, then focus the trivia tab within 5 seconds. We’ll check your sign-in.")
+            self.confirm.setText("Finish login")
+            self.log.add(Event("warning", "Waiting for you to complete the CAPTCHA", "login.captcha_prompt"))
+        else:
+            self.status_text("Sign in", AMBER)
+            self.hint.setText("Check your account in Chrome. Click “I’m signed in” here, then "
+                              "focus the trivia tab within 5 seconds.")
+            self.confirm.setText("I’m signed in")
+            self.log.add(Event("warning", "Waiting for you to sign in", "login.prompt"))
+        self.hint.setFixedHeight(55 if captcha else 38)
         self.confirm.show()
         self.reveal()
         self.fit_window()
@@ -266,7 +269,7 @@ class Launcher(QWidget):
             self.process.stdin.write(command + "\n")
             self.process.stdin.flush()
         except OSError:
-            self.write("Lost contact with the bot. Waiting for it to exit.")
+            self.log.add(Event("error", "Lost contact with the bot", "process.pipe"))
             self.set_log(True)
 
     def ready(self):
@@ -301,8 +304,13 @@ class Launcher(QWidget):
         self.action.setEnabled(True)
         self.select(self.bot.title())
         self.fit_window()
-        self.status_text(status, color)
-        self.write(f"{self.bot.title()} · {status}")
+        summary = "Run failed" if status.startswith("Failed") else status
+        self.status_text(summary, color)
+        level = "error" if color == RED else "warning" if color == AMBER else "success"
+        self.log.add(Event(level, f"{self.bot.title()} · {summary}", "run.end",
+                           detail=status if summary != status else ""))
+        self.log.recording = False
+        self.log.copy.setEnabled(True)
         self.reveal()
         if color == RED:
             self.set_log(True)

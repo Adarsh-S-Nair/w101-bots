@@ -72,7 +72,12 @@ def main():
             return 0
         
         if args.desktop:
+            import logging
             from src.launcher_control import DesktopControl
+            for handler in logger.handlers:
+                if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                    handler.setFormatter(logging.Formatter(
+                        "[W101:%(levelname)s:%(module)s:%(lineno)d] %(message)s"))
             control = DesktopControl()
             control.start()
 

@@ -1,0 +1,112 @@
+"""Translate bot output into a small, safe vocabulary for Activity and diagnostics."""
+from dataclasses import dataclass
+from datetime import datetime
+import re
+
+
+@dataclass(frozen=True)
+class Event:
+    level: str
+    title: str
+    code: str
+    source: str = "launcher"
+    detail: str = ""
+
+
+# Never pass arbitrary stdout, UI text, answers, file paths or exceptions to
+# the activity feed or the copyable report. The original file logger is separate.
+STEPS = {
+    "Opening Chrome browser": ("browser.open", "Opening Chrome"),
+    "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
+    "Looking for username field": ("login.form", "Checking the sign-in form"),
+    "Checking sign-in after Login": ("login.submitted", "Login submitted. Checking your account"),
+    "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
+    "Login submitted after human confirmation": ("login.finish", "Finishing sign-in"),
+    "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
+    "Starting launcher automation": ("game.start", "Opening Wizard101"),
+    "Starting gardening automation": ("garden.start", "Checking your garden"),
+    "Starting replanting process": ("garden.replant", "Replanting crops"),
+    "Plant needs detected": ("garden.tend", "Tending plants"),
+    "Couch potatoes are elder and ready": ("garden.harvest", "Harvesting crops"),
+    "Spinning in circle until enemy detected": ("farm.search", "Looking for the next battle"),
+    "Starting continuous farming": ("farm.start", "Starting the battle loop"),
+}
+FAILURES = {
+    "No module named": ("setup.package", "A Python package is missing"),
+    "Failed to open Chrome": ("browser.open_failed", "Chrome could not open"),
+    "W101 Logo not found": ("browser.logo", "Couldn’t recognize the trivia page"),
+    "Trivia database is empty": ("quiz.database", "No quizzes were loaded"),
+    "Quiz page not recognized": ("quiz.banner", "Check the quiz page in Chrome"),
+    "Unknown or ambiguous question": ("quiz.unknown", "No unique answer in the database"),
+    "Question empty or unchanged": ("quiz.unchanged", "The question didn’t change"),
+    "Answer option not found": ("quiz.option", "Couldn’t match the answer on screen"),
+    "Answer transition unconfirmed": ("quiz.transition", "The next question didn’t appear"),
+    "Reward flow not confirmed": ("reward.unconfirmed", "Check the reward screen in Chrome"),
+    "Sign-in could not be verified": ("login.blocked", "Couldn’t verify sign-in. No quizzes started"),
+}
+SESSION = {
+    "wrong_page": "Open the exact Wizard101 trivia page.",
+    "wrong_window": "Focus the original Chrome window.",
+    "captcha": "Human verification is still visible.",
+    "signed_out": "The site still shows Login.",
+    "unavailable": "Chrome accessibility information wasn’t available.",
+    "unconfirmed": "The signed-in account and logout control weren’t verified.",
+}
+
+
+def parse_event(line):
+    match = re.match(r"^\[W101:(INFO|WARNING|ERROR|CRITICAL):([a-z_]{1,48}):(\d{1,6})\] (.*)", line)
+    level, source = "INFO", "process"
+    if match:
+        level, module, number, line = match.groups()
+        source = f"{module}.py:{number}"
+
+    def event(kind, code, title, detail=""):
+        return Event(kind, title, code, source, detail)
+
+    if line.startswith("Trivia sign-in verified"):
+        return event("success", "login.verified", "Signed in to Wizard101")
+    if line.startswith("Reward flow completed"):
+        return event("success", "reward.returned", "Quiz finished", "Currency balance not verified.")
+    selection = re.fullmatch(r"Answer selection (empty|spans multiple lines) at option (first|second|third|fourth)", line)
+    if selection:
+        title = "No answer text selected" if selection[1] == "empty" else "Selected more than one line"
+        return event("warning", "quiz.selection", title,
+                     f"Check Chrome zoom and the {selection[2]} answer position.")
+    if line.startswith("Automatic sign-in stopped:"):
+        stage = re.search(r"stage=([a-z_]+) category=([a-z_]+)$", line)
+        detail = ""
+        if stage and stage[1].startswith("image_") and stage[2] == "image_or_focus_guard":
+            detail = f"{stage[1]} · {stage[2]}"
+        return event("warning", "login.form_check", "Automatic sign-in paused", detail)
+    state = re.fullmatch(r"(Waiting for manual sign-in|Sign-in verification stopped) \(([a-z_]+)\)", line)
+    if state and state[2] in SESSION:
+        return event("warning", "login." + state[2], SESSION[state[2]])
+    number = re.fullmatch(r"Reading trivia question (\d{1,2})", line)
+    if number:
+        return event("info", "quiz.question", f"Reading question {number[1]} of 12")
+    battle = re.fullmatch(r"=== BATTLE #(\d+) ===", line)
+    if battle:
+        return event("info", "farm.battle", f"Battle {battle[1]}")
+    quiz = re.fullmatch(r"Opening quiz (\d{1,4}) of (\d{1,4})", line)
+    if quiz:
+        return event("info", "quiz.open", f"Opening quiz {quiz[1]} of {quiz[2]}")
+    for prefix, (code, title) in STEPS.items():
+        if line.startswith(prefix):
+            return event("info", code, title)
+    for phrase, (code, title) in FAILURES.items():
+        if phrase in line:
+            detail = "Nothing submitted. Check page layout and zoom." if code == "quiz.option" else ""
+            return event("error", code, title, detail)
+    if line.startswith(("Bot execution failed:", "Custom module execution failed at:")):
+        return None  # The launcher displays the process outcome separately.
+    if level in ("ERROR", "CRITICAL") or line.startswith("Traceback ("):
+        return event("error", "bot.error", "An automation step failed",
+                     "Check the local bot log at the time shown.")
+    if level == "WARNING" and "timeout" in line.lower():
+        return event("warning", "screen.timeout", "A screen element took too long to appear")
+    return None
+
+
+def timestamp():
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")

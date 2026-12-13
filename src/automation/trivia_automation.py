@@ -20,6 +20,7 @@ from config import config
 from src.constants import AssetPaths, AutomationConstants
 from src.utils.trivia_matching import normalize_text, find_answer
 from src.utils.foreground_browser import is_chrome_foreground
+from src.utils.trivia_session import chrome_handle, wait_for_session
 from src.utils.trivia_auth import try_auto_login
 
 # Constants for answer positions (pixels to move from question area)
@@ -83,15 +84,18 @@ UI_ELEMENTS = {
 
 class TriviaAutomation(AutomationBase):
     """Automation module for Wizard101 trivia bot"""
-    
+
     manual_login = False
 
-    def confirm_login(self) -> bool:
+    def confirm_login(self, captcha=False) -> bool:
         """Require explicit operator confirmation before checking the foreground tab."""
         if not sys.stdin or not sys.stdin.isatty():
             return False
-        print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
-        print("Confirm your intended account is visibly signed in and no CAPTCHA or verification is pending.")
+        if captcha:
+            print("Complete the CAPTCHA in Chrome. READY will finish and verify sign-in.")
+        else:
+            print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
+            print("Confirm your intended account is visibly signed in and the trivia page is ready.")
         print("Then return here and type READY. After Enter, you have 5 seconds to focus that Chrome tab.")
         print("Do not type a username or password here. Any other response cancels.")
         try:
@@ -358,35 +362,48 @@ class TriviaAutomation(AutomationBase):
             return ActionResult.failure_result(f"Failed to wait for W101 logo: {e}", error=e)
     
     def _handle_login_if_needed(self) -> ActionResult:
-        """Try verified UIA auto-login, otherwise offer an explicit manual fallback."""
+        """Try UIA sign-in and require a verified session before trivia."""
+        handle = chrome_handle()
         if self.manual_login:
-            auth = {"reason": "manual_login_selected", "authenticated": False}
+            auth = {"reason": "manual_login_selected"}
         else:
             auth = try_auto_login(config.USERNAME, config.PASSWORD)
-        if auth["authenticated"]:
-            return ActionResult.success_result("Account sign-in verified through accessibility",
-                                               data={"authentication_source": "verified_uia"})
-        logger.info("Waiting for manual sign-in (%s)", auth["reason"])
-        blocked = ActionResult.failure_result(
-            "Manual login confirmation required; automatic sign-in did not confirm success",
-            data={"needs_human": True, "authenticated": False})
-        if not self.confirm_login():
-            return blocked
-        time.sleep(5)
-        if not self._foreground_is_trivia_page():
-            return ActionResult.failure_result(
-                "Foreground page is not the approved Wizard101 trivia page; stopped",
-                data={"needs_human": True, "authenticated": False})
-        login_criteria = ElementSearchCriteria(
-            name="Login Button", element_type=ElementType.BUTTON,
-            detection_methods=[DetectionMethod.TEMPLATE],
-            confidence_threshold=AutomationConstants.TRIVIA_CONFIDENCE_THRESHOLD,
-            template_path=config.get_trivia_template_path(AssetPaths.TriviaTemplates.LOGIN_BUTTON))
-        if self.ui_detector.find_element(login_criteria):
-            return blocked
-        return ActionResult.success_result(
-            "Operator confirmed signed-in account; foreground trivia URL checked",
-            data={"authentication_source": "operator_confirmation", "url_verified": True})
+        reason = auth["reason"]
+        username = None if self.manual_login else config.USERNAME
+        state = "captcha" if reason == "human_verification" else "manual"
+        if reason == "sign_in_unconfirmed" or auth.get("authenticated"):
+            logger.info("Checking sign-in after Login")
+            state = wait_for_session(handle, username)
+            if state == "verified":
+                logger.info("Trivia sign-in verified")
+                return ActionResult.success_result("Sign-in verified", data={"authenticated": True})
+
+        # Only the operator interacts with verification. A single final submit
+        # can be requested after a challenge, never a credential retry.
+        can_submit = state == "captcha" and bool(username)
+        while True:
+            logger.info("Waiting for manual sign-in (%s)", state if state != "manual" else reason)
+            confirmed = self.confirm_login(captcha=True) if state == "captcha" else self.confirm_login()
+            if not confirmed:
+                break
+            time.sleep(5)
+            logger.info("Checking sign-in after confirmation")
+            if state == "captcha" and can_submit:
+                can_submit = False
+                state = wait_for_session(handle, username, allow_submit=True)
+            else:
+                state = wait_for_session(handle, username)
+            if state == "verified":
+                logger.info("Trivia sign-in verified")
+                return ActionResult.success_result(
+                    "Confirmed account and trivia page", data={"authenticated": True,
+                    "authentication_source": "operator_confirmation", "url_verified": True})
+            if state not in ("captcha", "signed_out"):
+                break
+        logger.warning("Sign-in verification stopped (%s)", state)
+        return ActionResult.failure_result(
+            "Sign-in could not be verified on the trivia page. No quizzes started.",
+            data={"needs_human": True, "authenticated": False, "reason": state})
 
     def _foreground_is_trivia_page(self) -> bool:
         """Read only the address bar, never page credentials or session cookies."""
@@ -428,6 +445,7 @@ class TriviaAutomation(AutomationBase):
         for name in self.trivia_database:
             if name in completed_trivias or name in skipped_trivias:
                 continue
+            logger.info("Opening quiz %d of %d", len(completed_trivias) + 1, len(self.trivia_database))
             result = self._navigate_to_trivia(name)
             if not result.success:
                 return result
@@ -446,6 +464,7 @@ class TriviaAutomation(AutomationBase):
         """Fail closed: no guessing, unchecked submissions, or success on timeout."""
         previous_question = None
         for number in range(1, 13):
+            logger.info("Reading trivia question %d", number)
             result = self._extract_trivia_content(number)
             if not result.success:
                 return result
@@ -562,7 +581,7 @@ class TriviaAutomation(AutomationBase):
         checkbox_x = answer_x - 30
         pyautogui.moveTo(checkbox_x, answer_y)
         pyautogui.click(checkbox_x, answer_y)
-        logger.info(f"Checked correct answer: {answer_text}")
+        logger.info("Selected the matched answer")
 
     def _find_and_click_correct_answer(self, question_position, correct_answer, question_text):
         """Find the correct answer option and click its checkbox using individual position checks"""
@@ -611,15 +630,18 @@ class TriviaAutomation(AutomationBase):
                     # Retry reading with new adjustment
                     answer_text = self._copy_text_from_position(answer_x, target_y)
                 
-                logger.info(f"{key.capitalize()} answer text: {answer_text}")
+                if not answer_text:
+                    logger.warning("Answer selection empty at option %s", key)
+                elif len(answer_text.splitlines()) > 1:
+                    logger.warning("Answer selection spans multiple lines at option %s", key)
                 
                 # Check if matches
                 if self._answers_match(answer_text, correct_answer):
-                    logger.info(f"Found Correct Answer: {answer_text}")
+                    logger.info("Matched the %s option", key)
                     self._click_answer_checkbox(answer_x, target_y, answer_text)
                     return True
                 else:
-                    logger.info(f"[WRONG] Not the correct answer: {answer_text}")
+                    logger.debug("No match for the %s option", key)
             
             logger.warning("Could not find the correct answer among the options")
             return False

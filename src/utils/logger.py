@@ -46,7 +46,7 @@ def setup_logger(name: str = "w101_bot", level: int = logging.INFO) -> logging.L
     
     # Create formatters
     file_formatter = logging.Formatter(
-        '%(message)s'
+        '%(asctime)s %(levelname)s %(module)s:%(lineno)d %(message)s'
     )
     console_formatter = ColoredFormatter(
         '%(message)s'

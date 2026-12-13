@@ -1,6 +1,8 @@
 """Exercise the Qt window with fake bot processes and no real desktop input."""
 import importlib.util
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -9,7 +11,7 @@ if importlib.util.find_spec("PySide6"):
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QPushButton
     from launcher import Launcher
-    from src.launcher_control import LOGIN_PROMPT
+    from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "Install requirements-launcher.txt")
@@ -20,6 +22,12 @@ class WindowTests(unittest.TestCase):
             cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.report = Path(tmp.name, "activity.jsonl")
+        report = patch("src.launcher_feed.REPORT", self.report)
+        report.start()
+        self.addCleanup(report.stop)
         settings = dict(trivia="Manual", gardening="Full workflow",
                         farming="Already in game", delay="3 seconds")
         with patch("launcher.load_settings", return_value=settings):
@@ -95,9 +103,54 @@ class WindowTests(unittest.TestCase):
         self.assertIn("Stopped", w.status.text())
         self.assertTrue(w.action.isEnabled())
         w.action.click()
-        w.output.put("Test error")
+        w.output.put("Unknown or ambiguous question; manual review needed")
         w.output.put(None)
         w.poll()
-        self.assertIn("Test error", w.log.toPlainText())
+        self.assertIn("quiz.unknown", self.report.read_text(encoding="utf-8"))
         self.assertTrue(w.log.isVisible())
-        self.assertIn("Failed", w.status.text())
+        self.assertIn("Run failed", w.status.text())
+
+    def test_captcha_handoff_and_diagnostics(self):
+        w = self.window
+        w.settings["delay"] = "No delay"
+        w.action.click()
+        w.output.put("First answer text: PRIVATE")
+        w.output.put(CAPTCHA_PROMPT)
+        w.poll()
+        self.assertIn("CAPTCHA", w.hint.text())
+        self.assertFalse(w.log.copy.isEnabled())
+        self.process.stdin.write.assert_not_called()
+        w.confirm.click()
+        self.process.stdin.write.assert_called_once_with("READY\n")
+        self.assertTrue(w.isMinimized())
+        w.output.put("Trivia sign-in verified")
+        w.output.put(None)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertTrue(w.log.copy.isEnabled())
+        data = self.report.read_text(encoding="utf-8")
+        self.assertNotIn("PRIVATE", data)
+        self.assertIn("login.captcha_prompt", data)
+        self.assertIn("login.verified", data)
+        with patch("src.launcher_feed.QApplication.clipboard") as clipboard:
+            w.log.copy_details()
+            clipboard.return_value.setText.assert_called_once_with(data.strip())
+
+    def test_question_progress_is_compact_and_expandable(self):
+        w = self.window
+        w.settings["delay"] = "No delay"
+        w.action.click()
+        for i in range(1, 5):
+            w.output.put(f"[W101:INFO:trivia_automation:488] Reading trivia question {i}")
+        w.poll()
+        self.assertEqual(w.log.rows.topLevelItemCount(), 2)
+        latest = w.log.rows.topLevelItem(1)
+        self.assertIn("4 of 12", latest.text(1))
+        w.log.expand(latest, 1)
+        self.assertTrue(latest.isExpanded())
+        self.assertIn("trivia_automation.py:488", latest.child(0).text(0))
+        self.assertEqual(self.report.read_text(encoding="utf-8").count("quiz.question"), 4)
+        w.stop()
+        self.process.poll.return_value = 0
+        w.output.put(None)
+        w.poll()

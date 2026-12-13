@@ -1,0 +1,105 @@
+"""Fake Chrome accessibility trees. No real browser or credentials."""
+import unittest
+from unittest.mock import Mock, patch
+
+from src.utils.trivia_session import TRIVIA_URL, page_state, wait_for_session
+
+
+def node(role, name="", parent=None):
+    item = Mock()
+    item.element_info.control_type = role
+    item.element_info.name = name
+    item.element_info.runtime_id = [id(item)]
+    item.is_visible.return_value = item.is_enabled.return_value = True
+    item.parent.return_value = parent
+    return item
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        self.page = node("Document")
+        self.page.iface_value.CurrentValue = TRIVIA_URL
+        self.window = Mock()
+        self.window.descendants.return_value = [self.page]
+        self.user = node("Text", "tester", self.page)
+        self.logout = node("Hyperlink", "Log Out", self.page)
+        self.page.descendants.return_value = [self.user, self.logout]
+        self.captcha = node("CheckBox", "I’m not a robot", self.page)
+        self.submit = node("Button", "Login", self.page)
+        self.username = node("Edit", "Username", self.page)
+        self.username.element_info.element.CurrentIsPassword = False
+        self.username.iface_value.CurrentValue = "tester"
+        self.password = node("Edit", "Password", self.page)
+        self.password.element_info.element.CurrentIsPassword = True
+        self.form = [self.username, self.password, self.submit]
+
+    def wait(self, **kwargs):
+        with patch("src.utils.trivia_session._window", return_value=self.window), \
+                patch("src.utils.trivia_session.chrome_handle", return_value=19):
+            return wait_for_session(19, "tester", sleep=Mock(), attempts=5, **kwargs)
+
+    def test_requires_account_and_logout(self):
+        self.assertEqual(self.wait(), "verified")
+        self.assertEqual(page_state(self.window, "someone else"), "unconfirmed")
+        self.page.descendants.return_value = [self.user]
+        self.assertEqual(self.wait(), "unconfirmed")
+        self.page.descendants.return_value = [self.logout]
+        self.assertEqual(page_state(self.window, None), "verified")
+        self.assertEqual(self.wait(), "unconfirmed")
+
+    def test_challenge_overrides_positive_markers(self):
+        self.page.descendants.return_value.append(self.captcha)
+        self.assertEqual(self.wait(allow_submit=True), "captcha")
+        self.captcha.is_visible.return_value = False
+        self.assertEqual(self.wait(), "verified")
+
+    def test_nested_challenge_and_wrong_document(self):
+        frame = node("Document", parent=self.page)
+        frame.iface_value.CurrentValue = "https://www.google.com/recaptcha/api2/bframe"
+        self.page.descendants.return_value.append(frame)
+        self.assertEqual(self.wait(), "captcha")
+        frame.iface_value.CurrentValue = "https://example.org/"
+        self.logout.parent.return_value = frame
+        self.assertEqual(self.wait(), "unconfirmed")
+
+    def test_wrong_url_or_window_stops(self):
+        self.page.iface_value.CurrentValue = TRIVIA_URL + "?wrong"
+        self.assertEqual(self.wait(), "wrong_page")
+        with patch("src.utils.trivia_session.chrome_handle", return_value=99):
+            self.assertEqual(wait_for_session(19, "tester", sleep=Mock()), "wrong_window")
+
+    def test_late_challenge_cancels_transient_success(self):
+        self.page.descendants.side_effect = [[self.user, self.logout], [self.captcha]]
+        self.assertEqual(self.wait(), "captcha")
+
+    def test_unavailable_fails_closed(self):
+        self.window.descendants.side_effect = ValueError("private text")
+        self.assertEqual(self.wait(), "unavailable")
+
+    def test_only_explicit_finish_and_clear_form_can_submit(self):
+        self.page.descendants.return_value = self.form
+        self.assertEqual(self.wait(), "signed_out")
+        self.submit.iface_invoke.Invoke.assert_not_called()
+        self.page.descendants.return_value = self.form + [self.captcha]
+        self.assertEqual(self.wait(allow_submit=True), "captcha")
+        self.submit.iface_invoke.Invoke.assert_not_called()
+        self.page.descendants.return_value = self.form
+        self.assertEqual(self.wait(allow_submit=True), "signed_out")
+        self.submit.iface_invoke.Invoke.assert_called_once()
+        self.assertNotIn("iface_value", self.password._mock_children)
+
+    def test_finish_login_waits_for_real_success(self):
+        self.page.descendants.return_value = self.form
+        def signed_in():
+            self.page.descendants.return_value = [self.user, self.logout]
+        self.submit.iface_invoke.Invoke.side_effect = signed_in
+        self.assertEqual(self.wait(allow_submit=True), "verified")
+        self.submit.iface_invoke.Invoke.assert_called_once()
+
+    def test_ambiguous_or_changed_form_never_submits(self):
+        self.page.descendants.return_value = self.form + [self.submit]
+        self.assertEqual(self.wait(allow_submit=True), "signed_out")
+        self.page.descendants.return_value = self.form
+        self.username.iface_value.CurrentValue = "other"
+        self.assertEqual(self.wait(allow_submit=True), "signed_out")
+        self.submit.iface_invoke.Invoke.assert_not_called()

@@ -1,6 +1,6 @@
 QWidget { font: 13px "Segoe UI"; color: #edf0f4; background: transparent; }
 #shell { background: #191b1f; border: 1px solid #40444c; }
-#muted, #activity, #clear { color: #a9afb9; }
+#muted, #activity, #copy, #clear { color: #a9afb9; }
 #status { color: #c6cbd2; font-size: 12px; }
 #caption { color: #d1d5dc; font-weight: 500; }
 #heading QLabel { font-size: 23px; font-weight: 600; }
@@ -19,9 +19,12 @@ QPushButton#field:disabled { background: #202226; }
 #launch[busy="true"] { background: #372529; color: #ffa6aa; min-width: 65px; }
 #launch[busy="true"]:hover, #launch[busy="true"]:focus { background: #503035; }
 #launch:disabled { color: #bc9391; }
-#activity, #clear { padding: 6px 2px; }
-#activity:hover, #clear:hover, #heading:hover QLabel { color: white; }
-#log { background: #111317; color: #c3c8d1; border: none; font: 12px "Consolas"; padding: 8px; }
+#activity, #copy, #clear { padding: 6px 2px; }
+#activity:hover, #copy:hover, #clear:hover, #heading:hover QLabel { color: white; }
+#events { background: #15171b; border: none; font-size: 12px; }
+#events::item { padding: 0 6px; border-bottom: 1px solid #25282e; }
+#events::item:hover { background: #22272e; }
+#copy:disabled { color: #656c78; }
 QScrollBar:vertical { width: 8px; background: transparent; }
 QScrollBar::handle:vertical { background: #45474e; min-height: 24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }

@@ -8,9 +8,20 @@ from unittest.mock import patch
 
 from src.launcher import bot_command, load_settings, save_settings, start_process
 from src.launcher_control import LOGIN_PROMPT
+from src.launcher_activity import parse_event
 
 
 class LauncherTests(unittest.TestCase):
+    def test_activity_summarizes_selection_failures_without_raw_text(self):
+        warning = parse_event("[W101:WARNING:trivia_automation:642] Answer selection spans multiple lines at option fourth")
+        self.assertEqual(warning.level, "warning")
+        self.assertIn("fourth", warning.detail)
+        self.assertEqual(warning.source, "trivia_automation.py:642")
+        self.assertIsNone(parse_event("First answer text: private content"))
+        failure = parse_event("Custom module Trivia Automation failed: Answer option not found; nothing submitted")
+        self.assertEqual(failure.code, "quiz.option")
+        self.assertIn("Nothing submitted", failure.detail)
+
     def test_trivia_skips_game_startup(self):
         with patch.object(sys, "executable", "some path/pythonw.exe"):
             args = bot_command("trivia", "Automatic")

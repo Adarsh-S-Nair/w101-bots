@@ -1,0 +1,154 @@
+"""Check the foreground trivia page and hand human verification to the operator."""
+import logging
+import sys
+import time
+from urllib.parse import urlparse
+
+from src.utils.foreground_browser import is_chrome_foreground
+from src.utils.trivia_auth import label
+
+TRIVIA_URL = "https://www.wizard101.com/game/trivia"
+logger = logging.getLogger("w101_bot")
+CHALLENGE_TEXT = ("captcha", "i'm not a robot", "i am not a robot", "not a robot",
+                  "verify you are human", "verify that you are human", "human verification",
+                  "security check", "are you a robot", "verify you're human",
+                  "cloudflare turnstile", "select all images")
+
+
+def chrome_handle():
+    if sys.platform != "win32" or not is_chrome_foreground():
+        return None
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    return user32.GetForegroundWindow()
+
+
+def _top_level(document):
+    parent = document.parent()
+    for _ in range(32):
+        if parent is None or parent.element_info.control_type == "Window":
+            return True
+        if parent.element_info.control_type == "Document":
+            return False
+        parent = parent.parent()
+    return False
+
+
+def _in_document(control, document):
+    parent = control.parent()
+    for _ in range(32):
+        if parent is None:
+            return False
+        if parent.element_info.control_type == "Document":
+            return tuple(parent.element_info.runtime_id) == tuple(document.element_info.runtime_id)
+        parent = parent.parent()
+    return False
+
+
+def trivia_page(window):
+    pages = [doc for doc in window.descendants(control_type="Document")
+             if doc.is_visible() and _top_level(doc)]
+    if len(pages) == 1 and pages[0].iface_value.CurrentValue == TRIVIA_URL:
+        return pages[0]
+    return None
+
+
+def page_state(window, username):
+    """Inspect labels, not input values. Never click or type into a challenge."""
+    page = trivia_page(window)
+    if page is None:
+        return "wrong_page"
+    account = logout = login = False
+    for item in page.descendants():
+        role = item.element_info.control_type
+        if role == "Edit" or not item.is_visible():
+            continue
+        name = label(item).replace("’", "'")
+        # Include visible embedded challenge documents, even across origins.
+        if any(term in name for term in CHALLENGE_TEXT):
+            return "captcha"
+        if role == "Document":
+            url = urlparse(item.iface_value.CurrentValue)
+            if any(term in (url.netloc + url.path).lower()
+                   for term in ("recaptcha", "hcaptcha", "challenges.cloudflare.com")):
+                return "captcha"
+        if role in ("Button", "Hyperlink") and _in_document(item, page):
+            if name in ("login", "log in", "sign in"):
+                login = True
+            if name in ("logout", "log out", "sign out") and item.is_enabled():
+                logout = True
+        if (username and role == "Text" and item.element_info.name.strip() == username
+                and _in_document(item, page)):
+            account = True
+    if login:
+        return "signed_out"
+    # Manual sign-in without a configured username requires operator confirmation
+    # as well as a positive logout control on the correct page.
+    if logout and (account or not username):
+        return "verified"
+    return "unconfirmed"
+
+
+def finish_login(window, handle, username):
+    """One operator-requested submit, only for an intact, identifiable login form."""
+    page = trivia_page(window)
+    if page is None or not username:
+        return False
+    controls = [c for c in page.descendants()
+                if c.element_info.control_type in ("Edit", "Button", "Hyperlink")
+                and c.is_visible() and c.is_enabled() and _in_document(c, page)]
+    users = [c for c in controls if c.element_info.control_type == "Edit"
+             and not c.element_info.element.CurrentIsPassword and label(c) == "username"]
+    passwords = [c for c in controls if c.element_info.control_type == "Edit"
+                 and c.element_info.element.CurrentIsPassword]
+    buttons = [c for c in controls if c.element_info.control_type in ("Button", "Hyperlink")
+               and label(c) in ("login", "log in")]
+    if len(users) != 1 or len(passwords) != 1 or len(buttons) != 1:
+        return False
+    if users[0].iface_value.CurrentValue != username:
+        return False
+    # No credential re-entry, password reads, or interaction with the CAPTCHA.
+    invoke = buttons[0].iface_invoke
+    if (page_state(window, username) != "signed_out"
+            or page.iface_value.CurrentValue != TRIVIA_URL
+            or not _in_document(buttons[0], page) or chrome_handle() != handle):
+        return False
+    invoke.Invoke()
+    logger.info("Login submitted after human confirmation")
+    return True
+
+
+def _window(handle):
+    from pywinauto import Desktop
+    return Desktop(backend="uia").window(handle=handle).wrapper_object()
+
+
+def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, attempts=16):
+    """Require two consecutive positive checks. Navigation/focus changes reset them."""
+    if not handle:
+        return "wrong_window"
+    previous = state = "unconfirmed"
+    for index in range(attempts):
+        if index:
+            sleep(0.5)
+        try:
+            if chrome_handle() != handle:
+                state = "wrong_window"
+            else:
+                window = _window(handle)
+                state = page_state(window, username)
+                if chrome_handle() != handle:
+                    state = "wrong_window"
+                if allow_submit and state == previous == "signed_out":
+                    allow_submit = False
+                    if finish_login(window, handle, username):
+                        state = "unconfirmed"
+        except Exception:
+            # UIA provider errors may include sensitive UI text.
+            state = "unavailable"
+        if state == "captcha" or state == previous == "verified":
+            return state
+        previous = state
+    return "unconfirmed" if state == "verified" else state

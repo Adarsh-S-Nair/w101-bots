@@ -5,6 +5,7 @@ import sys
 import threading
 
 LOGIN_PROMPT = "[W101:CONFIRM_LOGIN]"
+CAPTCHA_PROMPT = "[W101:CAPTCHA]"
 
 
 class DesktopControl:
@@ -29,11 +30,11 @@ class DesktopControl:
         # interrupted runs through its normal KeyboardInterrupt/finally handlers.
         _thread.interrupt_main()
 
-    def confirm_login(self):
+    def confirm_login(self, captcha=False):
         self.confirmed.clear()
         self.waiting.set()
         try:
-            print(LOGIN_PROMPT, flush=True)
+            print(CAPTCHA_PROMPT if captcha else LOGIN_PROMPT, flush=True)
             while not self.confirmed.wait(0.1):
                 pass  # Allow the main thread to process a stop request.
             return True

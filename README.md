@@ -9,7 +9,14 @@ The window expands when you open **Activity** or need to confirm sign-in.
 
 1. Pick **Automatic** to try the existing local sign-in or **Manual** to sign in yourself in Chrome.
 2. Choose a start delay and click **Launch Trivia**. The window minimizes and the bot opens Chrome. Keep the trivia tab in front and let the bot control the mouse and keyboard.
-3. If the launcher asks for confirmation, sign in at [Wizard101 Trivia](https://www.wizard101.com/game/trivia). Check the account, click **I’m signed in** in the launcher and focus the trivia tab within five seconds. The bot checks the foreground browser and URL before continuing.
+3. If a CAPTCHA appears after Login, complete it yourself in Chrome. Click **Finish login** in the launcher and bring the original trivia tab back to the front within five seconds. If the challenge is still visible, the bot pauses again. If the site still requires Login and the filled form can be verified, the bot can submit it once after your confirmation.
+4. For manual sign-in, sign in at [Wizard101 Trivia](https://www.wizard101.com/game/trivia), check the account, click **I’m signed in** and focus that tab within five seconds.
+
+Both paths require the Windows accessibility adapter. Before opening any quiz,
+the bot checks the original Chrome window, exact trivia URL, absence of a
+visible challenge and presence of a logout control. Automatic sign-in also
+checks the configured account when available. If those checks fail, the bot
+waits for help or stops. It never solves a CAPTCHA.
 
 Press **F8** during the countdown or a run, or restore the window and click **Stop**.
 The bot may take a moment to finish its current action. The launcher reopens
@@ -19,6 +26,16 @@ on failure. Stopping leaves the browser and game open.
 Trivia can submit answers and attempt to claim rewards. Stay present and review
 the site's rules before running it. A completed run does not verify the account
 balance. See [the trivia review](TRIVIA_REVIEW.md) for limitations.
+
+## Troubleshooting a run
+
+Open **Activity** and select a step for its event code and source location.
+After the run, use **Copy details** to share the diagnostic events. The button
+stays disabled during automation because the bot uses the clipboard.
+The latest run is also saved in `logs/launcher-latest.jsonl`. This report
+uses predefined descriptions and excludes raw browser text, credentials,
+clipboard content and exception messages. The separate daily Python log
+has more detail and may contain local paths. Review it before sharing.
 
 ## Other bots
 
@@ -50,8 +67,8 @@ python -m venv venv
 .\venv\Scripts\python.exe launcher.py
 ```
 
-The last install adds the optional Windows accessibility adapter for automatic
-trivia sign-in. For game workflows, configure the launcher path and credentials
+The last install adds the Windows accessibility adapter for trivia.
+For game workflows, configure the launcher path and credentials
 using `env.example` as a guide. OCR features also use the Tesseract executable.
 
 For direct trivia startup, double-click **run_trivia_bot.bat** or run
