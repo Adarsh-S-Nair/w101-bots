@@ -558,7 +558,7 @@ class Launcher(QWidget):
         if self.scan_warning and color == "success":
             summary, color = "No plant reading", "warning"
             if not self.garden.records:
-                self.garden.stage.setText("No plant details saved yet. The next run will check again.")
+                self.garden.empty.setText("No plant details saved yet. The next run will check again.")
                 self.fit_window()
         self.status_text(summary, color)
         self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",

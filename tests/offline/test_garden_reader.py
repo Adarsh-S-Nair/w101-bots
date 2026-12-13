@@ -30,6 +30,21 @@ LIKES: THIS HOUSE"""
 
 
 class ReaderTests(unittest.TestCase):
+    def test_seedling_to_elder_percent_is_continuous_across_stages(self):
+        reading = parse_tooltip(SAMPLE)
+        for likes in ((), reading.likes):
+            def estimate(stage, progress):
+                return growth_estimate(replace(reading, stage=stage, progress=progress, likes=likes))
+
+            self.assertEqual(estimate("Seedling", 0).elder_percent(), 0)
+            self.assertEqual(estimate("Seedling", 100).elder_percent(), estimate("Young", 0).elder_percent())
+            self.assertEqual(estimate("Young", 100).elder_percent(), estimate("Mature", 0).elder_percent())
+            self.assertEqual(estimate("Mature", 100).elder_percent(), 100)
+            young = estimate("Young", 0)
+            remaining = (29 * (1 - .139) + 216) * young.time_factor * 3600
+            self.assertEqual(young.elder_percent(remaining), 6.6)
+            self.assertEqual(young.elder_percent(1), 99.99)
+
     def test_growth_time_combines_likes_dislikes_and_observed_progress(self):
         reading = replace(parse_tooltip(SAMPLE), progress=6)
         estimate = growth_estimate(reading)

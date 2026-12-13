@@ -139,12 +139,13 @@ class WindowTests(unittest.TestCase):
                 PlantReading(123, "Seedling", dislikes=("Stinkweed",), needs=("Water",))]
             w.output.put("Garden scan saved")
             w.poll()
-            self.assertEqual(g.growth.percent, 2)
+            self.assertEqual(g.growth.percent, 5.26)
+            self.assertEqual(g.percent.text(), "5.26% to Elder")
             w.output.put(None)
             self.process.poll.return_value = 0
             w.poll()
             self.assertIn("Young", g.stage.text())
-            self.assertIn("Mature", g.stage.text())
+            self.assertIn("Mature in", g.remaining.text())
             self.assertEqual(g.health.text(), "No needs or pests")
             self.assertTrue(g.listing.isHidden())
             self.assertTrue(g.missing.isVisible())
@@ -201,7 +202,8 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(g.stage.text(), "Elder")
             self.assertTrue(g.missing.isHidden())
             self.assertNotIn("No new reading", w.description.text())
-            self.assertTrue(g.growth.complete)
+            self.assertEqual(g.growth.percent, 100)
+            self.assertEqual(g.percent.text(), "100% complete")
             w.select("Trivia")
             self.assertTrue(g.isHidden())
 
@@ -233,44 +235,53 @@ class WindowTests(unittest.TestCase):
             self.plants.return_value = [PlantReading(1000, "Young", progress=50),
                                         PlantReading(900, "Seedling", progress=50)]
             w.select("Gardening")
-            self.assertEqual(g.remaining.text(), "≈ 13:30:00")
-            self.assertEqual(g.elder_remaining.text(), "≈ 9d 13:30:00")
-            self.assertAlmostEqual(g.growth.percent, 53.4)
+            self.assertEqual(g.remaining.text(), "Mature in 13:30:00")
+            self.assertEqual(g.elder_remaining.text(), "9d 13:30:00")
+            self.assertEqual(g.growth.percent, 11.05)
             self.assertTrue(g.timer.isActive())
-            now.return_value += 61
+            now.return_value += 361
             g.tick()
-            self.assertEqual(g.remaining.text(), "≈ 13:28:59")
-            self.assertEqual(g.elder_remaining.text(), "≈ 9d 13:28:59")
-            self.assertAlmostEqual(g.growth.percent, 53.5)
+            self.assertEqual(g.remaining.text(), "Mature in 13:23:59")
+            self.assertEqual(g.elder_remaining.text(), "9d 13:23:59")
+            self.assertEqual(g.growth.percent, 11.09)
             g.older.click()
             self.assertFalse(g.timer.isActive())
             self.assertTrue(g.remaining.isHidden())
             self.assertTrue(g.elder_remaining.isHidden())
-            self.assertEqual(g.growth.percent, 50)
+            self.assertEqual(g.growth.percent, 2.52)
+            self.assertEqual(g.records[1].progress, 50)
             g.newer.click()
-            self.assertEqual(g.remaining.text(), "≈ 13:28:59")
+            self.assertEqual(g.remaining.text(), "Mature in 13:23:59")
             now.return_value = g.deadline
             g.tick()
-            self.assertEqual(g.note.text(), "Estimate elapsed")
+            self.assertEqual(g.remaining.text(), "Mature estimate elapsed")
             self.assertEqual(g.records[0].stage, "Young")
             self.assertEqual(g.records[0].progress, 50)
-            self.assertEqual(g.growth.percent, 100)
-            self.assertEqual(g.elder_remaining.text(), "≈ 9d 00:00:00")
+            self.assertEqual(g.growth.percent, 16.28)
+            self.assertEqual(g.elder_remaining.text(), "9d 00:00:00")
             self.assertTrue(g.timer.isActive())
+            now.return_value += 108 * 3600
+            g.tick()
+            self.assertEqual(g.growth.percent, 58.14)
             now.return_value = g.elder_deadline
             g.tick()
-            self.assertEqual(g.elder_remaining.text(), "Estimate elapsed")
+            self.assertEqual(g.note.text(), "Elder estimate elapsed")
+            self.assertEqual(g.growth.percent, 100)
             self.assertFalse(g.timer.isActive())
             g.load([PlantReading(now.return_value, "Mature", progress=50)])
-            self.assertEqual(g.remaining.text(), "≈ 4d 12:00:00")
-            self.assertTrue(g.elder_remaining.isHidden())
-            self.assertIn("Elder", g.stage.text())
+            self.assertEqual(g.elder_remaining.text(), "4d 12:00:00")
+            self.assertTrue(g.remaining.isHidden())
+            self.assertEqual(g.growth.percent, 58.14)
+            self.assertEqual(g.stage.text(), "Mature")
             for reading in [PlantReading(1000, "Elder"), PlantReading(1000, "Young"),
                             PlantReading(1000, "Mature", condition="Dead", progress=10)]:
                 g.load([reading])
                 self.assertTrue(g.remaining.isHidden())
                 self.assertTrue(g.elder_remaining.isHidden())
                 self.assertTrue(g.note.isHidden())
+                if reading.stage != "Elder":
+                    self.assertTrue(g.growth.isHidden())
+                    self.assertTrue(g.percent.isHidden())
 
     def test_first_missed_reading_explains_the_empty_panel(self):
         from src.utils.game_session import GameSession
@@ -284,7 +295,7 @@ class WindowTests(unittest.TestCase):
             self.process.poll.return_value = 0
             w.poll()
             self.assertIn("No plant tooltip", w.description.text())
-            self.assertIn("No plant details saved", w.garden.stage.text())
+            self.assertIn("No plant details saved", w.garden.empty.text())
             self.assertIn("frames=20", w.log.history[-2])
             self.assertIn("No plant reading", w.log.history[-1])
             self.assertFalse(w.garden.records)

@@ -129,9 +129,11 @@ from `config/garden_config.yaml`, then searches nearby. It checks each hover
 twice and looks for the tooltip anywhere in the game window. Only the
 recognized plant details can update the dashboard.
 
-The launcher shows one observed plant per run. The dial estimates progress
-toward the next stage from the green bar. For example, “Young → Mature”
-means the plant is currently Young. Needs and pests appear together.
+The launcher shows one observed plant per run. The stage beside Couch Potatoes
+comes from the last game scan. The large timer estimates time left until Elder.
+The percentage and progress bar show how far the plant has come from Seedling
+to Elder. The smaller timer below the bar counts down to the next stage
+when it comes before Elder. Needs and pests appear together.
 “Unknown” means a field was missing or unreadable. Expand **Likes & dislikes**
 to see how each item changes stage time. Each percentage applies to the
 time left after the preceding effects. **Missing likes** stays visible even
@@ -139,13 +141,14 @@ when the list is collapsed. It shows the known likes missing from the scan,
 ordered by potential time savings while active. Expand the list for any
 dislikes you can remove. Only observed effects count toward the timers.
 
-The dial and next-stage countdown advance together from the last observed
-growth bar. **Until Elder** adds every later stage using the durations and
-effects in `config/plant_database.yaml`. At Mature the two estimates coincide,
-so only one timer appears. The estimates resume when you reopen the launcher
-and assume the current effects stay active. A scan confirms actual stage changes.
-Timers are hidden when progress is unreadable or growth has stopped. Use the
-arrows to compare earlier readings, which keep the original observed percentage.
+The game bar measures the current stage. The launcher weights each stage
+by its duration in `config/plant_database.yaml` and applies the detected
+effects. With the default durations, 13.9% through Young is about 6.6%
+of the full cycle. The percentage advances with the Elder timer, including
+while the launcher is closed. Estimates assume conditions stay the same.
+A scan confirms actual stage changes. Timers are hidden when progress is
+unreadable or growth has stopped. Use the arrows to see earlier estimates
+as they stood at the time of each reading.
 
 Until the first successful check the panel stays empty. A missed check keeps
 the previous reading and timestamp. **No plant reading** means the garden

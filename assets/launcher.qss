@@ -4,12 +4,12 @@ QWidget { font: 13px "Segoe UI"; color: $text; background: transparent; }
 #status { color: $secondary; font-size: 12px; }
 #countdown { color: $text; font-size: 15px; font-weight: 600; }
 #caption { color: $secondary; font-weight: 500; }
-#crop { font-size: 22px; font-weight: 600; }
+#crop { font-size: 17px; font-weight: 600; }
 #plantCaption { color: $secondary; font-size: 14px; }
-#plantHealth { font-size: 14px; }
-#plantTime, #elderTime { font-size: 16px; font-weight: 600; }
-#plantTime { color: $success; }
-#timeNote { color: $muted; font-size: 12px; }
+#plantHealth { color: $secondary; font-size: 13px; }
+#elderTime { font-size: 25px; font-weight: 600; }
+#plantTime { color: $success; font-size: 15px; font-weight: 600; }
+#timeNote { color: $muted; font-size: 13px; }
 #preferences, #preferences:hover, #preferences:focus { text-align: left; color: $secondary; background: transparent; }
 #heading QLabel { font-size: 23px; font-weight: 600; }
 #settingsTitle { font-size: 20px; font-weight: 600; }

@@ -50,11 +50,22 @@ class GrowthEstimate:
     hours: Optional[float] = None
     stage_hours: Optional[float] = None
     elder_hours: Optional[float] = None
+    cycle_hours: Optional[float] = None
     suggestions: Dict[str, float] = field(default_factory=dict)
 
     @property
     def time_factor(self):
         return math.prod(1 - percent / 100 for percent in self.modifiers.values())
+
+    def elder_percent(self, remaining_seconds=None):
+        """Fraction of the full Seedling-to-Elder cycle, weighted by stage duration."""
+        if not self.cycle_hours or self.elder_hours is None:
+            return None
+        remaining = self.elder_hours * 3600 if remaining_seconds is None else remaining_seconds
+        if remaining <= 0:
+            return 100
+        percent = 100 * (1 - remaining / (self.cycle_hours * 3600))
+        return max(0, min(99.99, round(percent, 2)))
 
 
 def growth_estimate(reading):
@@ -89,16 +100,19 @@ def growth_estimate(reading):
     for name, percent in modifiers.items():
         if percent < 0:
             suggestions[name] = round(100 * (1 - 1 / (1 - percent / 100)), 1)
-    stages = STAGES[STAGES.index(reading.stage):]
-    durations = [float(plant["stages"][f"{a.lower()}_to_{b.lower()}"]) * estimate.time_factor
-                 for a, b in zip(stages, stages[1:])]
-    if min(durations) <= 0 or not math.isfinite(sum(durations) * 3600):
+    factor = estimate.time_factor
+    durations = [float(plant["stages"][f"{a.lower()}_to_{b.lower()}"]) * factor
+                 for a, b in zip(STAGES, STAGES[1:])]
+    cycle = sum(durations)
+    if min(durations) <= 0 or not math.isfinite(cycle * 3600):
         return estimate
     # The scheduler can use a full-stage interval for a missing progress bar.
     # Only show a countdown when the bar was actually read.
-    hours = durations[0] * (1 - (reading.progress or 0) / 100)
-    return GrowthEstimate(modifiers, next_stage=stages[1], hours=hours, stage_hours=durations[0],
-                          elder_hours=hours + sum(durations[1:]), suggestions=suggestions)
+    index = STAGES.index(reading.stage)
+    hours = durations[index] * (1 - (reading.progress or 0) / 100)
+    return GrowthEstimate(modifiers, next_stage=STAGES[index+1], hours=hours, stage_hours=durations[index],
+                          elder_hours=hours + sum(durations[index+1:]), cycle_hours=cycle,
+                          suggestions=suggestions)
 
 
 def history_path():
