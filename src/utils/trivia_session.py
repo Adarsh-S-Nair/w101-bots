@@ -9,7 +9,7 @@ from src.utils.trivia_auth import label
 
 TRIVIA_URL = "https://www.wizard101.com/game/trivia"
 logger = logging.getLogger("w101_bot")
-CHALLENGE_TEXT = ("captcha", "i'm not a robot", "i am not a robot", "not a robot",
+CHALLENGE_TEXT = ("not a robot",
                   "verify you are human", "verify that you are human", "human verification",
                   "security check", "are you a robot", "verify you're human",
                   "cloudflare turnstile", "select all images")
@@ -61,19 +61,38 @@ def page_state(window, username):
     if page is None:
         return "wrong_page"
     account = logout = login = False
+    challenge = checked = False
     for item in page.descendants():
         role = item.element_info.control_type
         if role == "Edit" or not item.is_visible():
             continue
         name = label(item).replace("’", "'")
         # Include visible embedded challenge documents, even across origins.
-        if any(term in name for term in CHALLENGE_TEXT):
-            return "captcha"
+        if (any(term in name for term in CHALLENGE_TEXT)
+                or ("captcha" in name and role in ("CheckBox", "Dialog"))
+                or "complete the captcha" in name):
+            if role == "CheckBox":
+                # Read the state the user set. Never click the human check.
+                try:
+                    if item.get_toggle_state() != 1:
+                        return "captcha"
+                except Exception:
+                    return "captcha"
+                checked = True
+            elif role == "Dialog" or "select all images" in name or "security check" in name:
+                return "captcha"
+            else:
+                challenge = True
         if role == "Document":
             url = urlparse(item.iface_value.CurrentValue)
             if any(term in (url.netloc + url.path).lower()
                    for term in ("recaptcha", "hcaptcha", "challenges.cloudflare.com")):
-                return "captcha"
+                if "/bframe" in url.path:
+                    return "captcha"
+                # A passive badge alone isn't a prompt. A visible checkbox
+                # inside the anchor is checked separately above.
+                if not url.path.endswith("/anchor"):
+                    challenge = True
         if role in ("Button", "Hyperlink") and _in_document(item, page):
             if name in ("login", "log in", "sign in"):
                 login = True
@@ -82,6 +101,10 @@ def page_state(window, username):
         if (username and role == "Text" and item.element_info.name.strip() == username
                 and _in_document(item, page)):
             account = True
+    if challenge and not checked:
+        return "captcha"
+    if login and logout:
+        return "unconfirmed"
     if login:
         return "signed_out"
     # Manual sign-in without a configured username requires operator confirmation
@@ -92,7 +115,7 @@ def page_state(window, username):
 
 
 def finish_login(window, handle, username):
-    """One operator-requested submit, only for an intact, identifiable login form."""
+    """Activate only the post-challenge Login control, without retyping credentials."""
     page = trivia_page(window)
     if page is None or not username:
         return False
@@ -105,9 +128,13 @@ def finish_login(window, handle, username):
                  and c.element_info.element.CurrentIsPassword]
     buttons = [c for c in controls if c.element_info.control_type in ("Button", "Hyperlink")
                and label(c) in ("login", "log in")]
-    if len(users) != 1 or len(passwords) != 1 or len(buttons) != 1:
+    if len(buttons) != 1:
         return False
-    if users[0].iface_value.CurrentValue != username:
+    if users or passwords:
+        if len(users) != 1 or len(passwords) != 1 or users[0].iface_value.CurrentValue != username:
+            return False
+    elif buttons[0].element_info.control_type != "Button":
+        # A standalone Login button can be the second step. A header link isn't.
         return False
     # No credential re-entry, password reads, or interaction with the CAPTCHA.
     invoke = buttons[0].iface_invoke
@@ -116,7 +143,7 @@ def finish_login(window, handle, username):
             or not _in_document(buttons[0], page) or chrome_handle() != handle):
         return False
     invoke.Invoke()
-    logger.info("Login submitted after human confirmation")
+    logger.info("Clicked second Login after CAPTCHA")
     return True
 
 
@@ -129,9 +156,10 @@ def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, 
     """Require two consecutive positive checks. Navigation/focus changes reset them."""
     if not handle:
         return "wrong_window"
-    previous = state = "unconfirmed"
-    for index in range(attempts):
-        if index:
+    previous, state = None, "unconfirmed"
+    remaining = attempts
+    while remaining > 0:
+        if previous is not None:
             sleep(0.5)
         try:
             if chrome_handle() != handle:
@@ -148,7 +176,12 @@ def wait_for_session(handle, username, *, allow_submit=False, sleep=time.sleep, 
         except Exception:
             # UIA provider errors may include sensitive UI text.
             state = "unavailable"
+        if allow_submit and state in ("captcha", "wrong_window"):
+            # Keep waiting while the user solves it. No input or blind retries.
+            previous = state
+            continue
         if state == "captcha" or state == previous == "verified":
             return state
+        remaining -= 1
         previous = state
     return "unconfirmed" if state == "verified" else state

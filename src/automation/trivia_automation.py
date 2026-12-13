@@ -4,7 +4,6 @@ Handles browser navigation and trivia-specific tasks
 """
 import subprocess
 import sys
-from urllib.parse import urlparse
 import time
 import pyautogui
 import yaml
@@ -21,7 +20,8 @@ from src.constants import AssetPaths, AutomationConstants
 from src.utils.trivia_matching import normalize_text, find_answer
 from src.utils.foreground_browser import is_chrome_foreground
 from src.utils.trivia_session import chrome_handle, wait_for_session
-from src.utils.trivia_auth import try_auto_login
+from src.trivia_account import credentials, AccountError
+from src.utils.trivia_image_auth import is_trivia_page_url, try_image_login
 
 # Constants for answer positions (pixels to move from question area)
 ANSWER_POSITIONS = {
@@ -87,15 +87,12 @@ class TriviaAutomation(AutomationBase):
 
     manual_login = False
 
-    def confirm_login(self, captcha=False) -> bool:
+    def confirm_login(self) -> bool:
         """Require explicit operator confirmation before checking the foreground tab."""
         if not sys.stdin or not sys.stdin.isatty():
             return False
-        if captcha:
-            print("Complete the CAPTCHA in Chrome. READY will finish and verify sign-in.")
-        else:
-            print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
-            print("Confirm your intended account is visibly signed in and the trivia page is ready.")
+        print("\nSign in yourself in Chrome at https://www.wizard101.com/game/trivia.")
+        print("Confirm your intended account is visibly signed in and the trivia page is ready.")
         print("Then return here and type READY. After Enter, you have 5 seconds to focus that Chrome tab.")
         print("Do not type a username or password here. Any other response cancels.")
         try:
@@ -361,49 +358,57 @@ class TriviaAutomation(AutomationBase):
             logger.error(f"Error waiting for W101 logo: {e}")
             return ActionResult.failure_result(f"Failed to wait for W101 logo: {e}", error=e)
     
+    def notify_captcha(self):
+        print("Complete the CAPTCHA in Chrome. Keep the trivia tab in front. "
+              "The bot will finish login when the check clears.", flush=True)
+
     def _handle_login_if_needed(self) -> ActionResult:
-        """Try UIA sign-in and require a verified session before trivia."""
+        """Only manual mode requests READY. Automatic mode waits on Chrome itself."""
         handle = chrome_handle()
         if self.manual_login:
-            auth = {"reason": "manual_login_selected"}
-        else:
-            auth = try_auto_login(config.USERNAME, config.PASSWORD)
-        reason = auth["reason"]
-        username = None if self.manual_login else config.USERNAME
-        state = "captcha" if reason == "human_verification" else "manual"
-        if reason == "sign_in_unconfirmed" or auth.get("authenticated"):
-            logger.info("Checking sign-in after Login")
-            state = wait_for_session(handle, username)
-            if state == "verified":
-                logger.info("Trivia sign-in verified")
-                return ActionResult.success_result("Sign-in verified", data={"authenticated": True})
-
-        # Only the operator interacts with verification. A single final submit
-        # can be requested after a challenge, never a credential retry.
-        can_submit = state == "captcha" and bool(username)
-        while True:
-            logger.info("Waiting for manual sign-in (%s)", state if state != "manual" else reason)
-            confirmed = self.confirm_login(captcha=True) if state == "captcha" else self.confirm_login()
-            if not confirmed:
-                break
+            if not self.confirm_login():
+                return ActionResult.failure_result("Manual sign-in canceled")
             time.sleep(5)
             logger.info("Checking sign-in after confirmation")
-            if state == "captcha" and can_submit:
-                can_submit = False
-                state = wait_for_session(handle, username, allow_submit=True)
-            else:
+            state = wait_for_session(handle, None)
+            source = "operator_confirmation"
+        else:
+            try:
+                username, password = credentials(config)
+            except AccountError as error:
+                logger.error("Trivia account unavailable")
+                return ActionResult.failure_result(str(error))
+            try:
+                auth = try_image_login(username, password,
+                                       config.get_trivia_template_path("login_field.png"))
+            finally:
+                del password
+            source = auth["reason"]
+            if "failure_stage" in auth:
+                logger.warning("Automatic sign-in stopped: stage=%s category=%s",
+                               auth["failure_stage"], auth["error_category"])
+            if source == "image_login_submitted":
+                logger.info("Clicked first Login")
                 state = wait_for_session(handle, username)
-            if state == "verified":
-                logger.info("Trivia sign-in verified")
-                return ActionResult.success_result(
-                    "Confirmed account and trivia page", data={"authenticated": True,
-                    "authentication_source": "operator_confirmation", "url_verified": True})
-            if state not in ("captcha", "signed_out"):
-                break
+                if state == "captcha":
+                    logger.info("Waiting for manual sign-in (captcha)")
+                    self.notify_captcha()
+                    state = wait_for_session(handle, username, allow_submit=True)
+            elif source == "image_login_stopped" and auth.get("failure_stage") == "image_form_discovery":
+                # The form can be absent when this account is already signed in.
+                state = wait_for_session(handle, username)
+            else:
+                state = source
+
+        if state == "verified":
+            logger.info("Trivia sign-in verified")
+            return ActionResult.success_result(
+                "Confirmed account and trivia page", data={"authenticated": True,
+                "authentication_source": source, "url_verified": True})
         logger.warning("Sign-in verification stopped (%s)", state)
         return ActionResult.failure_result(
             "Sign-in could not be verified on the trivia page. No quizzes started.",
-            data={"needs_human": True, "authenticated": False, "reason": state})
+            data={"authenticated": False, "reason": state})
 
     def _foreground_is_trivia_page(self) -> bool:
         """Read only the address bar, never page credentials or session cookies."""
@@ -415,9 +420,7 @@ class TriviaAutomation(AutomationBase):
             pyautogui.hotkey("ctrl", "l")
             pyautogui.hotkey("ctrl", "c")
             time.sleep(0.2)
-            url = urlparse(pyperclip.paste().strip())
-            return (url.scheme == "https" and url.netloc == "www.wizard101.com"
-                    and url.path == "/game/trivia" and not url.query and not url.fragment)
+            return is_trivia_page_url(pyperclip.paste())
         except Exception:
             return False
         finally:
@@ -681,5 +684,3 @@ class TriviaAutomation(AutomationBase):
         except Exception as e:
             logger.error(f"Error in reward claiming process: {e}")
             return ActionResult.failure_result(f"Reward claiming failed: {e}", error=e)
-    
-    

@@ -9,6 +9,7 @@ from PySide6.QtGui import QIcon, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QVBoxLayout, QWidget)
 
+from src.account_settings import AccountSettings
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
@@ -22,7 +23,7 @@ BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
         "Farming": "Repeat battles until stopped."}
 HELP = {
-    "Automatic": "Uses your saved sign-in when available.",
+    "Automatic": "Manage your trivia account in Settings.",
     "Manual": "Sign in yourself in Chrome, then confirm here.",
     "Full workflow": "Open the game, sign in and run the bot.",
     "Already in game": "Focus the game window before the countdown ends.",
@@ -46,6 +47,7 @@ class Launcher(QWidget):
         self.setStyleSheet((ROOT / "assets/launcher.qss").read_text(encoding="utf-8"))
         self.settings = load_settings()
         self.process = None
+        self.waiting_on_chrome = False
         self.stopping = self.closing = False
         self.countdown = QTimer(self, interval=1000)
         self.countdown.timeout.connect(self.tick)
@@ -66,8 +68,12 @@ class Launcher(QWidget):
         layout.setSpacing(0)
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
-        content = QVBoxLayout()
-        layout.addLayout(content)
+        self.account = AccountSettings(self.toggle_settings)
+        self.account.hide()
+        layout.addWidget(self.account)
+        self.home = QWidget()
+        layout.addWidget(self.home)
+        content = QVBoxLayout(self.home)
         content.setContentsMargins(24, 17, 24, 20)
         content.setSpacing(0)
 
@@ -120,6 +126,19 @@ class Launcher(QWidget):
         self.set_log(False)
         self.setFocus()
 
+    def toggle_settings(self):
+        if self.process or self.countdown.isActive():
+            return
+        opening = self.account.isHidden()
+        if opening:
+            self.account.refresh()
+        else:
+            self.account.reset()
+        self.home.setVisible(not opening)
+        self.account.setVisible(opening)
+        self.bar.settings.setText("Launcher" if opening else "Settings")
+        self.fit_window()
+
     def select(self, name):
         self.bot = name.lower()
         self.selector.set_value(name)
@@ -156,6 +175,9 @@ class Launcher(QWidget):
         self.fit_window()
 
     def fit_window(self):
+        panel = self.account if self.home.isHidden() else self.home
+        panel.layout().activate()
+        panel.updateGeometry()
         self.shell.layout().activate()
         self.setFixedSize(466, self.shell.sizeHint().height())
         if self.isVisible():
@@ -179,7 +201,7 @@ class Launcher(QWidget):
         self.tick()
 
     def lock(self, busy):
-        for widget in (self.selector, self.mode, self.delay):
+        for widget in (self.selector, self.mode, self.delay, self.bar.settings):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
         if sys.platform == "win32":
@@ -224,6 +246,11 @@ class Launcher(QWidget):
                 event = parse_event(line)
                 if event:
                     self.log.add(event)
+                    if self.waiting_on_chrome and event.code in ("login.finish", "login.verified"):
+                        self.waiting_on_chrome = False
+                        self.status_text("Running")
+                        self.hint.setText("Keep the Chrome trivia tab in front. Press F8 to stop.")
+                        self.showMinimized()
         code = self.process.poll()
         if code is None:
             return
@@ -248,10 +275,10 @@ class Launcher(QWidget):
 
     def ask_login(self, captcha=False):
         if captcha:
+            self.waiting_on_chrome = True
             self.status_text("CAPTCHA", AMBER)
-            self.hint.setText("Complete the CAPTCHA yourself in Chrome. Click Finish login "
-                              "here, then focus the trivia tab within 5 seconds. We’ll check your sign-in.")
-            self.confirm.setText("Finish login")
+            self.hint.setText("Complete the CAPTCHA in Chrome and leave the tab in front. "
+                              "The bot will click Log in when the check clears.")
             self.log.add(Event("warning", "Waiting for you to complete the CAPTCHA", "login.captcha_prompt"))
         else:
             self.status_text("Sign in", AMBER)
@@ -259,8 +286,8 @@ class Launcher(QWidget):
                               "focus the trivia tab within 5 seconds.")
             self.confirm.setText("I’m signed in")
             self.log.add(Event("warning", "Waiting for you to sign in", "login.prompt"))
-        self.hint.setFixedHeight(55 if captcha else 38)
-        self.confirm.show()
+        self.hint.setFixedHeight(38)
+        self.confirm.setVisible(not captcha)
         self.reveal()
         self.fit_window()
 
@@ -299,6 +326,7 @@ class Launcher(QWidget):
             self.close()
             return
         self.stopping = False
+        self.waiting_on_chrome = False
         self.confirm.hide()
         self.lock(False)
         self.action.setEnabled(True)
@@ -322,6 +350,7 @@ class Launcher(QWidget):
             self.stop()
         else:
             self.countdown.stop()
+            self.account.reset()
             event.accept()
 
 

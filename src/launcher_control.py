@@ -30,11 +30,14 @@ class DesktopControl:
         # interrupted runs through its normal KeyboardInterrupt/finally handlers.
         _thread.interrupt_main()
 
-    def confirm_login(self, captcha=False):
+    def notify_captcha(self):
+        print(CAPTCHA_PROMPT, flush=True)
+
+    def confirm_login(self):
         self.confirmed.clear()
         self.waiting.set()
         try:
-            print(CAPTCHA_PROMPT if captcha else LOGIN_PROMPT, flush=True)
+            print(LOGIN_PROMPT, flush=True)
             while not self.confirmed.wait(0.1):
                 pass  # Allow the main thread to process a stop request.
             return True

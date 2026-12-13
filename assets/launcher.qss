@@ -4,6 +4,13 @@ QWidget { font: 13px "Segoe UI"; color: #edf0f4; background: transparent; }
 #status { color: #c6cbd2; font-size: 12px; }
 #caption { color: #d1d5dc; font-weight: 500; }
 #heading QLabel { font-size: 23px; font-weight: 600; }
+#settingsTitle { font-size: 21px; font-weight: 600; }
+#settings, #cancel { color: #d1d5dc; padding: 0 9px; }
+#settings:disabled, #confirm:disabled { color: #858a91; background: transparent; }
+#removeAccount { color: #ff9c9c; padding: 7px 5px; }
+#cancel { padding: 7px 12px; }
+QLineEdit { background: #26292f; border: none; padding: 0 10px; selection-background-color: #3067db; }
+QLineEdit:focus { background: #303845; }
 QPushButton { border: none; padding: 0; }
 QPushButton:hover { background: #2b2e33; }
 QPushButton:focus { background: #364255; }

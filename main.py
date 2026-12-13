@@ -26,6 +26,9 @@ def safe_input(prompt="Press Enter to exit..."):
 
 def main():
     """Main function to run the bot"""
+    # Config has already resolved legacy environment settings for this worker.
+    for key in ("WIZARD101_PASSWORD", "WIZARD101_USERNAME"):
+        os.environ.pop(key, None)
     # Log the process ID
     pid = os.getpid()
     logger.info(f"Bot started with PID: {pid}")
@@ -90,6 +93,7 @@ def main():
                     module.manual_login = args.manual_login
                     if args.desktop:
                         module.confirm_login = control.confirm_login
+                        module.notify_captcha = control.notify_captcha
         
         # Run based on arguments
         if args.core_only:

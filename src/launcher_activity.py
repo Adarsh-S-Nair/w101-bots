@@ -19,9 +19,9 @@ STEPS = {
     "Opening Chrome browser": ("browser.open", "Opening Chrome"),
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
     "Looking for username field": ("login.form", "Checking the sign-in form"),
-    "Checking sign-in after Login": ("login.submitted", "Login submitted. Checking your account"),
+    "Clicked first Login": ("login.submitted", "Clicked Log in. Checking your account"),
     "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
-    "Login submitted after human confirmation": ("login.finish", "Finishing sign-in"),
+    "Clicked second Login after CAPTCHA": ("login.finish", "Clicked Log in after the CAPTCHA"),
     "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
     "Starting launcher automation": ("game.start", "Opening Wizard101"),
     "Starting gardening automation": ("garden.start", "Checking your garden"),
@@ -32,6 +32,7 @@ STEPS = {
     "Starting continuous farming": ("farm.start", "Starting the battle loop"),
 }
 FAILURES = {
+    "Trivia account unavailable": ("login.storage", "Check your saved account in Settings"),
     "No module named": ("setup.package", "A Python package is missing"),
     "Failed to open Chrome": ("browser.open_failed", "Chrome could not open"),
     "W101 Logo not found": ("browser.logo", "Couldn’t recognize the trivia page"),
@@ -45,6 +46,9 @@ FAILURES = {
     "Sign-in could not be verified": ("login.blocked", "Couldn’t verify sign-in. No quizzes started"),
 }
 SESSION = {
+    "missing_local_credentials": "Add a trivia account in Settings.",
+    "unsupported_credential_characters": "Check your account details in Settings.",
+    "chrome_not_foreground": "Chrome wasn’t in front during sign-in.",
     "wrong_page": "Open the exact Wizard101 trivia page.",
     "wrong_window": "Focus the original Chrome window.",
     "captcha": "Human verification is still visible.",
@@ -78,7 +82,10 @@ def parse_event(line):
         detail = ""
         if stage and stage[1].startswith("image_") and stage[2] == "image_or_focus_guard":
             detail = f"{stage[1]} · {stage[2]}"
-        return event("warning", "login.form_check", "Automatic sign-in paused", detail)
+        title = "Couldn’t verify the login form"
+        if stage and stage[1] in ("image_password_entry", "image_password_focus"):
+            title = "Password entry stopped before Log in"
+        return event("warning", "login.form_check", title, detail)
     state = re.fullmatch(r"(Waiting for manual sign-in|Sign-in verification stopped) \(([a-z_]+)\)", line)
     if state and state[2] in SESSION:
         return event("warning", "login." + state[2], SESSION[state[2]])

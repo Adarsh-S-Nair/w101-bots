@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 if importlib.util.find_spec("PySide6"):
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QPushButton
+    from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
     from launcher import Launcher
     from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT
 
@@ -47,7 +47,7 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.windowFlags() & Qt.FramelessWindowHint)
         self.assertFalse(w.windowFlags() & Qt.WindowMaximizeButtonHint)
         controls = {b.objectName(): b for b in w.bar.findChildren(QPushButton)}
-        self.assertEqual(set(controls), {"minimize", "close"})
+        self.assertEqual(set(controls), {"settings", "minimize", "close"})
         compact = w.size()
         controls["minimize"].click()
         self.assertTrue(w.isMinimized())
@@ -83,6 +83,31 @@ class WindowTests(unittest.TestCase):
         w.action.click()
         self.assertTrue(w.selector.isEnabled())
         self.start_process.assert_not_called()
+
+    def test_account_settings_never_show_saved_password(self):
+        w = self.window
+        with patch("src.trivia_account.account_name", return_value="tester"), \
+                patch("src.trivia_account.save_account") as save, \
+                patch("src.trivia_account.remove_account") as remove:
+            w.bar.settings.click()
+            panel = w.account
+            self.assertFalse(w.home.isVisible())
+            self.assertEqual(panel.username.text(), "tester")
+            self.assertEqual(panel.password.text(), "")
+            self.assertEqual(panel.password.echoMode(), QLineEdit.Password)
+            panel.password.setText("dummy")
+            panel.save.click()
+            save.assert_called_once_with("tester", "dummy")
+            self.assertFalse(panel.password.text())
+            self.assertFalse(panel.password.isUndoAvailable())
+            panel.remove.click()
+            remove.assert_not_called()
+            panel.remove.click()
+            remove.assert_called_once()
+            panel.password.setText("dummy")
+            w.bar.settings.click()
+            self.assertFalse(panel.password.text())
+            self.save_settings.assert_not_called()
 
     def test_login_stop_and_failure(self):
         w = self.window
@@ -120,8 +145,10 @@ class WindowTests(unittest.TestCase):
         self.assertIn("CAPTCHA", w.hint.text())
         self.assertFalse(w.log.copy.isEnabled())
         self.process.stdin.write.assert_not_called()
-        w.confirm.click()
-        self.process.stdin.write.assert_called_once_with("READY\n")
+        self.assertFalse(w.confirm.isVisible())
+        w.output.put("Clicked second Login after CAPTCHA")
+        w.poll()
+        self.process.stdin.write.assert_not_called()
         self.assertTrue(w.isMinimized())
         w.output.put("Trivia sign-in verified")
         w.output.put(None)

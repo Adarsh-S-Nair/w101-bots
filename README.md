@@ -7,16 +7,17 @@ The window expands when you open **Activity** or need to confirm sign-in.
 
 ## Run trivia
 
-1. Pick **Automatic** to try the existing local sign-in or **Manual** to sign in yourself in Chrome.
+1. Open **Settings** to save your trivia account. Pick **Automatic** to use it or **Manual** to sign in yourself in Chrome.
 2. Choose a start delay and click **Launch Trivia**. The window minimizes and the bot opens Chrome. Keep the trivia tab in front and let the bot control the mouse and keyboard.
-3. If a CAPTCHA appears after Login, complete it yourself in Chrome. Click **Finish login** in the launcher and bring the original trivia tab back to the front within five seconds. If the challenge is still visible, the bot pauses again. If the site still requires Login and the filled form can be verified, the bot can submit it once after your confirmation.
+3. In Automatic mode, the bot checks the form and clicks **Log in**. Only a detected CAPTCHA prompts you. Solve it in Chrome and keep the tab in front. When the check clears, the bot activates the second **Log in** button once if needed. If sign-in already succeeded, it skips that button. No launcher confirmation is required.
 4. For manual sign-in, sign in at [Wizard101 Trivia](https://www.wizard101.com/game/trivia), check the account, click **I’m signed in** and focus that tab within five seconds.
 
 Both paths require the Windows accessibility adapter. Before opening any quiz,
 the bot checks the original Chrome window, exact trivia URL, absence of a
 visible challenge and presence of a logout control. Automatic sign-in also
 checks the configured account when available. If those checks fail, the bot
-waits for help or stops. It never solves a CAPTCHA.
+stops and shows the reason in Activity. It never solves a CAPTCHA. If a
+completed check remains unrecognizable, press F8 and use Manual mode.
 
 Press **F8** during the countdown or a run, or restore the window and click **Stop**.
 The bot may take a moment to finish its current action. The launcher reopens
@@ -26,6 +27,22 @@ on failure. Stopping leaves the browser and game open.
 Trivia can submit answers and attempt to claim rewards. Stay present and review
 the site's rules before running it. A completed run does not verify the account
 balance. See [the trivia review](TRIVIA_REVIEW.md) for limitations.
+
+## Manage the trivia account
+
+**Settings** saves one username and password in Windows Credential Manager
+under `W101 Bot Launcher/Trivia` for this Windows user on this PC. To replace
+the saved pair, enter both fields and click **Save account**. The password
+field opens empty. Use **Remove** and confirm to delete the launcher’s copy.
+These actions do not change your password on the website.
+
+Before the first save, Automatic mode can use the existing environment or
+`.env` values. After removal, it does not silently switch back to them.
+The launcher never edits `.env`, so any existing plaintext password there
+remains. The game bots still use their own existing environment configuration.
+The vault password is never placed in launcher preferences, command arguments,
+environment variables, the clipboard or activity reports. Treat other apps
+running under your Windows account as trusted. They may access saved credentials.
 
 ## Troubleshooting a run
 
@@ -49,8 +66,7 @@ has more detail and may contain local paths. Review it before sharing.
 | Game startup only | Starts the game and signs in without running bot tasks |
 
 The launcher saves the delay and per-bot selections in `data/launcher.json`.
-Account details stay in the existing local environment or `.env`. The launcher
-doesn't edit them. Advanced bot settings are in [config](config/README.md).
+Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line
 

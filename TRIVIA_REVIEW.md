@@ -17,7 +17,7 @@ Windows changes were performed while developing this update.
   to the quiz flow is distinguished from independently verified currency credit.
 - An unconfirmed reward screen stops with `needs_human`; no CAPTCHA solver,
   fingerprint spoofing, proxy switching, or safeguard bypass was added.
-- Password prefixes and password length are no longer logged. Automatic sign-in uses the existing local environment/.env credentials through
+- Password prefixes and password length are no longer logged. Automatic sign-in uses the saved Windows credential or legacy configuration through
   field-bound Windows UI Automation. No real credential values were accessed during development.
 - Failed clipboard copy cannot accidentally reuse old clipboard content.
 
@@ -47,7 +47,7 @@ normal default profile, then drives pixels/clipboard with PyAutoGUI. Display
 scaling, zoom, focus, and updated site layout may invalidate its templates.
 Automatic sign-in now uses a conservative Windows UI Automation adapter on the
 installed Chrome browser and existing normal profile. It obtains credentials
-from the existing local config only at runtime; it does not transfer them to a
+from Windows Credential Manager or legacy configuration at runtime; it does not transfer them to a
 service, clipboard, source file, or log. The agent did not read the local .env.
 
 Install the accessibility adapter in the existing Windows venv:
@@ -57,20 +57,9 @@ python -m pip install -r requirements-trivia-auth.txt
 python main.py --type trivia --custom-only
 ```
 
-The adapter requires Chrome foreground, trusted HTTPS document origin, exactly
-one visible/enabled username field, password-protected password field and login
-control in the same document, writeable ValuePatterns, and confirmed field focus.
-It calls SetValue directly (pywinauto's convenience set_edit_text logs values and
-is deliberately not used). It submits once and waits for both the expected
-account name and a logout control before declaring authentication successful.
-It stops automatic attempts for human verification, missing accessibility
-support, ambiguous controls, changed origin/focus or unconfirmed success. No
-Chrome flags/security settings or fingerprint behavior are changed.
-
-Windows Chrome UIA behavior is NOT live-validated here. In particular, password
-ValuePattern support and the site's accessible signed-in signals may be absent;
-that causes manual fallback, not unsafe keyboard entry. This is a tested adapter,
-not a guarantee of unattended login in the user's installed browser.
+The trivia bot matches the login form visually and checks the HTTPS document,
+field types, and keyboard focus through Windows UI Automation. Live Windows
+Chrome behavior has yet to be verified.
 
 Both sign-in modes require Windows UI Automation. A Login click alone never
 starts a quiz. The original Chrome window must show the exact trivia URL,
@@ -78,13 +67,12 @@ no visible challenge or login control, and a visible logout control on two
 consecutive checks. Automatic mode also checks the configured account when
 available. For manual sign-in, confirm the intended account yourself.
 
-On a CAPTCHA, complete it in Chrome, then choose **Finish login** or type
-`READY` at the terminal and focus the trivia tab within five seconds. This
-requests another check. If the original sign-in still needs submission, the
-bot can invoke Login once on a verified form after your confirmation. It
-never solves the challenge or retypes credentials. If a challenge remains
-visible, automation waits for you again. If the page cannot be verified,
-trivia stops. Press F8 in the launcher or Ctrl+C in the terminal to stop.
+Automatic mode checks for a CAPTCHA only after the first Login click.
+Complete the challenge in Chrome and leave the original tab in front. The
+bot waits for the check to clear and activates one verified second Login
+control if needed. It does not re-enter credentials or require a READY
+prompt. A field or focus error stops the run. Only Manual mode uses READY.
+Press F8 in the launcher or Ctrl+C in the terminal to stop.
 
 Adapter API references: [pywinauto UIA wrapper](https://pywinauto.readthedocs.io/en/latest/code/pywinauto.controls.uiawrapper.html),
 [Microsoft IUIAutomationElement](https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nn-uiautomationclient-iuiautomationelement).

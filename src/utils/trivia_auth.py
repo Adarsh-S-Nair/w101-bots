@@ -79,6 +79,18 @@ class ChromeLogin:
                 logouts.add(document_id)
         return bool(accounts & logouts)
 
+    def ancestors(self, control):
+        chain = []
+        for _ in range(32):
+            if control is None:
+                break
+            chain.append(control)
+            if control.element_info.control_type == 'Document':
+                self.document(control)
+                return chain
+            control = control.parent()
+        raise UnsafeLoginState()
+
     def guard_form(self, controls, expected_document):
         if self.challenge_visible([]):
             raise UnsafeLoginState()

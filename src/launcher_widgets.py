@@ -55,6 +55,10 @@ class TitleBar(QWidget):
         layout.addSpacing(8)
         layout.addWidget(QLabel("<b>W101</b> <span style='color:#a5a7b1'>Launcher</span>"))
         layout.addStretch()
+        self.settings = button("settings", "Settings", window.toggle_settings)
+        self.settings.setFixedSize(76, 32)
+        layout.addWidget(self.settings)
+        layout.addSpacing(6)
         for name, callback in (("minimize", window.showMinimized), ("close", window.close)):
             control = button(name, "", callback, name)
             control.setFocusPolicy(Qt.TabFocus)

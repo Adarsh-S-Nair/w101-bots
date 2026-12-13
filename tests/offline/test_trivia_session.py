@@ -49,9 +49,49 @@ class SessionTests(unittest.TestCase):
 
     def test_challenge_overrides_positive_markers(self):
         self.page.descendants.return_value.append(self.captcha)
-        self.assertEqual(self.wait(allow_submit=True), "captcha")
+        self.assertEqual(self.wait(), "captcha")
         self.captcha.is_visible.return_value = False
         self.assertEqual(self.wait(), "verified")
+
+    def test_badge_is_not_an_interactive_captcha(self):
+        badge = node("Document", "reCAPTCHA", self.page)
+        badge.iface_value.CurrentValue = "https://www.google.com/recaptcha/api2/anchor"
+        self.page.descendants.return_value.extend([badge, node("Text", "Protected by reCAPTCHA", self.page)])
+        self.assertEqual(self.wait(), "verified")
+
+    def test_user_checks_box_then_second_login_is_clicked_once(self):
+        self.page.descendants.return_value = self.form + [self.captcha]
+        self.captcha.get_toggle_state.return_value = 0
+        self.assertEqual(self.wait(), "captcha")
+        self.submit.iface_invoke.Invoke.assert_not_called()
+        def user_action(_seconds):
+            if self.captcha.get_toggle_state.call_count >= 4:
+                self.captcha.get_toggle_state.return_value = 1
+        def on_submit():
+            self.assertEqual(self.captcha.get_toggle_state.return_value, 1)
+            self.page.descendants.return_value = [self.user, self.logout]
+        self.submit.iface_invoke.Invoke.side_effect = on_submit
+        with patch("src.utils.trivia_session._window", return_value=self.window), \
+                patch("src.utils.trivia_session.chrome_handle", return_value=19):
+            self.assertEqual(wait_for_session(19, "tester", allow_submit=True,
+                                              sleep=user_action, attempts=5), "verified")
+        self.submit.iface_invoke.Invoke.assert_called_once()
+        self.captcha.click.assert_not_called()
+        self.captcha.toggle.assert_not_called()
+
+    def test_no_extra_click_when_site_finishes_sign_in_itself(self):
+        self.assertEqual(self.wait(allow_submit=True), "verified")
+        self.submit.iface_invoke.Invoke.assert_not_called()
+
+    def test_active_challenge_remains_interruptible(self):
+        self.page.descendants.return_value = self.form + [self.captcha]
+        self.captcha.get_toggle_state.return_value = 0
+        with patch("src.utils.trivia_session._window", return_value=self.window), \
+                patch("src.utils.trivia_session.chrome_handle", return_value=19), \
+                self.assertRaises(KeyboardInterrupt):
+            wait_for_session(19, "tester", allow_submit=True,
+                             sleep=Mock(side_effect=KeyboardInterrupt()))
+        self.submit.iface_invoke.Invoke.assert_not_called()
 
     def test_nested_challenge_and_wrong_document(self):
         frame = node("Document", parent=self.page)
@@ -81,7 +121,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.wait(), "signed_out")
         self.submit.iface_invoke.Invoke.assert_not_called()
         self.page.descendants.return_value = self.form + [self.captcha]
-        self.assertEqual(self.wait(allow_submit=True), "captcha")
+        self.assertEqual(self.wait(), "captcha")
         self.submit.iface_invoke.Invoke.assert_not_called()
         self.page.descendants.return_value = self.form
         self.assertEqual(self.wait(allow_submit=True), "signed_out")

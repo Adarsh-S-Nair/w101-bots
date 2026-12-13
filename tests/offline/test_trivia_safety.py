@@ -8,14 +8,16 @@ from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
 from src.core.action_result import ActionResult
+from src.utils.trivia_image_auth import is_trivia_page_url
 from src.utils.trivia_matching import normalize_text, find_answer
 
 SOURCE = Path(__file__).resolve().parents[2] / 'src/automation/trivia_automation.py'
 tree = ast.parse(SOURCE.read_text())
 class_node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'TriviaAutomation')
 module = ast.Module(body=[class_node], type_ignores=[])
-namespace = dict(chrome_handle=Mock(return_value=777), wait_for_session=Mock(return_value='unconfirmed'),
-                 try_auto_login=Mock(return_value={'authenticated': False, 'reason': 'test'}), config=Mock(), is_chrome_foreground=Mock(return_value=True), sys=Mock(), AutomationBase=object, ActionResult=ActionResult,
+namespace = dict(credentials=Mock(return_value=('tester','dummy')), AccountError=RuntimeError, chrome_handle=Mock(return_value=777), wait_for_session=Mock(return_value='unconfirmed'),
+                 try_image_login=Mock(return_value={'authenticated': False, 'reason': 'test'}), config=Mock(), is_chrome_foreground=Mock(return_value=True), sys=Mock(), AutomationBase=object, ActionResult=ActionResult,
+                 is_trivia_page_url=is_trivia_page_url,
                  normalize_text=normalize_text, find_answer=find_answer,
                  logger=Mock(), time=Mock(), pyautogui=Mock(),
                  ANSWER_POSITIONS={'first': {'x': -200, 'y': 50}, 'second': {'x': 80, 'y': 50},
@@ -134,7 +136,6 @@ class AuthenticationAndInterruptTests(unittest.TestCase):
         namespace['sys'].stdin.isatty.return_value = False
         result = TriviaAutomation._handle_login_if_needed(self.bot)
         self.assertFalse(result.success)
-        self.assertTrue(result.data['needs_human'])
         self.assertFalse(result.data['authenticated'])
         self.assertEqual(namespace['pyautogui'].mock_calls, [])
         self.assertFalse(hasattr(TriviaAutomation, '_enter_password'))
@@ -152,67 +153,67 @@ class ManualContinuationTests(unittest.TestCase):
         self.bot.manual_login = True
         self.bot.confirm_login = Mock(return_value=True)
         check = Mock(return_value="wrong_page")
-        with patch.dict(namespace, try_auto_login=Mock(), wait_for_session=check) as env:
+        with patch.dict(namespace, try_image_login=Mock(), wait_for_session=check) as env:
             result = TriviaAutomation._handle_login_if_needed(self.bot)
-            env['try_auto_login'].assert_not_called()
+            env['try_image_login'].assert_not_called()
         self.bot.confirm_login.assert_called_once()
         check.assert_called_once_with(777, None)
         self.assertFalse(result.success)
-        self.assertTrue(result.data['needs_human'])
+        self.assertFalse(result.data['authenticated'])
 
     def test_noninteractive_stops(self):
         namespace['sys'].stdin.isatty.return_value = False
         self.assertFalse(TriviaAutomation._handle_login_if_needed(self.bot).success)
 
     def test_declined_confirmation_stops(self):
+        self.bot.manual_login = True
         namespace['sys'].stdin.isatty.return_value = True
         with patch('builtins.input', return_value='cancel'), patch('builtins.print'):
             self.assertFalse(TriviaAutomation._handle_login_if_needed(self.bot).success)
 
-    def run_login(self, states, confirmations):
+    def run_login(self, states, reason="image_login_submitted"):
         self.bot._handle_login_if_needed = TriviaAutomation._handle_login_if_needed.__get__(self.bot)
         quiz = self.bot._find_and_complete_single_trivia = Mock(return_value=ActionResult.success_result(
             'Quiz flow confirmed', data={'trivia_name': 'quiz'}))
-        def confirm(captcha=False):
-            quiz.assert_not_called()
-            return next(answers)
-        answers = iter(confirmations)
-        self.bot.confirm_login = Mock(side_effect=confirm)
-        auth = Mock(return_value={'authenticated': False, 'reason': 'sign_in_unconfirmed'})
-        with patch.dict(namespace, try_auto_login=auth, wait_for_session=Mock(side_effect=states)):
+        self.bot.confirm_login = Mock(side_effect=AssertionError("Unexpected manual sign-in"))
+        self.bot.notify_captcha = Mock(side_effect=quiz.assert_not_called)
+        auth = Mock(return_value={'authenticated': False, 'reason': reason})
+        self.session = Mock(side_effect=states)
+        with patch.dict(namespace, try_image_login=auth, wait_for_session=self.session):
             result = self.bot.execute()
         auth.assert_called_once()
+        self.bot.confirm_login.assert_not_called()
         return result, quiz
 
-    def test_click_alone_never_starts_quiz(self):
-        result, quiz = self.run_login(['unconfirmed'], [False])
-        self.assertFalse(result.success)
-        quiz.assert_not_called()
+    def test_no_challenge_never_prompts_or_submits_again(self):
+        for state in ["unconfirmed", "signed_out", "unavailable", "wrong_page", "verified"]:
+            with self.subTest(state=state):
+                result, quiz = self.run_login([state])
+                self.assertEqual(result.success, state == "verified")
+                self.assertEqual(quiz.call_count, int(result.success))
+                self.bot.notify_captcha.assert_not_called()
+                self.session.assert_called_once_with(777, "tester")
 
-    def test_verified_session_skips_manual_prompt(self):
-        result, quiz = self.run_login(['verified'], [])
-        self.assertTrue(result.success)
-        self.bot.confirm_login.assert_not_called()
-        quiz.assert_called_once()
+    def test_password_or_form_failure_is_not_a_captcha(self):
+        result, quiz = self.run_login([], reason="image_login_stopped")
+        self.assertFalse(result.success)
+        self.bot.notify_captcha.assert_not_called()
+        self.session.assert_not_called()
+        quiz.assert_not_called()
 
     def test_captcha_waits_until_verified(self):
-        result, quiz = self.run_login(['captcha', 'captcha', 'verified'], [True, True])
+        result, quiz = self.run_login(["captcha", "verified"])
         self.assertTrue(result.success)
-        self.assertEqual(self.bot.confirm_login.call_count, 2)
-        self.bot.confirm_login.assert_called_with(captcha=True)
+        self.bot.notify_captcha.assert_called_once()
+        self.session.assert_called_with(777, "tester", allow_submit=True)
         quiz.assert_called_once()
 
-    def test_confirmation_is_not_proof_of_login(self):
-        for state in ['wrong_page', 'wrong_window', 'unavailable', 'signed_out', 'unconfirmed']:
-            with self.subTest(state=state):
-                result, quiz = self.run_login(['captcha', state], [True, False])
-                self.assertFalse(result.success)
-                quiz.assert_not_called()
-
-    def test_cancel_during_captcha(self):
-        result, quiz = self.run_login(['captcha'], [False])
-        self.assertFalse(result.success)
-        quiz.assert_not_called()
+    def test_unverified_after_challenge_never_starts_quiz(self):
+        for state in ["wrong_page", "signed_out", "unavailable", "captcha", "unconfirmed"]:
+            result, quiz = self.run_login(["captcha", state])
+            self.assertFalse(result.success)
+            self.bot.notify_captcha.assert_called_once()
+            quiz.assert_not_called()
 
     def test_manual_account_verified(self):
         self.bot.manual_login = True
@@ -225,9 +226,7 @@ class ManualContinuationTests(unittest.TestCase):
 
 class ForegroundURLTests(unittest.TestCase):
     def check_url(self, url):
-        from urllib.parse import urlparse
         namespace['is_chrome_foreground'].return_value = True
-        namespace['urlparse'] = urlparse
         namespace['pyperclip'] = Mock()
         namespace['pyperclip'].paste.side_effect = ['original clipboard', url]
         bot = TriviaAutomation.__new__(TriviaAutomation)
