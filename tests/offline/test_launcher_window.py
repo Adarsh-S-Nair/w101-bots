@@ -32,6 +32,9 @@ class WindowTests(unittest.TestCase):
         history = patch("launcher.launcher_recent", return_value=Recent())
         self.read_history = history.start()
         self.addCleanup(history.stop)
+        plants = patch("launcher.readings", return_value=[])
+        self.plants = plants.start()
+        self.addCleanup(plants.stop)
         settings = dict(theme="Dark", farming="Already in game")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
@@ -117,6 +120,50 @@ class WindowTests(unittest.TestCase):
             w.select("Farming")
             self.assertFalse(w.game_timer.isActive())
             self.assertTrue(w.mode.isVisible())
+
+    def test_read_only_garden_scan_and_history(self):
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w = self.window
+        with patch("launcher.detect_game", return_value=GameSession("closed")) as detect:
+            w.select("Gardening")
+            self.assertFalse(w.garden.scan.isEnabled())
+            detect.return_value = GameSession("client", 44)
+            w.refresh_game()
+            self.assertTrue(w.garden.scan.isEnabled())
+            w.garden.scan.click()
+            command = self.start_process.call_args.args[0]
+            self.assertEqual(command[1:], ["-u", "-m", "tools.scan_garden", "--desktop"])
+            self.assertFalse(w.isMinimized())
+            self.assertFalse(w.garden.scan.isEnabled())
+            self.assertTrue(w.scanning)
+            self.plants.return_value = [
+                PlantReading(124, "Young", likes=("This house",), needs=("None currently",),
+                             pests="None currently", progress=2),
+                PlantReading(123, "Seedling", dislikes=("Stinkweed",), source="image")]
+            w.output.put("Garden scan saved")
+            w.output.put(None)
+            self.process.poll.return_value = 0
+            w.poll()
+            self.assertFalse(w.scanning)
+            self.assertTrue(w.garden.scan.isEnabled())
+            self.assertIn("2% toward Mature", w.garden.values["State"].text())
+            self.assertIn("None currently", w.garden.values["Pests"].text())
+            self.assertEqual(w.garden.values["Dislikes"].text(), "Not seen")
+            w.garden.older.click()
+            self.assertEqual(w.garden.values["Dislikes"].text(), "Stinkweed")
+            self.assertIn("Screenshot", w.garden.stamp.text())
+            w.garden.newer.click()
+            self.assertEqual(w.garden.index, 0)
+            w.garden.scan.click()
+            w.output.put("Garden scan unreadable")
+            w.output.put(None)
+            self.process.poll.return_value = 1
+            w.poll()
+            self.assertIn("No new reading", w.description.text())
+            self.assertIn("Young", w.garden.values["State"].text())
+            w.select("Trivia")
+            self.assertTrue(w.garden.isHidden())
 
     def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
         w = self.window

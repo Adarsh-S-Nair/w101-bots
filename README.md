@@ -118,6 +118,29 @@ waits for the spellbook before navigating to the garden. If multiple game
 clients are running, leave only the one you want open. Gardening checks,
 tends, harvests or replants crops.
 
+### Check Couch Potatoes
+
+Click **Scan plant** with one game client open. In Wizard101, open the
+Gardening menu with **G** and keep your pointer over one Couch Potato
+until its details are visible. The launcher watches for up to 30 seconds.
+This scan sends no game input and never starts a gardening run. Press
+**F8** to cancel. A full gardening run also tries to read a plant at the end.
+
+The panel shows one plant per scan. Use the arrows to compare recent
+readings. The stage comes from the tooltip, so “Progress to Mature” means
+Young. The percentage estimates the green portion of that bar. “None
+currently” is explicit game text. “Not seen” means the field was absent
+or unreadable. A failed scan leaves the previous timestamp intact.
+
+The reader uses local Tesseract with English data and the garden reference
+images. It saves only the last 12 structured readings for this Windows user
+in `%LOCALAPPDATA%\W101 Bot Launcher\garden.json`. Scans are shared across
+wizards on this PC. The scanner stores no screenshots or raw OCR text.
+To test an image offline without saving it, run
+`python -m tools.scan_garden --image "path-to-screenshot.png"`.
+
+### Farming
+
 **Farming** runs battles continuously until stopped. Its run modes are listed below.
 
 | Run mode | What it does |

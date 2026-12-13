@@ -71,6 +71,14 @@ FAILURES = {
     "Could not access local quiz history": ("quiz.storage", "Couldn’t read or save local quiz progress"),
     "Sign-in could not be verified": ("login.blocked", "Couldn’t verify sign-in. No quizzes started"),
 }
+SCAN = {
+    "waiting": ("info", "Looking for Couch Potatoes in Wizard101."),
+    "saved": ("success", "Couch Potatoes scan saved."),
+    "game": ("warning", "Open one Wizard101 game and try again."),
+    "ocr": ("warning", "Check the Tesseract installation and English language data."),
+    "storage": ("warning", "Couldn’t save the plant scan on this PC."),
+    "unreadable": ("warning", "No new reading. Hover over a plant with Gardening open."),
+}
 SESSION = {
     "missing_local_credentials": "Add a Wizard101 account in Settings.",
     "unsupported_credential_characters": "Check your account details in Settings.",
@@ -98,6 +106,10 @@ def parse_event(line):
 
     if line.startswith("Trivia sign-in verified"):
         return event("success", "login.verified", "Signed in to Wizard101")
+    key = line.removeprefix("Garden scan ")
+    if key != line and key in SCAN:
+        kind, title = SCAN[key]
+        return event(kind, "garden.scan." + key, title)
     check = re.fullmatch(r"Trivia session check \((unconfirmed|account_missing|logout_missing|unavailable|wrong_page)\)", line)
     if check:
         title = ("Looking for your username and the Log out button."

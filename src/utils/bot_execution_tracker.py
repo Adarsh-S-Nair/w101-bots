@@ -332,7 +332,7 @@ class GardeningBotTracker(BotExecutionTracker):
         next_stage = plant_info.get("next_stage")
         time_to_next_hours = plant_info.get("time_to_next_hours")
         modifiers = plant_info.get("modifiers", {})
-        likes_seen = list(modifiers.keys()) if isinstance(modifiers, dict) else []
+        likes_seen = list(plant_info.get("likes", modifiers.keys()))
 
         # Time to next formatted
         if isinstance(time_to_next_hours, (int, float)) and time_to_next_hours is not None:
@@ -366,6 +366,7 @@ class GardeningBotTracker(BotExecutionTracker):
                 "display": duration_formatted
             },
             "likes_seen": likes_seen,
+            "dislikes_seen": list(plant_info.get("dislikes", ())),
             "current_stage": current_stage,
             "next_stage": next_stage,
             "time_to_next": {
@@ -416,7 +417,9 @@ class GardeningBotTracker(BotExecutionTracker):
             # Default to 6 hours if no plant data
             return 6.0
         
-        time_to_next = plant_data.get('time_to_next_hours', 0)
+        time_to_next = plant_data.get('time_to_next_hours')
+        if time_to_next is None:
+            return 6.0
         
         if time_to_next <= 0:
             # Plant is ready, check again in 1 hour

@@ -10,6 +10,10 @@ from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
 from src.constants import AssetPaths
+from src.garden_status import save_reading
+from src.utils.game_session import detect_game
+from src.utils.garden_reader import OcrUnavailable
+from src.utils.garden_scan import game_area, hovered_plant
 from config import config
 from src.automation.movement_automation import MovementAutomation
 from src.utils.bot_execution_tracker import GardeningBotTracker
@@ -76,7 +80,7 @@ class GardeningAutomation(AutomationBase):
 
             # Update plant status only after successful navigation/workflow
             logger.info("Updating plant status at end of gardening run...")
-            status_result = self.update_plant_status(actions_performed=actions_performed)
+            status_result = self.update_plant_status()
             if status_result.success and status_result.data:
                 plant_data = status_result.data
                 # Update plant status in tracker
@@ -887,63 +891,72 @@ class GardeningAutomation(AutomationBase):
             logger.error(f"Failed to plant all seeds: {e}")
             return ActionResult.failure_result("Failed to plant all seeds", error=e)
     
-    def update_plant_status(self, actions_performed: list = None) -> ActionResult:
-        """Update plant status by navigating to garden, opening menu, and hovering over plant location"""
+    def update_plant_status(self) -> ActionResult:
+        """Try several nearby hover points after the normal return to the plot."""
+        logger.info("Garden scan waiting")
         try:
-            logger.info("Starting plant status update process...")
-            
-            # Step 1: Navigate to house front and back to garden
-            nav_result = self._navigate_house_front_and_back_to_garden()
-            if not nav_result.success:
-                logger.warning("Failed to navigate to house front and back to garden")
-                return ActionResult.failure_result("Failed to navigate to house front and back to garden")
-            
-            # Step 2: Press 'g' to open the gardening menu
-            logger.info("Opening gardening menu...")
-            pyautogui.press('g')
-            time.sleep(1.0)  # Wait for menu to open
-            
-            # Step 3: Position mouse at center horizontally and middle of top half vertically
-            logger.info("Positioning mouse at center of screen (middle of top half)...")
-            
-            # Get screen dimensions
-            screen_width, screen_height = pyautogui.size()
-            
-            # Calculate position: center horizontally, 35% from top
-            center_x = screen_width // 2
-            center_y = int(screen_height * 0.35)  # 35% from top
-            
-            logger.info(f"Moving mouse to center position at ({center_x}, {center_y})")
-            
-            # Move mouse to the calculated position
-            pyautogui.moveTo(center_x, center_y)
-            time.sleep(0.5)  # Brief pause after moving mouse
-            
-            # Wiggle the mouse to lock onto any plant in that area
-            wiggle_result = self._wiggle_mouse(center_x, center_y)
-            if not wiggle_result.success:
-                logger.warning("Mouse wiggle failed, but continuing")
-            
-            # Wait for popup to appear after hovering
-            time.sleep(1.5)
-            
-            # Extract plant status using template matching (no OCR needed)
-            logger.info("Starting plant status extraction with template matching...")
-            plant_status = self._extract_plant_status_with_template_matching(actions_performed=actions_performed)
-            if plant_status:
-                self._log_plant_status(plant_status)
-                logger.info("Successfully extracted plant status using template matching")
-                return ActionResult.success_result("Successfully extracted plant status using template matching", data=plant_status)
-            else:
-                logger.warning("Failed to extract plant status using template matching")
-            
-            logger.info("Successfully positioned and wiggled mouse at center of screen")
-            return ActionResult.success_result("Successfully positioned and wiggled mouse at center of screen")
-                
-        except Exception as e:
-            logger.error(f"Failed to update plant status: {e}")
-            return ActionResult.failure_result("Failed to update plant status", error=e)
-    
+            session = detect_game()
+            if not game_area(session):
+                logger.warning("Garden scan game")
+                return ActionResult.failure_result("Garden window unavailable")
+            if not self._navigate_house_front_and_back_to_garden().success:
+                logger.warning("Garden scan unreadable")
+                return ActionResult.failure_result("Could not return to garden")
+            area = game_area(session)
+            if not area:
+                logger.warning("Garden scan game")
+                return ActionResult.failure_result("Garden window unavailable")
+            x, y, w, h = area
+            pyautogui.press("g")
+            time.sleep(1)
+            for fx, fy in ((0.5, 0.35), (0.5, 0.45), (0.45, 0.4), (0.55, 0.4)):
+                if game_area(session) != area:
+                    break
+                px, py = x + round(w*fx), y + round(h*fy)
+                pyautogui.moveTo(px, py)
+                time.sleep(1.5)
+                reading = hovered_plant(session)
+                if reading:
+                    save_reading(reading)
+                    logger.info("Garden scan saved")
+                    return ActionResult.success_result("Plant scan saved", data=self._tracker_data(reading))
+        except OcrUnavailable:
+            logger.warning("Garden scan ocr")
+            return ActionResult.failure_result("Plant reader unavailable")
+        except OSError:
+            logger.warning("Garden scan storage")
+            return ActionResult.failure_result("Plant scan unavailable")
+        except Exception as error:
+            logger.debug("Plant scan error (%s)", type(error).__name__)
+        logger.warning("Garden scan unreadable")
+        return ActionResult.failure_result("No readable Couch Potatoes tooltip")
+
+    def _tracker_data(self, reading):
+        """Keep scheduling estimates separate from the visible plant state."""
+        from dataclasses import asdict
+        data = dict(asdict(reading), plant_name="Couch Potatoes",
+                    current_stage=reading.stage.lower() if reading.stage else None)
+        if not reading.stage or reading.condition in ("Wilting", "Dead"):
+            return data
+        with open("config/plant_database.yaml", encoding="utf-8") as file:
+            plant = yaml.safe_load(file)["plants"]["couch_potatoes"]
+        # All configured liked houses use the same bonus. Keep the visible
+        # "This house" label instead of assigning a particular house name.
+        aliases = {"This house": "Red Barn Farm", "Garden Gnomes": "Tropical Garden Gnome"}
+        modifiers = {}
+        for item in (*reading.likes, *reading.dislikes):
+            for percent, names in plant["growth_modifiers"].items():
+                if aliases.get(item, item) in names:
+                    value = float(percent.rstrip("%"))
+                    if (value < 0) == (item in reading.dislikes):
+                        modifiers[item] = value
+        next_stage, duration = self._calculate_next_stage(
+            data["current_stage"], plant["stages"], modifiers)
+        if duration and reading.progress is not None:
+            duration *= 1 - reading.progress / 100
+        data.update(next_stage=next_stage, time_to_next_hours=duration, modifiers=modifiers)
+        return data
+
     def _wiggle_mouse(self, x: int, y: int) -> ActionResult:
         """Wiggle the mouse slightly to ensure cursor locks onto a plant or element"""
         try:
@@ -967,233 +980,7 @@ class GardeningAutomation(AutomationBase):
         except Exception as e:
             logger.error(f"Failed to wiggle mouse: {e}")
             return ActionResult.failure_result("Failed to wiggle mouse", error=e)
-    
-    def _extract_plant_status_with_template_matching(self, actions_performed: list = None) -> dict:
-        """Extract plant status using template matching (no OCR needed)"""
-        try:
-            import yaml
-            
-            # Load plant database
-            with open('config/plant_database.yaml', 'r', encoding='utf-8') as file:
-                plant_db = yaml.safe_load(file)
-            
-            # For now, assume couch potatoes (can be made configurable later)
-            plant_name = 'couch_potatoes'
-            
-            # Get plant data from database
-            plant_data = plant_db['plants'].get(plant_name)
-            if not plant_data:
-                logger.warning(f"Plant '{plant_name}' not found in database")
-                return None
-            
-            # Extract likes using template matching
-            likes = self._extract_likes_with_template_matching(plant_name)
-            
-            # Calculate growth modifiers
-            modifiers = self._calculate_growth_modifiers(likes, plant_data['growth_modifiers'])
-            
-            # Determine current stage based on actions performed
-            if actions_performed and ("harvest" in actions_performed or "replant" in actions_performed):
-                # Just harvested and replanted, so plants are seedlings
-                current_stage = 'seedling'
-                logger.info("Plants were just replanted, setting stage to 'seedling'")
-            else:
-                # Try to get the last known stage from tracker and advance it
-                plant_status_history = self.execution_tracker.get_plant_status_history(limit=1)
-                logger.info(f"Retrieved plant status history: {plant_status_history}")
-                if plant_status_history and len(plant_status_history) > 0:
-                    last_status = plant_status_history[0]
-                    last_stage = last_status.get('current_stage', 'seedling')
-                    logger.info(f"Last known stage from tracker: '{last_stage}'")
-                    
-                    # Advance the stage: seedling -> young -> mature -> elder
-                    # Note: When plants reach elder, we harvest them (handled by actions_performed check above)
-                    if last_stage == 'seedling':
-                        current_stage = 'young'
-                        logger.info("Advancing stage from 'seedling' to 'young'")
-                    elif last_stage == 'young':
-                        current_stage = 'mature'
-                        logger.info("Advancing stage from 'young' to 'mature'")
-                    elif last_stage == 'mature':
-                        # After mature comes elder - but elder plants get harvested immediately,
-                        # which would have been caught by the if clause above.
-                        # If we're here, plants are still mature (not elder yet).
-                        # However, the user expects that mature -> elder happens quickly and we harvest,
-                        # so we treat this as a transition back to seedling.
-                        current_stage = 'seedling'
-                        logger.info("Stage was 'mature', advancing to 'seedling' (plants reached elder and were harvested)")
-                    elif last_stage == 'elder':
-                        # If somehow we had elder stage but didn't harvest, reset to seedling
-                        current_stage = 'seedling'
-                        logger.warning("Stage was 'elder' but no harvest detected, resetting to 'seedling'")
-                    else:
-                        # Unknown stage, default to seedling
-                        current_stage = 'seedling'
-                        logger.warning(f"Unknown stage '{last_stage}', defaulting to 'seedling'")
-                else:
-                    # No history, default to seedling
-                    current_stage = 'seedling'
-                    logger.info("No plant history found, defaulting to 'seedling'")
-            
-            # Determine next stage and time to next stage
-            next_stage, time_to_next = self._calculate_next_stage(current_stage, plant_data['stages'], modifiers)
-            
-            # Calculate effective growth speed (multiplicative)
-            # Each modifier reduces time by its percentage
-            effective_speed_percent = 100
-            for percent in modifiers.values():
-                effective_speed_percent *= (1 - percent / 100)
-            effective_speed_percent = 100 - (effective_speed_percent * 100)
-            
-            return {
-                'plant_name': plant_data['name'],
-                'current_stage': current_stage,
-                'next_stage': next_stage,
-                'time_to_next_hours': time_to_next,
-                'modifiers': modifiers,
-                'effective_speed_percent': effective_speed_percent
-            }
-            
-        except Exception as e:
-            logger.error(f"Failed to extract plant status with template matching: {e}")
-            return None
-    
-    def _extract_likes_with_template_matching(self, plant_key: str) -> list:
-        """Extract likes using template matching instead of OCR"""
-        try:
-            # Load plant database to get modifiers for this plant
-            with open('config/plant_database.yaml', 'r', encoding='utf-8') as file:
-                plant_db = yaml.safe_load(file)
-            
-            plant_data = plant_db['plants'].get(plant_key)
-            if not plant_data:
-                logger.warning(f"Plant '{plant_key}' not found in database")
-                return []
-            
-            growth_modifiers = plant_data.get('growth_modifiers', {})
-            detected_likes = []
-            checked_templates = set()  # Track which templates we've already checked
-            
-            logger.info("=" * 60)
-            logger.info("CHECKING FOR PLANT LIKES WITH TEMPLATE MATCHING")
-            logger.info("=" * 60)
-            
-            # Check each modifier category and look for corresponding templates
-            house_modifier_found = False
-            for modifier_percent, items in growth_modifiers.items():
-                logger.info(f"Checking {modifier_percent} modifiers:")
-                for item in items:
-                    logger.info(f"  Checking for: {item}")
-                    
-                    # Skip house modifiers if we've already found one
-                    house_modifiers = ["Botanical Gardens", "Country Cottage", "Everafter Village", "Outback Ranch", "Red Barn Farm"]
-                    if house_modifier_found and item in house_modifiers:
-                        logger.info(f"  [SKIP] House modifier already found, skipping {item}")
-                        continue
-                    
-                    # Get the template filename for this item
-                    template_filename = self._get_template_filename(item)
-                    if not template_filename:
-                        logger.info(f"  [SKIP] No template for {item}")
-                        continue
-                    
-                    # Skip if we've already checked this template
-                    if template_filename in checked_templates:
-                        logger.info(f"  [SKIP] Already checked template {template_filename} for {item}")
-                        continue
-                    
-                    # Check if we should look for this item using template matching
-                    template_found = self._check_like_template(item)
-                    checked_templates.add(template_filename)
-                    
-                    if template_found:
-                        detected_likes.append(item)
-                        logger.info(f"  [FOUND] {item} ({modifier_percent})")
-                        
-                        # Special handling: if we found a house-related modifier, mark it
-                        if item in house_modifiers:
-                            house_modifier_found = True
-                            logger.info(f"  -> Found house modifier '{item}', will skip other house modifiers")
-                    else:
-                        logger.info(f"  [NOT FOUND] {item}")
-                
-            
-            logger.info("=" * 60)
-            logger.info(f"TEMPLATE MATCHING COMPLETE - Found {len(detected_likes)} likes:")
-            for like in detected_likes:
-                logger.info(f"  - {like}")
-            logger.info("=" * 60)
-            
-            return detected_likes
-            
-        except Exception as e:
-            logger.error(f"Failed to extract likes with template matching: {e}")
-            return []
-    
-    def _get_template_filename(self, item: str) -> str:
-        """Get the template filename for a given item"""
-        template_mapping = {
-            "King Parsley": AssetPaths.GardeningTemplates.LIKES_KING_PARSLEY,
-            "Litter": AssetPaths.GardeningTemplates.LIKES_LITTER,
-            "Pixie": AssetPaths.GardeningTemplates.LIKES_PIXIE,
-            "Sandwich Station": AssetPaths.GardeningTemplates.LIKES_SANDWICH_STATION,
-            "Botanical Gardens": AssetPaths.GardeningTemplates.LIKES_THIS_HOUSE,
-            "Country Cottage": AssetPaths.GardeningTemplates.LIKES_THIS_HOUSE,
-            "Everafter Village": AssetPaths.GardeningTemplates.LIKES_THIS_HOUSE,
-            "Outback Ranch": AssetPaths.GardeningTemplates.LIKES_THIS_HOUSE,
-            "Red Barn Farm": AssetPaths.GardeningTemplates.LIKES_THIS_HOUSE,
-            "Tropical Garden Gnome": AssetPaths.GardeningTemplates.LIKES_GARDEN_GNOMES,
-            "Stinkweed": None  # Negative modifier - no template needed
-        }
-        return template_mapping.get(item)
-    
-    def _check_like_template(self, item: str) -> bool:
-        """Check if a like template is present on screen for the given item"""
-        try:
-            template_filename = self._get_template_filename(item)
-            if not template_filename:
-                logger.debug(f"    No template mapping found for item: {item}")
-                return False
-            
-            logger.debug(f"    Using template: {template_filename}")
-            
-            # Define search criteria for the like template
-            like_criteria = ElementSearchCriteria(
-                name=f"likes_{item.lower().replace(' ', '_')}",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(template_filename),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": f"Like template for {item}"}
-            )
-            
-            # Check if the template is present
-            is_present = self.ui_detector.is_element_present(like_criteria)
-            if is_present:
-                logger.debug(f"    Template match found for: {item}")
-            else:
-                logger.debug(f"    Template match not found for: {item}")
-            
-            return is_present
-            
-        except Exception as e:
-            logger.error(f"Failed to check like template for '{item}': {e}")
-            return False
-    
-    def _calculate_growth_modifiers(self, likes: list, plant_modifiers: dict) -> dict:
-        """Calculate growth modifiers based on likes (now using exact template matches)"""
-        modifiers = {}
-        
-        for like in likes:
-            for modifier_percent, items in plant_modifiers.items():
-                if like in items:
-                    # Convert percentage string to float
-                    percent = float(modifier_percent.replace('%', '').replace('+', ''))
-                    modifiers[like] = percent
-                    break
-        
-        return modifiers
-    
+
     def _calculate_next_stage(self, current_stage: str, stages: dict, modifiers: dict) -> tuple:
         """Calculate next stage and time to reach it"""
         stage_order = ['seedling', 'young', 'mature', 'elder']
@@ -1221,27 +1008,3 @@ class GardeningAutomation(AutomationBase):
         except (ValueError, KeyError) as e:
             logger.error(f"Failed to calculate next stage: {e}")
             return None, 0
-    
-    def _log_plant_status(self, status: dict):
-        """Log detailed plant status information"""
-        logger.info("=" * 50)
-        logger.info("PLANT STATUS ANALYSIS")
-        logger.info("=" * 50)
-        logger.info(f"Plant: {status['plant_name']}")
-        logger.info(f"Current Stage: {status['current_stage'].upper()}")
-        logger.info(f"Next Stage: {status['next_stage'].upper()}")
-        logger.info(f"Time to Next Stage: {status['time_to_next_hours']:.4f} hours")
-        logger.info("")
-        logger.info("GROWTH MODIFIERS:")
-        if status['modifiers']:
-            for item, percent in status['modifiers'].items():
-                sign = "+" if percent > 0 else ""
-                logger.info(f"  {item}: {sign}{percent:.0f}%")
-        else:
-            logger.info("  No growth modifiers found")
-        logger.info(f"")
-        logger.info(f"EFFECTIVE GROWTH SPEED: {status['effective_speed_percent']:.2f}% of base time (multiplicative)")
-        logger.info(f"TIME REDUCTION: {100 - status['effective_speed_percent']:.2f}%")
-        logger.info("=" * 50)
-    
-    

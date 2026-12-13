@@ -12,6 +12,7 @@ from launcher import BOTS, Launcher
 from src.launcher import default_settings
 from src.launcher_activity import Event, parse_event
 from src.trivia_history import Recent
+from src.garden_status import PlantReading
 from src.utils.game_session import GameSession
 
 
@@ -19,6 +20,7 @@ def render(app, directory, bot, theme):
     prefs = dict(default_settings(), theme=theme)
     with patch("launcher.load_settings", return_value=prefs), \
             patch("launcher.detect_game", return_value=GameSession("closed")) as session, \
+            patch("launcher.readings", return_value=[]), \
             patch("launcher.launcher_recent", return_value=Recent()) as history, \
             patch("launcher.save_settings"), patch("src.account.account_name", return_value=None), \
             patch("launcher.start_process", side_effect=AssertionError("No bot in preview")):
@@ -38,6 +40,11 @@ def render(app, directory, bot, theme):
             capture("home")
             if bot == "Gardening":
                 session.return_value = GameSession("client", 42)
+                window.garden.load([PlantReading(time.time(), "Young", likes=(
+                    "Garden Gnomes", "King Parsley", "Litter", "Sandwich Station", "This house"),
+                    needs=("None currently",), pests="None currently", progress=2),
+                    PlantReading(time.time()-3600, "Seedling", dislikes=("Stinkweed",))])
+                window.garden.growth.motion.setCurrentTime(360)
                 window.refresh_game()
                 capture("open")
             window.toggle_settings()
@@ -51,7 +58,7 @@ def render(app, directory, bot, theme):
                 window.status_text("Running")
                 window.run_timer.show_total(396)
                 window.run_timer.start()
-                window.pin_trivia(True)
+                window.pin_monitor(True)
                 window.trivia_event(parse_event("Loaded 10 trivia quizzes"))
                 for quiz in range(1, 5):
                     window.trivia_event(parse_event(f"Opening quiz {quiz} of 10"))
@@ -66,7 +73,7 @@ def render(app, directory, bot, theme):
                 window.progress.motion.setCurrentTime(window.progress.motion.duration())
                 capture("reward")
                 window.trivia_event(parse_event("Reward flow completed"))
-                window.pin_trivia(False)
+                window.pin_monitor(False)
                 window.lock(False)
                 history.return_value = Recent(10, frozenset(str(i) for i in range(10)),
                                               time.time() + 21 * 3600 + 43 * 60 + 17, 1018)
