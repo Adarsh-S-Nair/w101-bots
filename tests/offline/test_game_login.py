@@ -1,6 +1,8 @@
 """Run both game startup paths against a fake launcher, vault and keyboard."""
 from pathlib import Path
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -101,6 +103,53 @@ class GameLoginTests(unittest.TestCase):
         self.gui.click.assert_not_called()
         self.gui.write.assert_not_called()
 
+    def test_verified_patcher_handoff_in_either_bank(self):
+        with TemporaryDirectory() as tmp, patch("src.utils.game_login._signed_by_kingsisle",
+                                               return_value=True) as verify:
+            self.config.LAUNCHER_PATH = str(Path(tmp, "Wizard101.exe"))
+            for bank in ("BankA", "BankB"):
+                exe = Path(tmp, "PatchClient", bank, "WizardLauncher.exe")
+                exe.parent.mkdir(parents=True)
+                exe.touch()
+                self.system.Process.return_value.exe.return_value = str(exe)
+                self.gui.reset_mock()
+                self.assertTrue(self.run_game("gardening").success)
+                self.assertEqual(self.typed(), "aliceMock!2")
+                self.assertEqual(verify.call_args.args[0], exe)
+
+    def test_unverified_or_misplaced_patcher_never_receives_input(self):
+        with TemporaryDirectory() as tmp, patch("src.utils.game_login._signed_by_kingsisle") as verify:
+            self.config.LAUNCHER_PATH = str(Path(tmp, "Wizard101.exe"))
+            self.system.Process.return_value.exe.return_value = str(Path(tmp, "WizardLauncher.exe"))
+            self.assertFalse(self.run_game("gardening").success)
+            verify.assert_not_called()
+            exe = Path(tmp, "PatchClient", "BankA", "WizardLauncher.exe")
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            self.system.Process.return_value.exe.return_value = str(exe)
+            verify.return_value = False
+            self.assertFalse(self.run_game("gardening").success)
+            verify.side_effect = subprocess.TimeoutExpired("powershell", 10)
+            self.assertFalse(self.run_game("gardening").success)
+            self.gui.write.assert_not_called()
+            self.gui.click.assert_not_called()
+
+    def test_signature_cache_rechecks_replaced_file(self):
+        from src.utils.game_login import trusted_launcher
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", {"SystemRoot": tmp}), \
+                patch("subprocess.run") as check:
+            bootstrap = Path(tmp, "Wizard101.exe")
+            exe = Path(tmp, "PatchClient", "BankB", "WizardLauncher.exe")
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            check.side_effect = [SimpleNamespace(returncode=0), SimpleNamespace(returncode=1)]
+            self.assertTrue(trusted_launcher(exe, bootstrap))
+            self.assertTrue(trusted_launcher(exe, bootstrap))
+            self.assertEqual(check.call_count, 1)
+            exe.write_bytes(b"new version")
+            self.assertFalse(trusted_launcher(exe, bootstrap))
+            self.assertEqual(check.call_count, 2)
+
     def test_focus_loss_during_password_aborts_submission(self):
         def interrupt(char, **kwargs):
             if char == "M":
@@ -132,6 +181,10 @@ class GameLoginTests(unittest.TestCase):
         self.assertEqual(detect_game(), GameSession("closed"))
         self.processes("Wizard101.exe")
         self.assertEqual(detect_game(), GameSession("launcher", 10))
+        self.processes("WizardLauncher.exe", "WizardBrowser.exe")
+        self.assertEqual(detect_game(), GameSession("launcher", 10))
+        self.processes("WizardLauncher.exe", "WizardLauncher.exe")
+        self.assertEqual(detect_game().kind, "multiple")
         self.processes("Wizard101.exe", "WIZARD101GRAPHICALCLIENT.EXE")
         self.assertEqual(detect_game(), GameSession("client", 11))
 

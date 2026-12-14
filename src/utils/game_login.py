@@ -1,5 +1,8 @@
 """Enter the shared account only in the foreground Wizard101 launcher."""
+from functools import lru_cache
+import os
 from pathlib import Path
+import subprocess
 import time
 
 from src.constants import AssetPaths
@@ -8,6 +11,51 @@ from src.core.element import BoundingBox, Coordinates, DetectionMethod, ElementS
 
 class UnverifiedForm(Exception):
     pass
+
+
+@lru_cache(maxsize=4)
+def _signed_by_kingsisle(executable, file_id, size, modified_ns):
+    """Verify once per patcher build, outside the per-keystroke polling loop."""
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0"
+    env = {key: os.environ[key] for key in ("SystemRoot", "TEMP", "TMP", "USERPROFILE")
+           if key in os.environ}
+    env.update(PSModulePath=str(shell / "Modules"), W101_IMAGE=str(executable))
+    check = """
+        $ErrorActionPreference = 'Stop'
+        $sig = Get-AuthenticodeSignature -LiteralPath $env:W101_IMAGE
+        if ($sig.Status -ne 'Valid') { exit 1 }
+        $publisher = $sig.SignerCertificate.GetNameInfo('SimpleName', $false)
+        if ($publisher -notin @('Kingsisle Entertainment Incorporated', 'KingsIsle Entertainment Inc.')) {
+            exit 1
+        }
+        exit 0
+    """
+    result = subprocess.run(
+        [str(shell / "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", check],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env=env, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return result.returncode == 0
+
+
+def trusted_launcher(executable, configured):
+    """The configured bootstrapper may hand off to either installed patch bank."""
+    configured = Path(configured).resolve()
+    executable = Path(executable)
+    if executable == configured:
+        return True
+    if configured.name.casefold() != "wizard101.exe":
+        return False
+    banks = configured.parent / "PatchClient"
+    if executable not in (banks / "BankA/WizardLauncher.exe", banks / "BankB/WizardLauncher.exe"):
+        return False
+    try:
+        if executable.resolve(strict=True) != executable:
+            return False
+        info = executable.stat()
+        return _signed_by_kingsisle(executable, info.st_ino, info.st_size, info.st_mtime_ns)
+    except (OSError, RuntimeError, KeyError, subprocess.SubprocessError):
+        return False
 
 
 def launcher_window(path):
@@ -19,7 +67,7 @@ def launcher_window(path):
     if window:
         _, pid = win32process.GetWindowThreadProcessId(window)
         try:
-            if Path(psutil.Process(pid).exe()) == Path(path).resolve():
+            if trusted_launcher(psutil.Process(pid).exe(), path) and win32gui.GetForegroundWindow() == window:
                 return window, pid
         except (psutil.Error, OSError):
             return None

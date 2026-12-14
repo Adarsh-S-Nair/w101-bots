@@ -112,7 +112,7 @@ def detect_game():
             name = (process.info.get("name") or "").casefold().removesuffix(".exe")
             if name in ("wizardgraphicalclient", "wizard101graphicalclient"):
                 clients.append(process.pid)
-            elif name == "wizard101":
+            elif name in ("wizard101", "wizardlauncher"):
                 launchers.append(process.pid)
     except (psutil.Error, OSError):
         return GameSession("unknown")

@@ -119,6 +119,10 @@ clients are running, leave only the one you want open. Gardening checks,
 tends, harvests or replants crops.
 
 When Wizard101 is closed, Gardening and Farming use the official launcher.
+If `Wizard101.exe` starts `WizardLauncher.exe`, the bot verifies that the
+new executable is in the same installation under `PatchClient\BankA` or
+`PatchClient\BankB` and has a valid KingsIsle signature before sending
+sign-in input. Windows PowerShell performs this local signature check.
 After sign-in, the bot allows up to 15 minutes for updates and checks for
 the enabled Play button every half second plus image processing time.
 It searches inside the verified launcher window and clicks as soon as
