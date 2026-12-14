@@ -33,10 +33,15 @@ class TemplateMatcher:
                 logger.warning(f"Template file not found: {template_path}")
                 return None
             
-            # Take current screenshot (directly)
+            # Search only the requested window, but return desktop coordinates
+            # so callers can still verify ownership and click the match.
             import pyautogui
-            screenshot = pyautogui.screenshot()
-            screenshot = cv2.cvtColor(np.array(screenshot), cv2.COLOR_RGB2BGR)
+            region = criteria.region
+            if region:
+                screenshot = pyautogui.screenshot(region=(region.x, region.y, region.width, region.height))
+            else:
+                screenshot = pyautogui.screenshot()
+            screenshot = cv2.cvtColor(np.asarray(screenshot), cv2.COLOR_RGB2BGR)
             if screenshot is None:
                 logger.error("Failed to take screenshot for template matching")
                 return None
@@ -46,6 +51,9 @@ class TemplateMatcher:
             
             if match_result:
                 x, y, width, height, confidence = match_result
+                if region:
+                    x += region.x
+                    y += region.y
                 bounding_box = BoundingBox(x, y, width, height)
                 
                 # Save debug image
@@ -74,6 +82,8 @@ class TemplateMatcher:
             template = cv2.imread(str(template_path))
             if template is None:
                 logger.error(f"Failed to load template: {template_path}")
+                return None
+            if any(a < b for a, b in zip(screenshot.shape[:2], template.shape[:2])):
                 return None
             
             # Perform template matching

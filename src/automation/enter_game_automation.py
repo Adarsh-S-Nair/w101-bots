@@ -201,12 +201,12 @@ class EnterGameAutomation(AutomationBase):
                 element_type=ElementType.IMAGE,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.TITLE_SCREEN),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Title screen indicating game is loaded"}
             )
             
             # Wait for the title screen to appear
-            result = self.wait_for_element(title_screen_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(title_screen_criteria, timeout=timeout, check_interval=0.5)
             
             if result.success:
                 logger.info("Title screen detected successfully")
@@ -224,7 +224,7 @@ class EnterGameAutomation(AutomationBase):
         try:
             logger.info("Pressing spacebar to proceed from title screen...")
             pyautogui.press('space')
-            time.sleep(2.0)  # Wait for transition
+            # The character screen is detected by the following wait.
             return ActionResult.success_result("Spacebar pressed successfully")
         except Exception as e:
             logger.error(f"Failed to press spacebar: {e}")
@@ -241,17 +241,16 @@ class EnterGameAutomation(AutomationBase):
                 element_type=ElementType.IMAGE,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.PLAY_BUTTON),
                 confidence_threshold=0.7,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Play button to start the game"}
             )
             
             # Wait for the play button to appear
-            result = self.wait_for_element(play_button_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(play_button_criteria, timeout=timeout, check_interval=0.35)
             
             if result.success:
                 logger.info("Play button detected - clicking it")
-                # Click the play button
-                click_result = self.find_and_click(play_button_criteria, wait_time=1.0, retries=3)
+                click_result = self.click_element(result.data["element"])
                 
                 if click_result.success:
                     logger.info("Play button clicked successfully")
@@ -278,12 +277,12 @@ class EnterGameAutomation(AutomationBase):
                 element_type=ElementType.IMAGE,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.SPELLBOOK),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Spellbook icon indicating we are in the game"}
             )
             
             # Wait for the spellbook to appear
-            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=0.5)
             
             if result.success:
                 logger.info("Spellbook detected successfully - confirmed we are in the game")

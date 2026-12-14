@@ -153,6 +153,9 @@ def parse_event(line):
                      "Bring the original trivia window to the front to continue.")
     if line.startswith("Game sign-in verified"):
         return event("success", "game.verified", "Signed in to the game launcher")
+    patch_wait = re.fullmatch(r"Waiting for Wizard101 Play \((\d{1,2}) min\)", line)
+    if patch_wait:
+        return event("info", "game.patch_wait", f"Waiting for Play · {patch_wait[1]} min")
     if line == "Reward confirmed by user":
         return event("success", "reward.manual", "You confirmed the reward")
     if line.startswith("Reward flow completed"):

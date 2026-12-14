@@ -1,12 +1,14 @@
 """
 Login automation module
 """
+import time
+
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
 from src.account import credentials, AccountError
-from src.utils.game_login import GameLogin, launcher_window
+from src.utils.game_login import GameLogin, UnverifiedForm, launcher_region, launcher_window
 from src.constants import AssetPaths
 from config import config
 
@@ -66,58 +68,47 @@ class LoginAutomation(AutomationBase):
     def wait_for_login_completion(self, timeout: float = 60.0) -> ActionResult:
         """A quick update can skip the disabled Play state entirely."""
         result = self.wait_for_condition(self.is_logged_in, timeout=timeout,
-                                         check_interval=1.0, condition_name="Game sign-in")
+                                         check_interval=0.4, condition_name="Game sign-in")
         if not result.success:
             return ActionResult.failure_result("Game sign-in unconfirmed")
         logger.info("Game sign-in verified")
         return result
 
-    def click_play_button(self) -> ActionResult:
-        """Wait for game to load and click the play button"""
+    def click_play_button(self, timeout=900.0) -> ActionResult:
+        """Watch the verified patcher while updates run, including large catch-up patches."""
         try:
             logger.info("Waiting for game to load (enabled play button)...")
-            
-            # Define enabled play button search criteria
-            play_button_criteria = ElementSearchCriteria(
-                name="play_button",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_launcher_template_path(AssetPaths.LauncherTemplates.LAUNCHER_PLAY_BUTTON),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Enabled play button indicating game is loaded"}
-            )
-            
-            # Wait for enabled play button to appear (game loaded) - up to 5 minutes
-            result = self.wait_for_element(play_button_criteria, timeout=300.0, check_interval=5.0)
-            
-            if not result.success:
-                logger.error("Game loading timeout - enabled play button not found")
-                return ActionResult.failure_result("Game loading timeout - enabled play button not found")
-            
-            logger.info("Game loaded successfully - enabled play button found")
-            
-            # Now click the play button
-            click_result = self.find_and_click(play_button_criteria, wait_time=1.0, retries=3)
-            
-            if click_result.success:
-                logger.info("Play button clicked successfully - game starting")
-                return ActionResult.success_result("Play button clicked successfully - game starting")
-            else:
-                logger.error("Failed to click play button")
-                return ActionResult.failure_result("Failed to click play button")
-                
+            form = GameLogin(config, self.ui_detector)
+            started = time.monotonic()
+            report_at = 60
+            while time.monotonic() - started < timeout:
+                play = form.locate(AssetPaths.LauncherTemplates.LAUNCHER_PLAY_BUTTON, 0.8, ElementType.BUTTON)
+                if play:
+                    form.click((play.center.x, play.center.y))
+                    logger.info("Play button clicked successfully - game starting")
+                    return ActionResult.success_result("Play button clicked successfully - game starting")
+                if time.monotonic() - started >= report_at:
+                    logger.info("Waiting for Wizard101 Play (%d min)", report_at // 60)
+                    report_at += 60
+                time.sleep(0.5)
+            logger.error("Game loading timeout - enabled play button not found")
+            return ActionResult.failure_result("Game loading timeout - enabled play button not found")
+        except UnverifiedForm:
+            return ActionResult.failure_result("Wizard101 window unavailable")
         except Exception as e:
             return ActionResult.failure_result("Failed to wait for and click play button", error=e)
     
     def is_logged_in(self) -> bool:
-        if not launcher_window(config.LAUNCHER_PATH):
+        window = launcher_window(config.LAUNCHER_PATH)
+        if not window:
             return False
         templates = AssetPaths.LauncherTemplates
         for image in (templates.DISABLED_PLAY_BUTTON, templates.LAUNCHER_PLAY_BUTTON):
             criteria = ElementSearchCriteria(
                 name="play_button", element_type=ElementType.BUTTON,
                 template_path=config.get_launcher_template_path(image),
-                confidence_threshold=0.85, detection_methods=[DetectionMethod.TEMPLATE]
+                confidence_threshold=0.85, detection_methods=[DetectionMethod.TEMPLATE],
+                region=launcher_region(window)
             )
             if self.ui_detector.is_element_present(criteria):
                 return True

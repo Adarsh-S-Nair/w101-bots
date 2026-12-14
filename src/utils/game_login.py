@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 
 from src.constants import AssetPaths
-from src.core.element import Coordinates, DetectionMethod, ElementSearchCriteria, ElementType
+from src.core.element import BoundingBox, Coordinates, DetectionMethod, ElementSearchCriteria, ElementType
 
 
 class UnverifiedForm(Exception):
@@ -26,6 +26,14 @@ def launcher_window(path):
     return None
 
 
+def launcher_region(window):
+    import win32gui
+    left, top, right, bottom = win32gui.GetWindowRect(window[0])
+    if right <= left or bottom <= top:
+        raise UnverifiedForm()
+    return BoundingBox(left, top, right - left, bottom - top)
+
+
 class GameLogin:
     def __init__(self, config, detector):
         self.config = config
@@ -41,15 +49,17 @@ class GameLogin:
         return self.detector.find_element(ElementSearchCriteria(
             name=Path(template).stem, element_type=kind,
             template_path=self.config.get_launcher_template_path(template),
-            confidence_threshold=threshold, detection_methods=[DetectionMethod.TEMPLATE]
+            confidence_threshold=threshold, detection_methods=[DetectionMethod.TEMPLATE],
+            region=launcher_region(self.window)
         ), silent=True)
 
     def click(self, point):
+        import pyautogui
         import win32gui
         self.guard()
         if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != self.window[0]:
             raise UnverifiedForm()
-        self.gui.click(*point)
+        pyautogui.click(*point)
 
     def write(self, value, cursor):
         for char in value:

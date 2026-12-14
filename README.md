@@ -118,6 +118,13 @@ waits for the spellbook before navigating to the garden. If multiple game
 clients are running, leave only the one you want open. Gardening checks,
 tends, harvests or replants crops.
 
+When Wizard101 is closed, Gardening and Farming use the official launcher.
+After sign-in, the bot allows up to 15 minutes for updates and checks for
+the enabled Play button every half second plus image processing time.
+It searches inside the verified launcher window and clicks as soon as
+Play is ready. The worker logs a progress message each minute during long
+updates. For the fastest start, use an already connected game session.
+
 ### Check Couch Potatoes
 
 When starting at Red Barn Farm, the bot uses the outside starting point to

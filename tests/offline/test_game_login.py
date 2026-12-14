@@ -17,6 +17,7 @@ class GameLoginTests(unittest.TestCase):
                            USERNAME="legacy", PASSWORD="ignored")
         self.win = Mock()
         self.win.GetForegroundWindow.return_value = 42
+        self.win.GetWindowRect.return_value = (0, 0, 800, 600)
         self.win.GetAncestor.return_value = 42
         self.system = Mock()
         self.system.process_iter.return_value = []
@@ -241,3 +242,64 @@ class GameLoginTests(unittest.TestCase):
         result = login.wait_for_login_completion(timeout=0)
         self.assertFalse(result.success)
         self.assertEqual(parse_event(result.message).code, "game.unconfirmed")
+
+    def test_large_patch_then_play_clicks_once_without_another_search(self):
+        login = self.framework("gardening").core_modules[1]
+        self.win.GetWindowRect.return_value = (350, 100, 1150, 700)
+        play = SimpleNamespace(center=BoundingBox(700, 500, 140, 48).center)
+        self.detector.find_element.side_effect = [None, None, play]
+        with patch("src.automation.login.time.monotonic", side_effect=[0, 0, 0, 320, 320, 566]):
+            self.assertTrue(login.click_play_button().success)
+        self.assertEqual(self.detector.find_element.call_count, 3)
+        self.assertEqual(self.detector.find_element.call_args.args[0].region,
+                         BoundingBox(350, 100, 800, 600))
+        self.gui.click.assert_called_once_with(770, 524)
+        self.assertEqual(parse_event("Waiting for Wizard101 Play (9 min)").code, "game.patch_wait")
+
+    def test_launcher_play_requires_same_window_and_click_owner(self):
+        login = self.framework("gardening").core_modules[1]
+        self.detector.find_element.side_effect = None
+        self.detector.find_element.return_value = SimpleNamespace(center=BoundingBox(2, 2, 40, 40).center)
+        self.win.GetAncestor.return_value = 90
+        self.assertFalse(login.click_play_button().success)
+        self.win.GetAncestor.return_value = 42
+        self.win.GetForegroundWindow.side_effect = [42, 42, 99]
+        self.assertFalse(login.click_play_button().success)
+        self.gui.click.assert_not_called()
+
+    def test_patcher_timeout_and_character_selection_without_repeat_scan(self):
+        _, login, enter = self.framework("gardening").core_modules
+        self.assertFalse(login.click_play_button(timeout=0).success)
+        self.gui.click.assert_not_called()
+        button = SimpleNamespace(center=BoundingBox(700, 500, 140, 48).center)
+        self.detector.find_element.side_effect = [None, button]
+        enter.click_element = Mock(return_value=ActionResult.success_result("ok"))
+        self.assertTrue(enter.wait_and_click_play_button().success)
+        self.assertEqual(self.detector.find_element.call_count, 2)
+        enter.click_element.assert_called_once_with(button)
+
+    def test_real_patch_templates_use_desktop_coordinates_and_reject_disabled_play(self):
+        import cv2
+        import numpy as np
+        from PIL import Image
+        from src.core.element import ElementSearchCriteria, ElementType
+        from src.detection.template_matcher import TemplateMatcher
+        folder = Path(__file__).resolve().parents[2] / "assets/templates/launcher"
+        region = BoundingBox(450, 250, 800, 600)
+        criteria = ElementSearchCriteria("play", ElementType.BUTTON, region=region,
+                                         template_path=str(folder / "launcher_play_button.png"),
+                                         confidence_threshold=0.8)
+        matcher = TemplateMatcher()
+        for enabled in (False, True):
+            filename = "launcher_play_button.png" if enabled else "disabled_play_button.png"
+            icon = cv2.imread(str(folder / filename))
+            h, w = icon.shape[:2]
+            frame = np.zeros((600, 800, 3), np.uint8)
+            frame[400:400+h, 600:600+w] = icon
+            self.gui.screenshot.return_value = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            match = matcher.find_element(criteria)
+            self.gui.screenshot.assert_called_with(region=(450, 250, 800, 600))
+            if enabled:
+                self.assertEqual(match.bounding_box, BoundingBox(1050, 650, w, h))
+            else:
+                self.assertIsNone(match)
