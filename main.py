@@ -57,9 +57,12 @@ def main():
     )
     
     parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--garden-auto", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manual-login", action="store_true",
                         help="Sign in to trivia in Chrome yourself")
     args = parser.parse_args()
+    if args.garden_auto and (not args.desktop or args.type != "gardening"):
+        parser.error("--garden-auto requires desktop Gardening")
     if args.manual_login and args.type != "trivia":
         parser.error("--manual-login is only available for trivia")
     
@@ -83,6 +86,11 @@ def main():
                         "[W101:%(levelname)s:%(module)s:%(lineno)d] %(message)s"))
             control = DesktopControl()
             control.start()
+
+        if args.garden_auto:
+            from config import config
+            from src.utils.game_session import guard_scheduled_input
+            guard_scheduled_input(config.LAUNCHER_PATH)
 
         # Create and run the bot
         bot = ModularBot(args.type)

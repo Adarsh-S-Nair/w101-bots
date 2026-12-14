@@ -37,6 +37,7 @@ class GardeningAutomation(AutomationBase):
         execution_id = execution_data["execution_id"]
         actions_performed = []
         plant_data = None
+        care_failed = False
         
         try:
             logger.info("Starting gardening automation")
@@ -70,11 +71,15 @@ class GardeningAutomation(AutomationBase):
                 # Not ready: check for needs and handle them if present
                 logger.info("Couch potatoes not ready. Checking for plant needs...")
                 needs_result = self.check_plant_needs()
-                if needs_result.success and needs_result.data and needs_result.data.get('needs_detected', False):
+                if not needs_result.success:
+                    care_failed = True
+                elif needs_result.data and needs_result.data.get('needs_detected', False):
                     logger.info("Plant needs detected! Handling needs...")
                     handle_result = self.handle_plant_needs()
                     if handle_result.success:
                         actions_performed.append("needs_handling")
+                    else:
+                        care_failed = True
                 else:
                     logger.info("No plant needs detected")
 
@@ -85,6 +90,8 @@ class GardeningAutomation(AutomationBase):
                 plant_data = status_result.data
                 # Update plant status in tracker
                 self.execution_tracker.update_plant_status(plant_data)
+            if care_failed:
+                raise RuntimeError("Garden care failed")
             # A missed reading shouldn't trigger a repeat of harvest or planting.
             self.execution_tracker.complete_execution(
                 execution_id=execution_id,
@@ -222,7 +229,7 @@ class GardeningAutomation(AutomationBase):
     
     def handle_plant_needs(self) -> ActionResult:
         """Handle plant needs based on configured plot plant type and plant database steps.
-        This opens the gardening menu, selects the category, then selects the spell, and returns without casting.
+        Each configured step selects and casts one spell.
         """
         try:
             # Determine plant type from garden config
@@ -290,14 +297,14 @@ class GardeningAutomation(AutomationBase):
                     logger.info("Step completed. Closing gardening menu...")
                     close_result = self._toggle_gardening_menu()
                     if not close_result.success:
-                        logger.warning("Failed to close gardening menu, but continuing...")
+                        return close_result
                     
                     logger.info("Navigating back to the front of the house and then back to garden before next step...")
                     nav_result = self._navigate_house_front_and_back_to_garden()
                     if not nav_result.success:
                         return nav_result
 
-            logger.info("All needs steps processed. Stopping here (not casting yet).")
+            logger.info("All configured care steps attempted")
             return ActionResult.success_result("All needs steps processed")
 
         except Exception as e:
@@ -420,6 +427,7 @@ class GardeningAutomation(AutomationBase):
             logger.info("Finished post-cast wait")
         except Exception as e:
             logger.warning(f"Failed to position mouse for spell casting: {e}")
+            raise
 
     def _load_garden_config(self) -> dict:
         """Load garden configuration from garden_config.yaml"""
@@ -482,7 +490,8 @@ class GardeningAutomation(AutomationBase):
                     logger.info("Harvesting requested after this action")
                     harvest_result = self._harvest_until_complete()
                     if not harvest_result.success:
-                        logger.warning("Harvesting failed, but continuing with next action")
+                        logger.error("Harvest incomplete. Stopping before replanting.")
+                        return harvest_result
             
             logger.info("Couch potatoes harvest completed successfully")
             return ActionResult.success_result("Couch potatoes harvest completed successfully")

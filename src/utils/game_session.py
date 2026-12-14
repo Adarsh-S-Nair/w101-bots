@@ -3,6 +3,62 @@ from dataclasses import dataclass
 import time
 
 
+def guard_scheduled_input(launcher_path):
+    """Only installed in the isolated auto-run worker. Always allow key releases."""
+    from functools import wraps
+    import pyautogui
+    import win32gui
+    import win32process
+    from src.utils.game_login import launcher_window
+    from src.utils.logger import logger
+
+    blocked = False
+    session = None
+
+    def allowed(name, args, kwargs):
+        nonlocal session
+        # Pin each verified process. Only the patcher can hand off to a client.
+        if session is None:
+            session = detect_game()
+        elif session.kind == "launcher" and not session.in_front():
+            client = detect_game()
+            if client.kind != "client":
+                return False
+            session = client
+        if session.kind == "launcher":
+            window = launcher_window(launcher_path)
+            if not window or window[1] != session.pid:
+                return False
+        elif session.kind != "client" or not session.in_front():
+            return False
+        if name == "click":
+            x = args[0] if args else kwargs.get("x")
+            y = args[1] if len(args) > 1 else kwargs.get("y")
+            point = pyautogui.position() if x is None else (int(x), int(y))
+            target = win32gui.WindowFromPoint(tuple(point))
+            return bool(target and win32process.GetWindowThreadProcessId(target)[1] == session.pid)
+        return True
+
+    def checked(name, action):
+        @wraps(action)
+        def guarded(*args, **kwargs):
+            nonlocal blocked
+            try:
+                if not blocked and allowed(name, args, kwargs):
+                    return action(*args, **kwargs)
+            except Exception:
+                blocked = True
+                raise
+            if not blocked:
+                logger.error("Scheduled input stopped: Wizard101 lost focus")
+            blocked = True
+            raise RuntimeError("Wizard101 window unavailable")
+        return guarded
+
+    for name in ("click", "moveTo", "press", "keyDown", "hotkey", "write", "typewrite"):
+        setattr(pyautogui, name, checked(name, getattr(pyautogui, name)))
+
+
 @dataclass(frozen=True)
 class GameSession:
     kind: str

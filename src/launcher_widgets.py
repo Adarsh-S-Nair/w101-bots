@@ -1,6 +1,6 @@
 """Window controls and menus for the frameless launcher."""
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QWidget
 
@@ -48,6 +48,30 @@ def button(name, label, callback):
     widget.setCursor(Qt.PointingHandCursor)
     widget.clicked.connect(callback)
     return widget
+
+
+class AutoSwitch(QPushButton):
+    def __init__(self):
+        super().__init__(objectName="autoSwitch")
+        self.setAccessibleName("Auto-run Gardening")
+        self.setCheckable(True)
+        self.setFixedSize(36, 24)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Run Gardening at each next check while the launcher is open. "
+                        "Requires an unlocked, idle desktop. Uses the mouse, keyboard and game energy.")
+
+    def paintEvent(self, event):
+        colors = self.window().colors
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setOpacity(1 if self.isEnabled() else .5)
+        painter.setPen(QColor(colors["muted"]) if self.hasFocus() else Qt.NoPen)
+        painter.setBrush(QColor(colors["primary" if self.isChecked() else "track"]))
+        painter.drawRoundedRect(1, 2, 34, 20, 10, 10)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(colors["ink" if self.isChecked() else "primary"]))
+        painter.drawEllipse(18 if self.isChecked() else 4, 5, 14, 14)
+        painter.end()
 
 
 class TitleBar(QWidget):

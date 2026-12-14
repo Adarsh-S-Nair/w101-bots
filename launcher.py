@@ -1,11 +1,12 @@
 """Windows desktop launcher. Open with Launch W101.bat or python launcher.py."""
 import ctypes
 import math
+import os
 from queue import Empty, Queue
 import sys
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QLockFile, Qt, QTimer
 from PySide6.QtGui import QIcon, QShortcut
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QVBoxLayout, QWidget)
@@ -17,10 +18,11 @@ from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
 from src.launcher_garden import GardenPanel
+from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_time, next_visit
 from src.garden_status import readings
 from src.launcher_progress import RunTimer, TriviaProgress
 from src.launcher_theme import colors_for, stylesheet
-from src.launcher_widgets import Selector, TitleBar, button, pixmap
+from src.launcher_widgets import AutoSwitch, Selector, TitleBar, button, pixmap
 from src.trivia_history import Recent, launcher_recent
 from src.utils.game_session import detect_game
 
@@ -50,7 +52,7 @@ def restyle(widget, key, value):
 
 
 class Launcher(QWidget):
-    def __init__(self):
+    def __init__(self, schedule=None):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
@@ -63,6 +65,9 @@ class Launcher(QWidget):
         self.stopping = self.closing = False
         self.pinned = False
         self.scan_warning = ""
+        self.schedule = schedule or GardenAuto()
+        self.auto_timer = QTimer(self, interval=5000)
+        self.auto_timer.timeout.connect(self.check_auto)
         self.recent = Recent()
         self.reset_timer = QTimer(self, interval=1000)
         self.reset_timer.timeout.connect(self.update_reset)
@@ -114,6 +119,17 @@ class Launcher(QWidget):
         content.addWidget(self.run_timer)
         self.garden = GardenPanel()
         content.addWidget(self.garden)
+        self.auto_row = QWidget()
+        auto_row = QHBoxLayout(self.auto_row)
+        auto_row.setContentsMargins(0, 7, 0, 6)
+        auto_row.addWidget(QLabel("Auto-run", objectName="plantCaption"))
+        auto_row.addStretch()
+        self.auto_note = QLabel(objectName="muted")
+        auto_row.addWidget(self.auto_note)
+        self.auto_switch = AutoSwitch()
+        self.auto_switch.clicked.connect(self.toggle_auto)
+        auto_row.addWidget(self.auto_switch)
+        content.addWidget(self.auto_row)
         self.mode = Selector("Run mode", OPTIONS["farming"])
         self.mode.changed.connect(self.change)
         content.addWidget(self.mode)
@@ -141,7 +157,8 @@ class Launcher(QWidget):
         self.log = ActivityPanel()
         content.addWidget(self.log)
         self.garden.resized.connect(self.fit_window)
-        self.select("Trivia")
+        self.select("Gardening" if self.schedule.enabled else "Trivia")
+        self.show_auto()
         self.log.hide()
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
@@ -210,6 +227,7 @@ class Launcher(QWidget):
         self.game_timer.stop()
         self.mode.setVisible(self.bot == "farming")
         self.garden.setVisible(self.bot == "gardening")
+        self.auto_row.setVisible(self.bot == "gardening")
         self.hint.setVisible(not trivia)
         if not trivia:
             self.run_timer.show_total(0)
@@ -240,6 +258,62 @@ class Launcher(QWidget):
                     self.scan_warning = ""
                     self.description.setText(BOTS["Gardening"])
                     self.status_text("Ready")
+
+    def show_auto(self):
+        plan = self.schedule
+        self.auto_switch.setChecked(plan.enabled)
+        messages = {
+            "off": "Off", "armed": "On · Keep launcher open", "running": "Running",
+            "needs_scan": "Paused · Run once for a fresh scan",
+            "paused": "Paused · Check Activity and run manually",
+            "storage": "Couldn’t save schedule", "expired": "Missed check · Run manually",
+            "locked": "Waiting for Windows to unlock", "active": "Waiting for 1 minute idle",
+            "busy": "Waiting for launcher", "multiple": "Waiting for one game window",
+            "unknown": "Waiting for game detection",
+        }
+        self.auto_note.setText("Can’t save diagnostics" if plan.log_failed
+                               else messages[plan.blocker or plan.reason])
+        if plan.due and not self.auto_timer.isActive():
+            self.auto_timer.start()
+        elif not plan.due:
+            self.auto_timer.stop()
+
+    def toggle_auto(self, enabled):
+        records = readings() if enabled and not self.garden.scan_missed else []
+        self.schedule.set_plan(enabled, records[0] if records else None)
+        self.show_auto()
+
+    def check_auto(self):
+        plan = self.schedule
+        now = time.time()
+        if not plan.due:
+            return
+        if now < plan.due:
+            plan.pending(now)
+            return
+        if now - plan.due > 900:
+            plan.set_plan(True, reason="expired")
+            self.show_auto()
+            return
+        records = readings()
+        reading = records[0] if records else None
+        if not reading or reading.observed_at != plan.observed or next_visit(reading) != plan.due:
+            plan.set_plan(True, reading)
+            self.show_auto()
+            return
+        blocker = "busy" if self.process or self.closing or not self.account.isHidden() else desktop_blocker()
+        if not blocker:
+            state = detect_game().kind
+            if state in ("multiple", "unknown"):
+                blocker = state
+        if blocker:
+            if blocker != plan.blocker:
+                plan.blocker = blocker
+                plan.record("auto.wait", reason=blocker)
+                self.show_auto()
+            return
+        self.select("Gardening")
+        self.toggle_run(automatic=True)
 
     def refresh_history(self, preserve_run=False):
         self.reset_timer.stop()
@@ -337,9 +411,10 @@ class Launcher(QWidget):
             self.move(self.saved_position)
         self.show()
 
-    def toggle_run(self):
+    def toggle_run(self, *, automatic=False):
         if self.process:
-            self.stop()
+            if not automatic:
+                self.stop()
             return
         if self.bot == "trivia":
             self.refresh_history()
@@ -347,13 +422,21 @@ class Launcher(QWidget):
                 return
             self.reset_timer.stop()
         self.scan_warning = ""
+        if self.bot == "gardening":
+            can_start = self.schedule.begin(automatic)
+            self.show_auto()
+            if not can_start:
+                self.schedule.end("Storage unavailable", None)
+                self.show_auto()
+                return
+            self.schedule.record("game.detect", state=detect_game().kind)
         self.lock(True)
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
         mode = self.settings["farming"] if self.bot == "farming" else None
         self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
-                           detail=mode or "Automatic"))
+                           detail="Scheduled check" if automatic else mode or "Manual launch"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
             self.run_timer.start()
@@ -368,7 +451,10 @@ class Launcher(QWidget):
         self.exited_at = None
         self.eof = False
         try:
-            self.process = start_process(bot_command(self.bot, mode), self.output,
+            command = bot_command(self.bot, mode)
+            if automatic:
+                command.append("--garden-auto")
+            self.process = start_process(command, self.output,
                                          trivia_started=self.run_timer.started)
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
@@ -379,7 +465,7 @@ class Launcher(QWidget):
         self.monitor.start()
 
     def lock(self, busy):
-        for widget in (self.selector, self.mode, self.bar.settings):
+        for widget in (self.selector, self.mode, self.bar.settings, self.auto_switch):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
         if sys.platform == "win32":
@@ -437,6 +523,8 @@ class Launcher(QWidget):
                     self.ask_reward(request)
             elif line:
                 event = parse_event(line)
+                if self.bot == "gardening":
+                    self.schedule.step(event, line)
                 if event:
                     self.log.add(event)
                     if self.bot == "trivia":
@@ -451,6 +539,10 @@ class Launcher(QWidget):
                             self.garden.tick()
         code = self.process.poll()
         if code is None:
+            if (self.schedule.run and self.schedule.automatic and not self.stopping
+                    and time.monotonic() - self.schedule.started > 1200):
+                self.schedule.record("run.timeout")
+                self.stop()
             return
         # Chrome or the game can inherit the output handle, delaying EOF.
         self.exited_at = self.exited_at or time.monotonic()
@@ -543,6 +635,10 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success"):
+        if self.schedule.run:
+            records = readings() if not self.scan_warning else []
+            self.schedule.end(status, records[0] if records else None)
+            self.show_auto()
         if self.run_timer.started is not None:
             self.run_timer.advance()
             self.run_timer.show_total(self.run_timer.elapsed)
@@ -597,9 +693,25 @@ def main():
             return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    window = Launcher()
+    folder = local_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(folder / "launcher.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(0):
+        return
+    schedule = GardenAuto(folder)
+    if "--enable-garden-auto" in sys.argv:
+        records = readings()
+        schedule.set_plan(True, records[0] if records else None)
+    window = Launcher(schedule)
     window.show()
-    sys.exit(app.exec())
+    schedule.record("launcher.open", pid=os.getpid(), state=schedule.reason,
+                    due=local_time(schedule.due) if schedule.due else None,
+                    timer_active=window.auto_timer.isActive())
+    result = app.exec()
+    schedule.record("launcher.close", state=schedule.reason)
+    lock.unlock()
+    sys.exit(result)
 
 
 if __name__ == "__main__":

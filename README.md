@@ -170,8 +170,37 @@ Run `python check_plants.py` to see the recommended next check without
 opening Wizard101. Use `python check_plants.py --schedule` for the saved
 stage and in-game progress. The tracker uses the same cushion for the next
 stage. It suggests a retry after six hours if it has no timing data and one
-hour if the plant was already due at the scan. These times are advisory. The launcher
-doesn't start Gardening automatically.
+hour if the plant was already due at the scan. These are advisory retry
+times. Only a scheduled **Auto-run** starts the bot without a click.
+
+### Gardening Auto-run
+
+Turn on **Auto-run** in Gardening to run at each future **Next check**.
+It starts off by default and remembers the switch on this Windows account.
+Leave the launcher open or minimized, with the PC awake and Windows unlocked.
+There is no Windows task or automatic unlock. Closing the app stops its timer.
+Reopening restores a pending visit. The timer works on other bot tabs too.
+
+The launcher waits for a minute of idle time, a free launcher, and an
+unlocked desktop. If blocked for more than 15 minutes past the check time,
+it pauses. The bot opens Wizard101 with your saved account if needed, or
+uses the open session and selected wizard. It uses the keyboard and mouse
+and can spend energy, harvest, and replant. Press **F8** to stop a run.
+Turn off the switch to cancel future visits.
+
+Each visit is consumed before startup. A successful run with a new, healthy
+game scan and a readable growth bar schedules the next visit. A failed or
+stopped run, unresolved care, or missing scan pauses the schedule. Check
+**Activity**, resolve the issue, and use **Launch Gardening** once to resume.
+Auto-run leaves the game open. A disconnected client or a sign-in prompt
+that needs your input can prevent the next run.
+
+Daily diagnostic reports live under
+`%LOCALAPPDATA%\W101 Bot Launcher\gardening\YYYY-MM-DD.jsonl`.
+They record the schedule, hourly timer checks, blocked starts, run IDs,
+step timings, recognized errors, scan counters, plant data and outcomes.
+They exclude raw process output, credentials, screenshots and raw OCR.
+The existing worker log under `logs/` is separate.
 
 The reader uses local Tesseract with English data and the garden reference
 images. It saves only the last 12 structured readings for this Windows user

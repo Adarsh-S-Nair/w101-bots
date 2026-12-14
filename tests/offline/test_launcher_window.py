@@ -67,6 +67,27 @@ class WindowTests(unittest.TestCase):
         controls["close"].click()
         self.assertFalse(w.isVisible())
 
+    def test_entry_point_acquires_and_releases_real_launcher_lock(self):
+        import launcher
+        from PySide6.QtCore import QLockFile
+        folder = self.report.parent / "isolated"
+        lock = QLockFile(str(folder / "launcher.lock"))
+        def during_event_loop():
+            self.assertFalse(lock.tryLock(0))
+            return 0
+        with patch("launcher.local_folder", return_value=folder), \
+                patch("launcher.sys.platform", "offline"), \
+                patch("launcher.sys.argv", ["launcher.py"]), \
+                patch("launcher.QApplication") as app, patch("launcher.Launcher") as window:
+            window.return_value.auto_timer.isActive.return_value = False
+            app.return_value.exec.side_effect = during_event_loop
+            with self.assertRaises(SystemExit) as exit_result:
+                launcher.main()
+            self.assertEqual(exit_result.exception.code, 0)
+            window.return_value.show.assert_called_once()
+        self.assertTrue(lock.tryLock(0))
+        lock.unlock()
+
     def test_bot_dropdown_and_game_mode(self):
         w = self.window
         self.assertFalse(w.mode.isVisible())
@@ -348,6 +369,80 @@ class WindowTests(unittest.TestCase):
             self.assertIn("frames=20", w.log.history[-2])
             self.assertIn("No plant reading", w.log.history[-1])
             self.assertFalse(w.garden.records)
+
+    def test_minimized_auto_run_waits_consumes_once_and_rearms_from_fresh_scan(self):
+        from dataclasses import replace
+        from src.garden_auto import GardenAuto, next_visit
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        folder = self.report.parent / "garden"
+        w = self.window
+        w.schedule = GardenAuto(folder)
+        with patch("launcher.detect_game", return_value=GameSession("closed")) as game, \
+                patch("launcher.desktop_blocker", return_value="locked") as blocker, \
+                patch("launcher.time.time", return_value=1797199012.73) as clock:
+            sample = PlantReading(clock.return_value, "Young", progress=6,
+                                  needs=("None currently",), pests="None currently")
+            self.plants.return_value = [sample]
+            w.select("Gardening")
+            w.auto_switch.click()
+            due = next_visit(sample)
+            self.assertEqual(GardenAuto(folder).due, due)
+            self.assertTrue(w.auto_timer.isActive())
+            w.select("Trivia")
+            w.showMinimized()
+            clock.return_value = due - 1
+            w.check_auto()
+            blocker.assert_not_called()
+            clock.return_value = due
+            w.check_auto()
+            self.assertEqual(w.schedule.blocker, "locked")
+            blocker.return_value = "active"
+            w.check_auto()
+            game.return_value = GameSession("multiple")
+            blocker.return_value = ""
+            w.check_auto()
+            self.start_process.assert_not_called()
+            game.return_value = GameSession("closed")
+            w.check_auto()
+            w.check_auto()
+            self.start_process.assert_called_once()
+            self.assertEqual(self.start_process.call_args.args[0][-3:], ["--type", "gardening", "--garden-auto"])
+            self.assertIsNone(GardenAuto(folder).due)
+            self.assertFalse(w.auto_timer.isActive())
+            clock.return_value += 65
+            fresh = replace(sample, observed_at=clock.return_value, stage="Mature", progress=1)
+            self.plants.return_value = [fresh]
+            w.output.put("Garden scan saved")
+            w.output.put(None)
+            self.process.poll.return_value = 0
+            w.poll()
+            self.assertEqual(GardenAuto(folder).due, next_visit(fresh))
+            self.assertTrue(w.auto_timer.isActive())
+            w.auto_switch.click()
+            self.assertFalse(GardenAuto(folder).enabled)
+            self.assertFalse(w.auto_timer.isActive())
+
+    def test_scheduled_check_does_not_interrupt_another_run_or_launch_hours_late(self):
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w = self.window
+        with patch("launcher.detect_game", return_value=GameSession("closed")), \
+                patch("launcher.time.time", return_value=1000) as clock:
+            self.plants.return_value = [PlantReading(1000, "Young", progress=15,
+                                        needs=("None currently",), pests="None currently")]
+            w.select("Gardening")
+            w.auto_switch.click()
+            clock.return_value = w.schedule.due
+            w.process = self.process
+            w.check_auto()
+            self.assertEqual(w.schedule.blocker, "busy")
+            self.process.stdin.write.assert_not_called()
+            w.process = None
+            clock.return_value += 901
+            w.check_auto()
+            self.start_process.assert_not_called()
+            self.assertEqual(w.schedule.reason, "expired")
 
     def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
         w = self.window

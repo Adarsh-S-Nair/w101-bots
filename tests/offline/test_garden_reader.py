@@ -293,6 +293,19 @@ class GardenRunTests(unittest.TestCase):
             self.assertEqual(self.bot.navigate_to_garden.call_count, 3)
             self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
 
+    def test_failed_care_keeps_scan_but_fails_run(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+            "ok", data={"needs_detected": True}))
+        self.bot.handle_plant_needs = Mock(return_value=ActionResult.failure_result("failed"))
+        self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
+        self.assertFalse(self.bot.execute().success)
+        self.env["save_reading"].assert_called_once()
+        self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+
     def test_open_menu_is_left_open_and_focus_loss_stops_input(self):
         self.env["garden_menu_open"].return_value = True
         self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
