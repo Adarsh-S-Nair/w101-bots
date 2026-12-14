@@ -196,10 +196,12 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(w.current_status, ("No plant reading", "warning"))
             self.assertIn("Gardening · No plant reading", w.log.history[-1])
             self.assertEqual(g.deadline, deadline)
+            self.assertEqual(g.next_check.text(), "Rescan to update")
             self.assertIn("Young", g.stage.text())
             self.plants.return_value = [PlantReading(125, "Elder")]
             w.refresh_game()
             self.assertEqual(g.stage.text(), "Elder")
+            self.assertEqual(g.next_check.text(), "Now · Harvest")
             self.assertTrue(g.missing.isHidden())
             self.assertNotIn("No new reading", w.description.text())
             self.assertEqual(g.growth.percent, 100)
@@ -232,20 +234,26 @@ class WindowTests(unittest.TestCase):
         w, g = self.window, self.window.garden
         with patch("launcher.detect_game", return_value=GameSession("closed")), \
                 patch("src.launcher_garden.time.time", return_value=4600) as now:
-            self.plants.return_value = [PlantReading(1000, "Young", progress=50),
+            self.plants.return_value = [PlantReading(1000, "Young", progress=50,
+                                                     needs=("None currently",), pests="None currently"),
                                         PlantReading(900, "Seedling", progress=50)]
             w.select("Gardening")
             self.assertEqual(g.remaining.text(), "Mature in 13:30:00")
+            self.assertTrue(g.visit.isVisible())
+            self.assertEqual(g.check_at, g.deadline + 1800)
+            self.assertIn("in 14h 00m", g.until_check.text())
             self.assertEqual(g.elder_remaining.text(), "9d 13:30:00")
             self.assertEqual(g.growth.percent, 11.05)
             self.assertTrue(g.timer.isActive())
             now.return_value += 361
             g.tick()
             self.assertEqual(g.remaining.text(), "Mature in 13:23:59")
+            self.assertIn("in 13h 54m", g.until_check.text())
             self.assertEqual(g.elder_remaining.text(), "9d 13:23:59")
             self.assertEqual(g.growth.percent, 11.09)
             g.older.click()
             self.assertFalse(g.timer.isActive())
+            self.assertTrue(g.visit.isHidden())
             self.assertTrue(g.remaining.isHidden())
             self.assertTrue(g.elder_remaining.isHidden())
             self.assertEqual(g.growth.percent, 2.52)
@@ -255,24 +263,34 @@ class WindowTests(unittest.TestCase):
             now.return_value = g.deadline
             g.tick()
             self.assertEqual(g.remaining.text(), "Mature estimate elapsed")
+            self.assertEqual(g.note.text(), "paused until visit")
+            self.assertIn("in 30m", g.until_check.text())
             self.assertEqual(g.records[0].stage, "Young")
             self.assertEqual(g.records[0].progress, 50)
             self.assertEqual(g.growth.percent, 16.28)
             self.assertEqual(g.elder_remaining.text(), "9d 00:00:00")
             self.assertTrue(g.timer.isActive())
-            now.return_value += 108 * 3600
+            now.return_value = g.check_at
             g.tick()
-            self.assertEqual(g.growth.percent, 58.14)
+            self.assertEqual(g.next_check.text(), "Now · Check for Mature")
+            self.assertTrue(g.until_check.isHidden())
+            self.assertFalse(g.timer.isActive())
             now.return_value = g.elder_deadline
             g.tick()
-            self.assertEqual(g.note.text(), "Elder estimate elapsed")
-            self.assertEqual(g.growth.percent, 100)
-            self.assertFalse(g.timer.isActive())
-            g.load([PlantReading(now.return_value, "Mature", progress=50)])
+            self.assertEqual(g.growth.percent, 16.28)
+            self.assertEqual(g.elder_remaining.text(), "9d 00:00:00")
+            g.load([PlantReading(now.return_value, "Mature", progress=50,
+                                 needs=("None currently",), pests="None currently")])
             self.assertEqual(g.elder_remaining.text(), "4d 12:00:00")
             self.assertTrue(g.remaining.isHidden())
             self.assertEqual(g.growth.percent, 58.14)
             self.assertEqual(g.stage.text(), "Mature")
+            now.return_value = g.check_at
+            g.tick()
+            self.assertEqual(g.note.text(), "Elder estimate elapsed")
+            self.assertEqual(g.growth.percent, 100)
+            self.assertEqual(g.next_check.text(), "Now · Check for Elder")
+            self.assertFalse(g.timer.isActive())
             for reading in [PlantReading(1000, "Elder"), PlantReading(1000, "Young"),
                             PlantReading(1000, "Mature", condition="Dead", progress=10)]:
                 g.load([reading])
@@ -282,6 +300,37 @@ class WindowTests(unittest.TestCase):
                 if reading.stage != "Elder":
                     self.assertTrue(g.growth.isHidden())
                     self.assertTrue(g.percent.isHidden())
+
+    def test_visit_time_survives_midnight_and_prioritizes_care(self):
+        from dataclasses import replace
+        from datetime import datetime
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w, g = self.window, self.window.garden
+        start = datetime(2026, 12, 13, 17, 0).timestamp()
+        with patch("launcher.detect_game", return_value=GameSession("closed")), \
+                patch("src.launcher_garden.time.time", return_value=start) as now:
+            sample = PlantReading(start, "Young", progress=50, needs=("None currently",),
+                                  pests="None currently")
+            self.plants.return_value = [sample]
+            w.select("Gardening")
+            self.assertEqual(g.next_check.text(), "Tomorrow, 8:00 AM")
+            now.return_value += 8 * 3600
+            g.tick()
+            self.assertEqual(g.next_check.text(), "Today, 8:00 AM")
+            g.load([sample])
+            self.assertEqual(g.next_check.text(), "Today, 8:00 AM")
+            for changes, expected in [
+                (dict(needs=("Water",)), "Now · Tend plants"),
+                (dict(pests="Present"), "Now · Tend plants"),
+                (dict(condition="Wilting"), "Now · Tend plants"),
+                (dict(pests=None), "Verify needs and pests first"),
+                (dict(progress=None), "Rescan for timing"),
+                (dict(progress=100), "Now · Check for Mature"),
+            ]:
+                g.load([replace(sample, **changes)])
+                self.assertEqual(g.next_check.text(), expected)
+                self.assertTrue(g.until_check.isHidden())
 
     def test_first_missed_reading_explains_the_empty_panel(self):
         from src.utils.game_session import GameSession

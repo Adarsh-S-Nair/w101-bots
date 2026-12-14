@@ -23,10 +23,12 @@ class GardenScheduleTests(unittest.TestCase):
 
     def test_compact_record_survives_reload_and_agrees_with_both_status_reports(self):
         run = self.tracker.start_execution()
+        observed = datetime.now() - timedelta(minutes=2)
         plant = dict(plant_name="Couch Potatoes", current_stage="young", next_stage="mature",
-                     time_to_next_hours=11.25, progress=6, observed_at=datetime.now().timestamp())
+                     time_to_next_hours=11.25, progress=6, observed_at=observed.timestamp())
         result = self.tracker.complete_execution(run["execution_id"], plant_data=plant)
-        expected = result["end_time"] + timedelta(hours=11.75)
+        expected = datetime.fromtimestamp(observed.timestamp() + 11.75 * 3600)
+        self.assertEqual(result["next_run_time"], expected)
         self.assertEqual(self.tracker.get_next_run_time(), expected)
         path = Path(self.tracker.tracking_file)
         original = path.read_bytes()
@@ -61,3 +63,8 @@ class GardenScheduleTests(unittest.TestCase):
         self.tracker.reload_tracking_data()
         self.assertEqual(self.tracker.get_next_run_time(), result["end_time"] + timedelta(hours=6))
         self.assertEqual(self.tracker.get_plant_status_history(), [])
+
+    def test_ready_plant_keeps_one_hour_retry(self):
+        run = self.tracker.start_execution()
+        result = self.tracker.complete_execution(run["execution_id"], plant_data={"time_to_next_hours": 0})
+        self.assertEqual(self.tracker.get_next_run_time(), result["end_time"] + timedelta(hours=1))

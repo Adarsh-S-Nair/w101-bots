@@ -446,6 +446,9 @@ class Launcher(QWidget):
                         self.description.setText(event.title)
                         if event.code == "garden.scan.saved":
                             self.garden.load(readings())
+                        elif self.scan_warning:
+                            self.garden.scan_missed = True
+                            self.garden.tick()
         code = self.process.poll()
         if code is None:
             return

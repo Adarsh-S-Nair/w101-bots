@@ -1,12 +1,13 @@
 """Latest automatic Couch Potatoes observation and recent history."""
 import math
 import time
+from datetime import datetime
 
 from PySide6.QtCore import QAbstractAnimation, Qt, QRectF, QEasingCurve, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from src.garden_status import ITEMS, GrowthEstimate, growth_estimate
+from src.garden_status import CHECK_BUFFER_MINUTES, ITEMS, GrowthEstimate, growth_estimate, stage_check_at
 from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
 
@@ -52,8 +53,15 @@ class Growth(QWidget):
         painter.end()
 
 
-
-
+def check_time(check_at, now):
+    """Local visit time and a relative countdown, including across midnight."""
+    due = datetime.fromtimestamp(check_at)
+    days = (due.date() - datetime.fromtimestamp(now).date()).days
+    day = {0: "Today", 1: "Tomorrow"}.get(days, f"{due:%a, %b} {due.day}")
+    clock = due.strftime("%I:%M %p").lstrip("0")
+    hours, minutes = divmod(math.ceil((check_at - now) / 60), 60)
+    duration = f"{hours}h {minutes:02d}m" if hours else f"{minutes}m"
+    return f"{day}, {clock}", f"in {duration}"
 
 
 def health_summary(reading):
@@ -216,6 +224,7 @@ class GardenPanel(QWidget):
         self.empty = QLabel("Plant details update automatically after each gardening run.",
                             objectName="muted", wordWrap=True)
         layout.addWidget(self.empty)
+        self.scan_missed = False
         self.deadline = self.elder_deadline = None
         self.timer = QTimer(self, interval=1000)
         self.timer.timeout.connect(self.tick)
@@ -248,6 +257,19 @@ class GardenPanel(QWidget):
         health.addWidget(self.indicator)
         health.addWidget(self.health)
         body.addLayout(health)
+        self.visit = QWidget()
+        visit = QHBoxLayout(self.visit)
+        visit.setContentsMargins(0, 16, 0, 0)
+        visit.setSpacing(8)
+        self.clock = QLabel()
+        self.next_check = QLabel(objectName="caption")
+        self.until_check = QLabel(objectName="timeNote")
+        visit.addWidget(self.clock)
+        visit.addWidget(QLabel("Next check", objectName="plantCaption"))
+        visit.addStretch()
+        visit.addWidget(self.next_check)
+        visit.addWidget(self.until_check)
+        body.addWidget(self.visit)
         body.addSpacing(17)
         line = QFrame(objectName="divider")
         line.setFixedHeight(1)
@@ -292,6 +314,7 @@ class GardenPanel(QWidget):
             arrow.setIcon(QIcon(pixmap(name, colors["muted"], 16)))
         symbol = "check" if self.tone == "success" else "info"
         self.indicator.setPixmap(pixmap(symbol, colors[self.tone], 18))
+        self.clock.setPixmap(pixmap("clock", colors["secondary"], 16))
         self.rotate_chevron(self.listing.fraction)
 
     def rotate_chevron(self, fraction):
@@ -333,20 +356,48 @@ class GardenPanel(QWidget):
         prefix = f"{days}d " if days else ""
         return f"{prefix}{hours:02d}:{minutes:02d}:{seconds:02d}"
 
+    def update_visit(self, reading, now):
+        self.visit.setVisible(bool(reading) and not self.index)
+        if not reading or self.index:
+            return False
+        detail = tip = ""
+        if self.scan_missed:
+            label = "Rescan to update"
+        elif self.unhealthy or self.tone == "warning":
+            label = "Now · Tend plants"
+        elif reading.stage == "Elder" or reading.condition == "Ready to harvest":
+            label = "Now · Harvest"
+        elif self.check_at is None:
+            label = "Rescan for timing"
+        elif self.tone != "success":
+            label = "Verify needs and pests first"
+        elif now >= self.check_at:
+            label = f"Now · Check for {self.estimate.next_stage}"
+        else:
+            label, detail = check_time(self.check_at, now)
+            tip = (f"Includes {CHECK_BUFFER_MINUTES} minutes after the estimated transition. "
+                   f"Visit the garden to start the {self.estimate.next_stage} stage.")
+        self.next_check.setText(label)
+        self.until_check.setText(f"·  {detail}" if detail else "")
+        self.until_check.setVisible(bool(detail))
+        self.visit.setToolTip(tip)
+        return bool(detail)
+
     def tick(self, *, animate=False):
         reading = self.records[self.index] if self.records else None
+        now = max(time.time(), reading.observed_at if reading else 0)
+        waiting_for_check = self.update_visit(reading, now)
+        left = 0
+        previous_note = self.note.text()
         percent = None
         note = ""
         elder_text = next_text = ""
-        elder_left = 0
         if self.index:
             note = f"Earlier reading   ·   {self.index + 1} of {len(self.records)}"
         if self.deadline is not None:
-            # One deadline drives both the bar and the clock. A stage transition
-            # never resets the overall progress or changes the recorded stage.
-            now = max(time.time(), reading.observed_at)
+            # A visit starts the next stage. Don't count unconfirmed time in it.
             left = max(0, math.ceil(self.deadline - now))
-            seconds = max(0, self.elder_deadline - now)
+            seconds = max(0, self.elder_deadline - min(now, self.deadline))
             elder_left = math.ceil(seconds)
             percent = self.estimate.elder_percent(seconds)
             if elder_left:
@@ -355,6 +406,8 @@ class GardenPanel(QWidget):
                 if self.estimate.next_stage != "Elder":
                     target = self.estimate.next_stage
                     next_text = f"{target} in {self.format_time(left)}" if left else f"{target} estimate elapsed"
+                    if not left:
+                        note = "paused until visit"
             else:
                 note = "Elder estimate elapsed"
         elif reading and reading.stage == "Elder":
@@ -369,11 +422,11 @@ class GardenPanel(QWidget):
         for label, text in ((self.elder_remaining, elder_text), (self.note, note), (self.remaining, next_text)):
             label.setText(text)
             label.setVisible(bool(text))
-        if not elder_left:
+        if not left and not waiting_for_check:
             self.timer.stop()
         elif self.isVisible() and not self.timer.isActive():
             self.timer.start()
-        if not animate and self.deadline is not None and not elder_left:
+        if not animate and previous_note != note:
             self.resize_panel()
 
     def showEvent(self, event):
@@ -385,6 +438,7 @@ class GardenPanel(QWidget):
         super().hideEvent(event)
 
     def load(self, records):
+        self.scan_missed = False
         self.records = records
         self.show_index(0)
 
@@ -395,7 +449,7 @@ class GardenPanel(QWidget):
         self.empty.setVisible(not reading)
         self.stage.setVisible(bool(reading))
         self.unhealthy = reading and reading.condition in ("Wilting", "Dead")
-        self.deadline = self.elder_deadline = None
+        self.deadline = self.elder_deadline = self.check_at = None
         self.tone = "muted"
         if reading:
             stage = reading.stage or "Stage unknown"
@@ -411,6 +465,7 @@ class GardenPanel(QWidget):
                     and not reading.condition):
                 self.deadline = reading.observed_at + estimate.hours * 3600
                 self.elder_deadline = reading.observed_at + estimate.elder_hours * 3600
+                self.check_at = stage_check_at(reading.observed_at, estimate.hours)
             summary, self.tone = health_summary(reading)
             self.health.setText(summary)
             self.health.setWordWrap(self.health.fontMetrics().horizontalAdvance(summary) > 232)

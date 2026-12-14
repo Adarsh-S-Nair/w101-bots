@@ -6,6 +6,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from typing import Dict, Optional, Any, List
+from src.garden_status import stage_check_at
 from src.utils.logger import logger
 from src.trivia_history import RESET_HOURS
 
@@ -336,9 +337,6 @@ class GardeningBotTracker(BotExecutionTracker):
         summary["plant_data"] = plant_data or {}
         summary["actions_performed"] = actions_performed or []
 
-        # Calculate next run time based on plant status
-        next_run_interval_hours = self._calculate_next_run_interval(plant_data)
-
         # Gather current execution (started earlier)
         current_exec = self.tracking_data.get("last_execution")
         if not current_exec or current_exec.get("execution_id") != execution_id:
@@ -352,13 +350,19 @@ class GardeningBotTracker(BotExecutionTracker):
         duration_seconds = duration_td.total_seconds() if duration_td else 0.0
         duration_formatted = str(duration_td).split('.')[0] if duration_td else "0:00:00"
 
-        next_run_time = end_time + timedelta(hours=next_run_interval_hours)
-
         # Extract gardening-specific fields
         plant_info = plant_data or {}
         current_stage = plant_info.get("current_stage")
         next_stage = plant_info.get("next_stage")
         time_to_next_hours = plant_info.get("time_to_next_hours")
+        if time_to_next_hours is None:
+            next_run_time = end_time + timedelta(hours=6)
+        elif time_to_next_hours <= 0:
+            # Retry an already-ready plant in an hour.
+            next_run_time = end_time + timedelta(hours=1)
+        else:
+            observed_at = plant_info.get("observed_at") or end_time.timestamp()
+            next_run_time = datetime.fromtimestamp(stage_check_at(observed_at, time_to_next_hours))
         modifiers = plant_info.get("modifiers", {})
         likes_seen = list(plant_info.get("likes", modifiers.keys()))
 
@@ -432,32 +436,6 @@ class GardeningBotTracker(BotExecutionTracker):
             "success": success,
             "execution_summary": summary
         }
-    
-    def _calculate_next_run_interval(self, plant_data: Optional[Dict[str, Any]]) -> float:
-        """
-        Calculate next run interval based on plant status
-        
-        Args:
-            plant_data: Current plant status data
-            
-        Returns:
-            Hours until next run (using exact time_to_next_hours)
-        """
-        if not plant_data:
-            # Default to 6 hours if no plant data
-            return 6.0
-        
-        time_to_next = plant_data.get('time_to_next_hours')
-        if time_to_next is None:
-            return 6.0
-        
-        if time_to_next <= 0:
-            # Plant is ready, check again in 1 hour
-            return 1.0
-        else:
-            # Use the exact time_to_next_hours from plant data
-            # Add a small buffer (0.5 hours) to ensure we don't miss the timing
-            return max(0.5, time_to_next + 0.5)
     
     def update_plant_status(self, plant_status: Dict[str, Any]) -> bool:
         """

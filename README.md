@@ -141,13 +141,25 @@ when the list is collapsed. It shows the known likes missing from the scan,
 ordered by potential time savings while active. Expand the list for any
 dislikes you can remove. Only observed effects count toward the timers.
 
+**Next check** gives the suggested return time in your local time zone.
+If you cleared all needs and pests and left the garden, you can usually
+wait until the next stage. The suggestion includes a 30-minute cushion
+to reduce the chance of arriving early. For example, with 8h 48m left
+until Mature, the suggested visit is in 9h 18m. Return then, check for
+new needs and pests, and clear them before leaving. The launcher flags
+unresolved care first. It samples just one plant, so check the rest of the
+garden during your visit too.
+
 The game bar measures the current stage. The launcher weights each stage
 by its duration in `config/plant_database.yaml` and applies the detected
 effects. With the default durations, 13.9% through Young is about 6.6%
 of the full cycle. The percentage advances with the Elder timer, including
 while the launcher is closed. Estimates assume conditions stay the same.
-A scan confirms actual stage changes. Timers are hidden when progress is
-unreadable or growth has stopped. Use the arrows to see earlier estimates
+[Players report](https://www.wizard101.com/forum/housing-gardening/plant-growth-while-offline-8ad6a42462d7cf7501631257e5442a7b)
+that visiting the garden starts the next stage. The launcher pauses the
+Elder estimate at that boundary until a fresh scan updates the reading.
+Timers are hidden when progress is unreadable or growth has stopped.
+Use the arrows to see earlier estimates
 as they stood at the time of each reading.
 
 Until the first successful check the panel stays empty. A missed check keeps
@@ -156,9 +168,9 @@ routine finished without saving fresh details. Activity shows the reason.
 
 Run `python check_plants.py` to see the recommended next check without
 opening Wizard101. Use `python check_plants.py --schedule` for the saved
-stage and in-game progress. The tracker allows 30 minutes after the estimated
-next stage, retries after six hours if it has no timing data, and recommends
-one hour if the plant is already due. These times are advisory. The launcher
+stage and in-game progress. The tracker uses the same cushion for the next
+stage. It suggests a retry after six hours if it has no timing data and one
+hour if the plant was already due at the scan. These times are advisory. The launcher
 doesn't start Gardening automatically.
 
 The reader uses local Tesseract with English data and the garden reference

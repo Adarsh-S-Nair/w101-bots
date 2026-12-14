@@ -13,6 +13,14 @@ ITEMS = ("This house", "King Parsley", "Ultra King Parsley", "Litter", "Sandwich
          "Garden Gnomes", "Pixie", "Stinkweed")
 NEEDS = ("Water", "Music", "Sun", "Pollination", "Magic", "None currently")
 LIMIT = 12
+CHECK_BUFFER_MINUTES = 30
+
+
+def stage_check_at(observed_at, hours):
+    """Allow for growth bar rounding without drifting when the launcher reopens."""
+    if hours <= 0:
+        return observed_at
+    return observed_at + hours * 3600 + CHECK_BUFFER_MINUTES * 60
 
 
 @dataclass(frozen=True)
