@@ -7,6 +7,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
+import numpy as np
+from PIL import Image
+
 from src.core.action_result import ActionResult
 from src.core.element import BoundingBox
 from src.launcher_activity import parse_event
@@ -96,6 +100,51 @@ class GameLoginTests(unittest.TestCase):
         self.assertTrue(self.run_game("gardening").success)
         self.gui.hotkey.assert_not_called()
         self.assertEqual(self.typed(), "aliceMock!2")
+
+    def test_horizontal_fields_clear_remembered_name_and_verify_both_inputs(self):
+        from src.detection.template_matcher import TemplateMatcher
+        folder = Path(__file__).resolve().parents[2] / "assets/templates/launcher"
+        self.config.get_launcher_template_path.side_effect = lambda name: folder / name
+        matcher = TemplateMatcher()
+        self.detector.find_element.side_effect = lambda criteria, silent: matcher.find_element(criteria)
+        icons = {p.stem: Image.open(p).convert("RGB") for p in folder.glob("*.png")}
+        self.win.GetWindowRect.return_value = (100, 80, 900, 680)
+        user = (332, 645)
+
+        def capture(region):
+            screen = Image.new("RGB", (800, 600))
+            screen.paste(icons["username_field"], (150, 544))
+            # Simulate a custom edit box that ignores Ctrl+A.
+            if self.gui.press.call_count < 4 or self.gui.write.called or self.gui.position() == user:
+                screen.paste("black", (159, 552, 306, 579))
+                screen.paste("white", (164, 560, 208, 571))
+            if self.gui.click.called and self.gui.position() != user:
+                screen.paste(icons["password_field_focused"], (325, 541))
+            else:
+                screen.paste(icons["password_field"], (326, 545))
+            screen.paste(icons["login_button"], (632, 540))
+            x, y, width, height = region
+            return screen.crop((x-100, y-80, x-100+width, y-80+height))
+
+        self.gui.screenshot.side_effect = capture
+        self.assertTrue(self.run_game("gardening").success)
+        self.gui.hotkey.assert_called_once_with("ctrl", "a")
+        self.gui.click.assert_any_call(*user)
+        self.assertEqual(self.typed(), "aliceMock!2")
+        self.gui.click.assert_called_with(801, 644)
+
+    def test_unrelated_horizontal_field_blocks_typing_and_has_specific_error(self):
+        self.remembered = False
+        def moved(criteria, silent):
+            if criteria.name == "username_field":
+                box = BoundingBox(10, 70, 164, 42)
+                return SimpleNamespace(center=box.center, bounding_box=box)
+            return self.detect(criteria, silent)
+        self.detector.find_element.side_effect = moved
+        result = self.framework("gardening").core_modules[1].submit_login()
+        self.assertFalse(result.success)
+        self.assertEqual(parse_event(result.message).code, "game.layout")
+        self.gui.write.assert_not_called()
 
     def test_wrong_executable_blocks_all_input(self):
         self.system.Process.return_value.exe.return_value = "other.exe"
@@ -332,9 +381,6 @@ class GameLoginTests(unittest.TestCase):
         enter.click_element.assert_called_once_with(button)
 
     def test_real_patch_templates_use_desktop_coordinates_and_reject_disabled_play(self):
-        import cv2
-        import numpy as np
-        from PIL import Image
         from src.core.element import ElementSearchCriteria, ElementType
         from src.detection.template_matcher import TemplateMatcher
         folder = Path(__file__).resolve().parents[2] / "assets/templates/launcher"

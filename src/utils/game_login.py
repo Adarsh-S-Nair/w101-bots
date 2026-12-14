@@ -13,6 +13,10 @@ class UnverifiedForm(Exception):
     pass
 
 
+class FieldCheckFailed(UnverifiedForm):
+    """Only fixed diagnostic labels may leave the login routine."""
+
+
 @lru_cache(maxsize=4)
 def _signed_by_kingsisle(executable, file_id, size, modified_ns):
     """Verify once per patcher build, outside the per-keystroke polling loop."""
@@ -122,6 +126,64 @@ class GameLogin:
         return (self.locate(templates.PASSWORD_FIELD, 0.93)
                 or self.locate(templates.PASSWORD_FIELD_FOCUSED, 0.84))
 
+    def adjacent_username(self, point):
+        """Find the gold frame to the left of Password even when a name is remembered."""
+        import cv2
+        import numpy as np
+
+        self.guard()
+        window = launcher_region(self.window)
+        # Both controls are 165 x 43 including borders, with 175 px between
+        # centers. Allow for the two slightly different password templates.
+        x, y = point[0] - 256, point[1] - 21
+        if not (window.contains(Coordinates(x - 3, y - 3))
+                and window.contains(Coordinates(x + 167, y + 45))):
+            return None
+        path = self.config.get_launcher_template_path(AssetPaths.LauncherTemplates.USERNAME_FIELD)
+        frame = cv2.imread(str(path))
+        if frame is None or frame.shape[:2] != (43, 165):
+            return None
+        area = self.gui.screenshot(region=(x - 3, y - 3, 171, 49))
+        pixels = cv2.cvtColor(np.asarray(area), cv2.COLOR_RGB2BGR)
+        # Ignore the entire text area. This match only authorizes clearing
+        # the field. The actual empty placeholder is still required to type.
+        border = np.ones((43, 165), dtype=np.uint8)
+        border[6:-6, 6:-6] = 0
+        scores = cv2.matchTemplate(pixels, frame, cv2.TM_CCORR_NORMED, mask=border)
+        _, score, _, (dx, dy) = cv2.minMaxLoc(scores)
+        if not 0.98 <= score <= 1.001:
+            return None
+        return x - 3 + dx + 82, y - 3 + dy + 21
+
+    def clear_remembered(self, point):
+        templates = AssetPaths.LauncherTemplates
+        adjacent = self.adjacent_username(point)
+        if adjacent:
+            self.click(adjacent)
+        else:
+            self.guard()
+            self.gui.hotkey("shift", "tab")
+        self.guard()
+        self.gui.hotkey("ctrl", "a")
+        self.guard()
+        self.gui.press("backspace")
+        self.click(point)
+        user = self.locate(templates.USERNAME_FIELD, 0.93)
+        if not user and adjacent and self.adjacent_username(point) == adjacent:
+            # Some patcher builds ignore Ctrl+A. Clear from both sides of
+            # the caret, then check the empty field before entering anything.
+            self.click(adjacent)
+            for key in ("backspace", "delete"):
+                for _ in range(32):
+                    self.guard()
+                    if tuple(self.gui.position()) != adjacent:
+                        raise UnverifiedForm()
+                    self.gui.press(key, _pause=False)
+                    time.sleep(0.012)
+            self.click(point)
+            user = self.locate(templates.USERNAME_FIELD, 0.93)
+        return user
+
     def submit(self, username, password):
         import pyautogui
         self.gui = pyautogui
@@ -130,39 +192,35 @@ class GameLogin:
         # Always click inside the left-hand input, never on the checkbox.
         field = self.password_field()
         if not field:
-            raise UnverifiedForm()
+            raise FieldCheckFailed("Game password field not found")
         point = (field.bounding_box.x + 80, field.center.y)
         self.click(point)
         user = self.locate(templates.USERNAME_FIELD, 0.93)
         if not user:
-            # A remembered name hides the placeholder. Clear it and require
-            # the empty username template before sending any account data.
-            self.guard()
-            self.gui.hotkey("shift", "tab")
-            self.guard()
-            self.gui.hotkey("ctrl", "a")
-            self.guard()
-            self.gui.press("backspace")
-            self.click(point)
-            user = self.locate(templates.USERNAME_FIELD, 0.93)
-        if not user or user.center.y >= point[1] or abs(user.center.x - point[0]) > 10:
-            raise UnverifiedForm()
+            user = self.clear_remembered(point)
+        if not user:
+            raise FieldCheckFailed("Game username field not empty")
+        dx, dy = point[0] - user.center.x, point[1] - user.center.y
+        stacked = abs(dx) <= 10 and dy >= 40
+        adjacent = abs(dx - 175) <= 5 and abs(dy) <= 4
+        if not (stacked or adjacent):
+            raise FieldCheckFailed("Game field layout unrecognized")
         user_point = (user.center.x, user.center.y)
         self.click(user_point)
         placeholder = self.locate(templates.PASSWORD_FIELD, 0.93)
         if not placeholder or not placeholder.bounding_box.contains(Coordinates(*point)):
-            raise UnverifiedForm()
+            raise FieldCheckFailed("Game password placeholder unverified")
         self.write(username, user_point)
         self.click(point)
         focused = self.locate(templates.PASSWORD_FIELD_FOCUSED, 0.84)
         if not focused or not focused.bounding_box.contains(Coordinates(*point)):
-            raise UnverifiedForm()
+            raise FieldCheckFailed("Game password focus unverified")
         # The checkbox can still resemble the wide focused template when
         # the field is inactive. Both placeholders must have disappeared.
         if self.locate(templates.PASSWORD_FIELD, 0.93) or self.locate(templates.USERNAME_FIELD, 0.93):
-            raise UnverifiedForm()
+            raise FieldCheckFailed("Game input placeholder still visible")
         self.write(password, point)
         login = self.locate(templates.LOGIN_BUTTON, 0.9, ElementType.BUTTON)
         if not login:
-            raise UnverifiedForm()
+            raise FieldCheckFailed("Game login button unverified")
         self.click((login.center.x, login.center.y))

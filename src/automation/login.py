@@ -8,7 +8,7 @@ from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.logger import logger
 from src.account import credentials, AccountError
-from src.utils.game_login import GameLogin, UnverifiedForm, launcher_region, launcher_window
+from src.utils.game_login import FieldCheckFailed, GameLogin, UnverifiedForm, launcher_region, launcher_window
 from src.constants import AssetPaths
 from config import config
 
@@ -59,6 +59,8 @@ class LoginAutomation(AutomationBase):
             return ActionResult.failure_result("Unsupported game login characters")
         try:
             GameLogin(config, self.ui_detector).submit(username, password)
+        except FieldCheckFailed as exc:
+            return ActionResult.failure_result(str(exc))
         except Exception:
             # Input libraries can include keystrokes in their exception messages.
             return ActionResult.failure_result("Game login form unverified")
