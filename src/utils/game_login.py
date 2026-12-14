@@ -87,10 +87,20 @@ def launcher_region(window):
 
 
 class GameLogin:
-    def __init__(self, config, detector):
+    def __init__(self, config, detector, window=None):
         self.config = config
         self.detector = detector
-        self.window = launcher_window(config.LAUNCHER_PATH)
+        self.window = window or launcher_window(config.LAUNCHER_PATH)
+
+    def in_background(self):
+        """Only the same still-open launcher may resume after losing focus."""
+        import win32gui
+        import win32process
+        if not self.window:
+            return False
+        handle, pid = self.window
+        return (win32gui.IsWindow(handle) and win32gui.GetForegroundWindow() != handle
+                and win32process.GetWindowThreadProcessId(handle)[1] == pid)
 
     def guard(self):
         if not self.window or launcher_window(self.config.LAUNCHER_PATH) != self.window:
@@ -145,8 +155,7 @@ class GameLogin:
             return None
         area = self.gui.screenshot(region=(x - 3, y - 3, 171, 49))
         pixels = cv2.cvtColor(np.asarray(area), cv2.COLOR_RGB2BGR)
-        # Ignore the entire text area. This match only authorizes clearing
-        # the field. The actual empty placeholder is still required to type.
+        # Verify the frame independently of the text inside it.
         border = np.ones((43, 165), dtype=np.uint8)
         border[6:-6, 6:-6] = 0
         scores = cv2.matchTemplate(pixels, frame, cv2.TM_CCORR_NORMED, mask=border)
@@ -155,9 +164,29 @@ class GameLogin:
             return None
         return x - 3 + dx + 82, y - 3 + dy + 21
 
-    def clear_remembered(self, point):
+    def matches_saved_name(self, center, username):
+        """Compare only the verified Username field. Never copy or log its text."""
+        import cv2
+        import numpy as np
+        import win32gui
+        from src.utils.local_ocr import OcrUnavailable, recognize
+
+        self.guard()
+        if win32gui.GetAncestor(win32gui.WindowFromPoint(center), 2) != self.window[0]:
+            raise UnverifiedForm()
+        crop = self.gui.screenshot(region=(center[0] - 74, center[1] - 13, 148, 26))
+        gray = cv2.cvtColor(np.asarray(crop), cv2.COLOR_RGB2GRAY)
+        enlarged = cv2.resize(gray, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+        try:
+            for image in (255 - enlarged, cv2.threshold(enlarged, 95, 255, cv2.THRESH_BINARY_INV)[1]):
+                if recognize(image, 7).strip().casefold() == username.casefold():
+                    return True
+        except OcrUnavailable:
+            pass
+        return False
+
+    def clear_remembered(self, point, adjacent):
         templates = AssetPaths.LauncherTemplates
-        adjacent = self.adjacent_username(point)
         if adjacent:
             self.click(adjacent)
         else:
@@ -195,9 +224,29 @@ class GameLogin:
             raise FieldCheckFailed("Game password field not found")
         point = (field.bounding_box.x + 80, field.center.y)
         self.click(point)
+        self.prepare_username(point, username)
+        focused = self.locate(templates.PASSWORD_FIELD_FOCUSED, 0.84)
+        if not focused or not focused.bounding_box.contains(Coordinates(*point)):
+            raise FieldCheckFailed("Game password focus unverified")
+        # The checkbox can resemble the wide template even when inactive.
+        if self.locate(templates.PASSWORD_FIELD, 0.93) or self.locate(templates.USERNAME_FIELD, 0.93):
+            raise FieldCheckFailed("Game input placeholder still visible")
+        self.write(password, point)
+        login = self.locate(templates.LOGIN_BUTTON, 0.9, ElementType.BUTTON)
+        if not login:
+            raise FieldCheckFailed("Game login button unverified")
+        self.click((login.center.x, login.center.y))
+
+    def prepare_username(self, point, username):
+        templates = AssetPaths.LauncherTemplates
         user = self.locate(templates.USERNAME_FIELD, 0.93)
         if not user:
-            user = self.clear_remembered(point)
+            center = self.adjacent_username(point)
+            if center and self.matches_saved_name(center, username):
+                from src.utils.logger import logger
+                logger.info("Using verified remembered game username")
+                return
+            user = self.clear_remembered(point, center)
         if not user:
             raise FieldCheckFailed("Game username field not empty")
         dx, dy = point[0] - user.center.x, point[1] - user.center.y
@@ -212,15 +261,3 @@ class GameLogin:
             raise FieldCheckFailed("Game password placeholder unverified")
         self.write(username, user_point)
         self.click(point)
-        focused = self.locate(templates.PASSWORD_FIELD_FOCUSED, 0.84)
-        if not focused or not focused.bounding_box.contains(Coordinates(*point)):
-            raise FieldCheckFailed("Game password focus unverified")
-        # The checkbox can still resemble the wide focused template when
-        # the field is inactive. Both placeholders must have disappeared.
-        if self.locate(templates.PASSWORD_FIELD, 0.93) or self.locate(templates.USERNAME_FIELD, 0.93):
-            raise FieldCheckFailed("Game input placeholder still visible")
-        self.write(password, point)
-        login = self.locate(templates.LOGIN_BUTTON, 0.9, ElementType.BUTTON)
-        if not login:
-            raise FieldCheckFailed("Game login button unverified")
-        self.click((login.center.x, login.center.y))

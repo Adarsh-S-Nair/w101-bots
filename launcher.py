@@ -18,6 +18,7 @@ from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
 from src.launcher_garden import GardenPanel
+from src.launcher_monitor import GameMonitor
 from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_time, next_visit
 from src.garden_status import readings
 from src.launcher_progress import RunTimer, TriviaProgress
@@ -75,6 +76,7 @@ class Launcher(QWidget):
         self.game_timer.timeout.connect(self.refresh_game)
         self.monitor = QTimer(self, interval=60)
         self.monitor.timeout.connect(self.poll)
+        self.game_monitor = GameMonitor()
         if sys.platform == "win32":
             self.hotkey = QTimer(self, interval=30)
             self.hotkey.timeout.connect(self.watch_stop_key)
@@ -445,8 +447,12 @@ class Launcher(QWidget):
             if self.bot == "gardening":
                 self.description.setText("Checking plants and tending your garden…")
                 self.garden.show_index(0)
-            self.hint.setText("Press F8 to stop.")
-            self.showMinimized()
+            # The main translucent shell cannot be excluded from captures on
+            # all Windows versions. Use a non-interactive native surface.
+            visible = self.game_monitor.present(self.bot, self.colors, self.screen())
+            self.hide()
+            if not visible:
+                self.log.add(Event("warning", "Status panel hidden to keep screenshots clear", "monitor.hidden"))
         self.output = Queue()
         self.exited_at = None
         self.eof = False
@@ -527,6 +533,8 @@ class Launcher(QWidget):
                     self.schedule.step(event, line)
                 if event:
                     self.log.add(event)
+                    if self.game_monitor.timer.isActive() and not self.stopping:
+                        self.game_monitor.set_step(event.title, event.level)
                     if self.bot == "trivia":
                         self.trivia_event(event)
                     elif self.bot == "gardening" and event.code.startswith("garden.scan"):
@@ -560,6 +568,7 @@ class Launcher(QWidget):
 
     def reveal(self):
         self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
         self.raise_()
         self.activateWindow()
 
@@ -632,9 +641,12 @@ class Launcher(QWidget):
             self.confirm.hide()
             self.action.setDisabled(True)
             self.status_text("Stopping", "warning")
+            if self.game_monitor.timer.isActive():
+                self.game_monitor.set_step("Stopping…", "warning")
             self.send("STOP")
 
     def finish(self, status, color="success"):
+        self.game_monitor.dismiss()
         if self.schedule.run:
             records = readings() if not self.scan_warning else []
             self.schedule.end(status, records[0] if records else None)

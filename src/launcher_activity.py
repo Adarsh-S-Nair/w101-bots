@@ -39,6 +39,7 @@ STEPS = {
     "Continuing from Wizard101 title screen": ("game.title", "Continuing from the title screen"),
     "Entering selected wizard": ("game.character", "Entering the game with the selected wizard"),
     "Starting login automation": ("game.login", "Checking the Wizard101 login form"),
+    "Using verified remembered game username": ("game.remembered", "Using your remembered username"),
     "Login button clicked successfully": ("game.submitted", "Submitted the game login"),
     "Waiting for game to load (enabled play button)": ("game.patch", "Waiting for Play"),
     "Play button clicked successfully - game starting": ("game.play", "Starting the game"),
@@ -160,6 +161,10 @@ def parse_event(line):
                      "Bring the original trivia window to the front to continue.")
     if line.startswith("Game sign-in verified"):
         return event("success", "game.verified", "Signed in to the game launcher")
+    if line == "Waiting for original Wizard101 launcher focus":
+        return event("warning", "game.focus_wait", "Bring Wizard101 back to the front to resume")
+    if line == "Wizard101 launcher focus restored":
+        return event("info", "game.focus_back", "Wizard101 is back · Checking for Play")
     patch_wait = re.fullmatch(r"Waiting for Wizard101 Play \((\d{1,2}) min\)", line)
     if patch_wait:
         return event("info", "game.patch_wait", f"Waiting for Play · {patch_wait[1]} min")

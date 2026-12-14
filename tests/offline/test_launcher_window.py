@@ -120,6 +120,53 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.selector.isEnabled())
         self.start_process.assert_called_once()
 
+    def test_game_runs_show_passive_panel_and_restore_launcher(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        panel = w.game_monitor
+        with patch("launcher.detect_game", return_value=GameSession("closed")), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            for bot in ("Gardening", "Farming"):
+                w.select(bot)
+                pos = w.pos()
+                w.action.click()
+                self.assertTrue(panel.isVisible())
+                self.assertTrue(w.isHidden())
+                self.assertFalse(w.isMinimized())
+                self.assertTrue(panel.timer.isActive())
+                self.assertEqual(panel.title.text(), bot)
+                for flag in (Qt.WindowTransparentForInput, Qt.WindowStaysOnTopHint, Qt.WindowDoesNotAcceptFocus):
+                    self.assertTrue(panel.windowFlags() & flag)
+                w.output.put("Waiting for original Wizard101 launcher focus")
+                w.poll()
+                self.assertIn("front", panel.detail.text())
+                w.output.put("Wizard101 launcher focus restored")
+                w.poll()
+                self.assertIn("Play", panel.detail.text())
+                w.stop()
+                self.assertIn("Stopping", panel.detail.text())
+                self.process.poll.return_value = 0
+                w.output.put(None)
+                w.poll()
+                self.assertTrue(panel.isHidden())
+                self.assertFalse(panel.timer.isActive())
+                self.assertTrue(w.isVisible())
+                self.assertEqual(w.pos(), pos)
+                self.process.poll.return_value = None
+
+    def test_game_panel_stays_out_of_captures_if_exclusion_fails(self):
+        w = self.window
+        with patch("src.launcher_monitor.exclude_from_capture", return_value=False):
+            w.select("Farming")
+            w.action.click()
+            self.assertTrue(w.game_monitor.isHidden())
+            self.assertFalse(w.game_monitor.timer.isActive())
+            self.assertIn("monitor.hidden", w.log.history[-1])
+            self.process.poll.return_value = 1
+            w.output.put(None)
+            w.poll()
+            self.assertTrue(w.isVisible())
+
     def test_gardening_status_replaces_mode_and_rechecks_on_launch(self):
         from src.utils.game_session import GameSession
         w = self.window

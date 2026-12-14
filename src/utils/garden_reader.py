@@ -4,24 +4,19 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import time
 
 import cv2
 import numpy as np
 
 from src.garden_status import ITEMS, NEEDS, STAGES, PlantReading
+from src.utils.local_ocr import OcrUnavailable, recognize as _ocr
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "assets/templates/gardening"
 LIKE_IMAGES = {"this_house": "This house", "garden_gnomes": "Garden Gnomes",
                "king_parsley": "King Parsley", "pixie": "Pixie",
                "sandwich_station": "Sandwich Station", "litter": "Litter"}
 NEXT = {"young": "Seedling", "mature": "Young", "elder": "Mature"}
-
-
-class OcrUnavailable(Exception):
-    pass
 
 
 @dataclass
@@ -92,18 +87,6 @@ def parse_tooltip(text, template_likes=()):
         return None
     return PlantReading(time.time(), stage, condition, tuple(sorted(likes)),
                         tuple(sorted(dislikes)), tuple(sorted(needs)), pests)
-
-
-def _ocr(binary, mode):
-    exe = shutil.which("tesseract") or r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-    try:
-        result = subprocess.run([exe, "stdin", "stdout", "--psm", str(mode), "-l", "eng"],
-                                input=cv2.imencode(".png", binary)[1].tobytes(),
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
-                                timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        raise OcrUnavailable() from None
-    return result.stdout.decode("utf-8", errors="replace")
 
 
 @lru_cache(maxsize=1)

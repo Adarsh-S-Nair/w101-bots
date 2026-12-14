@@ -15,6 +15,7 @@ from src.core.action_result import ActionResult
 from src.core.element import BoundingBox
 from src.launcher_activity import parse_event
 from src.utils.game_session import GameSession, detect_game
+from src.utils.local_ocr import OcrUnavailable
 
 
 class GameLoginTests(unittest.TestCase):
@@ -127,11 +128,38 @@ class GameLoginTests(unittest.TestCase):
             return screen.crop((x-100, y-80, x-100+width, y-80+height))
 
         self.gui.screenshot.side_effect = capture
-        self.assertTrue(self.run_game("gardening").success)
+        with patch("src.utils.local_ocr.recognize", return_value="another-user"):
+            self.assertTrue(self.run_game("gardening").success)
         self.gui.hotkey.assert_called_once_with("ctrl", "a")
         self.gui.click.assert_any_call(*user)
         self.assertEqual(self.typed(), "aliceMock!2")
         self.gui.click.assert_called_with(801, 644)
+
+    def test_verified_remembered_username_only_types_password_and_still_requires_focus(self):
+        from src.utils.game_login import GameLogin
+        self.gui.screenshot.return_value = Image.new("RGB", (148, 26), "black")
+        with patch.object(GameLogin, "adjacent_username", return_value=(232, 565)), \
+                patch("src.utils.local_ocr.recognize", return_value="Alice\n"):
+            self.assertTrue(self.run_game("gardening").success)
+            self.gui.hotkey.assert_not_called()
+            self.gui.press.assert_not_called()
+            self.assertEqual(self.typed(), "Mock!2")
+            self.gui.screenshot.assert_called_once_with(region=(158, 552, 148, 26))
+            self.assertNotIn("Alice", str(self.logs.mock_calls))
+            self.gui.reset_mock()
+            self.stuck = True
+            self.assertFalse(self.run_game("gardening").success)
+            self.gui.write.assert_not_called()
+
+    def test_cannot_reuse_partial_match_or_unreadable_username(self):
+        from src.utils.game_login import GameLogin
+        form = GameLogin(self.config, self.detector)
+        form.gui = self.gui
+        self.gui.screenshot.return_value = Image.new("RGB", (148, 26), "black")
+        with patch("src.utils.local_ocr.recognize", return_value="Alice1"):
+            self.assertFalse(form.matches_saved_name((232, 565), "Alice"))
+        with patch("src.utils.local_ocr.recognize", side_effect=OcrUnavailable):
+            self.assertFalse(form.matches_saved_name((232, 565), "Alice"))
 
     def test_unrelated_horizontal_field_blocks_typing_and_has_specific_error(self):
         self.remembered = False
@@ -368,6 +396,31 @@ class GameLoginTests(unittest.TestCase):
         self.win.GetForegroundWindow.side_effect = [42, 42, 99]
         self.assertFalse(login.click_play_button().success)
         self.gui.click.assert_not_called()
+
+    def test_play_wait_pauses_until_same_launcher_returns(self):
+        login = self.framework("gardening").core_modules[1]
+        login.patch_window = (42, 10)
+        self.win.GetForegroundWindow.return_value = 99
+        self.detector.find_element.side_effect = [SimpleNamespace(center=BoundingBox(2, 2, 40, 40).center)]
+        def refocus(seconds):
+            self.detector.find_element.assert_not_called()
+            self.gui.click.assert_not_called()
+            self.win.GetForegroundWindow.return_value = 42
+        with patch("src.automation.login.time.sleep", side_effect=refocus):
+            self.assertTrue(login.click_play_button().success)
+        self.gui.click.assert_called_once_with(22, 22)
+        self.detector.find_element.assert_called_once()
+        self.logs.info.assert_any_call("Waiting for original Wizard101 launcher focus")
+        self.logs.info.assert_any_call("Wizard101 launcher focus restored")
+        self.gui.write.assert_not_called()
+
+    def test_closed_launcher_is_not_replaced_while_waiting_for_play(self):
+        login = self.framework("gardening").core_modules[1]
+        self.win.GetForegroundWindow.side_effect = [42, 42, 99, 99]
+        self.win.IsWindow.return_value = False
+        self.assertFalse(login.click_play_button().success)
+        self.gui.click.assert_not_called()
+        self.detector.find_element.assert_not_called()
 
     def test_patcher_timeout_and_character_selection_without_repeat_scan(self):
         _, login, enter = self.framework("gardening").core_modules

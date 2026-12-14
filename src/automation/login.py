@@ -80,19 +80,35 @@ class LoginAutomation(AutomationBase):
         """Watch the verified patcher while updates run, including large catch-up patches."""
         try:
             logger.info("Waiting for game to load (enabled play button)...")
-            form = GameLogin(config, self.ui_detector)
+            form = GameLogin(config, self.ui_detector, getattr(self, "patch_window", None))
             started = time.monotonic()
             report_at = 60
+            waiting = False
             while time.monotonic() - started < timeout:
-                play = form.locate(AssetPaths.LauncherTemplates.LAUNCHER_PLAY_BUTTON, 0.8, ElementType.BUTTON)
+                try:
+                    play = form.locate(AssetPaths.LauncherTemplates.LAUNCHER_PLAY_BUTTON, 0.8, ElementType.BUTTON)
+                    if play:
+                        form.click((play.center.x, play.center.y))
+                except UnverifiedForm:
+                    if not form.in_background():
+                        raise
+                    if not waiting:
+                        logger.info("Waiting for original Wizard101 launcher focus")
+                        waiting = True
+                    time.sleep(0.5)
+                    continue
+                if waiting:
+                    logger.info("Wizard101 launcher focus restored")
+                    waiting = False
                 if play:
-                    form.click((play.center.x, play.center.y))
                     logger.info("Play button clicked successfully - game starting")
                     return ActionResult.success_result("Play button clicked successfully - game starting")
                 if time.monotonic() - started >= report_at:
                     logger.info("Waiting for Wizard101 Play (%d min)", report_at // 60)
                     report_at += 60
                 time.sleep(0.5)
+            if waiting:
+                return ActionResult.failure_result("Wizard101 window unavailable")
             logger.error("Game loading timeout - enabled play button not found")
             return ActionResult.failure_result("Game loading timeout - enabled play button not found")
         except UnverifiedForm:
@@ -113,5 +129,6 @@ class LoginAutomation(AutomationBase):
                 region=launcher_region(window)
             )
             if self.ui_detector.is_element_present(criteria):
+                self.patch_window = window
                 return True
         return False

@@ -118,6 +118,13 @@ waits for the spellbook before navigating to the garden. If multiple game
 clients are running, leave only the one you want open. Gardening checks,
 tends, harvests or replants crops.
 
+During Gardening and Farming, a compact top-right panel shows the current
+step and elapsed time. Clicks pass through to the application behind it.
+Use **F8** to stop. The full launcher returns when the run ends. On Windows
+the panel requests exclusion from screen captures and stays hidden if
+Windows cannot confirm it. Exclusive fullscreen games may cover the panel.
+The bot leaves the game's display mode and resolution alone.
+
 When Wizard101 is closed, Gardening and Farming use the official launcher.
 If `Wizard101.exe` starts `WizardLauncher.exe`, the bot verifies that the
 new executable is in the same installation under `PatchClient\BankA` or
@@ -231,8 +238,13 @@ To test an image offline without saving it, run
 | Game startup only | Starts the game and signs in without running bot tasks |
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
-The bot replaces a remembered username, checks the form and enters the
-shared password. Game login supports printable ASCII characters. If the
+For the side-by-side form the bot checks a remembered username against
+your saved account using local OCR. A match skips username entry. If
+the name differs or is unreadable, the bot clears it and verifies the
+empty field before entering the saved name. It never logs the username
+or saves the crop. While waiting for Play, switching away pauses input
+until the same launcher window returns to the foreground. The 15-minute
+timeout still applies. Game login supports printable ASCII characters. If the
 form cannot be verified, sign in yourself and launch Gardening again.
 For Farming, choose **Already in game** after signing in yourself.
 
