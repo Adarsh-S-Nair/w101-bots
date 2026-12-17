@@ -51,6 +51,7 @@ class Page:
     controls: dict
     state: object
     comparison: object = None
+    tooltip: str = ""
 
     def target(self, action):
         if action not in self.controls:
@@ -139,8 +140,12 @@ def comparison(frame):
     if not (_has(white, "mine", 73, 272, .59) and _has(white, "theirs", 1113, 272, .56)):
         return
     controls = {}
+    tooltip = ""
     for name, x, direction in (("next parent", 514, "right"), ("next donor", 1154, "right"),
                                ("previous donor", 662, "left")):
         if _red_arrow(image, x, 32, direction):
             controls[name] = (x, 32)
-    return Page(page.origin, page.scale, controls, page.signature(), page)
+            # A white tooltip under this arrow covers part of the type banner.
+            if white[95:140, x-15:x+25].mean() > 128:
+                tooltip = name
+    return Page(page.origin, page.scale, controls, page.signature(), page, tooltip)

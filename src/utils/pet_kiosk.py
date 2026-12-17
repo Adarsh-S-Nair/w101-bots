@@ -23,14 +23,25 @@ class KioskPage:
     origin: tuple = (0, 0)
     scale: float = 1.
 
-    def signature(self, side=None):
+    def signature(self, side=None, *, hover=None):
         # Exclude the animated portraits, spell cards and navigation arrows.
         digest = blake2b(digest_size=16)
         for i, panel in enumerate(self.panels):
             if side is not None and i != side:
                 continue
+            name = panel[:46, 82:455]  # Clear of both arrows even during zoom.
+            body = panel[80:137, 65:524]
             stats = panel[140:320, 145:211] if i else panel[140:320, 467:]
-            for field in (panel[:46, 73:463], panel[80:137, 65:524], stats, panel[330:, 23:463]):
+            # Only mask a tooltip during the pre-click check. All page
+            # changes and listing IDs use the full body and stat fields.
+            if hover == ("next donor" if i else "next parent"):
+                body = panel[80:137, 65:455]
+                if not i:
+                    stats = panel[160:320, 467:]  # First number is partly covered.
+            elif i and hover == "previous donor":
+                body = panel[80:137, 150:524]
+                stats = panel[160:320, 145:211]
+            for field in (name, body, stats, panel[330:, 23:463]):
                 digest.update(cv2.cvtColor(field, cv2.COLOR_BGR2GRAY))
         return digest.digest()
 

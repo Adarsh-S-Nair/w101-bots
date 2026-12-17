@@ -18,7 +18,7 @@ from src.utils.partner_search import (KioskGame, _find_elf, _open_catalog, _scan
 from src.utils.pet_kiosk import Comparison
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_reader import PetReading
-from tests.offline.test_pet_kiosk import PAIR
+from tests.offline.test_pet_kiosk import PAIR, comparison as comparison_frame
 from tests.offline.test_pet_strategy import LEXIE, LEO, LUCKY
 
 
@@ -143,6 +143,44 @@ class SearchTests(TestCase):
             KioskGame.choose(game, page, "Browse by Type")
         game._click_at_cursor.assert_called_once_with((1110, 900))
         game.move.assert_called_with((843, 600), seconds=.06)
+
+    @patch.object(screen, "_red_arrow", return_value=True)
+    def test_arrow_tooltip_is_only_ignored_for_the_hovered_control(self, _arrow):
+        frame = comparison_frame()
+        image = frame[76:, 211:]
+        for name, x in (("mine", 73), ("theirs", 1113)):
+            mask = screen.masks()[name]
+            w = mask.shape[1] // 2
+            image[250:294, x-72:x+72] = 0
+            image[259:285, x-w:x+w] = mask[:, :, None]
+        page = screen.comparison(frame)
+        self.assertFalse(page.tooltip)
+        for action, start, end in (("next parent", 467, 610), ("next donor", 1109, 1252),
+                                   ("previous donor", 610, 780)):
+            with self.subTest(action=action):
+                hover = frame.copy()
+                hover[76+84:76+154, 211+start:211+end] = 255
+                live = screen.comparison(hover)
+                self.assertEqual(live.tooltip, action)
+                self.assertNotEqual(page.state, live.state)
+                game = Mock(area=(0, 0, 1600, 1200))
+                game.frame.return_value = hover
+                KioskGame.choose(game, page, action)
+                game._click_at_cursor.assert_called_once_with(page.target(action))
+                game.move.assert_called_with((800, 256), seconds=.06)
+                game._click_at_cursor.reset_mock()
+                # Name, type, stat and talent changes on either side must stop the click.
+                for left, stat in ((211, 490), (849, 165)):
+                    for x, y in ((200, 10), (220, 100), (stat, 160), (250, 410)):
+                        changed = hover.copy()
+                        changed[76+y:86+y, left+x:left+x+10] = 150
+                        game.frame.return_value = changed
+                        with self.assertRaisesRegex(Unreadable, "selection changed"):
+                            KioskGame.choose(game, page, action)
+                        game._click_at_cursor.assert_not_called()
+                # The tooltip alone must never count as a page turn.
+                with self.assertRaises(Unreadable):
+                    _wait(game, Mock(return_value=live), "another pet", page)
 
     def test_stale_hover_or_unknown_control_cannot_send_click(self):
         game = Mock(area=(0, 0, 1200, 1000))

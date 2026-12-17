@@ -53,11 +53,19 @@ class KioskGame(PavilionGame):
         if live.target(action) != point:
             raise Unreadable(f"The kiosk moved before {action}.")
         if page.state != live.state and action not in ("Exclusive Pets", "Sparkling Elf"):
-            raise Unreadable(f"The kiosk selection changed before {action}.")
+            if (not page.comparison or not live.comparison or live.tooltip != action or
+                    page.comparison.signature(hover=action) != live.comparison.signature(hover=action)):
+                raise Unreadable(f"The kiosk selection changed before {action}.")
         self._click_at_cursor(target)
         self._confirm_release(action)
         # Move off controls so hover highlights and tooltips never drive paging.
-        if action == "Browse by Type":
+        if page.comparison:
+            # Moving straight down from a header arrow can hover the equip
+            # badge or portrait. Leave both pets unobscured for the next read.
+            x, y = page.origin
+            park = (self.area[0] + round(x + 589*page.scale),
+                    self.area[1] + round(y + 180*page.scale))
+        elif action == "Browse by Type":
             # The button is directly over the incoming donor's talent rows.
             # Park on the book spine at the center of the catalog instead.
             x, y = page.origin
@@ -73,7 +81,8 @@ def _wait(game, detect, label, previous=None):
     for _ in range(18):
         game.wait(.09)
         page = detect(game.frame())
-        if page and (previous is None or page.state != previous.state):
+        # A lingering tooltip is neither a new pet nor a clean OCR frame.
+        if page and not page.tooltip and (previous is None or page.state != previous.state):
             if last == page.state:
                 return page
             last = page.state
