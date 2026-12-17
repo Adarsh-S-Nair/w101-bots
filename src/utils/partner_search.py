@@ -57,8 +57,15 @@ class KioskGame(PavilionGame):
         self._click_at_cursor(target)
         self._confirm_release(action)
         # Move off controls so hover highlights and tooltips never drive paging.
-        offset = -70 if action == "Browse by Type" else 65
-        self.move((target[0], target[1] + round(offset*page.scale)), seconds=.06)
+        if action == "Browse by Type":
+            # The button is directly over the incoming donor's talent rows.
+            # Park on the book spine at the center of the catalog instead.
+            x, y = page.origin
+            park = (self.area[0] + round(x + 724*page.scale),
+                    self.area[1] + round(y + 600*page.scale))
+        else:
+            park = (target[0], target[1] + round(65*page.scale))
+        self.move(park, seconds=.06)
 
 
 def _wait(game, detect, label, previous=None):

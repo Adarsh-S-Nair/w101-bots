@@ -136,6 +136,14 @@ class SearchTests(TestCase):
         self.assertEqual([c.args[1] for c in game.choose.call_args_list],
                          ["Exclusive Pets", "next page", "Sparkling Elf", "Browse by Type"])
 
+    def test_browse_by_type_parks_cursor_between_panels_after_single_click(self):
+        game = Mock(area=(100, 50, 1920, 1080))
+        page = screen.Page((200, 100), .75, {"Browse by Type": (1080, 1000)}, (True, True, True, 0))
+        with patch.object(screen, "catalog", return_value=page):
+            KioskGame.choose(game, page, "Browse by Type")
+        game._click_at_cursor.assert_called_once_with((1110, 900))
+        game.move.assert_called_with((843, 600), seconds=.06)
+
     def test_stale_hover_or_unknown_control_cannot_send_click(self):
         game = Mock(area=(0, 0, 1200, 1000))
         page = comparison(PAIR.donor)

@@ -1,6 +1,7 @@
 """Read the two mirrored panels on the kiosk's final comparison screen."""
 from dataclasses import dataclass
 from hashlib import blake2b
+from itertools import combinations
 import re
 
 import cv2
@@ -50,10 +51,18 @@ class KioskPage:
 
 
 def find_comparison(tabs, width, height, capture):
-    """Require two aligned Derby tabs, then validate both panels from one capture."""
-    if len(tabs) != 2:
-        return None
-    first, second = sorted(tabs)
+    """Accept exactly one verified pair, ignoring blue nameplates outside the kiosk."""
+    match = None
+    for first, second in combinations(sorted(tabs), 2):
+        page = _comparison_pair(first, second, width, height, capture)
+        if page is not None:
+            if match is not None:
+                return None
+            match = page
+    return match
+
+
+def _comparison_pair(first, second, width, height, capture):
     x, y, w = first
     if not (2.30 < (second[0] - x) / w < 2.44 and
             abs(second[1] - y) < .03*w and abs(second[2] - w) < .03*w):
@@ -82,15 +91,20 @@ def find_comparison(tabs, width, height, capture):
 
 def _read(panel, donor):
     dark = cv2.inRange(panel, (0,)*3, (68,)*3)
-    gold = cv2.inRange(panel, (0, 190, 214), (85, 255, 255))
+    # Require both channels of the yellow text to survive resampling equally.
+    gold = cv2.inRange(panel, (0, 205, 205), (85, 255, 255))
     label = panel[250:294, 400:] if donor else panel[250:294, :140]
+    white = cv2.inRange(label, (210,)*3, (255,)*3)
     rows = [gold[y:y+40, 23:463] for y in range(386, 1000, 66)]
     name, body, heading, *active, role = _lines([
         dark[:46, 73:463], gold[80:137, 65:524], gold[330:370, 10:263],
-        *(row for row in rows if row.mean() > 2), cv2.inRange(label, (210,)*3, (255,)*3)
+        *(row for row in rows if row.mean() > 2), white
     ])
     # The comparison layout is also used outside the kiosk. Require the
     # actual ownership labels, allowing only familiar OCR glyph confusions.
+    if not donor and role.upper() == "MAY PET":
+        # Batch OCR can split the stylized M. Require a clean isolated read.
+        role = _text(white)
     if not re.fullmatch(r"K[I1][O0]SK\s*PE[TI1]" if donor else r"MY\s*PET", role, re.I):
         raise Unreadable("Couldn’t verify the kiosk labels.")
     count = re.fullmatch(r"TALENTS\W*([2-5S])[,\s]*/\s*[5S]", heading.upper())

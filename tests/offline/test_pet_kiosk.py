@@ -8,8 +8,8 @@ import numpy as np
 
 from src.pet_builds import EXAMPLE
 from src.pet_strategy import best_hatch
-from src.utils.pet_kiosk import Comparison, KioskPage
-from src.utils.pet_reader import PetReading, read_kiosk
+from src.utils.pet_kiosk import Comparison, KioskPage, find_comparison
+from src.utils.pet_reader import PetReading, derby_tabs, read_kiosk
 from src.utils.pet_watch import PageReader, visible_menu
 from tests.offline.test_pet_strategy import LEO, LEXIE
 
@@ -32,6 +32,21 @@ def comparison():
 
 
 class KioskTests(TestCase):
+    def test_full_screen_ignores_blue_nameplate_but_rejects_two_valid_pairs(self):
+        def detect(frame):
+            def capture(rect):
+                x, y, w, h = rect
+                return frame[y:y+h, x:x+w]
+            return find_comparison(derby_tabs(frame, book=True), *frame.shape[1::-1], capture)
+
+        image = comparison()
+        image[396:420, 32:159] = (180, 100, 40)
+        self.assertEqual(len(list(derby_tabs(image, book=True))), 3)
+        self.assertEqual(detect(image).origin, (211, 76))
+        self.assertIsNone(detect(np.hstack((image, image))))
+        image[400:451, 1119:1389] = 0
+        self.assertIsNone(detect(image))
+
     def test_shared_strip_at_multiple_scales_and_reject_missing_label(self):
         for scale in (1, .75, .5):
             image = cv2.resize(comparison(), None, fx=scale, fy=scale)
@@ -56,6 +71,15 @@ class KioskTests(TestCase):
                     patch("src.utils.pet_kiosk._text", return_value="254 249 259 259 250"):
                 with self.assertRaises(ValueError):
                     page.read()
+
+    def test_split_my_pet_label_requires_independent_confirmation(self):
+        page = KioskPage((comparison()[76:1099, 211:751],))
+        fields = ["PLUCKY LEXIE", LEXIE.body, "TALENTS 2/5", *LEXIE.talents, "MAY PET"]
+        with patch("src.utils.pet_kiosk._lines", return_value=fields), \
+                patch("src.utils.pet_kiosk._text", side_effect=["MAY PET", "MY PET", "254 249 259 259 250"]):
+            with self.assertRaisesRegex(ValueError, "kiosk labels"):
+                page.owned()
+            self.assertEqual(page.owned(), PAIR.owned)
 
     def test_change_during_ocr_discards_old_pair_and_idle_read_is_not_repeated(self):
         panel = np.zeros((1023, 540, 3), np.uint8)
