@@ -238,8 +238,9 @@ class BotExecutionTracker:
 class TriviaBotTracker(BotExecutionTracker):
     """Summaries of trivia runs. Per-quiz timestamps live in QuizHistory."""
     
-    def __init__(self, tracking_dir: str = "bot_tracking"):
-        super().__init__("trivia", tracking_dir)
+    def __init__(self, tracking_dir: str = "bot_tracking", *, practice=False):
+        self.practice = practice
+        super().__init__("trivia_practice" if practice else "trivia", tracking_dir)
     
     def start_execution(self, additional_data=None):
         # Migrate the older successful-only payload before replacing last_execution.
@@ -272,9 +273,11 @@ class TriviaBotTracker(BotExecutionTracker):
         history.append(completed)
         self.tracking_data["executions"] = history[-100:]
         self.tracking_data["last_execution"] = completed
-        if success and (trivia_count or not summary.get("previously_completed")):
+        no_new_reward = summary.get("previously_completed") or summary.get("reward_unavailable")
+        if success and (trivia_count or not no_new_reward):
             self.tracking_data["last_successful_execution"] = completed
-            self.tracking_data["next_run_time"] = (end + timedelta(hours=RESET_HOURS)).isoformat()
+            if not self.practice:
+                self.tracking_data["next_run_time"] = (end + timedelta(hours=RESET_HOURS)).isoformat()
         if not self._save_tracking_data():
             raise OSError("Could not persist trivia execution result")
         return {"execution_id": execution_id, "end_time": end,

@@ -62,13 +62,15 @@ def parse_tooltip(text, template_likes=()):
             condition = "Wilting"
         elif "ready to harvest" in line and not condition:
             condition = "Ready to harvest"
+        # Wizard101's block N is sometimes read as W on a verified plant panel.
+        line = re.sub(r"^weeds (?=music\b|water\b|none\b)", "needs ", line)
         if re.search(r"\b(needs?|requires?)\b", line):
             needs.update(x for x in NEEDS if re.search(r"\b" + x.lower() + r"\b", line))
             if re.search(r"\bneeds? none\b", line):
                 needs.add("None currently")
         if re.search(r"\bpests? (?:none|no)\b", line):
             pests = "None currently"
-        elif re.search(r"^pests? (?:rank|aphids?|slugs?|weevils?|spider mites?|gnats?|present)\b", line):
+        elif re.search(r"^pests? (?:rank|fly swarm|aphids?|slugs?|weevils?|spider mites?|gnats?|present)\b", line):
             pests = "Present"
         target = re.search(r"\b(?:to|until|next stage) (young|mature|elder)\b", line)
         if target:

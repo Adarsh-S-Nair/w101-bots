@@ -51,6 +51,22 @@ class AutomaticVisits(unittest.TestCase):
         (self.folder / "schedule.json").write_text("broken")
         self.assertFalse(GardenAuto(self.folder).enabled)
 
+    @patch("time.time", return_value=1100)
+    def test_expired_time_survives_restart_without_arming_a_late_run(self, clock):
+        plan = GardenAuto(self.folder)
+        plan.set_plan(True, self.sample)
+        missed = plan.due
+        clock.return_value = missed + 3600
+        plan.set_plan(True, reason="expired")
+        restored = GardenAuto(self.folder)
+        self.assertEqual(restored.reason, "expired")
+        self.assertEqual(restored.missed_at, missed)
+        self.assertIsNone(restored.due)
+        restored.begin(False)
+        self.assertIsNone(restored.missed_at)
+        restored.end("Completed", replace(self.sample, observed_at=clock.return_value))
+        self.assertGreater(GardenAuto(self.folder).due, clock.return_value)
+
     def test_journal_retains_steps_metrics_and_failures_without_raw_input(self):
         plan = GardenAuto(self.folder)
         plan.begin(False)

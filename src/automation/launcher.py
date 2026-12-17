@@ -8,6 +8,7 @@ from typing import Optional
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.utils.game_login import GameLogin, UnverifiedForm, launcher_window
 from src.constants import AssetPaths
@@ -118,7 +119,7 @@ class LauncherAutomation(AutomationBase):
             unfocus_y = screen_height // 3  # Upper third of screen
             
             logger.info(f"Clicking unfocus area at ({unfocus_x}, {unfocus_y})")
-            pyautogui.click(unfocus_x, unfocus_y)
+            mouse.click(unfocus_x, unfocus_y)
             time.sleep(0.5)
             
             return ActionResult.success_result("Fields unfocused successfully")

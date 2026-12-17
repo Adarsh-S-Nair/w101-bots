@@ -6,24 +6,25 @@ loads credentials), or execution trackers (which write history) in this suite.
 import ast
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch, call
+from unittest.mock import Mock, patch, call, ANY
 import yaml
 from src.trivia_history import DAILY_LIMIT, HistoryError, Recent
 from src.core.action_result import ActionResult
 from src.utils.trivia_image_auth import is_trivia_page_url
 from src.utils.trivia_matching import normalize_text, find_answer
+from src.utils.trivia_reader import Question, ReadError, quiz_url
 
 SOURCE = Path(__file__).resolve().parents[2] / 'src/automation/trivia_automation.py'
 tree = ast.parse(SOURCE.read_text())
 class_node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'TriviaAutomation')
 module = ast.Module(body=[class_node], type_ignores=[])
 namespace = dict(credentials=Mock(return_value=('tester','dummy')), AccountError=RuntimeError, chrome_handle=Mock(return_value=777), wait_for_session=Mock(return_value='unconfirmed'),
-                 try_image_login=Mock(return_value={'authenticated': False, 'reason': 'test'}), config=Mock(), is_chrome_foreground=Mock(return_value=True), sys=Mock(), AutomationBase=object, ActionResult=ActionResult,
-                 is_trivia_page_url=is_trivia_page_url,
-                 normalize_text=normalize_text, find_answer=find_answer,
-                 logger=Mock(), time=Mock(monotonic=Mock(return_value=100)), os=Mock(environ={}), pyautogui=Mock(),
-                 ANSWER_POSITIONS={'first': {'x': -200, 'y': 50}, 'second': {'x': 80, 'y': 50},
-                                   'third': {'x': -200, 'y': 90}, 'fourth': {'x': 80, 'y': 90}})
+                 wait_for_login_window=lambda handle, **kwargs: handle,
+                 try_image_login=Mock(return_value={'authenticated': False, 'reason': 'test'}), config=Mock(), sys=Mock(), AutomationBase=object, ActionResult=ActionResult,
+                 is_trivia_page_url=is_trivia_page_url, remember_tab=Mock(return_value=(42,)),
+                 finish_reward_tab=Mock(return_value=False),
+                 normalize_text=normalize_text, find_answer=find_answer, ReadError=ReadError, quiz_url=quiz_url,
+                 logger=Mock(), time=Mock(monotonic=Mock(return_value=100)), os=Mock(environ={}), pyautogui=Mock(), mouse=Mock())
 namespace.update(DAILY_LIMIT=DAILY_LIMIT, HistoryError=HistoryError, QuizHistory=Mock(
     return_value=Mock(recent=Mock(return_value=Recent()))))
 exec(compile(module, str(SOURCE), 'exec'), namespace)
@@ -78,16 +79,145 @@ class WorkflowTests(unittest.TestCase):
     def setUp(self):
         self.bot = TriviaAutomation.__new__(TriviaAutomation)
         self.bot.quiz_history = None
-        self.bot.trivia_database = {'quiz': {'questions': {'question': 'answer'}}}
+        self.bot.trivia_database = {'quiz': {'url_path': 'quiz', 'questions': {'question': 'answer'}}}
         self.bot.execution_tracker = Mock()
         self.bot.execution_tracker.start_execution.return_value = {'execution_id': 'test'}
         self.bot._open_chrome = Mock(return_value=ActionResult.success_result('open'))
         self.bot._handle_login_if_needed = Mock(return_value=ActionResult.success_result('login'))
         self.bot._interact_with_element = Mock(return_value=ActionResult.success_result('ok'))
-        self.bot._extract_trivia_content = Mock(return_value=ActionResult.success_result('text',
-            {'question_text': 'question', 'question_position': (100, 100)}))
-        self.bot._find_and_click_correct_answer = Mock(return_value=True)
         self.bot._handle_reward_claiming = Mock(return_value=ActionResult.failure_result('human check'))
+        self.read = Mock(side_effect=lambda r, q, prev, n, selected=None: (
+            Question(f'q{n}', (), (100, 100), (n, 200, n+100, 240) if selected else (),
+                     "get my results!" if n == 12 else "next question!"), 2, 10, 130))
+        self.click = Mock(side_effect=lambda x, y, guard, **kwargs: guard())
+        self.reader = Mock()
+        mocks = patch.dict(namespace, ChromeQuiz=self.reader, wait_for_question=self.read,
+                           mouse=Mock(click=self.click), chrome_handle=Mock(return_value=777))
+        mocks.start()
+        self.addCleanup(mocks.stop)
+
+    def test_regular_run_reads_all_questions_and_only_records_confirmed_rewards(self):
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(10)
+        self.bot.trivia_window = 777
+        self.bot.trivia_database = {str(i): {"url_path": str(i), "questions": {"q": "a"}} for i in range(10)}
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result('nav'))
+        self.bot._handle_reward_claiming.return_value = ActionResult.success_result("reward")
+        self.assertTrue(self.bot.execute().success)
+        self.assertEqual(self.read.call_count, 240)
+        self.assertEqual(self.click.call_count, 240)
+        for c in self.click.call_args_list:
+            self.assertEqual(c.kwargs, dict(guard=ANY, delay=0, speed=2.0, pause_after=False))
+        self.assertEqual([c.args for c in self.click.call_args_list[1::2]],
+                         [(n+50, 220) for n in range(1, 13)] * 10)
+        self.assertEqual(self.reader.return_value.verify_target.call_count, 120)
+        self.assertEqual(self.reader.return_value.verify_submit.call_count, 120)
+        self.assertEqual(self.read.call_args_list[1].kwargs['selected'].text, 'q1')
+        self.assertEqual(self.read.call_args_list[2].args[2], 'q1')
+        self.assertIsNone(self.read.call_args_list[24].args[2])
+        self.assertEqual(self.bot._handle_reward_claiming.call_count, 10)
+        self.assertEqual(self.bot.quiz_history.record.call_args_list, [call(str(i)) for i in range(10)])
+        clicks = [c.args[0] for c in self.bot._interact_with_element.call_args_list
+                  if c.kwargs['action'] == 'click']
+        self.assertEqual(clicks, [])
+
+    def test_site_limit_stops_after_recording_even_before_local_ten(self):
+        self.bot.trivia_window = 777
+        self.bot.trivia_tab_id = (42,)
+        self.bot.trivia_database = {"one": {"url_path": "one"}, "two": {"url_path": "two"}}
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(2)
+        self.bot._find_and_complete_single_trivia = Mock(return_value=ActionResult.success_result(
+            "verified", data={"trivia_name": "one"}))
+        def finish(*args):
+            self.bot.quiz_history.record.assert_called_once_with("one")
+            return True
+        with patch.dict(namespace, finish_reward_tab=Mock(side_effect=finish)):
+            self.assertTrue(self.bot.execute().success)
+            namespace["finish_reward_tab"].assert_called_once_with(777, (42,), {"url_path": "one"})
+        self.bot._find_and_complete_single_trivia.assert_called_once()
+
+    def test_results_after_eight_remaining_questions_starts_one_claim(self):
+        def read(reader, questions, previous, n, selected=None):
+            button = "get my results!" if n == 8 else "next question!"
+            return Question(f'q{n}', (), (1, 2), (10, 20, 50, 60), button), 1, 0, 0
+        self.read.side_effect = read
+        self.bot._handle_reward_claiming.return_value = ActionResult.success_result("confirmed")
+        self.assertTrue(self.bot._complete_single_trivia("quiz").success)
+        self.assertEqual(self.click.call_count, 16)
+        self.assertEqual(self.reader.return_value.verify_submit.call_count, 8)
+        self.bot._handle_reward_claiming.assert_called_once()
+
+    def test_checked_last_answer_is_not_toggled_or_reclaimed(self):
+        final = Question('q', ('a', 'b', 'c', 'd'), (1, 2), (10, 20, 50, 60), "get my results!", True)
+        self.read.side_effect = [(final, 1, 0, 0)] * 2
+        self.reader.return_value.verify_submit.side_effect = ReadError("unstable")
+        self.assertFalse(self.bot._complete_single_trivia("quiz").success)
+        self.click.assert_called_once_with(30, 40, guard=ANY, delay=0, speed=2.0, pause_after=False)
+        self.bot._handle_reward_claiming.assert_not_called()
+
+    def test_early_run_only_replaces_history_on_the_first_confirmation(self):
+        self.bot.retry_completed = True
+        self.bot.trivia_window = 777
+        self.bot.trivia_database = dict.fromkeys(("one", "two"))
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(2, frozenset(("one", "two")), 9000, 943)
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result("nav"))
+        self.bot._complete_single_trivia = lambda name: TriviaAutomation._handle_reward_claiming(self.bot)
+        self.assertTrue(self.bot.execute().success)
+        self.assertEqual(self.bot.quiz_history.record.call_args_list,
+                         [call("one", replace_batch_due=9000), call("two")])
+        self.assertEqual(self.bot._navigate_to_trivia.call_count, 2)
+
+    def test_early_run_preserves_history_when_site_says_come_back(self):
+        self.bot.retry_completed = True
+        self.bot.trivia_window = 777
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(1, frozenset({"quiz"}), 9000, 943)
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result("nav"))
+        self.bot._handle_reward_claiming = TriviaAutomation._handle_reward_claiming.__get__(self.bot)
+        self.bot._interact_with_element.side_effect = lambda key, **kw: (
+            ActionResult.failure_result("absent") if key == "CLAIM_REWARD_1"
+            else ActionResult.success_result("found"))
+        result = self.bot.execute()
+        self.assertTrue(result.success)
+        self.assertEqual(result.data["completed_trivias"], [])
+        self.bot._interact_with_element.assert_called_with("COME_BACK", action="check")
+        self.assertEqual(self.bot.quiz_history.method_calls, [call.recent()])
+        self.assertEqual(self.bot.execution_tracker.complete_execution.call_args.kwargs["trivia_count"], 0)
+
+    def test_retry_flag_does_not_replay_a_partial_batch(self):
+        self.bot.retry_completed = True
+        self.bot.trivia_database = dict.fromkeys(("one", "two"))
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(2, frozenset({"one"}), 9000, 45)
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result("nav"))
+        self.bot._complete_single_trivia = Mock(return_value=ActionResult.success_result("reward"))
+        self.assertTrue(self.bot.execute().success)
+        self.bot._navigate_to_trivia.assert_called_once_with("two")
+        self.bot.quiz_history.record.assert_called_once_with("two")
+
+    def test_rejects_stale_question_without_resubmitting_or_saving(self):
+        self.bot.quiz_history = Mock()
+        self.bot.quiz_history.recent.return_value = Recent(1)
+        self.bot.trivia_window = 777
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result('nav'))
+        q1 = (Question('q1', (), (1, 2), (0, 200, 100, 240), "next question!"), 2, 10, 130)
+        self.read.side_effect = [q1, q1, ReadError('stale')]
+        self.assertFalse(self.bot.execute().success)
+        self.assertEqual(self.click.call_count, 2)
+        self.reader.return_value.verify_submit.assert_called_once_with(q1[0], 50, 220)
+        self.bot._handle_reward_claiming.assert_not_called()
+        self.bot.quiz_history.record.assert_not_called()
+
+    def test_changed_address_stops_before_selecting(self):
+        self.read.side_effect = ReadError("page")
+        result = self.bot._complete_single_trivia("quiz")
+        self.assertFalse(result.success)
+        self.assertIn("(page)", result.message)
+        self.click.assert_not_called()
+        self.bot._interact_with_element.assert_not_called()
+        self.bot._handle_reward_claiming.assert_not_called()
 
     def test_failed_open_is_finalized(self):
         self.bot._open_chrome.return_value = ActionResult.failure_result('no browser')
@@ -116,19 +246,27 @@ class WorkflowTests(unittest.TestCase):
         self.bot._interact_with_element.assert_not_called()
 
     def test_missing_choice_never_submits(self):
-        self.bot._find_and_click_correct_answer.return_value = False
+        self.read.side_effect = ReadError('missing')
         self.assertFalse(self.bot._complete_single_trivia('quiz').success)
         self.bot._interact_with_element.assert_not_called()
 
-    def test_repeated_question_stops(self):
+    def test_changed_target_stops_before_submission(self):
+        self.reader.return_value.verify_target.side_effect = ReadError("unstable")
         self.assertFalse(self.bot._complete_single_trivia('quiz').success)
-        self.bot._find_and_click_correct_answer.assert_called_once()
+        self.bot._interact_with_element.assert_not_called()
+        self.bot._handle_reward_claiming.assert_not_called()
+
+    def test_early_click_never_repeated_when_late_choices_are_ambiguous(self):
+        early = Question('q1', ('answer',), (1, 2), (), '')
+        self.read.side_effect = [(early, 1, 10, 10), ReadError('ambiguous')]
+        result = self.bot._complete_single_trivia('quiz')
+        self.assertFalse(result.success)
+        self.assertIn('ambiguous', result.message)
+        self.click.assert_called_once_with(1, 2, guard=ANY, delay=0, speed=2.0, pause_after=False)
+        self.bot._interact_with_element.assert_not_called()
         self.bot._handle_reward_claiming.assert_not_called()
 
     def test_reward_failure_propagates(self):
-        self.bot._extract_trivia_content.side_effect = [ActionResult.success_result('q',
-            {'question_text': f'q{i}', 'question_position': (0,0)}) for i in range(12)]
-        self.bot._find_answer_for_question = Mock(return_value='answer')
         self.assertFalse(self.bot._complete_single_trivia('quiz').success)
         self.bot._handle_reward_claiming.assert_called_once()
 
@@ -198,20 +336,21 @@ class WorkflowTests(unittest.TestCase):
 
     def test_question_twelve_looks_for_reward_instead_of_button_edge(self):
         self.bot._handle_reward_claiming = TriviaAutomation._handle_reward_claiming.__get__(self.bot)
-        self.bot._extract_trivia_content.side_effect = [ActionResult.success_result('q',
-            {'question_text': f'q{i}', 'question_position': (0, 0)}) for i in range(12)]
-        self.bot._find_answer_for_question = Mock(return_value='answer')
         self.assertTrue(self.bot._complete_single_trivia('quiz').success)
-        click = call('SUBMIT_BUTTON', action='click')
-        wait = call('SUBMIT_BUTTON', action='wait_disappear')
-        self.assertEqual(self.bot._interact_with_element.call_args_list, [click, wait] * 11 + [
-            click, call('CLAIM_REWARD_1', action='click'), call('CLAIM_REWARD_2', action='click'),
+        self.assertEqual([c.args[0].button_name for c in self.reader.return_value.verify_submit.call_args_list],
+                         ["next question!"] * 11 + ["get my results!"])
+        self.assertEqual(self.bot._interact_with_element.call_args_list, [
+            call('CLAIM_REWARD_1', action='click'), call('CLAIM_REWARD_2', action='click'),
             call('TAKE_ANOTHER_QUIZ', action='check')])
 
-    def test_earlier_timeout_never_clicks_reward(self):
-        self.bot._interact_with_element.side_effect = [
-            ActionResult.success_result('clicked'), ActionResult.failure_result('timeout')]
-        self.assertFalse(self.bot._complete_single_trivia('quiz').success)
+    def test_changed_submit_button_stops_without_retry_or_reward(self):
+        self.reader.return_value.verify_submit.side_effect = ReadError("unstable")
+        result = self.bot._complete_single_trivia('quiz')
+        self.assertFalse(result.success)
+        self.assertIn("(unstable)", result.message)
+        self.reader.return_value.verify_submit.assert_called_once()
+        self.assertEqual(self.click.call_count, 2)
+        self.bot._interact_with_element.assert_not_called()
         self.bot._handle_reward_claiming.assert_not_called()
 
     def test_persists_only_new_confirmations_before_later_failure(self):
@@ -255,11 +394,13 @@ class AuthenticationAndInterruptTests(unittest.TestCase):
     setUp = WorkflowTests.setUp
     def test_manual_fallback_cannot_type_credentials(self):
         namespace['pyautogui'].reset_mock()
+        namespace['mouse'].reset_mock()
         namespace['sys'].stdin.isatty.return_value = False
         result = TriviaAutomation._handle_login_if_needed(self.bot)
         self.assertFalse(result.success)
         self.assertFalse(result.data['authenticated'])
         self.assertEqual(namespace['pyautogui'].mock_calls, [])
+        self.assertEqual(namespace['mouse'].mock_calls, [])
         self.assertFalse(hasattr(TriviaAutomation, '_enter_password'))
 
     def test_interrupt_persisted_as_failure(self):
@@ -271,6 +412,54 @@ class AuthenticationAndInterruptTests(unittest.TestCase):
 
 class ManualContinuationTests(unittest.TestCase):
     setUp = WorkflowTests.setUp
+    def test_restore_bubble_is_resolved_before_account_access(self):
+        auth = Mock(return_value={'reason': 'verified'})
+        credentials = Mock(return_value=('tester', 'dummy'))
+        def resolve(handle, *, initial):
+            self.assertTrue(initial)
+            self.assertEqual(handle, 777)
+            credentials.assert_not_called()
+            return 812
+        with patch.dict(namespace, wait_for_login_window=resolve, try_image_login=auth,
+                        credentials=credentials):
+            self.assertTrue(TriviaAutomation._handle_login_if_needed(self.bot).success)
+        self.assertEqual(self.bot.trivia_window, 812)
+        self.assertEqual(auth.call_args.args[-1], 812)
+
+    def test_unresolved_restore_prompt_never_loads_credentials(self):
+        auth, credentials = Mock(), Mock()
+        with patch.dict(namespace, wait_for_login_window=Mock(return_value=None),
+                        try_image_login=auth, credentials=credentials):
+            self.assertFalse(TriviaAutomation._handle_login_if_needed(self.bot).success)
+        credentials.assert_not_called()
+        auth.assert_not_called()
+
+    def test_waits_for_chrome_before_loading_credentials(self):
+        focus = Mock(side_effect=[None, None, 812])
+        auth = Mock(return_value={'reason': 'verified'})
+        with patch.dict(namespace, chrome_handle=focus, try_image_login=auth):
+            result = TriviaAutomation._handle_login_if_needed(self.bot)
+        self.assertTrue(result.success)
+        self.assertEqual(self.bot.trivia_window, 812)
+        self.assertEqual(auth.call_args.args[-1], 812)
+
+    def test_focus_race_before_any_input_only_retries_original_window(self):
+        focus = Mock(return_value=812)
+        wait = Mock(return_value=812)
+        auth = Mock(side_effect=[{'reason': 'chrome_not_foreground'}, {'reason': 'verified'}])
+        with patch.dict(namespace, chrome_handle=focus, try_image_login=auth, wait_for_login_window=wait):
+            self.assertTrue(TriviaAutomation._handle_login_if_needed(self.bot).success)
+        self.assertEqual(wait.call_args_list, [call(812, initial=True), call(812)])
+        self.assertEqual([c.args[-1] for c in auth.call_args_list], [812, 812])
+
+    def test_chrome_focus_timeout_sends_nothing(self):
+        auth, credentials = Mock(), Mock()
+        with patch.dict(namespace, chrome_handle=Mock(return_value=None), credentials=credentials,
+                        try_image_login=auth):
+            self.assertFalse(TriviaAutomation._handle_login_if_needed(self.bot).success)
+        credentials.assert_not_called()
+        auth.assert_not_called()
+
     def test_desktop_manual_mode_skips_credentials_and_still_checks_page(self):
         self.bot.manual_login = True
         self.bot.confirm_login = Mock(return_value=True)
@@ -348,13 +537,7 @@ class ManualContinuationTests(unittest.TestCase):
 
 class ForegroundURLTests(unittest.TestCase):
     def check_url(self, url):
-        namespace['is_chrome_foreground'].return_value = True
-        namespace['pyperclip'] = Mock()
-        namespace['pyperclip'].paste.side_effect = ['original clipboard', url]
-        bot = TriviaAutomation.__new__(TriviaAutomation)
-        result = bot._foreground_is_trivia_page()
-        namespace['pyperclip'].copy.assert_called_with('original clipboard')
-        return result
+        return is_trivia_page_url(url)
 
     def test_exact_trivia_url(self):
         self.assertTrue(self.check_url('https://www.wizard101.com/game/trivia'))
@@ -369,14 +552,9 @@ class ForegroundURLTests(unittest.TestCase):
 
 
 class ForegroundGuardTests(unittest.TestCase):
-    def test_wrong_process_never_gets_shortcuts(self):
-        namespace['is_chrome_foreground'].return_value = False
-        namespace['pyautogui'].reset_mock()
-        namespace['pyperclip'] = Mock()
-        bot = TriviaAutomation.__new__(TriviaAutomation)
-        self.assertFalse(bot._foreground_is_trivia_page())
-        self.assertEqual(namespace['pyautogui'].mock_calls, [])
-        self.assertEqual(namespace['pyperclip'].mock_calls, [])
+    def test_quiz_does_not_use_clipboard_or_fixed_positions(self):
+        self.assertNotIn("pyperclip", SOURCE.read_text())
+        self.assertNotIn("ANSWER_POSITIONS", SOURCE.read_text())
 
     def test_nonwindows_fails_closed(self):
         from src.utils.foreground_browser import is_chrome_foreground

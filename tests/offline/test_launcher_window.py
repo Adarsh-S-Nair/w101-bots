@@ -1,5 +1,6 @@
 """Exercise the Qt window with fake bot processes and no real desktop input."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +10,7 @@ from unittest.mock import Mock, patch
 if importlib.util.find_spec("PySide6"):
     from PySide6.QtCore import QAbstractAnimation, Qt, QTimer
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
     from launcher import Launcher
     from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
 
@@ -25,6 +26,9 @@ class WindowTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.report = Path(tmp.name, "activity.jsonl")
+        pets = patch("src.launcher_pets.builds_path", return_value=Path(tmp.name, "pets.json"))
+        pets.start()
+        self.addCleanup(pets.stop)
         report = patch("src.launcher_feed.REPORT", self.report)
         report.start()
         self.addCleanup(report.stop)
@@ -35,9 +39,17 @@ class WindowTests(unittest.TestCase):
         plants = patch("launcher.readings", return_value=[])
         self.plants = plants.start()
         self.addCleanup(plants.stop)
+        attempts = patch("src.launcher_dashboard.load_attempts", return_value=([], ""))
+        self.attempts = attempts.start()
+        self.addCleanup(attempts.stop)
+        game = patch("launcher.detect_game", return_value=Mock(kind="closed"))
+        self.detect = game.start()
+        self.addCleanup(game.stop)
         settings = dict(theme="Dark", farming="Already in game")
         with patch("launcher.load_settings", return_value=settings):
             self.window = Launcher()
+        self.initial_section = self.window.bot
+        self.window.select("Trivia")
         self.window.show()
         self.addCleanup(self.window.deleteLater)
         self.addCleanup(self.window.close)
@@ -48,12 +60,191 @@ class WindowTests(unittest.TestCase):
             self.addCleanup(mocked.stop)
             setattr(self, name, mocked.start())
 
+    def test_home_is_the_start_page_and_never_launches_a_bot_by_itself(self):
+        from src.trivia_history import Recent
+        w = self.window
+        self.assertEqual(self.initial_section, "home")
+        self.read_history.return_value = Recent(10, frozenset({"one", "two"}), elapsed_seconds=85)
+        w.select("Home")
+        self.assertTrue(w.dashboard.isVisible())
+        self.assertTrue(w.sidebar.items["Home"].isChecked())
+        self.assertTrue(w.bot_panel.isHidden())
+        tile = w.dashboard.rows["Trivia"]
+        self.assertEqual((tile.value.text(), tile.meter.fraction, tile.meter.segments), ("2/10 quizzes", .2, 10))
+        self.assertEqual(tile.primary.text(), "01:25")
+        self.assertEqual(tile.when.text(), "Resume Trivia")
+        w.toggle_run()
+        tile.click()
+        self.assertFalse(w.dashboard.clock.isActive())
+        self.assertEqual(w.bot, "trivia")
+        self.assertEqual(w.action.text(), "Resume Trivia")
+        w.schedule.set_plan(True, reason="expired")
+        w.select("Home")
+        garden = w.dashboard.rows["Gardening"]
+        self.assertEqual(garden.caption.text(), "Missed visit")
+        self.assertEqual(garden.primary.text(), "Check now")
+        with patch("launcher.detect_game", return_value=Mock(kind="closed")):
+            garden.click()
+            self.assertEqual(w.bot, "gardening")
+            self.assertTrue(w.garden.missed.isVisible())
+        self.start_process.assert_not_called()
+
+    def test_home_widgets_use_small_icons_and_fit_both_themes(self):
+        w = self.window
+        w.select("Home")
+        for theme in ("Light", "Dark"):
+            w.change_theme(theme)
+            self.app.processEvents()
+            images = []
+            bottom = -1
+            for name, row in w.dashboard.rows.items():
+                image = row.symbol.pixmap()
+                self.assertFalse(image.isNull(), name)
+                self.assertLessEqual(image.deviceIndependentSize().width(), 22)
+                self.assertLessEqual(image.deviceIndependentSize().height(), 22)
+                self.assertFalse(row.symbol.geometry().intersects(row.title.geometry()))
+                if row.meter:
+                    self.assertFalse(row.meter.geometry().intersects(row.value.geometry()))
+                    self.assertFalse(row.primary.geometry().intersects(row.caption.geometry()))
+                    self.assertGreater(row.primary.font().pixelSize(), row.title.font().pixelSize())
+                self.assertGreater(row.geometry().top(), bottom)
+                bottom = row.geometry().bottom()
+                pixels = image.toImage()
+                self.assertTrue(pixels.allGray(), name)
+                self.assertEqual(pixels.pixelColor(0, 0).alpha(), 0)
+                self.assertNotIn(pixels, images)
+                images.append(pixels)
+            self.assertEqual(len(images), 4)
+        self.start_process.assert_not_called()
+
+    def test_home_widgets_report_real_state_and_do_not_start_workers(self):
+        from src.garden_status import PlantReading
+        from src.pet_builds import EXAMPLE
+        from src.trivia_history import Recent
+        w = self.window
+        garden, trivia, farm, pets = (w.dashboard.rows[name] for name in
+                                      ("Gardening", "Trivia", "Farming", "Pets"))
+        with patch("launcher.time.time", return_value=4600) as now:
+            self.plants.return_value = [PlantReading(1000, "Young", progress=50,
+                needs=("None currently",), pests="None currently")]
+            self.read_history.return_value = Recent(10, frozenset(range(10)), 80000, 726)
+            w.pets.builds = [EXAMPLE]
+            w.select("Home")
+            self.assertEqual(trivia.value.text(), "10/10 quizzes")
+            self.assertIn("12:06", trivia.note.text())
+            self.assertEqual(trivia.caption.text(), "Estimated reset")
+            self.assertEqual(trivia.primary.text(), "20:56:40")
+            self.assertIn("11%", garden.value.text())
+            self.assertAlmostEqual(garden.meter.fraction, .1105)
+            self.assertIn("Elder", garden.note.text())
+            self.assertEqual(pets.value.text(), EXAMPLE.name)
+            self.assertEqual([int(v.text()) for v in pets.caps], list(EXAMPLE.caps))
+            self.assertTrue(w.game_timer.isActive())
+            for kind in ("launcher", "client", "multiple", "unknown", "closed"):
+                self.detect.return_value.kind = kind
+                w.refresh_game()
+                self.assertEqual(farm.session, kind)
+            now.return_value = 60000
+            w.refresh_overview(reuse=True)
+            self.assertAlmostEqual(garden.meter.fraction, .1628)
+            self.assertEqual(garden.primary.text(), "Check now")
+            self.plants.return_value = []
+            w.pets.builds = []
+            self.read_history.side_effect = RuntimeError
+            w.refresh_overview()
+            self.assertEqual(garden.primary.text(), "No scan yet")
+            self.assertEqual(trivia.primary.text(), "Unavailable")
+            self.assertEqual(pets.value.text(), "No saved goals")
+            w.dashboard.rows["Trivia"].click()
+            self.assertFalse(w.game_timer.isActive())
+            self.start_process.assert_not_called()
+
+    def test_home_countdown_refreshes_at_expiry_without_polling_storage_each_second(self):
+        from src.trivia_history import Recent
+        w = self.window
+        self.read_history.return_value = Recent(10, frozenset(range(10)), 4602, 726)
+        with patch("launcher.time.time", return_value=4600) as now:
+            w.select("Home")
+            tile = w.dashboard.rows["Trivia"]
+            self.assertEqual(tile.primary.text(), "00:00:02")
+            self.assertTrue(w.dashboard.clock.isActive())
+            self.read_history.reset_mock()
+            now.return_value = 4601
+            w.dashboard.tick()
+            self.assertEqual(tile.primary.text(), "00:00:01")
+            self.read_history.assert_not_called()
+            self.read_history.return_value = Recent()
+            now.return_value = 4602
+            w.dashboard.tick()
+            self.read_history.assert_called_once()
+            self.assertEqual(tile.primary.text(), "Ready")
+            self.assertEqual(tile.caption.text(), "")
+            self.assertIsNone(tile.deadline)
+            self.assertEqual(tile.meter.fraction, 0)
+            self.start_process.assert_not_called()
+
+    def test_history_is_only_inside_trivia_and_no_worker_actions(self):
+        from datetime import datetime
+        from src.trivia_stats import Attempt
+        w = self.window
+        self.attempts.return_value = ([Attempt(datetime.now(), 61, 2, 0, "Failed", "Test reason.")
+                                       for _ in range(5)], "")
+        w.select("Home")
+        self.assertFalse(w.history_button.isVisible())
+        self.attempts.assert_not_called()
+        w.dashboard.rows["Trivia"].click()
+        w.history_button.click()
+        self.assertTrue(w.history.isVisible())
+        self.assertEqual([v.text() for v in w.history.values], ["10", "100", "05:05"])
+        self.assertEqual(w.history.range.text(), "1–4 of 5")
+        w.history.rows[0][0].click()
+        self.assertTrue(w.history.detail.isVisible())
+        self.assertIn("Test reason", w.history.detail.text())
+        w.history.next.click()
+        self.assertTrue(w.history.detail.isHidden())
+        self.assertEqual(w.history.range.text(), "5–5 of 5")
+        self.assertFalse(w.history.next.isEnabled())
+        w.history.prev.click()
+        w.back.click()
+        self.assertEqual(w.heading.text(), "Trivia")
+        w.history_button.click()
+        w.toggle_run()
+        self.assertFalse(w.action.isVisible())
+        w.escape_panel()
+        self.assertTrue(w.action.isVisible())
+        self.assertEqual(w.heading.text(), "Trivia")
+        self.assertTrue(w.history.isHidden())
+        self.start_process.assert_not_called()
+
+    def test_history_weeks_are_independent_of_run_list_and_empty_state(self):
+        from datetime import datetime, timedelta
+        from src.trivia_stats import Attempt
+        w = self.window
+        w.history_button.click()
+        self.assertTrue(w.history.empty.isVisible())
+        self.assertFalse(w.history.earlier.isEnabled())
+        w.back.click()
+        now = datetime.now()
+        self.attempts.return_value = ([Attempt(now, 60, 3, 7, "Completed", "Finished"),
+                                       Attempt(now - timedelta(days=7), 61, 7, 0, "Failed", "Stopped")], "")
+        w.history_button.click()
+        self.assertFalse(w.history.empty.isVisible())
+        self.assertEqual(w.history.values[0].text(), "3")
+        w.history.earlier.click()
+        self.assertFalse(w.history.earlier.isEnabled())
+        self.assertEqual(w.history.values[0].text(), "7")
+        self.assertEqual(w.history.range.text(), "1–2 of 2")
+        w.history.later.click()
+        self.assertFalse(w.history.later.isEnabled())
+        self.assertEqual(w.history.values[0].text(), "3")
+        self.start_process.assert_not_called()
+
     def test_frame_and_activity(self):
         w = self.window
         self.assertTrue(w.windowFlags() & Qt.FramelessWindowHint)
         self.assertFalse(w.windowFlags() & Qt.WindowMaximizeButtonHint)
         controls = {b.objectName(): b for b in w.bar.findChildren(QPushButton)}
-        self.assertEqual(set(controls), {"settings", "minimize", "close"})
+        self.assertEqual(set(controls), {"menu", "settings", "minimize", "close"})
         compact = w.size()
         controls["minimize"].click()
         self.assertTrue(w.isMinimized())
@@ -80,28 +271,549 @@ class WindowTests(unittest.TestCase):
                 patch("launcher.sys.argv", ["launcher.py"]), \
                 patch("launcher.QApplication") as app, patch("launcher.Launcher") as window:
             window.return_value.auto_timer.isActive.return_value = False
+            window.return_value.overlay.active = False
             app.return_value.exec.side_effect = during_event_loop
             with self.assertRaises(SystemExit) as exit_result:
                 launcher.main()
             self.assertEqual(exit_result.exception.code, 0)
             window.return_value.show.assert_called_once()
+            window.return_value.restore_reload.assert_not_called()
         self.assertTrue(lock.tryLock(0))
         lock.unlock()
 
-    def test_bot_dropdown_and_game_mode(self):
+    def test_pets_collection_and_guide(self):
+        from src.launcher_collection import Dot, Portrait
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet
+        w = self.window
+        w.select("Pets")
+        p = w.pets
+        lib = p.library
+        self.addCleanup(p.switch, "Goal")
+        self.addCleanup(setattr, lib, "pets", lib.pets)
+        pet = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                  EXAMPLE.caps, EXAMPLE.talents[:2], "Locked")
+        lib.pets = [pet]
+        p.tabs["Collection"].click()
+        self.assertTrue(lib.isVisible())
+        self.assertTrue(lib.legend.isVisible())
+        self.assertFalse(any("import" in b.text().lower() for b in lib.findChildren(QPushButton)))
+        row = lib.view.widget().findChild(QPushButton, "petTile")
+        self.assertTrue(row.findChild(Portrait).placeholder)
+        self.assertEqual([d.color for d in row.findChildren(Dot)], ["success"] * 2 + ["track"] * 3)
+        self.assertIn("Rank 1", row.accessibleName())
+        row.click()
+        self.assertFalse(lib.legend.isVisible())
+        lib.primary.click()
+        self.assertTrue(lib.guide)
+        self.assertEqual(lib.review, pet)
+        self.assertEqual(lib.goal, EXAMPLE)
+        lines = [label.text() for label in lib.view.widget().findChildren(QLabel) if label.text()]
+        self.assertEqual(len(lines), 2)
+        self.assertIn("Scout", lines[0])
+        self.assertIn("kiosk", lines[1])
+        self.assertFalse(lib.note.isVisible())
+        lib.primary.click()
+        self.assertFalse(lib.guide)
+        self.assertEqual(lib.selected, pet)
+        self.assertTrue(w.back.isVisible())
+        w.back.click()
+        self.assertFalse(w.back.isVisible())
+        self.assertIsNone(lib.selected)
+        self.assertIsNone(lib.worker)
+        self.start_process.assert_not_called()
+
+    def test_pet_header_back_and_escape_restore_the_gallery_position(self):
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet
+        w = self.window
+        w.select("Pets")
+        lib = w.pets.library
+        lib.pets = [Pet(f"Scout {i}", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                        EXAMPLE.caps, EXAMPLE.talents[:2], "Locked") for i in range(18)]
+        w.pets.switch("Collection")
+        self.app.processEvents()
+        bar = lib.view.verticalScrollBar()
+        bar.setValue(360)
+        for go_back in (w.back.click, w.escape_panel):
+            self.assertTrue(w.back.isHidden())
+            lib.view.widget().findChildren(QPushButton, "petTile")[9].click()
+            self.assertTrue(w.back.isVisible())
+            self.assertTrue(w.escape.isEnabled())
+            self.assertEqual(bar.value(), 0)
+            go_back()
+            self.app.processEvents()
+            self.assertIsNone(lib.selected)
+            self.assertEqual(bar.value(), 360)
+            self.assertFalse(w.escape.isEnabled())
+
+    def test_pet_scan_saves_only_the_portrait_and_shows_talent_dots(self):
+        from base64 import b64encode
+        from dataclasses import asdict
+        from types import SimpleNamespace
+        import cv2
+        import numpy as np
+        from src.launcher_collection import Dot, Portrait
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet, portrait_path
+        from src.utils.pet_scan import portrait_png
+
+        self.window.select("Pets")
+        panel = self.window.pets
+        panel.switch("Collection")
+        lib = panel.library
+        pet = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                  EXAMPLE.caps, ("Fire-Giver", "Fire-Boon"), "Locked")
+        frame = np.zeros((1060, 1200, 3), np.uint8)
+        frame[20:266, 43:287] = (100, 75, 60)
+        data = portrait_png(SimpleNamespace(image=frame))
+        with patch("src.launcher_collection.QProcess") as process:
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [
+                json.dumps(dict(pet=asdict(pet), portrait=b64encode(data).decode())).encode(),
+                b'{"complete": true}']
+            lib.start()
+            lib.finished(0)
+        saved = cv2.imread(str(portrait_path(lib.path, pet)))
+        self.assertTrue((saved == (100, 75, 60)).all())
+        tile = lib.view.widget().findChild(QPushButton, "petTile")
+        photo = tile.findChild(Portrait)
+        self.assertFalse(photo.placeholder)
+        self.assertEqual(photo.width(), photo.height())
+        self.assertEqual(photo.pixmap().toImage().pixelColor(0, 0).alpha(), 255)
+        self.assertEqual([d.color for d in tile.findChildren(Dot)],
+                         ["success", "error", "track", "track", "track"])
+        self.assertTrue(lib.view.isEnabled())
+        self.assertEqual(lib.result["title"], "Scan complete")
+        self.assertEqual(self.window.game_monitor.detail.text(), "1 pet saved.")
+        self.assertNotIn(b64encode(data).decode(), lib.report.read_text(encoding="utf-8"))
+
+    def test_pet_scan_widget_and_failure_survive_gallery_refresh(self):
+        from src.desktop import pets_state
+        w = self.window
+        w.select("Pets")
+        w.pets.switch("Collection")
+        lib, monitor = w.pets.library, w.game_monitor
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("launcher.QApplication.alert") as alert, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, False, True, False, False]
+            worker.readLine.side_effect = [
+                b'{"progress":"Opening Full Talent View"}',
+                b'{"error":"The control moved."}']
+            lib.start()
+            lib.read_output()
+            self.assertTrue(monitor.timer.isActive() and monitor.stop_hint.isVisible())
+            self.assertTrue(w.isHidden())
+            self.assertEqual(monitor.detail.text(), "Opening Full Talent View\n0 verified")
+            lib.finished(1)
+            alert.assert_called_once_with(w)
+            self.assertTrue(w.isVisible() and monitor.notice_timer.isActive())
+            self.assertFalse(monitor.timer.isActive() or monitor.stop_hint.isVisible())
+            self.assertEqual(monitor.title.text(), "Scan failed")
+            w.pets.switch("Guide")
+            w.pets.switch("Collection")
+            self.assertIn("The control moved.", lib.note.text())
+            self.assertEqual(pets_state(w.pets)["scanResult"]["level"], "error")
+            events = [json.loads(line) for line in lib.report.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(events[-1]["exit_code"], 1)
+            self.assertEqual(events[-2]["message"], "The control moved.")
+            lib.start()
+            self.assertFalse(monitor.notice_timer.isActive())
+            self.assertTrue(monitor.stop_hint.isVisible())
+            self.assertIsNone(lib.result)
+            w.stop()
+            worker.write.assert_called_once_with(b"STOP\n")
+            lib.finished(1)
+            self.assertEqual(lib.result["title"], "Scan stopped")
+            self.assertNotIn("control moved", lib.report.read_text(encoding="utf-8"))
+            alert.assert_called_once()
+
+    def test_pet_scan_partial_result_when_capture_exclusion_unavailable(self):
+        from dataclasses import asdict
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet, load_collection
+        pet = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                  EXAMPLE.caps, EXAMPLE.talents[:2], "Locked")
+        w = self.window
+        w.select("Pets")
+        w.pets.switch("Collection")
+        lib, monitor = w.pets.library, w.game_monitor
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("launcher.QApplication.alert"), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=False):
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(pet))).encode(),
+                                           b'{"error":"Next pet unreadable."}']
+            lib.start()
+            self.assertTrue(monitor.isHidden())
+            lib.finished(1)
+            self.assertTrue(monitor.isVisible())
+            self.assertEqual(monitor.title.text(), "Scan incomplete")
+            self.assertEqual(monitor.detail.text(), "1 pet saved. Next pet unreadable.")
+            self.assertEqual(load_collection(lib.path), [pet])
+
+    def test_pet_scan_conflict_keeps_old_portrait_and_saves_new_pet(self):
+        from dataclasses import asdict, replace
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet, load_collection, merge_collection, portrait_path, save_portrait
+        old = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                  EXAMPLE.caps, EXAMPLE.talents[:2], "Locked")
+        changed = replace(old, caps=(old.caps[0] - 1, *old.caps[1:]))
+        new = replace(old, name="Remy")
+        w = self.window
+        w.select("Pets")
+        w.pets.switch("Collection")
+        lib = w.pets.library
+        merge_collection(lib.path, [old])
+        save_portrait(lib.path, old, b"original")
+        with patch("src.launcher_collection.QProcess") as process, patch("launcher.QApplication.alert"):
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(changed), portrait="bmV3")).encode(),
+                                           json.dumps(dict(pet=asdict(new))).encode(), b'{"complete":true}']
+            lib.start()
+            lib.finished(0)
+            self.assertEqual(lib.result["title"], "Scan incomplete")
+            self.assertIn("1 pet saved. Kept saved Scout", lib.result["detail"])
+            self.assertEqual(load_collection(lib.path), [old, new])
+            self.assertEqual(portrait_path(lib.path, old).read_bytes(), b"original")
+
+    def test_pets_collection_and_guide_rerank_after_goal_change(self):
+        from dataclasses import replace
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet
+        w = self.window
+        w.select("Pets")
+        p = w.pets
+        lib = p.library
+        self.addCleanup(p.show_build, EXAMPLE)
+        self.addCleanup(p.switch, "Goal")
+        scout = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                    EXAMPLE.caps, EXAMPLE.talents[:2], "Locked")
+        ace = replace(scout, name="Ace", talents=("Fire-Boon", "Fire-Giver"))
+        lib.pets = [ace, scout]
+        for goal, expected in [(EXAMPLE, scout), (replace(EXAMPLE, talents=(
+                "Fire-Boon", *EXAMPLE.talents[1:])), ace)]:
+            p.switch("Goal")
+            p.show_build(goal)
+            p.switch("Collection")
+            row = lib.view.widget().findChildren(QPushButton, "petTile")[0]
+            self.assertTrue(row.accessibleName().startswith(expected.name))
+            p.switch("Guide")
+            self.assertEqual(lib.review, expected)
+            lib.primary.click()
+            self.assertEqual(lib.selected, expected)
+        self.start_process.assert_not_called()
+
+    def test_pets_icons_and_rounded_popups(self):
+        from src.launcher_pets import stat_icon
+        from src.pet_builds import RULES
+        for effect in {rule.effect for rule in RULES.values()}:
+            self.assertFalse(stat_icon(effect).pixmap(22, 22).isNull(), effect)
+        w = self.window
+        w.select("Pets")
+        p = w.pets
+        self.addCleanup(p.show_build, p.original)
+        field = p.choices[0]
+        self.assertIs(p.icons[0].parentWidget(), field)
+        self.assertEqual(p.icons[0].toolTip(), "Damage")
+        field.setEditText("Unknown")
+        self.assertTrue(p.icons[0].pixmap().isNull())
+        field.setEditText("Armor Piercer")
+        self.assertEqual(p.icons[0].toolTip(), "Pierce")
+        for theme in ("Dark", "Light"):
+            w.change_theme(theme)
+            field.showPopup()
+            popup = field.view().window()
+            self.assertTrue(popup.isVisible())
+            self.assertEqual(popup.grab().toImage().pixelColor(0, 0).alpha(), 0)
+            field.hidePopup()
+            completer = field.completer()
+            completer.setCompletionPrefix("dealer")
+            completer.complete()
+            view = completer.popup()
+            self.assertTrue(view.isVisible())
+            image = view.grab().toImage()
+            self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+            self.assertEqual(image.pixelColor(image.width() // 2, 2).alpha(), 255)
+            view.hide()
+
+    def test_pets_local_editor(self):
+        from src.launcher_pets import PetPanel
+        from src.pet_builds import EXAMPLE, MAX_CAPS
+        w = self.window
+        w.select("Pets")
+        p = w.pets
+        self.addCleanup(p.show_build, EXAMPLE)
+        self.assertTrue(p.isVisible())
+        self.assertFalse(w.action.isVisible())
+        w.toggle_run()
+        self.start_process.assert_not_called()
+        self.assertEqual(p.build(), EXAMPLE)
+        self.assertEqual(p.save.text(), "Save goal")
+        self.assertTrue(p.open.isVisible())
+        self.assertEqual(p.open.text(), EXAMPLE.name)
+        self.assertEqual(p.results[0].text(), "+11% damage")
+        self.assertFalse(p.path.exists())
+        self.assertIn("+25% Fire damage", p.total.toolTip())
+        p.caps[0].setValue(220)
+        self.assertEqual(p.results[0].text(), "+10% damage · 11% max")
+        self.assertEqual(p.results[1].text(), "+7% damage")
+        self.assertIn("2 of 6", p.note.text())
+        w.select("Trivia")
+        self.assertFalse(p.open.isVisible())
+        self.assertTrue(w.action.isVisible())
+        w.select("Pets")
+        self.assertEqual(p.caps[0].value(), 220)
+        p.fill_caps()
+        self.assertEqual(p.build().caps, MAX_CAPS)
+        p.choices[-1].setEditText("mighty")
+        self.assertFalse(p.save.isEnabled())
+        p.choices[-1].setEditText("Spell-Defying")
+        p.save.click()
+        self.assertEqual(w.current_status[0], "Saved locally")
+        self.assertTrue(p.open.isVisible())
+        self.assertEqual(p.open.text(), p.build().name)
+        first = p.build()
+        p.new()
+        self.assertFalse(p.save.isEnabled())
+        p.body.setEditText("Another pet")
+        p.name.setText(first.name.lower())
+        for box, name in zip(p.choices, first.talents):
+            box.setEditText(name)
+        self.assertFalse(p.save.isEnabled())
+        p.name.setText("Second")
+        p.choices[1].setEditText("Incredibly Infallible")
+        self.assertIn("Partial", p.note.text())
+        p.save.click()
+        restored = PetPanel()
+        self.addCleanup(restored.deleteLater)
+        self.assertEqual(restored.build(), p.build())
+        self.assertEqual(restored.builds, [p.build(), first])
+        self.assertEqual(restored.build().body, "Another pet")
+        self.assertEqual(restored.build().jewel, "")
+
+        def open_first():
+            menu = self.app.activePopupWidget()
+            menu.setActiveAction(menu.actions()[1])
+            QTest.keyClick(menu, Qt.Key_Return)
+            menu.close()
+
+        QTimer.singleShot(0, open_first)
+        p.open.click()
+        self.assertEqual(p.build(), first)
+        p.show_build(p.builds[0])
+        p.name.setText("Renamed")
+        p.save.click()
+        self.assertEqual(len(p.builds), 2)
+        from PySide6.QtWidgets import QMessageBox
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            p.remove.click()
+        self.assertEqual(p.build(), first)
+        self.assertEqual(p.builds, [first])
+
+    def test_pet_header_switches_goals_across_gallery_detail_and_guide(self):
+        from dataclasses import replace
+        from PySide6.QtWidgets import QMessageBox
+        from src.pet_builds import EXAMPLE
+        from src.pet_collection import Pet
+        w = self.window
+        w.select("Pets")
+        panel = w.pets
+        lib = panel.library
+        other = replace(EXAMPLE, name="Second", talents=("Fire-Boon", *EXAMPLE.talents[1:]))
+        panel.builds = [EXAMPLE, other]
+        scout = Pet("Scout", EXAMPLE.body, "Adult", 0, 525, (1,) * 5,
+                    EXAMPLE.caps, EXAMPLE.talents[:2], "Locked")
+        ace = replace(scout, name="Ace", talents=other.talents[:2])
+        lib.pets = [scout, ace]
+
+        def pick(index):
+            def choose():
+                menu = self.app.activePopupWidget()
+                menu.setActiveAction(menu.actions()[index])
+                QTest.keyClick(menu, Qt.Key_Return)
+            QTimer.singleShot(0, choose)
+            panel.open.click()
+
+        panel.switch("Collection")
+        pick(1)
+        self.assertEqual(lib.goal, other)
+        tiles = lib.view.widget().findChildren(QPushButton, "petTile")
+        self.assertTrue(tiles[0].accessibleName().startswith("Ace"))
+        tiles[0].click()
+        self.assertTrue(lib.matches.accessibleName().startswith("2 match"))
+        pick(0)
+        self.assertEqual(lib.selected, ace)
+        self.assertTrue(lib.matches.accessibleName().startswith("1 match · 1 off goal"))
+        self.assertTrue(w.back.isVisible())
+        w.back.click()
+        panel.switch("Guide")
+        self.assertEqual(lib.review, scout)
+        pick(1)
+        self.assertEqual(lib.review, ace)
+        self.assertEqual(panel.page, "Guide")
+        panel.scan_busy(True)
+        self.assertFalse(panel.open.isEnabled())
+        panel.scan_busy(False)
+        pick(-1)
+        self.assertEqual(panel.page, "Goal")
+        panel.name.setText("In progress")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel):
+            pick(0)
+        self.assertEqual(panel.name.text(), "In progress")
+        self.assertFalse(panel.path.exists())
+        panel.show_build(EXAMPLE)
+
+    def test_pets_storage_failures_and_unsaved_changes(self):
+        from src.launcher_pets import PetPanel
+        from PySide6.QtWidgets import QMessageBox
+        p = self.window.pets
+        self.addCleanup(p.show_build, p.original)
+        p.name.setText("My draft")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel):
+            p.new()
+            self.assertEqual(p.name.text(), "My draft")
+            self.assertFalse(self.window.close())
+        with patch("src.launcher_pets.save_builds", side_effect=OSError):
+            p.save.click()
+        self.assertIn("write", p.note.text())
+        self.assertFalse(p.builds)
+        p.path.write_text("broken", encoding="utf-8")
+        restored = PetPanel()
+        self.addCleanup(restored.deleteLater)
+        self.assertFalse(restored.save.isEnabled())
+        self.assertEqual(restored.status[0], "File error")
+        self.assertEqual(p.path.read_text(encoding="utf-8"), "broken")
+
+    def test_shadow_surrounds_shell_without_filtering_content(self):
+        w = self.window
+        for theme in ("Dark", "Light"):
+            w.change_theme(theme)
+            self.app.processEvents()
+            shell = w.shell.geometry()
+            self.assertEqual(w.shadow_surface.geometry(), shell)
+            self.assertIsNone(w.shell.graphicsEffect())
+            image = w.grab().toImage()
+            scale = image.devicePixelRatio()
+            def sample(offset):
+                return image.pixelColor(round((shell.center().x()) * scale),
+                                        round((shell.bottom() + offset) * scale))
+            self.assertEqual(sample(0).name(), w.colors["surface"])
+            self.assertGreater(sample(2).alpha(), sample(9).alpha())
+            self.assertLess(sample(2).alpha(), 255)
+
+    def test_sidebar_slides_left_and_closes_on_escape(self):
+        w = self.window
+        area = w.screen().availableGeometry()
+        w.move(area.left() + 10, area.top() + 10)
+        original = w.geometry()
+        shell = w.shell.geometry()
+        self.assertTrue(w.sidebar.isHidden())
+        self.assertIsInstance(w.heading, QLabel)
+        w.bar.menu.click()
+        self.assertTrue(w.sidebar.isVisible())
+        self.assertTrue(w.sidebar.items["Trivia"].isChecked())
+        w.slide.setCurrentTime(w.slide.duration() // 2)
+        self.assertEqual(w.geometry(), original)
+        self.assertEqual(w.shell.geometry(), shell)
+        self.assertFalse(w.sidebar.overlay)
+        self.assertGreater(w.sidebar.exposed, 0)
+        self.assertLess(w.sidebar.exposed, w.sidebar.WIDTH)
+        drawer = w.sidebar.drawer
+        self.assertGreater(drawer.x(), w.sidebar.GUTTER)
+        self.assertEqual(drawer.y(), w.sidebar.INSET)
+        self.assertEqual(drawer.height(), w.shell.height() - 2 * w.sidebar.INSET)
+        self.assertEqual(w.sidebar.shade.geometry().right() + 1, w.shell.x())
+        w.slide.setCurrentTime(w.slide.duration())
+        self.assertEqual(w.geometry(), original)
+        self.assertEqual(w.shell.geometry(), shell)
+        self.assertEqual(drawer.x(), w.sidebar.GUTTER)
+        self.assertEqual(drawer.geometry().right() + 1, w.shell.x())
+        self.assertTrue(drawer.graphicsEffect().isEnabled())
+        self.app.processEvents()
+        QTest.keyClick(w.sidebar.items["Trivia"], Qt.Key_Escape)
+        w.slide.setCurrentTime(0)
+        self.assertTrue(w.sidebar.isHidden())
+        self.assertFalse(w.bar.menu.isChecked())
+        self.assertEqual(w.geometry(), original)
+
+    def test_sidebar_reversals_leave_main_window_and_menu_unchanged(self):
+        w = self.window
+        w.move(w.screen().availableGeometry().topLeft())
+        self.app.processEvents()
+        original, shell = w.geometry(), w.shell.geometry()
+        for theme in ("Dark", "Light"):
+            w.change_theme(theme)
+            w.setFocus()
+            before = w.shell.grab().toImage()
+            end = w.slide.duration()
+            for tick in (end // 2, end // 4, end, 0, end, 0):
+                w.bar.menu.click()
+                w.slide.setCurrentTime(tick)
+                self.assertEqual(w.geometry(), original)
+                self.assertEqual(w.shell.geometry(), shell)
+                self.assertEqual(w.shell.grab().toImage(), before)
+            self.assertTrue(w.sidebar.isHidden())
+
+    def test_sidebar_at_screen_edge_and_during_settings(self):
+        w = self.window
+        area = w.screen().availableGeometry()
+        w.move(area.left() + 12 - w.sidebar.WIDTH, area.top() + 10)
+        original = w.geometry()
+        w.bar.menu.click()
+        w.bar.menu.click()
+        self.assertTrue(w.sidebar.isHidden())
+        w.bar.menu.click()
+        w.slide.setCurrentTime(w.slide.duration())
+        self.assertEqual(w.geometry(), original)
+        self.assertTrue(w.sidebar.overlay)
+        self.assertEqual(w.sidebar.x(), w.shell.x())
+        self.assertGreaterEqual(w.sidebar.y(), w.bar.height())
+        self.assertTrue(w.sidebar.scrim.isVisible())
+        w.sidebar.scrim.click()
+        w.slide.setCurrentTime(0)
+        self.assertTrue(w.sidebar.isHidden())
+        w.bar.menu.click()
+        w.slide.setCurrentTime(w.slide.duration())
+        w.sidebar.items["Pets"].click()
+        w.slide.setCurrentTime(0)
+        self.assertEqual(w.heading.text(), "Pets")
+        self.assertTrue(w.pets.isVisible())
+        self.assertEqual(w.x(), original.x())
+        self.assertEqual(w.width(), original.width())
+        w.bar.menu.click()
+        w.slide.setCurrentTime(w.slide.duration() // 2)
+        with patch("src.account.account_name", return_value=None):
+            w.bar.settings.click()
+        self.assertTrue(w.sidebar.isHidden())
+        self.assertFalse(w.bar.menu.isEnabled())
+        self.assertEqual(w.width(), original.width())
+        w.toggle_settings()
+        self.assertTrue(w.bar.menu.isEnabled())
+        self.assertTrue(w.pets.isVisible())
+        self.start_process.assert_not_called()
+
+    def test_sidebar_and_game_mode(self):
         w = self.window
         self.assertFalse(w.mode.isVisible())
         self.assertTrue(w.progress.isVisible())
         self.assertFalse(hasattr(w, "delay"))
 
-        def choose_last():
-            menu = self.app.activePopupWidget()
-            QTest.keyClick(menu, Qt.Key_Down)
-            QTest.keyClick(menu, Qt.Key_Down)
-            QTest.keyClick(menu, Qt.Key_Return)
-
-        QTimer.singleShot(0, choose_last)
-        w.selector.click()
+        w.bar.menu.click()
+        w.slide.setCurrentTime(w.slide.duration())
+        self.app.processEvents()
+        QTest.keyClick(w.sidebar.items["Trivia"], Qt.Key_Down)
+        QTest.keyClick(w.sidebar.items["Gardening"], Qt.Key_Down)
+        self.assertTrue(w.sidebar.items["Farming"].hasFocus())
+        QTest.keyClick(w.sidebar.items["Farming"], Qt.Key_Return)
+        w.slide.setCurrentTime(0)
+        self.assertTrue(w.sidebar.isHidden())
+        self.assertTrue(w.sidebar.items["Farming"].isChecked())
         self.assertEqual(w.bot, "farming")
         self.assertEqual(w.mode.label.text(), "Already in game")
         self.assertTrue(w.mode.isVisible())
@@ -111,13 +823,13 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.settings["farming"], "Full workflow")
         self.save_settings.assert_called_once()
         w.action.click()
-        self.assertFalse(w.selector.isEnabled())
+        self.assertFalse(w.bar.menu.isEnabled())
         w.action.click()
         self.process.stdin.write.assert_called_once_with("STOP\n")
         self.process.poll.return_value = 1
         w.output.put(None)
         w.poll()
-        self.assertTrue(w.selector.isEnabled())
+        self.assertTrue(w.bar.menu.isEnabled())
         self.start_process.assert_called_once()
 
     def test_game_runs_show_passive_panel_and_restore_launcher(self):
@@ -188,6 +900,101 @@ class WindowTests(unittest.TestCase):
             w.select("Farming")
             self.assertFalse(w.game_timer.isActive())
             self.assertTrue(w.mode.isVisible())
+
+    def test_debug_tools_keep_gardening_idle_and_restore_the_view(self):
+        from src.garden_status import PlantReading
+        w = self.window
+        self.assertTrue(w.debug_button.isHidden())
+        with patch("launcher.time.time", return_value=1000) as clock:
+            self.plants.return_value = [
+                PlantReading(1000, "Young", progress=15, needs=("None currently",), pests="None currently")]
+            w.select("Gardening")
+            w.auto_switch.click()
+            due = w.schedule.due
+            w.debug_button.click()
+            self.assertTrue(w.debug.isVisible())
+            self.assertFalse(w.action.isVisible())
+            w.toggle_run()
+            clock.return_value = due
+            w.check_auto()
+            self.assertEqual(w.schedule.blocker, "busy")
+            self.assertEqual(w.schedule.due, due)
+            self.start_process.assert_not_called()
+            w.debug.back.click()
+            self.assertTrue(w.action.isVisible())
+            self.assertTrue(w.game_timer.isActive())
+            w.debug_button.click()
+            w.bar.controls["close"].click()
+            self.assertTrue(w.isVisible())
+            self.assertTrue(w.debug.isHidden())
+            self.assertEqual(w.bot, "gardening")
+            w.auto_switch.click()
+
+    def test_mock_activity_survives_failure_before_first_preview(self):
+        w = self.window
+        w.select("Gardening")
+        w.debug_button.click()
+        d = w.debug
+        path = self.report.parent / "mock" / "cycle.json"
+        with patch.object(d, "last_path", return_value=path), \
+                patch("src.launcher_garden_debug.QProcess") as worker, patch.object(d, "monitor"):
+            d.start.click()
+            process = worker.return_value
+            self.assertTrue(d.log.isVisible())
+            self.assertFalse(d.log.copy.isEnabled())
+            process.canReadLine.side_effect = [True, True, True, False]
+            process.readLine.side_effect = [b"raw worker output", b'{"step":"Downpour","detail":"Bed found"}',
+                                           b'{"error":"Icon changed"}']
+            d.finished(process)
+            self.assertTrue(d.log.isVisible())
+            self.assertTrue(d.log.copy.isEnabled())
+            self.assertEqual(d.title.text(), "Test stopped")
+            self.assertTrue(d.review.isHidden())
+            self.assertFalse(self.report.exists())
+            self.assertFalse(path.exists())
+            entries = [json.loads(entry) for entry in d.log.history]
+            self.assertEqual([e["title"] for e in entries], ["Starting mock cycle", "Bed found", "Icon changed"])
+            self.assertEqual(entries[-1]["level"], "error")
+            d.back.click()
+            d.log.clear()
+            d.cycle.setChecked(False)
+            self.assertTrue(w.mock_log.isVisible())
+            w.mock_log.click()
+            self.assertTrue(d.log.isVisible())
+            self.assertIn("Icon changed", d.hint.text())
+            self.assertEqual(entries, [json.loads(entry) for entry in d.log.history])
+            self.assertEqual(d.log.rows.topLevelItemCount(), 3)
+            d.activity.click()
+            self.assertTrue(d.instructions.isVisible())
+            self.assertEqual(d.title.text(), "Mock gardening run")
+            d.cycle.click()
+            self.assertTrue(d.activity.isHidden())
+
+    def test_debug_cycle_switch_and_per_spell_results(self):
+        w = self.window
+        w.select("Gardening")
+        w.debug_button.click()
+        d = w.debug
+        self.assertTrue(d.cycle.isChecked())
+        self.assertEqual(d.start.text(), "Start mock cycle")
+        self.assertFalse(any("Shift" in label.text() for row in d.rows for label in row))
+        reports = [dict(spell=spell, canceled=True, title="Coverage estimate",
+                        detail="Test", metrics="Stable") for spell in
+                   ["Downpour", "Flute Ensemble", "Gusty Winds"]]
+        reports[1]["turn"] = dict(key="D", ms=55, dx=-107, dy=3)
+        with patch.object(d, "last_path", return_value=self.report), patch.object(d, "display"):
+            d.result(dict(reports=reports, count=3, seconds=17.4, complete=True))
+            for i in (0, 1, 2, 0):
+                self.assertIn(reports[i]["spell"], d.title.text())
+                if i == 1:
+                    self.assertIn("D for 55 ms", d.hint.text())
+                    self.assertIn("-107 px", d.hint.text())
+                self.assertEqual(d.folder, self.report.parent / str(i))
+                d.next_spell.click()
+            d.cycle.click()
+            self.assertTrue(d.next_spell.isHidden())
+            self.assertEqual(d.start.text(), "Start aim test")
+        self.start_process.assert_not_called()
 
     def test_garden_auto_updates_preferences_and_history(self):
         from src.garden_status import PlantReading
@@ -490,22 +1297,76 @@ class WindowTests(unittest.TestCase):
             w.check_auto()
             self.start_process.assert_not_called()
             self.assertEqual(w.schedule.reason, "expired")
+            self.assertTrue(w.garden.missed.isVisible())
+            self.assertTrue(w.garden.last_scan.isVisible())
+            self.assertEqual(w.current_status, ("Action needed", "warning"))
+            self.assertFalse(w.auto_timer.isActive())
+            w.auto_switch.click()
+            self.assertTrue(w.garden.missed.isHidden())
+            self.assertEqual(w.current_status, ("Ready", "success"))
 
-    def test_trivia_stays_visible_and_tracks_only_finished_quizzes(self):
+    def test_missed_run_from_older_launcher_and_manual_recovery(self):
+        from datetime import datetime
+        from src.garden_auto import GardenAuto
+        from src.garden_status import PlantReading
+        folder = self.report.parent / "old-schedule"
+        folder.mkdir()
+        (folder / "schedule.json").write_text(json.dumps(
+            dict(enabled=True, due=None, observed=None, state="expired")))
+        w, g = self.window, self.window.garden
+        w.schedule = GardenAuto(folder)
+        start = datetime(2026, 12, 13, 17).timestamp()
+        with patch("launcher.time.time", return_value=start+16*3600) as clock:
+            self.plants.return_value = [PlantReading(start, "Young", progress=50,
+                                       needs=("None currently",), pests="None currently")]
+            w.select("Gardening")
+            w.show_auto()
+            self.assertEqual(g.missed.when.text(), "Today, 8:00 AM")
+            self.assertIn(w.action.text(), g.missed.accessibleName())
+            self.assertTrue(g.growth.isVisible())
+            self.assertEqual(g.growth.width(), g.growth.height())
+            self.assertTrue(g.growth.motion.state() == QAbstractAnimation.Running)
+            g.growth.motion.setCurrentTime(g.growth.motion.duration())
+            self.assertEqual(g.growth.percent, 16.28)
+            self.assertEqual(g.note.text(), "paused until visit")
+            clock.return_value += 24*3600
+            w.refresh_game()
+            self.assertEqual(g.missed.when.text(), "Yesterday, 8:00 AM")
+            w.select("Trivia")
+            self.assertFalse(g.missed.isVisible())
+            w.select("Gardening")
+            self.assertTrue(g.missed.isVisible())
+            w.check_auto()
+            self.start_process.assert_not_called()
+            w.action.click()
+            self.start_process.assert_called_once()
+            self.assertTrue(g.missed.isHidden())
+            self.assertTrue(g.last_scan.isHidden())
+            self.assertNotIn("--garden-auto", self.start_process.call_args.args[0])
+            self.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_trivia_monitor_tracks_only_finished_quizzes(self, exclude):
         w = self.window
         original = w.pos()
         w.action.click()
         self.start_process.assert_called_once()
-        self.assertTrue(w.isVisible())
+        panel = w.game_monitor
+        self.assertTrue(w.isHidden())
+        self.assertTrue(panel.isVisible())
+        self.assertTrue(panel.meters.isVisible())
         self.assertFalse(w.isMinimized())
-        self.assertTrue(w.windowFlags() & Qt.WindowStaysOnTopHint)
-        self.assertTrue(w.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        for flag in (Qt.WindowTransparentForInput, Qt.WindowStaysOnTopHint, Qt.WindowDoesNotAcceptFocus):
+            self.assertTrue(panel.windowFlags() & flag)
         for line in ("Loaded 10 trivia quizzes", "Opening quiz 1 of 10",
                      "Reading trivia question 12", "Starting reward claiming process"):
             w.output.put(line)
         w.poll()
         p = w.progress
         self.assertEqual((p.total, p.completed, p.quiz, p.question), (10, 0, 1, 12))
+        self.assertEqual(panel.meters.session, "0 of 10 complete")
         w.output.put("Reward flow completed")
         w.output.put("Reward flow completed")
         w.output.put("Opening quiz 2 of 10")
@@ -514,12 +1375,17 @@ class WindowTests(unittest.TestCase):
         w.output.put("Reading trivia question 4")
         w.poll()
         self.assertEqual(p.caption, "Question 4 of 12")
+        self.assertEqual(panel.meters.quiz, "Quiz 2 of 10")
+        self.assertEqual(panel.meters.question, "Question 4 of 12")
+        self.assertEqual(panel.meters.session, "1 of 10 complete")
         w.log.clear()
         w.stop()
         self.process.poll.return_value = 1
         w.output.put(None)
         w.poll()
         self.assertEqual(w.pos(), original)
+        self.assertTrue(w.isVisible())
+        self.assertTrue(panel.isHidden())
         self.assertFalse(w.windowFlags() & Qt.WindowStaysOnTopHint)
         self.assertFalse(w.windowFlags() & Qt.WindowDoesNotAcceptFocus)
         self.assertEqual((p.completed, p.quiz, p.question), (1, 2, 4))
@@ -527,6 +1393,52 @@ class WindowTests(unittest.TestCase):
         self.assertEqual((p.completed, p.quiz, p.question), (0, 0, 0))
         w.output.put(None)
         w.poll()
+
+    def test_trivia_meter_colors_follow_submissions_and_confirmed_rewards(self):
+        from src.launcher_activity import parse_event
+        from src.launcher_theme import DARK, LIGHT
+        w = self.window
+        p, meters = w.progress, w.game_monitor.meters
+        meters.resize(306, 82)
+
+        def send(line):
+            p.consume(parse_event(line))
+            p.motion.setCurrentTime(p.motion.duration())
+            meters.refresh()
+
+        def check_row(y, count, expected):
+            image = meters.grab().toImage()
+            scale = image.devicePixelRatio()
+            step = (meters.width() + 3) / count
+            actual = [image.pixelColor(int(((i+.5)*step-1.5)*scale), int(y*scale)).name()
+                      for i in range(len(expected))]
+            self.assertEqual(actual, [p.colors[key] for key in expected])
+
+        for colors in (DARK, LIGHT):
+            p.colors = colors
+            p.reset(10, 1)
+            send("Opening quiz 2 of 10")
+            check_row(70, 10, ["success", "active", "track"])
+            check_row(29, 12, ["track"] * 12)
+            send("Reading trivia question 4")
+            check_row(29, 12, ["success"] * 3 + ["active", "track"])
+            send("Trivia selection: scans=2 scan_ms=8 ready_ms=50")
+            check_row(29, 12, ["success"] * 4 + ["track"])
+            send("Reading trivia question 12")
+            check_row(29, 12, ["success"] * 11 + ["active"])
+            send("Trivia selection: scans=1 scan_ms=8 ready_ms=8")
+            check_row(29, 12, ["success"] * 12)
+            check_row(70, 10, ["success", "active", "track"])
+            self.assertEqual(meters.question, "12 of 12 answered")
+            send("Reward flow completed")
+            check_row(70, 10, ["success", "success", "track"])
+            send("Opening quiz 3 of 10")
+            send("Reading trivia question 8")
+            send("Submitted resumed trivia results after 8 questions")
+            self.assertEqual(meters.question, "12 of 12 answered")
+            self.assertEqual(p.completed, 2)
+            send("Reward flow completed")
+            self.assertEqual(p.completed, 3)
 
     def test_theme_change_preserves_bot_and_closes_settings_with_x(self):
         w = self.window
@@ -649,6 +1561,76 @@ class WindowTests(unittest.TestCase):
             w.select("Trivia")
             self.assertTrue(timer.isHidden())
 
+    @patch("launcher.QProcess.startDetached", return_value=(True, 123))
+    def test_ctrl_r_reloads_the_current_section_in_place(self, launch):
+        import launcher
+        w = self.window
+        w.select("Farming")
+        w.move(105, 97)
+        w.activateWindow()
+        self.app.processEvents()
+        args = [str(launcher.ROOT / "launcher.py"), "--reload", "Farming", str(w.x()), str(w.y())]
+        QTest.keyClick(w, Qt.Key_R, Qt.ControlModifier)
+        launch.assert_called_once_with(launcher.sys.executable, args, str(launcher.ROOT))
+        self.assertFalse(w.isVisible())
+        self.assertFalse(w.reload_key.autoRepeat())
+        self.start_process.assert_not_called()
+
+    @patch("launcher.QProcess.startDetached", return_value=(False, 0))
+    def test_reload_does_not_interrupt_workers_or_discard_unsaved_edits(self, launch):
+        w = self.window
+        w.process = self.process
+        w.reload_launcher()
+        self.process.stdin.write.assert_not_called()
+        w.process = None
+        w.debug.worker = Mock()
+        w.reload_launcher()
+        w.debug.worker = None
+        with patch("src.account_settings.account.account_name", return_value=None):
+            w.toggle_settings()
+        w.account.password.setText("unsaved")
+        w.reload_launcher()
+        self.assertEqual(w.account.password.text(), "unsaved")
+        w.toggle_settings()
+        with patch.object(w.pets, "can_discard", return_value=False):
+            w.reload_launcher()
+        launch.assert_not_called()
+        w.reload_launcher()
+        launch.assert_called_once()
+        self.assertTrue(w.isVisible())
+        self.assertFalse(w.reloading)
+
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_single_trivia_action_checks_rewards_during_cooldown(self, exclude):
+        from src.trivia_history import Recent
+        w = self.window
+        w.select("Trivia")
+        self.assertEqual(w.action.text(), "Run Trivia")
+        self.assertTrue(w.action.isVisible())
+        buttons = [b.text() for b in w.findChildren(QPushButton)]
+        self.assertNotIn("Offline replay", buttons)
+        self.assertNotIn("Run practice", buttons)
+        self.read_history.return_value = Recent(2, frozenset({"one", "two"}), 2000000000, 943)
+        w.select("Trivia")
+        self.assertTrue(w.countdown.isVisible())
+        self.assertTrue(w.action.isVisible())
+        self.assertEqual(w.action.text(), "Run Trivia")
+        self.assertFalse(w.action.geometry().intersects(w.countdown.geometry()))
+        self.assertEqual(w.run_timer.display, "15:43")
+        w.action.click()
+        self.assertIn("--retry-completed", self.start_process.call_args.args[0])
+        self.assertTrue(w.countdown.isHidden())
+        self.assertEqual(w.progress.completed, 0)
+        self.assertEqual(w.run_timer.base, 0)
+        w.output.put("Trivia site says come back tomorrow")
+        self.process.poll.return_value = 0
+        w.output.put(None)
+        w.poll()
+        self.assertIn("No reward available", w.status.text())
+        self.assertEqual(w.run_timer.display, "15:43")
+        self.assertTrue(w.countdown.isVisible())
+        self.assertEqual(w.progress.completed, 2)
+
     def test_partial_progress_and_full_countdown_follow_wall_clock(self):
         from src.trivia_history import Recent
         w = self.window
@@ -664,12 +1646,13 @@ class WindowTests(unittest.TestCase):
             self.process.poll.return_value = 0
             w.output.put(None)
             w.poll()
-            self.assertTrue(w.action.isHidden())
+            self.assertTrue(w.action.isVisible())
+            self.assertEqual(w.action.text(), "Run Trivia")
             self.assertTrue(w.countdown.isVisible())
             self.assertIn("01:01:01", w.countdown.text())
             self.assertEqual(w.progress.completed, 2)
-            w.toggle_run()
             self.start_process.assert_called_once()
+            self.assertNotIn("--retry-completed", self.start_process.call_args.args[0])
             w.select("Farming")
             self.assertTrue(w.countdown.isHidden())
             self.assertTrue(w.action.isVisible())
@@ -681,7 +1664,7 @@ class WindowTests(unittest.TestCase):
             clock.return_value += 3660
             w.update_reset()
             self.assertTrue(w.action.isVisible())
-            self.assertEqual(w.action.text(), "Launch Trivia")
+            self.assertEqual(w.action.text(), "Run Trivia")
             self.assertEqual(w.progress.completed, 0)
             self.assertTrue(w.countdown.isHidden())
             self.assertFalse(w.reset_timer.isActive())
@@ -722,13 +1705,30 @@ class WindowTests(unittest.TestCase):
         w.poll()
         self.assertIn("login.focus_back", self.report.read_text(encoding="utf-8"))
 
-    def test_missing_session_markers_show_which_check_is_pending(self):
+    def test_restore_prompt_pause_identifies_the_prompt(self):
+        from src.launcher_activity import parse_event
+        w = self.window
+        w.action.click()
+        with patch("launcher.QApplication.alert"):
+            w.trivia_event(parse_event("Waiting for Chrome Restore pages"))
+            self.assertTrue(w.waiting_on_chrome)
+            self.assertIn("Restore pages", w.game_monitor.detail.text())
+            w.trivia_event(parse_event("Original Chrome window is back"))
+            self.assertFalse(w.waiting_on_chrome)
+        self.assertEqual(parse_event("Dismissed Chrome Restore pages").code, "login.restore_closed")
+        self.process.poll.return_value = 0
+        w.output.put(None)
+        w.poll()
+
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_missing_session_markers_show_which_check_is_pending(self, exclude):
         w = self.window
         w.action.click()
         w.output.put("Clicked first Login")
         w.output.put("Trivia session check (account_missing)")
         w.poll()
-        self.assertTrue(w.hint.isVisible())
+        self.assertTrue(w.game_monitor.isVisible())
+        self.assertIn("account name", w.game_monitor.detail.text())
         self.assertIn("account name", w.hint.text())
         w.output.put("Trivia session check (logout_missing)")
         w.poll()
@@ -742,7 +1742,8 @@ class WindowTests(unittest.TestCase):
         w.output.put(None)
         w.poll()
 
-    def test_reward_review_keeps_timer_running_until_worker_confirms(self):
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_reward_review_keeps_timer_running_until_worker_confirms(self, exclude):
         w = self.window
         w.action.click()
         for line in ("Opening quiz 1 of 10", "Clicked second reward button", REWARD_PROMPT + " 1"):
@@ -751,6 +1752,7 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(w.run_timer.tick.isActive())
         self.assertEqual(w.progress.completed, 0)
         self.assertTrue(w.confirm.isVisible())
+        self.assertTrue(w.game_monitor.isHidden())
         self.assertIn("CAPTCHA", w.hint.text())
         self.assertEqual(w.confirm.text(), "Reward collected")
         self.process.stdin.write.assert_not_called()
@@ -758,6 +1760,7 @@ class WindowTests(unittest.TestCase):
         w.output.put("Opening quiz 2 of 10")
         w.poll()
         self.assertTrue(w.confirm.isHidden())
+        self.assertTrue(w.game_monitor.isVisible())
         self.assertTrue(w.hint.isHidden())
         self.assertEqual(w.progress.completed, 1)
         self.process.stdin.write.assert_not_called()
@@ -801,7 +1804,8 @@ class WindowTests(unittest.TestCase):
             w.log.copy_details()
             clipboard.return_value.setText.assert_called_once_with(data.strip())
 
-    def test_question_progress_is_compact_and_expandable(self):
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_question_progress_is_compact_and_expandable(self, exclude):
         w = self.window
         w.action.click()
         for i in range(1, 5):

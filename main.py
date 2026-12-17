@@ -58,6 +58,7 @@ def main():
     
     parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--garden-auto", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--retry-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manual-login", action="store_true",
                         help="Sign in to trivia in Chrome yourself")
     args = parser.parse_args()
@@ -65,6 +66,8 @@ def main():
         parser.error("--garden-auto requires desktop Gardening")
     if args.manual_login and args.type != "trivia":
         parser.error("--manual-login is only available for trivia")
+    if args.retry_completed and (not args.desktop or args.type != "trivia" or args.manual_login):
+        parser.error("--retry-completed requires desktop Trivia with a saved account")
     
     try:
         # List available types if requested
@@ -99,6 +102,7 @@ def main():
             for module in bot.framework.custom_modules:
                 if isinstance(module, TriviaAutomation):
                     module.manual_login = args.manual_login
+                    module.retry_completed = args.retry_completed
                     if args.desktop:
                         module.confirm_login = control.confirm_login
                         module.notify_captcha = control.notify_captcha

@@ -4,7 +4,7 @@ import time
 from datetime import datetime
 
 from PySide6.QtCore import QAbstractAnimation, Qt, QRectF, QEasingCurve, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.garden_status import CHECK_BUFFER_MINUTES, ITEMS, GrowthEstimate, growth_estimate, stage_check_at
@@ -12,45 +12,101 @@ from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
 
 
-class Growth(QWidget):
-    """One continuous bar for the whole growing cycle."""
+class Growth(QLabel):
+    """One animated dial for the full growing cycle, including past readings."""
     def __init__(self):
         super().__init__()
-        self.setFixedHeight(20)
+        self.setFixedSize(112, 112)
+        self.setAlignment(Qt.AlignCenter)
         self.colors = DARK
         self.percent = None
-        self.motion = QVariantAnimation(self, duration=360)
+        self.motion = QVariantAnimation(self, duration=540)
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
         self.motion.setStartValue(0.0)
         self.motion.setEndValue(1.0)
         self.motion.valueChanged.connect(lambda _: self.update())
 
-    def show_progress(self, percent, *, animate=False):
+    def show_progress(self, percent, *, complete=False, animate=False):
         if self.percent == percent and not animate:
             return
         self.percent = percent
         self.setVisible(percent is not None)
         if percent is not None:
-            self.setAccessibleName(f"Estimated {percent:g}% toward Elder")
+            self.caption = "complete" if complete else "to Elder"
+            self.setText(f"{percent:g}% {self.caption}")
+            self.setAccessibleName(self.text() if complete else f"Estimated {percent:g}% toward Elder")
             if animate:
                 self.motion.stop()
                 self.motion.start()
         self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.percent is not None:
+            self.motion.stop()
+            self.motion.start()
 
     def paintEvent(self, event):
         if self.percent is None:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
-        track = QRectF(4, 8, self.width() - 8, 4)
-        painter.setBrush(QColor(self.colors["track"]))
-        painter.drawRoundedRect(track, 2, 2)
-        track.setWidth(track.width() * self.percent / 100 * self.motion.currentValue())
-        painter.setBrush(QColor(self.colors["success"]))
-        painter.drawRoundedRect(track, 2, 2)
-        painter.drawEllipse(QRectF(track.right() - 4, 6, 8, 8))
+        track = QRectF(5, 5, 102, 102)
+        painter.setPen(QPen(QColor(self.colors["field"]), 6))
+        painter.drawEllipse(track)
+        sweep = self.percent / 100 * self.motion.currentValue()
+        painter.setPen(QPen(QColor(self.colors["success"]), 6, Qt.SolidLine, Qt.RoundCap))
+        if sweep > 0:
+            painter.drawArc(track, 90*16, -round(360*16*sweep))
+        font = self.font()
+        font.setPixelSize(21)
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor(self.colors["text"]))
+        painter.drawText(QRectF(0, 30, 112, 31), Qt.AlignCenter, f"{self.percent:g}%")
+        font.setPixelSize(12)
+        font.setWeight(QFont.Normal)
+        painter.setFont(font)
+        painter.setPen(QColor(self.colors["muted"]))
+        painter.drawText(QRectF(0, 60, 112, 20), Qt.AlignCenter, self.caption)
         painter.end()
+
+
+class MissedRun(QFrame):
+    def __init__(self):
+        super().__init__(objectName="missedRun")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 10, 12, 11)
+        row.setSpacing(10)
+        self.icon = QLabel()
+        row.addWidget(self.icon, 0, Qt.AlignTop)
+        copy = QVBoxLayout()
+        copy.setSpacing(3)
+        heading = QHBoxLayout()
+        heading.addWidget(QLabel("Missed gardening run", objectName="missedTitle"))
+        heading.addStretch()
+        self.when = QLabel(objectName="missedTime")
+        heading.addWidget(self.when)
+        copy.addLayout(heading)
+        copy.addWidget(QLabel("Select <b>Launch Gardening</b> to check your plants now.",
+                              objectName="plantHealth", wordWrap=True))
+        row.addLayout(copy, 1)
+        self.hide()
+
+    def display(self, missed_at):
+        self.missed_at = missed_at
+        self.refresh_time()
+        self.show()
+
+    def refresh_time(self):
+        stamp = ""
+        if self.missed_at:
+            due = datetime.fromtimestamp(self.missed_at)
+            ago = (datetime.fromtimestamp(time.time()).date() - due.date()).days
+            day = {0: "Today", 1: "Yesterday"}.get(ago, f"{due:%b} {due.day}")
+            stamp = f"{day}, " + due.strftime("%I:%M %p").lstrip("0")
+        self.when.setText(stamp)
+        self.setAccessibleName(f"Missed gardening run {stamp}. Select Launch Gardening to check your plants now.")
 
 
 def check_time(check_at, now):
@@ -204,11 +260,16 @@ class GardenPanel(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 8, 0, 8)
+        layout.setContentsMargins(0, 0, 0, 8)
         layout.setSpacing(0)
+        self.missed = MissedRun()
+        layout.addWidget(self.missed)
+        layout.addSpacing(12)
         history = QHBoxLayout()
         history.setSpacing(10)
         history.addWidget(QLabel("Couch Potatoes", objectName="crop"))
+        self.last_scan = QLabel("Last scan  ·", objectName="muted")
+        history.addWidget(self.last_scan)
         self.stage = QLabel(objectName="plantCaption")
         history.addWidget(self.stage)
         history.addStretch()
@@ -235,28 +296,34 @@ class GardenPanel(QWidget):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
         summary = QHBoxLayout()
-        summary.setSpacing(9)
+        summary.setSpacing(22)
+        self.growth = self.percent = Growth()
+        summary.addWidget(self.growth, 0, Qt.AlignVCenter)
+        timing = QVBoxLayout()
+        timing.setSpacing(3)
+        timing.addStretch()
         self.elder_remaining = QLabel(objectName="elderTime")
+        caption = QHBoxLayout()
+        caption.setSpacing(5)
+        self.elder_label = QLabel("Time to Elder  ·", objectName="timeNote")
         self.note = QLabel(objectName="timeNote")
-        self.percent = QLabel(objectName="plantTime")
-        summary.addWidget(self.elder_remaining, 0, Qt.AlignBaseline)
-        summary.addWidget(self.note, 0, Qt.AlignBaseline)
-        summary.addStretch()
-        summary.addWidget(self.percent, 0, Qt.AlignBaseline)
-        body.addLayout(summary)
-        self.growth = Growth()
-        body.addWidget(self.growth)
-        body.addSpacing(4)
+        caption.addWidget(self.elder_label)
+        caption.addWidget(self.note)
+        caption.addStretch()
+        timing.addLayout(caption)
+        timing.addWidget(self.elder_remaining)
+        self.remaining = QLabel(objectName="timeNote")
+        timing.addWidget(self.remaining)
         health = QHBoxLayout()
         health.setSpacing(6)
-        self.remaining = QLabel(objectName="timeNote")
-        health.addWidget(self.remaining)
-        health.addStretch()
         self.indicator = QLabel()
         self.health = QLabel(objectName="plantHealth", wordWrap=True)
         health.addWidget(self.indicator)
-        health.addWidget(self.health)
-        body.addLayout(health)
+        health.addWidget(self.health, 1)
+        timing.addLayout(health)
+        timing.addStretch()
+        summary.addLayout(timing, 1)
+        body.addLayout(summary)
         self.visit = QWidget()
         visit = QHBoxLayout(self.visit)
         visit.setContentsMargins(0, 16, 0, 0)
@@ -304,6 +371,7 @@ class GardenPanel(QWidget):
 
     def recolor(self, colors):
         self.colors = self.growth.colors = colors
+        self.missed.icon.setPixmap(pixmap("alert", colors["warning"], 20))
         stage_color = colors["error" if self.unhealthy else "muted"]
         self.stage.setStyleSheet(f"color: {stage_color}")
         self.counts.setStyleSheet("color: " + colors[self.effect_tone])
@@ -342,6 +410,7 @@ class GardenPanel(QWidget):
 
     def resize_panel(self):
         # Refresh both nested size hints before the frameless shell fixes its height.
+        self.last_scan.setVisible(not self.missed.isHidden() and bool(self.records) and self.index == 0)
         self.details.layout().activate()
         self.details.updateGeometry()
         self.layout().activate()
@@ -397,12 +466,12 @@ class GardenPanel(QWidget):
         if self.deadline is not None:
             # A visit starts the next stage. Don't count unconfirmed time in it.
             left = max(0, math.ceil(self.deadline - now))
-            seconds = max(0, self.elder_deadline - min(now, self.deadline))
+            seconds = self.estimate.elder_remaining(now - reading.observed_at)
             elder_left = math.ceil(seconds)
             percent = self.estimate.elder_percent(seconds)
             if elder_left:
                 elder_text = self.format_time(elder_left)
-                note = "est. remaining"
+                note = "estimated"
                 if self.estimate.next_stage != "Elder":
                     target = self.estimate.next_stage
                     next_text = f"{target} in {self.format_time(left)}" if left else f"{target} estimate elapsed"
@@ -415,10 +484,8 @@ class GardenPanel(QWidget):
         elif reading and reading.progress is not None and not reading.condition:
             percent = self.estimate.elder_percent()
 
-        self.growth.show_progress(percent, animate=animate)
-        if percent is not None:
-            self.percent.setText("100% complete" if reading.stage == "Elder" else f"{percent:g}% to Elder")
-        self.percent.setVisible(percent is not None)
+        self.growth.show_progress(percent, complete=bool(reading and reading.stage == "Elder"), animate=animate)
+        self.elder_label.setVisible(bool(elder_text))
         for label, text in ((self.elder_remaining, elder_text), (self.note, note), (self.remaining, next_text)):
             label.setText(text)
             label.setVisible(bool(text))

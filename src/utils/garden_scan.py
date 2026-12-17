@@ -4,18 +4,7 @@ import cv2
 import numpy as np
 
 from src.utils.garden_reader import ScanStats, TEMPLATES, read_plant
-
-
-def game_area(session):
-    import win32gui
-    if session.kind != "client" or not session.in_front():
-        return None
-    handle = win32gui.GetForegroundWindow()
-    if not handle or win32gui.IsIconic(handle) or not session.in_front():
-        return None
-    _, _, width, height = win32gui.GetClientRect(handle)
-    x, y = win32gui.ClientToScreen(handle, (0, 0))
-    return x, y, width, height
+from src.utils.game_session import game_area
 
 
 def _match_icon(gray, name):

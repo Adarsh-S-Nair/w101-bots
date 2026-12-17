@@ -9,11 +9,18 @@ from PySide6.QtWidgets import QWidget
 from src.launcher_theme import DARK
 
 
+def format_run_time(elapsed):
+    hours, rest = divmod(int(elapsed), 3600)
+    minutes, seconds = divmod(rest, 60)
+    return (f"{hours:02}:" if hours else "") + f"{minutes:02}:{seconds:02}"
+
+
 class RunTimer(QWidget):
     """Cumulative time for the visible batch. The dial makes one turn a minute."""
     def __init__(self):
         super().__init__()
         self.colors = DARK
+        self.label = "Total run time"
         self.setFixedHeight(50)
         self.setToolTip("Time spent running this batch, including retries. Pauses between runs.")
         self.tick = QTimer(self, interval=200)
@@ -37,10 +44,8 @@ class RunTimer(QWidget):
         self.elapsed = self.base
         if self.started is not None:
             self.elapsed += time.monotonic() - self.started
-        hours, rest = divmod(int(self.elapsed), 3600)
-        minutes, seconds = divmod(rest, 60)
-        self.display = (f"{hours:02}:" if hours else "") + f"{minutes:02}:{seconds:02}"
-        self.setAccessibleName(f"Total run time {self.display}")
+        self.display = format_run_time(self.elapsed)
+        self.setAccessibleName(f"{self.label} {self.display}")
         self.update()
 
     def paintEvent(self, event):
@@ -59,7 +64,7 @@ class RunTimer(QWidget):
         painter.restore()
         box = QRectF(28, 20, self.width() - 28, 29)
         painter.setPen(muted)
-        painter.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, "Total run time")
+        painter.drawText(box, Qt.AlignLeft | Qt.AlignVCenter, self.label)
         font = self.font()
         font.setPixelSize(19)
         font.setWeight(QFont.DemiBold)
@@ -85,7 +90,7 @@ class TriviaProgress(QWidget):
         self.motion.stop()
         self.fraction = 1.0
         self.total, self.completed = total, completed
-        self.quiz = self.question = 0
+        self.quiz = self.question = self.answered = 0
         self.reset_at = reset_at
         self.refresh()
 
@@ -101,17 +106,38 @@ class TriviaProgress(QWidget):
             return
         elif event.code == "quiz.open":
             self.total, self.quiz, self.question = event.total, event.number, 0
+            self.answered = 0
         elif event.code == "quiz.question":
             self.question = event.number
+            self.answered = self.question - 1
+        elif event.code == "quiz.results":
+            # The site resumed mid-quiz. Reward confirmation is still separate.
+            self.question = self.answered = 12
+        elif event.code in ("quiz.read", "reward.start") and self.question > self.answered:
+            # The worker emits quiz.read only after the guarded navigation click.
+            self.answered = self.question
         elif event.code == "reward.returned" and self.quiz > self.completed:
             # The twelfth question alone doesn't confirm a finished quiz.
             self.completed = self.quiz
+            self.answered = 12
         else:
             return
-        self.refresh()
-        if event.code in ("quiz.question", "reward.returned"):
-            self.motion.stop()
+        self.motion.stop()
+        self.fraction = 1.0
+        if event.code in ("quiz.read", "reward.start", "reward.returned"):
+            self.fraction = 0.0
             self.motion.start()
+        self.refresh()
+
+    @property
+    def question_fill(self):
+        if self.finished or self.answered < self.question:
+            return self.answered
+        return max(0, self.answered - 1 + self.fraction)
+
+    @property
+    def quiz_fill(self):
+        return self.completed - (1 - self.fraction if self.finished else 0)
 
     def refresh(self):
         self.finished = self.quiz > 0 and self.quiz == self.completed
@@ -122,7 +148,7 @@ class TriviaProgress(QWidget):
         elif self.quiz:
             self.title = f"Quiz {self.quiz} of {self.total}"
             self.caption = f"Question {self.question} of 12" if self.question else "Opening quiz…"
-            if self.finished:
+            if self.answered == 12:
                 self.caption = "12 questions complete"
         elif self.completed:
             self.title = f"{self.completed} of {self.total} complete"
@@ -140,16 +166,18 @@ class TriviaProgress(QWidget):
         muted = QColor(self.colors["muted"])
         track = QColor(self.colors["border"])
         accent = QColor(self.colors["success"])
+        active = QColor(self.colors["active"])
         rect = QRectF(5, 6, 76, 76)
         # Cap decorative segments for large custom databases.
         count = min(self.total or 1, 48)
         step = 360 / count
         gap = min(5, step / 4) if count > 1 else 0
-        done = self.completed - (1 - self.fraction if self.finished else 0)
+        done = self.quiz_fill
         for i in range(count):
             start = round((90 - i * step - gap / 2) * 16)
             span = -round((step - gap) * 16)
-            painter.setPen(QPen(track, 4, Qt.SolidLine, Qt.FlatCap))
+            base = active if i == self.quiz - 1 else track
+            painter.setPen(QPen(base, 4, Qt.SolidLine, Qt.FlatCap))
             painter.drawArc(rect, start, span)
             filled = min(1, done * count / max(1, self.total) - i)
             if filled > 0:
@@ -178,10 +206,8 @@ class TriviaProgress(QWidget):
         length = (width - 11 * 4) / 12
         for i in range(12):
             tick = QRectF(x + i * (length + 4), 67, length, 5)
-            painter.fillRect(tick, track)
-            if self.finished or i < self.question - 1:
-                painter.fillRect(tick, ink)
-            elif i == self.question - 1:
-                tick.setWidth(length * self.fraction)
+            painter.fillRect(tick, active if i == self.question - 1 else track)
+            if self.question_fill > i:
+                tick.setWidth(length * min(1, self.question_fill - i))
                 painter.fillRect(tick, accent)
         painter.end()

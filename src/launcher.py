@@ -45,6 +45,8 @@ def bot_command(bot, mode=None):
     args = [str(python), "-u", "main.py", "--desktop", "--type", bot]
     if bot == "trivia":
         args.append("--custom-only")
+        if mode == "practice":
+            raise ValueError("Practice has been removed. Start a reward run explicitly.")
     elif bot == "farming":
         args.extend(MODES[mode])
     return args

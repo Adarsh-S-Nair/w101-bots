@@ -70,7 +70,7 @@ class GardenAuto:
         # Previews and embedded/test windows have no access to real schedules.
         self.folder = folder
         self.enabled = False
-        self.due = self.observed = None
+        self.due = self.observed = self.missed_at = None
         self.reason = "off"
         self.run = None
         self.blocker = ""
@@ -82,6 +82,13 @@ class GardenAuto:
                 self.enabled = data["enabled"] is True
                 if self.enabled:
                     self.reason = "paused"
+                    if data.get("state") == "expired":
+                        # A missed visit is informational only. Never put it back on the timer.
+                        self.reason = "expired"
+                        missed = data.get("missed_at")
+                        if isinstance(missed, (int, float)) and 0 < missed < 32503680000:
+                            self.missed_at = missed
+                        return
                     due, observed = data["due"], data["observed"]
                     if (isinstance(due, (int, float)) and isinstance(observed, (int, float))
                             and 0 < observed < due < 32503680000 and math.isfinite(due)):
@@ -106,6 +113,7 @@ class GardenAuto:
     def set_plan(self, enabled, reading=None, *, reason="needs_scan"):
         self.enabled, self.blocker = enabled, ""
         self.last_check = None
+        self.missed_at = self.due if enabled and reason == "expired" else None
         self.due = next_visit(reading) if enabled else None
         if self.due and self.due <= time.time():
             self.due = None  # Enabling the toggle never fires an old visit.
@@ -117,7 +125,7 @@ class GardenAuto:
                 path = self.folder / "schedule.json"
                 temp = path.with_suffix(".tmp")
                 temp.write_text(json.dumps(dict(enabled=enabled, due=self.due, observed=self.observed,
-                                                state=self.reason)), encoding="utf-8")
+                                                state=self.reason, missed_at=self.missed_at)), encoding="utf-8")
                 temp.replace(path)
             except OSError:
                 self.due, self.enabled, self.reason = None, False, "storage"

@@ -1,0 +1,891 @@
+"""Qt/React boundary tests. No browser windows, bot processes or saved accounts."""
+from importlib.util import find_spec
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+
+@unittest.skipUnless(find_spec("PySide6") and find_spec("PySide6.QtWebEngineWidgets"),
+                     "Install requirements-launcher.txt")
+class DesktopTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        from src.desktop import Bridge
+        cls.bridge_type = Bridge
+        if not QApplication.instance():
+            QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+        with patch.dict(os.environ, QT_QPA_PLATFORM="offscreen"):
+            cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from PySide6.QtWidgets import QWidget
+        from launcher import Launcher
+        from src.launcher import default_settings
+        from src.trivia_history import Recent
+        from src.utils.game_session import GameSession
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for target, value in (("launcher.detect_game", GameSession("closed")),
+                              ("launcher.load_settings", default_settings()),
+                              ("launcher.readings", []), ("launcher.launcher_recent", Recent()),
+                              ("src.desktop.load_attempts", ([], "")),
+                              ("src.launcher_pets.builds_path", Path(tmp.name, "builds.json"))):
+            item = patch(target, return_value=value)
+            item.start()
+            self.addCleanup(item.stop)
+        self.window = Launcher()
+        self.addCleanup(self.window.deleteLater)
+        self.view = QWidget(self.window)
+        self.view.show()
+        self.bridge = self.bridge_type(self.window, self.view)
+        self.bridge.ready = True
+
+    def command(self, name, value=None):
+        self.bridge.command(name, json.dumps(value))
+
+    def wait_for(self, condition):
+        until = time.monotonic() + 3
+        while not condition():
+            self.assertLess(time.monotonic(), until, "Timed out waiting for the observer")
+            self.app.processEvents()
+            time.sleep(.005)
+
+    def start_observer(self, status="focused"):
+        from src.utils.game_session import GameSession
+        from src.utils.game_capture import GameFrame
+        probe = patch("src.launcher_observer.observe_window", return_value=(status, None))
+        lookup = probe.start()
+        if status == "focused":
+            lookup.side_effect = lambda: (status, GameFrame(GameSession("client", 42), 11, (0, 0, 1920, 1080)))
+        self.addCleanup(probe.stop)
+        observer = self.window.observer
+        self.addCleanup(observer.stop)
+        observer.start(self.window.pets.library.path.parent)
+        return observer, lookup
+
+    def test_observer_shares_one_probe_and_caches_only_within_a_pass(self):
+        import numpy as np
+        w = self.window
+        lib = w.pets.library
+        gui = Mock()
+        gui.GetForegroundWindow.return_value = gui.WindowFromPoint.return_value = 11
+        gui.ClientToScreen.return_value = (0, 0)
+        gui.GetClientRect.return_value = (0, 0, 1920, 1080)
+        def pixel(frame):
+            return int(frame.capture((0, 0, 1, 1))[0, 0, 0])
+        with patch.dict("sys.modules", win32gui=gui), \
+                patch("src.utils.game_capture.game_area", return_value=(0, 0, 1920, 1080)), \
+                patch("src.utils.game_capture._grab", side_effect=lambda *_: np.ones((1, 1, 3), np.uint8)) as grab, \
+                patch.object(w.energy, "sample", side_effect=lambda frame: (42, pixel(frame))) as energy, \
+                patch.object(lib.watch, "sample", side_effect=lambda frame: (Mock(last=pixel(frame)), None)) as pets:
+            observer, lookup = self.start_observer()
+            self.wait_for(lambda: w.energy.pending and lib.watch.reader)
+            self.assertIs(energy.call_args.args[0], pets.call_args.args[0])
+            self.assertEqual((lookup.call_count, grab.call_count), (1, 1))
+            self.wait_for(lambda: grab.call_count == 2)
+            self.assertEqual((lookup.call_count, energy.call_count, pets.call_count), (2, 1, 2))
+            observer.stop()
+
+    def test_observer_never_captures_when_unfocused_or_disabled(self):
+        w = self.window
+        watch = w.pets.library.watch
+        with patch.object(w.energy, "sample") as energy, patch.object(watch, "sample") as pets:
+            observer, lookup = self.start_observer("background")
+            self.wait_for(lambda: w.energy.status == "background")
+            self.assertEqual(observer.kind, "client")
+            self.assertTrue(0 < observer.timer.remainingTime() <= 2200)
+            w.energy.configure({"enabled": False})
+            self.assertTrue(observer.timer.isActive())
+            watch.configure(False)
+            self.assertFalse(observer.timer.isActive())
+            self.assertIsNone(observer.kind)
+            lookup.return_value = ("closed", None)
+            w.energy.configure({"enabled": True})
+            self.wait_for(lambda: w.energy.status == "closed")
+            self.assertGreater(observer.timer.remainingTime(), 4000)
+            energy.assert_not_called()
+            pets.assert_not_called()
+
+    def test_slow_pet_read_does_not_queue_or_block_energy_and_manual_scan_supersedes_it(self):
+        from tests.offline.test_pet_strategy import LEXIE
+        w = self.window
+        lib = w.pets.library
+        release = Event()
+        def slow(frame):
+            release.wait(4)
+            return Mock(last=True), (LEXIE, b"")
+        with patch.object(lib.watch, "sample", side_effect=slow) as pet, \
+                patch.object(w.energy, "sample", return_value=(42, 33)):
+            observer, lookup = self.start_observer()
+            self.addCleanup(release.set)
+            self.wait_for(lambda: w.energy.status == "observed")
+            self.assertEqual((lookup.call_count, pet.call_count), (2, 1))
+            self.assertEqual(w.energy.state.value, 33)
+            with patch.object(lib, "worker", True):
+                observer.wake()
+                release.set()
+                self.wait_for(lambda: all(r.future is None for r in observer.readers))
+                self.assertEqual(lib.pets, [])
+                self.assertFalse(lib.path.exists())
+
+    def test_observer_discards_energy_after_toggle_and_isolates_reader_errors(self):
+        w = self.window
+        watch = w.pets.library.watch
+        release = Event()
+        def slow(frame):
+            release.wait(4)
+            return 42, 34
+        with patch.object(watch, "sample", side_effect=ValueError("bad scan")), \
+                patch.object(w.energy, "sample", side_effect=slow):
+            observer, _ = self.start_observer()
+            self.addCleanup(release.set)
+            self.wait_for(lambda: "verify" in watch.message)
+            w.energy.configure({"enabled": False})
+            release.set()
+            self.wait_for(lambda: all(r.future is None for r in observer.readers))
+            self.assertIsNone(w.energy.pending)
+            self.assertTrue(observer.timer.isActive())
+            w.energy.configure({"enabled": True})
+            self.wait_for(lambda: w.energy.status == "confirming")
+            self.assertFalse(w.energy.error)
+            observer.stop()
+            self.assertFalse(observer.timer.isActive())
+
+    def test_focus_loss_breaks_confirmation_and_shutdown_cannot_save_a_late_pet(self):
+        from tests.offline.test_pet_strategy import LEXIE
+        w = self.window
+        lib = w.pets.library
+        release = Event()
+        def slow(frame):
+            release.wait(4)
+            return Mock(last=True), (LEXIE, b"")
+        with patch.object(w.energy, "sample", return_value=(42, 33)), \
+                patch.object(lib.watch, "sample", side_effect=slow):
+            observer, lookup = self.start_observer()
+            self.addCleanup(release.set)
+            self.wait_for(lambda: w.energy.pending is not None)
+            lookup.side_effect = None
+            lookup.return_value = ("background", None)
+            self.wait_for(lambda: w.energy.status == "background")
+            self.assertIsNone(w.energy.pending)
+            self.assertEqual(w.energy.state.seen, 0)
+            delayed = next(r.future for r in observer.readers if r.monitor is lib.watch)
+            observer.stop()
+            release.set()
+            self.wait_for(delayed.done)
+            self.app.processEvents()
+            self.assertFalse(lib.path.exists())
+            self.assertFalse(observer.timer.isActive())
+
+    def test_only_matching_visible_bot_can_start(self):
+        with patch.object(self.window, "toggle_run") as start:
+            self.command("run", "home")
+            self.command("select", "Trivia")
+            self.command("run", "farming")
+            self.command("select", "unrecognized")
+            self.command("launch", "trivia")
+            start.assert_not_called()
+            self.command("run", "trivia")
+            start.assert_called_once_with()
+            self.view.hide()
+            self.command("run", "trivia")
+            start.assert_called_once_with()
+
+    def test_snapshots_omit_account_fields_and_support_empty_collections(self):
+        w = self.window
+        w.account.password.setText("ignore-this-example")
+        w.account.username.setText("private-example")
+        for page in ("Home", "Gardening", "Trivia", "Farming", "Pets"):
+            self.command("select", page)
+            state = self.bridge.snapshot()
+            self.assertEqual(state["page"], page.lower())
+            self.assertNotIn("example", json.dumps(state))
+        self.command("tab", "Collection")
+        self.assertFalse(self.bridge.snapshot()["pets"]["collection"])
+        self.command("tab", "Guide")
+        self.assertEqual(self.bridge.snapshot()["pets"]["guide"]["heading"], "Scan your pets")
+
+    def test_editor_and_gallery_share_one_build_and_scan_lock(self):
+        self.command("select", "Pets")
+        self.command("edit", [0, "New Fire"])
+        self.command("save")
+        self.command("tab", "Collection")
+        p = self.window.pets
+        self.assertEqual(p.library.goal.name, "New Fire")
+        self.assertTrue(p.path.exists())
+        with patch.object(p.library, "start") as scan:
+            self.command("scan")
+            scan.assert_called_once()
+        with patch.object(p.library, "worker", True), patch.object(self.window, "stop") as stop:
+            self.command("select", "Farming")
+            self.assertEqual(self.window.bot, "pets")
+            self.command("scanStop")
+            stop.assert_called_once()
+
+    def test_passive_updates_keep_selection_and_respect_scan_and_switch(self):
+        from dataclasses import replace
+        from src.pet_collection import load_collection, portrait_path
+        from tests.offline.test_pet_strategy import LEXIE
+        self.command("select", "Pets")
+        self.command("tab", "Collection")
+        lib = self.window.pets.library
+        watch = lib.watch
+        self.assertTrue(self.bridge.snapshot()["pets"]["autoUpdate"])
+        self.assertTrue(watch.accept(LEXIE, b"first"))
+        self.command("pet", 0)
+        trained = replace(LEXIE, xp=291, pool=())
+        self.assertTrue(watch.accept(trained, b"different pose"))
+        self.assertEqual(lib.selected, replace(LEXIE, xp=291))
+        self.assertEqual(portrait_path(lib.path, LEXIE).read_bytes(), b"first")
+        self.assertFalse(watch.accept(LEXIE, b"old"))
+        self.assertIn("unchanged", watch.message)
+        with patch.object(lib, "worker", True):
+            self.assertFalse(watch.accept(replace(trained, xp=300), b""))
+        self.command("petAuto", False)
+        self.assertTrue(watch.disabled.exists())
+        self.assertFalse(watch.accept(replace(trained, xp=300), b""))
+        self.assertEqual(load_collection(lib.path), [lib.selected])
+        self.command("petAuto", True)
+        self.assertFalse(watch.disabled.exists())
+
+    def test_passive_result_refreshes_home(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+        from src.pet_collection import merge_collection
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        self.command("select", "Home")
+        w = self.window
+        watch = lib.watch
+        watch.receive((Mock(), (replace(LEXIE, xp=510), b"")), 1000)
+        self.assertEqual(self.bridge.snapshot()["home"]["energy"]["pet"]["scanned"], 510)
+
+    def test_train_requires_current_guide_recommendation_and_preserves_collection(self):
+        from src.desktop import pets_state
+        from src.pet_collection import Pet
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        w = self.window
+        w.select("Pets")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = [LEXIE, B, C]
+        saved = lib.result = dict(title="Scan complete", detail="1 pet saved.", level="success")
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_collection.merge_collection") as merge:
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, False, True, False]
+            worker.readLine.side_effect = [b'{"progress":"Turning left"}', b'{"complete":true}']
+            self.command("train", "invalid")
+            self.command("tab", "Guide")
+            guide = pets_state(w.pets)["guide"]
+            self.assertIn(LEXIE.name, guide["heading"])
+            self.command("train", "stale")
+            self.command("tab", "Collection")
+            self.command("train", guide["trainingId"])
+            self.command("tab", "Guide")
+            lib.pets = [C]
+            self.command("train", guide["trainingId"])
+            self.assertNotIn("trainingId", lib.step)
+            process.assert_not_called()
+            lib.pets = [LEXIE, B, C]
+            lib.render()
+            self.command("train", lib.step["trainingId"])
+            args = worker.start.call_args.args[1]
+            self.assertEqual(Pet.decode(json.loads(args[args.index("--train")+1])), LEXIE)
+            self.assertTrue(pets_state(w.pets)["training"])
+            lib.read_output()
+            self.assertEqual(w.game_monitor.detail.text(), "Turning left")
+            self.command("train")
+            worker.start.assert_called_once()
+            lib.finished(0)
+            self.assertFalse(pets_state(w.pets)["training"])
+            self.assertEqual(w.game_monitor.title.text(), "Plucky Lexie equipped")
+            self.assertEqual(lib.report.name, "pet-train-latest.jsonl")
+            self.assertIs(lib.result, saved)
+            merge.assert_not_called()
+
+    def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
+        from src.desktop import pets_state
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        p = self.window.pets
+        lib = p.library
+        lib.pets = [LEXIE, B, C]
+        self.command("tab", "Guide")
+        step = pets_state(p)["guide"]
+        self.assertEqual(step["partnerName"], LEXIE.name)
+        self.assertIn("trainingId", step)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_collection.merge_collection") as merge:
+            self.command("findPartner", "invalid")
+            lib.pets = [C]
+            self.command("findPartner", step["partnerId"])
+            process.assert_not_called()
+            lib.pets = [LEXIE, B, C]
+            lib.render()
+            self.command("findPartner", lib.step["partnerId"])
+            self.assertTrue(pets_state(p)["searching"])
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertEqual(json.loads(args[args.index("--partner")+1])["parent"]["name"], LEXIE.name)
+            self.assertNotIn("--train", args)
+            top = [dict(name="Young Leo", matches=5, verdict="Good hatch")]
+            result = dict(parent=LEXIE.name, checked=4, top=top)
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(partners=result)).encode(), b'{"complete":true}']
+            lib.finished(0)
+            self.assertEqual(pets_state(p)["partners"], result)
+            self.assertEqual(lib.search_result["level"], "success")
+            self.assertEqual(lib.report.name, "pet-kiosk-latest.jsonl")
+            merge.assert_not_called()
+
+    def test_training_stop_shows_and_logs_the_specific_reason(self):
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = [LEXIE, B, C]
+        self.command("tab", "Guide")
+        reason = "Left mouse button still down after next click."
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, False]
+            worker.readLine.return_value = json.dumps(dict(error="Training stopped.", reason=reason)).encode()
+            self.command("train", lib.step["trainingId"])
+            lib.finished(1)
+        self.assertEqual(lib.train_result, dict(level="warning", title="Training stopped", detail=reason))
+        events = [json.loads(line) for line in lib.report.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(events[-2]["reason"], reason)
+        self.assertEqual(events[-1]["detail"], reason)
+
+    def test_pet_notices_only_on_change_and_dismiss_on_menu_exit(self):
+        from dataclasses import replace
+        from tests.offline.test_pet_strategy import LEXIE
+        lib = self.window.pets.library
+        watch = lib.watch
+        notices, cleared = [], []
+        watch.notice.connect(lambda title, *_: notices.append(title))
+        watch.cleared.connect(lambda: cleared.append(True))
+        reader = Mock(last=b"first", pending=None, kiosk=False)
+        watch.receive((reader, None), 0)
+        watch.receive((reader, (LEXIE, b"")), 0)
+        watch.receive((reader, None), 0)
+        self.assertEqual(notices, ["Checking pet…", "Added to collection"])
+        trained = replace(LEXIE, xp=91)
+        reader.last = b"later"
+        watch.receive((reader, None), 0)
+        watch.receive((reader, (trained, b"")), 0)
+        self.assertEqual(notices[-1], "Pet updated")
+        self.assertEqual(lib.pets, [trained])
+        reader.last = None
+        watch.receive((reader, None), 0)
+        watch.receive((reader, None), 0)
+        self.assertEqual(cleared, [True])
+        reader.last = b"later"
+        watch.receive((reader, None), 0)
+        watch.receive((reader, (trained, b"")), 0)
+        self.assertEqual(notices[-1], "Up to date")
+        watch.configure(False)
+        self.assertEqual(len(cleared), 2)
+
+    def test_kiosk_notice_does_not_write_collection_or_repeat(self):
+        from src.pet_builds import EXAMPLE
+        from tests.offline.test_pet_kiosk import PAIR
+        w = self.window
+        w.pets.builds = [EXAMPLE]
+        lib = w.pets.library
+        reader = Mock(last=b"pair", pending=None, kiosk=True)
+        notices = []
+        lib.watch.notice.connect(lambda *args: notices.append(args))
+        for result in (None, PAIR, None, None):
+            lib.watch.receive((reader, result), 0)
+        self.assertEqual([n[0] for n in notices], ["Comparing pets…", "Good hatch"])
+        self.assertIn("Young Leo", notices[-1][1])
+        self.assertIn(EXAMPLE.name, notices[-1][1])
+        self.assertEqual(notices[-1][-1], 0)
+        self.assertFalse(lib.path.exists())
+        self.assertFalse(lib.family_path.exists())
+
+    def test_pet_overlay_tracks_client_without_activation_and_hides_on_focus_loss(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+        w = self.window
+        overlay = w.pet_notice
+        self.addCleanup(overlay.dismiss)
+        overlay.setAttribute(Qt.WA_DontShowOnScreen)
+        self.assertTrue(overlay.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertTrue(overlay.windowFlags() & Qt.WindowDoesNotAcceptFocus)
+        screen = QGuiApplication.primaryScreen()
+        box, ratio = screen.geometry(), screen.devicePixelRatio()
+        area = (box.x()+15, box.y()+20, round(590*ratio), round(450*ratio))
+        w.observer.identity = ("focused", 123, 11, area)
+        with patch.object(overlay, "_focused", return_value=True) as focused, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True) as exclude:
+            overlay.notify("Comparing pets…", "Checking your saved goals", "active", 6000)
+            self.assertTrue(overlay.isVisible())
+            self.assertTrue(overlay.notice_timer.isActive())
+            self.assertEqual(overlay.x()+overlay.width()+12, box.x()+round((15+area[2])/ratio))
+            self.assertGreater(overlay.y(), box.y()+round(20/ratio)+60)
+            overlay.notify("Good hatch", "Two pets", "success", 0)
+            self.assertFalse(overlay.notice_timer.isActive())
+            focused.return_value = False
+            overlay.tick()
+            self.assertTrue(overlay.isHidden())
+            self.assertFalse(overlay.timer.isActive())
+            focused.return_value = True
+            exclude.return_value = False
+            overlay.notify("Checking pet…", "Collection", "active", 6000)
+            self.assertTrue(overlay.isHidden())
+
+    def test_ctrl_drag_live_notice_pauses_expiry_and_saves_relative_position(self):
+        from PySide6.QtCore import QPoint, QRect, Qt
+        from PySide6.QtTest import QTest
+        from src.widget_position import WidgetPosition
+        w = self.window
+        notice = w.pet_notice
+        self.addCleanup(notice.dismiss)
+        notice.setAttribute(Qt.WA_DontShowOnScreen)
+        area = QRect(20, 35, 680, 500)
+        with patch.object(notice, "_focused", return_value=True), \
+                patch("src.launcher_monitor.client_rect", return_value=area), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            w.observer.identity = ("focused", 10, 11, area.getRect())
+            notice.notify("Updated", "Princess Remy", "success", 1400)
+            w.overlay.update_drag(area, True)
+            self.assertTrue(w.pets.library.watch.hold)
+            self.assertFalse(notice.notice_timer.isActive())
+            self.assertFalse(notice.windowHandle().flags() & Qt.WindowTransparentForInput)
+            QTest.mousePress(notice, Qt.LeftButton, Qt.ControlModifier, QPoint(30, 24))
+            w.overlay.update_drag(area, False)  # Ctrl up before the mouse button.
+            self.assertTrue(notice.movable)
+            QTest.mouseRelease(notice, Qt.LeftButton, pos=QPoint(-100, 260))
+            w.overlay.update_drag(area, False)
+            self.assertTrue(notice.windowHandle().flags() & Qt.WindowTransparentForInput)
+            self.assertTrue(notice.notice_timer.isActive())
+            self.assertFalse(w.pets.library.watch.hold)
+            saved = WidgetPosition(w.widget_position.path)
+            self.assertEqual(notice.pos(), saved.point(area, notice.size()))
+            self.assertGreater(saved.fractions[1], .65)
+            w.overlay.update_drag(None, True)
+            self.assertFalse(notice.movable)
+
+    def test_overlay_requires_focused_game_and_restores_launcher_on_shade_click(self):
+        from PySide6.QtCore import QPoint, QRect, Qt
+        from PySide6.QtTest import QTest
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        w.show()
+        w.move(52, 40)
+        old = w.geometry()
+        area = QRect(-1240, 30, 1200, 780)
+        with patch.object(w.widget_position, "focused_game", return_value=None) as target:
+            w.overlay.toggle()
+            self.assertFalse(w.overlay.active)
+            target.return_value = ((42, 33), area)
+            w.process = Mock()
+            w.overlay.toggle()
+            self.assertFalse(w.overlay.active)
+            w.process = None
+            w.overlay.toggle()
+        self.assertTrue(w.overlay.shade.isVisible())
+        self.assertEqual(w.geometry(), area)
+        self.assertEqual(w.overlay.shade.geometry(), w.rect())
+        self.assertEqual(w.shell.geometry().center(), w.rect().center())
+        QTest.mouseClick(w.overlay.shade, Qt.LeftButton, pos=QPoint(4, 5))
+        self.assertFalse(w.overlay.active)
+        self.assertEqual(w.geometry(), old)
+
+    def test_overlay_title_drag_moves_only_panel_and_remembers_relative_position(self):
+        from PySide6.QtCore import QPoint, QRect, Qt
+        from PySide6.QtTest import QTest
+        from src.launcher_overlay import OverlayPosition
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        w.show()
+        original = w.geometry()
+        area = QRect(-1240, 30, 1200, 780)
+        w.overlay.open((42, 33), area)
+        start = QPoint(200, 18)
+        old = w.shell.pos()
+        shift = QPoint(130, 56)
+        QTest.mousePress(w.bar, Qt.LeftButton, pos=start)
+        QTest.mouseMove(w.bar, start + shift)
+        self.assertEqual(w.shell.pos(), old + shift)
+        QTest.mouseRelease(w.bar, Qt.LeftButton, pos=start)
+        self.assertEqual(w.geometry(), area)
+        self.assertEqual(w.overlay.shade.geometry(), w.rect())
+        self.assertEqual(w.shadow_surface.geometry(), w.shell.geometry())
+        self.assertFalse(w.widget_position.path.exists())
+        saved = OverlayPosition(w.overlay.placement.path)
+        self.assertEqual(saved.point(w.rect(), w.shell.size()), old + shift)
+        w.overlay.leave()
+        self.assertEqual(w.geometry(), original)
+        w.overlay.open((42, 33), QRect(0, 0, 1500, 900))
+        self.assertEqual(w.shell.pos(), saved.point(w.rect(), w.shell.size()))
+        QTest.mousePress(w.bar, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(w.bar, Qt.LeftButton, pos=QPoint(-1500, 1500))
+        self.assertTrue(w.rect().contains(w.shell.geometry()))
+        QTest.mouseDClick(w.bar, Qt.LeftButton, pos=start)
+        self.assertEqual(w.shell.geometry().center(), w.rect().center())
+        w.overlay.leave()
+
+    def test_overlay_reload_keeps_previous_position_and_checks_original_game(self):
+        from PySide6.QtCore import QRect, Qt
+        from src.utils.game_session import GameSession
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        area = QRect(20, 40, 1024, 760)
+        args = ["--overlay", "101", "23", "1"]
+        with patch("src.launcher_overlay.sys.platform", "win32"), \
+                patch("src.launcher_overlay.passive_client") as session, \
+                patch("src.launcher_overlay.game_rect", return_value=None) as rect, \
+                patch.object(w.widget_position, "focused_game", return_value=None) as target:
+            for client in (GameSession("multiple"), GameSession("closed"), GameSession("client", 24)):
+                session.return_value = client
+                w.overlay.restore(args)
+                self.assertFalse(w.overlay.active)
+            rect.assert_not_called()
+            session.return_value = GameSession("client", 23)
+            w.overlay.restore(args)
+            self.assertFalse(w.overlay.active)
+            rect.assert_called_once_with((101, 23))
+            rect.return_value = area
+            w.restore_reload(["Pets", "74", "50", *args])
+            target.assert_not_called()
+        self.assertTrue(w.overlay.active)
+        self.assertTrue(w.overlay.minimized)
+        self.assertEqual(w.geometry(), area)
+        w.pets.switch("Guide")
+        with patch("launcher.QProcess.startDetached", return_value=(True, 555)) as launch:
+            w.reload_launcher()
+        self.assertEqual(launch.call_args.args[1][1:], ["--reload", "Pets", "74", "50", *args,
+                                                       "--pet-tab", "Guide", "--goal="])
+        self.assertFalse(w.overlay.active)
+
+    def test_reload_restores_guide_and_saved_goal(self):
+        from dataclasses import replace
+        from src.pet_builds import EXAMPLE
+        w = self.window
+        goal = replace(EXAMPLE, name="Second goal")
+        w.pets.builds = [EXAMPLE, goal]
+        args = ["--overlay", "101", "23", "0"]
+        with patch.object(w.overlay, "restore") as restore:
+            w.restore_reload(["Pets", "74", "50", *args, "--pet-tab", "Guide", "--goal=Second goal"])
+        restore.assert_called_once_with(args)
+        self.assertEqual(w.pets.page, "Guide")
+        self.assertEqual(w.pets.library.goal, goal)
+
+    def test_overlay_reload_waits_for_focus_only_during_handoff(self):
+        from PySide6.QtCore import QRect, Qt
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        area = QRect(20, 40, 1024, 760)
+        w.overlay.open((101, 23), area)
+        with patch("src.launcher_overlay.sys.platform", "win32"), \
+                patch("src.launcher_overlay.QApplication.platformName", return_value="windows"), \
+                patch("src.launcher_overlay.win32gui", create=True) as gui, \
+                patch("src.launcher_overlay.game_rect", return_value=area), \
+                patch.object(w.overlay, "bind") as bind, patch.object(w.overlay, "focus") as focus:
+            gui.GetForegroundWindow.return_value = 0
+            w.overlay.start()
+            w.overlay.timer.stop()
+            gui.GetForegroundWindow.return_value = 101
+            w.overlay.poll()
+            self.assertTrue(w.overlay.active)
+            focus.assert_called_with(int(w.winId()))
+            gui.GetForegroundWindow.return_value = int(w.winId())
+            w.overlay.poll()
+            bind.assert_called_with(True)
+            self.assertEqual(w.overlay.restore_until, 0)
+            gui.GetForegroundWindow.return_value = 101
+            w.overlay.poll()
+            self.assertFalse(w.overlay.active)
+
+    def test_overlay_reload_does_not_retry_after_timeout_or_app_switch(self):
+        from PySide6.QtCore import QRect, Qt
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        area = QRect(20, 40, 1024, 760)
+        with patch("src.launcher_overlay.win32gui", create=True) as gui, \
+                patch("src.launcher_overlay.game_rect", return_value=area), \
+                patch.object(w.overlay, "bind"), patch.object(w.overlay, "focus") as focus:
+            for handle, deadline in ((101, -1), (999, time.monotonic() + 1)):
+                w.overlay.open((101, 23), area)
+                w.overlay.restore_until = deadline
+                gui.GetForegroundWindow.return_value = handle
+                w.overlay.poll()
+                self.assertFalse(w.overlay.active)
+            focus.assert_not_called()
+
+    def test_overlay_tracks_resize_and_releases_shortcut_on_focus_loss(self):
+        from PySide6.QtCore import QRect, Qt
+        w = self.window
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        w.show()
+        original = w.geometry()
+        moved = QRect(-900, 130, 840, 670)
+        w.overlay.open((42, 33), QRect(0, 0, 1220, 700))
+        with patch("src.launcher_overlay.win32gui", create=True) as gui, \
+                patch("src.launcher_overlay.game_rect", return_value=moved), \
+                patch.object(w.overlay, "bind") as bind:
+            gui.GetForegroundWindow.return_value = int(w.winId())
+            w.overlay.poll()
+            self.assertEqual(w.geometry(), moved)
+            bind.assert_called_with(True)
+            gui.GetForegroundWindow.return_value = 9876
+            w.overlay.poll()
+            bind.assert_called_with(False)
+            gui.SetForegroundWindow.assert_not_called()
+        self.assertFalse(w.overlay.active)
+        self.assertEqual(w.geometry(), original)
+        w.overlay.open((42, 33), moved)
+        w.lock(True)
+        self.assertFalse(w.overlay.active)
+        w.lock(False)
+
+    def test_widget_preview_saves_relative_position_and_reset_restores_default(self):
+        from PySide6.QtCore import QPoint, QRect, Qt
+        from PySide6.QtTest import QTest
+        from src.widget_position import WidgetPosition
+        w = self.window
+        preview = w.widget_preview
+        placement = w.widget_position
+        self.addCleanup(preview.dismiss)
+        preview.setAttribute(Qt.WA_DontShowOnScreen)
+        self.assertFalse(preview.windowFlags() & Qt.WindowTransparentForInput)
+        self.assertIs(w.pet_notice.placement, placement)
+        self.assertIs(w.debug.monitor.placement, placement)
+        client = QRect(100, 40, 660, 530)
+        with patch.object(placement, "focused", return_value=client) as focused:
+            w.account.move_widget.click()
+            self.assertTrue(preview.isVisible())
+            self.assertEqual(preview.pos(), placement.point(client, preview.size()))
+            QTest.mousePress(preview, Qt.LeftButton, pos=QPoint(35, 25))
+            QTest.mouseRelease(preview, Qt.LeftButton, pos=QPoint(-100, 220))
+            self.assertTrue(preview.isHidden())
+            x, y = WidgetPosition(placement.path).fractions
+            self.assertLess(x, 1.)
+            self.assertGreater(y, .6)
+            self.assertEqual(placement.fractions, (x, y))
+            w.account.move_widget.click()
+            focused.return_value = QRect(-1550, -80, 1440, 900)
+            preview.tick()
+            self.assertEqual(preview.pos(), placement.point(focused.return_value, preview.size()))
+            self.assertTrue(focused.return_value.contains(preview.geometry()))
+            w.account.move_widget.click()
+            self.assertTrue(preview.isHidden())
+            w.account.reset_widget.click()
+            self.assertEqual(WidgetPosition(placement.path).fractions, WidgetPosition.DEFAULT)
+
+    def test_game_widget_clamps_at_edges_and_trivia_keeps_its_position(self):
+        from PySide6.QtCore import QRect, Qt
+        w = self.window
+        monitor = w.game_monitor
+        self.addCleanup(monitor.dismiss)
+        monitor.setAttribute(Qt.WA_DontShowOnScreen)
+        screen = w.screen()
+        area = QRect(20, 12, 720, 560)
+        w.widget_position.save((0., 1.))
+        with patch.object(w.widget_position, "focused", return_value=area), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            self.assertTrue(monitor.present("gardening", w.colors, screen))
+            monitor.set_step("Line one\nLine two\nLine three")
+            self.assertEqual(monitor.x(), area.left()+12)
+            self.assertEqual(monitor.geometry().bottom(), area.bottom()-12)
+            self.assertTrue(monitor.present("trivia", w.colors, screen))
+            w.overlay.update_drag(area, True)
+            self.assertFalse(monitor.movable)
+            monitor.tick()
+            self.assertEqual(monitor.geometry().topRight(), screen.availableGeometry().adjusted(12,12,-12,-12).topRight())
+
+    def test_guide_names_backups_by_collection_id_and_respects_them_in_detail(self):
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        lib = self.window.pets.library
+        lib.pets = [B, LEXIE, C]
+        self.command("tab", "Guide")
+        step = self.bridge.snapshot()["pets"]["guide"]
+        self.assertEqual(step["heading"], "Train Plucky Lexie to Ancient")
+        self.assertEqual(step["pets"], [1])
+        self.assertEqual(set(step["backups"]), {0, 2})
+        self.command("pet", 2)
+        self.assertEqual(lib.selected, C)
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["heading"], "Keep C at Ancient")
+        self.command("collectionPlan")
+        self.assertIsNone(lib.selected)
+        self.assertEqual(lib.step, step)
+        self.assertIsNone(lib.worker)
+
+    def test_gardening_and_home_share_forecast_and_skip_old_readings(self):
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        now = int(time.time())
+        latest = PlantReading(now, stage="Mature", progress=80,
+                              needs=("None currently",), pests="None currently")
+        self.window.energy.state = Energy().observe(120, now)
+        self.window.energy.gear = Gear(regular=261)
+        with patch("launcher.readings", return_value=[latest, PlantReading(now-1000, stage="Young")]):
+            self.window.select("Home")
+            self.assertEqual(self.bridge.snapshot()["home"]["energy"]["reserve"], 138)
+            self.command("energy", {"plants": 60})
+            home = self.bridge.snapshot()["home"]["energy"]
+            self.assertEqual((home["reserve"], home["careBudget"]), (120, 40))
+            self.command("select", "Gardening")
+            visit = self.bridge.snapshot()["garden"]["energy"]
+            for key in ("reserve", "due", "garden", "short", "gardenAction"):
+                self.assertEqual(visit[key], home[key])
+            self.command("reading", 1)
+            self.assertNotIn("energy", self.bridge.snapshot()["garden"])
+
+    def test_home_uses_project_training_step_and_current_energy(self):
+        from src.energy import Energy
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        panel = self.window.pets
+        panel.library.pets = [LEXIE, B, C]
+        panel.library.selected = C
+        self.window.energy.state = Energy().observe(10, 1000)
+        self.command("select", "Home")
+        self.command("energy", {"cap": 261})
+        with patch("src.energy.time.time", return_value=1000):
+            home = self.bridge.snapshot()["home"]
+            self.assertNotIn("caps", home["Pets"])
+            self.assertEqual(home["Pets"]["route"], "train")
+            self.assertEqual(home["energy"]["fullAt"], 1000 + 251 * 450)
+            self.assertEqual(home["Trivia"]["segments"], self.window.dashboard.rows["Trivia"].meter.segments)
+            self.assertEqual(home["Farming"]["session"], self.window.dashboard.rows["Farming"].session)
+            plan = home["energy"]["pet"]
+            self.assertEqual((plan["nextStage"], plan["xp"], plan["total"]), ("Ancient", 10, 525))
+            self.assertEqual((plan["name"], plan["target"]), (LEXIE.name, "Ancient"))
+            self.assertEqual(plan["ready"], 1000 + (plan["cost"] - 10) * 450)
+            self.command("energy", {"xp": 510})
+            refreshed = self.bridge.snapshot()["home"]["energy"]["pet"]
+            self.assertEqual(refreshed["xp"], 510)
+            self.assertEqual(refreshed["cost"], 6)
+            self.assertEqual(refreshed["ready"], 1000)
+            self.assertEqual(LEXIE.xp, 10)
+
+    def test_invalid_farming_mode_and_auto_arguments_are_ignored(self):
+        self.command("select", "Farming")
+        with patch.object(self.window, "change") as change:
+            self.command("mode", "unrecognized")
+            change.assert_not_called()
+            self.command("mode", "Already in game")
+            change.assert_called_once_with("Already in game")
+        self.command("select", "Gardening")
+        with patch.object(self.window, "toggle_auto") as auto:
+            self.command("auto", "false")
+            auto.assert_not_called()
+            self.command("auto", False)
+            auto.assert_called_once_with(False)
+
+    def test_project_recognizes_an_unlinked_epic_without_inventing_a_hatch(self):
+        from src.pet_family import Family
+        from tests.offline.test_pet_strategy import (
+            DEALER, EPIC_LEXIE, GIVER, LEO, LEXIE, LUCKY, MIGHTY, PAIN, PROOF, pet)
+        self.command("select", "Pets")
+        self.command("save")
+        lib = self.window.pets.library
+        zoe = pet("Sheriff Zoe", GIVER, PAIN, PROOF, "Fire-Boon")
+        remy = pet("Princess Remy", GIVER, DEALER, MIGHTY, "Armor Piercer")
+        goal = self.window.pets.build()
+        lib.family = Family().record(goal, zoe, LEO, LEXIE, "2026-12-15")
+        lib.family = lib.family.record(goal, LEXIE, next(iter(lib.family.kiosk)), remy, "2026-12-16")
+        lib.pets = [zoe, remy, EPIC_LEXIE, LUCKY, pet("Unrelated baby")]
+        self.command("tab", "Guide")
+        step = self.bridge.snapshot()["pets"]["guide"]
+        self.assertEqual(step["heading"], "Train Princess Lucky to Mega")
+        self.assertEqual((step["pets"], step["backups"]), ([3], [2]))
+        self.assertIn("Fire-Dealer or Armor Breaker", step["detail"])
+        self.assertIn("hidden socket", step["detail"])
+        self.command("pet", 3)
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step, step)
+        self.command("pet", 2)
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["heading"], "Keep Plucky Lexie at Epic")
+        self.assertNotIn(LUCKY.key, lib.family.members(lib.goal))
+        self.command("select", "Home")
+        target = self.bridge.snapshot()["home"]["energy"]["pet"]
+        self.assertEqual((target["name"], target["target"], target["scanned"]), (LUCKY.name, "Mega", 239))
+
+    def test_project_guide_and_family_survive_scans_and_follow_the_recorded_child(self):
+        from dataclasses import replace
+        from src.pet_family import Family, Kiosk
+        from tests.offline.test_pet_strategy import LEXIE, B, GIVER, MIGHTY, pet
+        self.command("select", "Pets")
+        self.command("save")
+        panel = self.window.pets
+        lib = panel.library
+        goal = panel.build()
+        remy = replace(B, name="Remy", pool=("Rare", GIVER, "Ultra-Rare", "Epic", "Rare",
+                                             "Ultra-Rare", "Common", MIGHTY, "Epic", "Ultra-Rare"))
+        starter = pet("Starter", GIVER, "Fire-Boon")
+        unrelated = pet("Unrelated")
+        baby = pet("New baby")
+        lib.pets = [starter, unrelated, remy, LEXIE, baby]
+        initial = Family().record(goal, starter, Kiosk("Leo", "Elf"), LEXIE, "2026-12-15", 99000)
+        initial.save(lib.family_path)
+        lib.family = Family.load(lib.family_path)
+        self.command("tab", "Family tree")
+        state = self.bridge.snapshot()["pets"]["family"]
+        key = state["kiosk"][0]["ref"]
+        self.command("recordHatch", dict(goal=goal.name, first=3, second=key, child=2,
+                                         day="2026-12-16", gold=45000))
+        self.assertFalse(lib.hatch_error)
+        saved = Family.load(lib.family_path)
+        self.assertEqual(len(saved.kiosk), 1)
+        self.assertEqual([h.second for h in saved.hatches], [key, key])
+        self.assertEqual(len(lib.pets), 5)
+        self.assertEqual(self.bridge.snapshot()["pets"]["family"]["suggested"], [3, 2])
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["heading"], "Hatch Plucky Lexie with Remy")
+        self.assertIn("Pain-Giver", lib.step["detail"])
+        self.command("tab", "Family tree")
+        self.command("recordHatch", dict(goal=goal.name, first=3, second=2, child=4, day="2026-12-16"))
+        self.assertFalse(lib.hatch_error)
+        lib.family = Family.load(lib.family_path)
+        lib.pets = [baby, unrelated, starter, LEXIE, remy]
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["heading"], "Train New baby to Ancient")
+        self.assertEqual(set(lib.step["backups"]), {3, 4})
+        panel.library.goal = replace(goal, name="Another build")
+        self.assertFalse(lib.family.members(panel.library.goal))
+
+    def test_tree_guards_bad_links_and_preserves_the_saved_file(self):
+        from src.pet_family import Family
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = [LEXIE, B, C]
+        self.command("tab", "Family tree")
+        args = dict(goal=lib.goal.name, first=0, second=1, child=2, day="2026-12-16")
+        self.command("recordHatch", args)
+        saved = lib.family_path.read_bytes()
+        for invalid in [args, dict(args, first=2, child=0), dict(args, second=0),
+                        dict(args, child=-1), dict(args, second="unknown"), dict(args, gold=-1)]:
+            self.command("recordHatch", invalid)
+            self.assertTrue(lib.hatch_error)
+            self.assertEqual(lib.family_path.read_bytes(), saved)
+        lib.family_path.write_text("corrupt", encoding="utf-8")
+        self.command("recordHatch", args)
+        self.assertEqual(lib.family_path.read_text(encoding="utf-8"), "corrupt")
+        with self.assertRaises(ValueError):
+            Family.load(lib.family_path)

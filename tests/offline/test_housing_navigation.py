@@ -1,0 +1,106 @@
+"""Exercise housing timing with a virtual clock and no desktop input."""
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from src.core.element import BoundingBox, DetectionMethod, ElementType, UIElement
+
+
+class HousingTests(unittest.TestCase):
+    def stub(self, patcher):
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def setUp(self):
+        self.stub(patch.dict(sys.modules, {
+            "pyautogui": Mock(),
+            "config": SimpleNamespace(config=Mock()),
+            "src.utils.logger": SimpleNamespace(logger=Mock()),
+            "src.detection.ui_detector": SimpleNamespace(UIDetector=Mock()),
+        }))
+        import src.automation.housing_navigation as housing
+        import src.core.automation_base as base
+        self.gui = self.stub(patch.object(housing, "pyautogui"))
+        self.gui.position.return_value = (200, 200)
+        self.click = self.stub(patch.object(base.mouse, "click"))
+        self.move = self.stub(patch.object(housing.mouse, "move_to"))
+        self.now = 0.
+        clock = Mock()
+        clock.time.side_effect = clock.monotonic.side_effect = lambda: self.now
+        clock.sleep.side_effect = self.advance
+        self.stub(patch.object(housing, "time", clock))
+        self.stub(patch.object(base, "time", clock))
+        self.detector = Mock()
+        self.detector.is_element_present.return_value = True
+        self.detector.find_element.side_effect = self.find
+        self.nav = housing.HousingNavigationAutomation(self.detector)
+        self.misses = {}
+        self.scans = []
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def find(self, criteria, silent):
+        name = criteria.name
+        self.scans.append(name)
+        if self.misses.get(name, 0):
+            self.misses[name] -= 1
+            return None
+        x = 100 if name == "house_start" else 300
+        return UIElement(name, ElementType.BUTTON, DetectionMethod.TEMPLATE,
+                         .95, BoundingBox(x, 10, 10, 10))
+
+    def test_ready_prompts_only_pause_after_hud_for_teleport(self):
+        self.assertTrue(self.nav.execute().success)
+        self.assertEqual(self.scans, ["house_start", "outside_button", "spellbook"])
+        self.assertEqual(self.gui.press.call_args_list, [call("h"), call("h")])
+        self.assertEqual(self.click.call_args_list,
+                         [call(105, 15, delay=.06), call(305, 15, delay=.06)])
+        self.assertEqual(self.now, 1.5)
+
+    def test_delayed_prompt_and_hud_are_polled_without_click_replay(self):
+        self.misses = {"house_start": 1, "outside_button": 6, "spellbook": 5}
+        self.assertTrue(self.nav.execute().success)
+        self.assertAlmostEqual(self.now, 12 * .12 + 1.5)
+        self.assertEqual(self.click.call_count, 2)
+
+    def test_late_prompt_wins_over_start_retry(self):
+        self.misses = {"outside_button": 100}
+        self.move.side_effect = lambda *_: self.misses.clear()
+        self.assertTrue(self.nav.execute().success)
+        self.move.assert_called_once()
+        self.assertEqual(self.click.call_count, 2)
+
+    def test_cooldown_retries_start_only_when_it_is_still_visible(self):
+        self.misses = {"outside_button": 100}
+        def on_click(x, y, delay):
+            if self.click.call_count == 2:
+                self.misses.clear()
+        self.click.side_effect = on_click
+        self.assertTrue(self.nav.execute().success)
+        self.assertEqual(self.click.call_args_list,
+                         [call(105, 15, delay=.06), call(105, 15, delay=.06),
+                          call(305, 15, delay=.06)])
+        self.assertGreaterEqual(self.now, 6.)
+
+    def test_missing_hud_stops_navigation(self):
+        self.misses = {"spellbook": 500}
+        self.assertFalse(self.nav.execute().success)
+        self.assertEqual(self.click.call_count, 2)
+
+    def test_interrupted_click_is_never_replayed(self):
+        self.click.side_effect = RuntimeError("Pointer moved unexpectedly")
+        self.assertFalse(self.nav.execute().success)
+        self.click.assert_called_once()
+        self.assertEqual(self.scans, ["house_start"])
+
+    def test_travel_from_elsewhere_waits_for_equipped_house_and_load(self):
+        self.detector.is_element_present.side_effect = [False, False, True, True, False]
+        self.misses = {"equip": 1, "spellbook": 1}
+        self.assertTrue(self.nav.execute().success)
+        self.gui.press.assert_called_once_with("b")
+        self.assertEqual(self.scans, ["housing_nav", "castles", "red_barn_farm",
+                                      "equip", "go_home", "spellbook", "spellbook"])
+        self.assertEqual(self.click.call_count, 4)
+        self.assertAlmostEqual(self.now, 3 * .12 + 1.5)

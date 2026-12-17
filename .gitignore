@@ -66,6 +66,7 @@ screenshots/
 screenshots_disabled/
 
 # Temporary files
+node_modules/
 *.tmp
 *.temp
 

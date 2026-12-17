@@ -22,6 +22,17 @@ class AccountSettings(QWidget):
         self.theme.changed.connect(change_theme)
         appearance.addWidget(self.theme)
         layout.addLayout(appearance)
+        placement = QHBoxLayout()
+        placement.addWidget(QLabel("In-game widget", objectName="caption"))
+        placement.addStretch()
+        self.reset_widget = button("copy", "Reset", self.reset_position)
+        self.move_widget = button("field", "Move widget", self.preview_position)
+        self.move_widget.setFixedSize(110, 32)
+        self.move_widget.setToolTip("Drag the preview on this screen or switch to Wizard101 to position it there.")
+        placement.addWidget(self.reset_widget)
+        placement.addSpacing(10)
+        placement.addWidget(self.move_widget)
+        layout.addLayout(placement)
         layout.addSpacing(9)
         line = QWidget(objectName="divider")
         line.setFixedHeight(1)
@@ -53,6 +64,28 @@ class AccountSettings(QWidget):
         actions.addWidget(self.save)
         layout.addLayout(actions)
         self.confirming = False
+
+    def preview_position(self):
+        window = self.window()
+        if window.widget_preview.isVisible():
+            window.widget_preview.dismiss()
+            return
+        self.move_widget.setText("Cancel")
+        window.widget_preview.start(window.colors, window.screen())
+        window.observer.wake()
+
+    def reset_position(self):
+        window = self.window()
+        window.widget_preview.dismiss()
+        try:
+            window.widget_position.save()
+        except OSError:
+            self.position_error()
+        else:
+            self.message("Widget position reset.", "success")
+
+    def position_error(self):
+        self.message("Couldn’t save the widget position.", "error")
 
     def message(self, text, color="muted"):
         self.notice.setStyleSheet(f"color: {self.window().colors[color]}")

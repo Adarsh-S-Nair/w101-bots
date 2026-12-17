@@ -1,0 +1,23 @@
+{
+  "name": "w101-desktop",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/main.jsx --bundle --outdir=dist --loader:.woff2=dataurl --minify --legal-comments=linked --target=chrome110",
+    "watch": "npm run build -- --watch",
+    "format": "prettier --write src"
+  },
+  "prettier": {
+    "printWidth": 105,
+    "semi": false,
+    "singleQuote": true
+  },
+  "dependencies": {
+    "lucide-react": "^0.541.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.9",
+    "prettier": "^3.10.3"
+  }
+}

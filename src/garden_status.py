@@ -65,6 +65,12 @@ class GrowthEstimate:
     def time_factor(self):
         return math.prod(1 - percent / 100 for percent in self.modifiers.values())
 
+    def elder_remaining(self, elapsed):
+        """The next stage only begins after a visit, even if its estimate has passed."""
+        if self.hours is None or self.elder_hours is None:
+            return None
+        return max(0, self.elder_hours * 3600 - min(max(elapsed, 0), self.hours * 3600))
+
     def elder_percent(self, remaining_seconds=None):
         """Fraction of the full Seedling-to-Elder cycle, weighted by stage duration."""
         if not self.cycle_hours or self.elder_hours is None:

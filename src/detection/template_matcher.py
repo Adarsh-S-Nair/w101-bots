@@ -46,63 +46,62 @@ class TemplateMatcher:
                 logger.error("Failed to take screenshot for template matching")
                 return None
             
-            # Perform template matching
-            match_result = self._match_template(screenshot, template_path, criteria.confidence_threshold)
-            
-            if match_result:
-                x, y, width, height, confidence = match_result
-                if region:
-                    x += region.x
-                    y += region.y
-                bounding_box = BoundingBox(x, y, width, height)
-                
-                # Save debug image
-                self._save_match_debug(screenshot, match_result, criteria.name)
-                
-                return UIElement(
-                    name=criteria.name,
-                    element_type=criteria.element_type,
-                    detection_method=DetectionMethod.TEMPLATE,
-                    confidence=confidence,
-                    bounding_box=bounding_box,
-                    template_path=criteria.template_path,
-                    metadata=criteria.metadata
-                )
-            
-            return None
-            
+            return self.find_in_frame(screenshot, criteria)
         except Exception as e:
             logger.error(f"Template matching failed for '{criteria.name}': {e}")
             return None
-    
+
+    def find_in_frame(self, screenshot: np.ndarray, criteria: ElementSearchCriteria) -> Optional[UIElement]:
+        """Match a captured BGR region. A failed scan must be distinct from a missing marker."""
+        region = criteria.region
+        template_path = Path(criteria.template_path)
+        # Perform template matching
+        match_result = self._match_template(screenshot, template_path, criteria.confidence_threshold)
+
+        if match_result:
+            x, y, width, height, confidence = match_result
+            if region:
+                x += region.x
+                y += region.y
+            bounding_box = BoundingBox(x, y, width, height)
+
+            # Save debug image
+            self._save_match_debug(screenshot, match_result, criteria.name)
+
+            return UIElement(
+                name=criteria.name,
+                element_type=criteria.element_type,
+                detection_method=DetectionMethod.TEMPLATE,
+                confidence=confidence,
+                bounding_box=bounding_box,
+                template_path=criteria.template_path,
+                metadata=criteria.metadata
+            )
+
+        return None
+
     def _match_template(self, screenshot: np.ndarray, template_path: Path, min_confidence: float) -> Optional[tuple]:
         """Perform template matching and return match result"""
-        try:
-            # Load template
-            template = cv2.imread(str(template_path))
-            if template is None:
-                logger.error(f"Failed to load template: {template_path}")
-                return None
-            if any(a < b for a, b in zip(screenshot.shape[:2], template.shape[:2])):
-                return None
-            
-            # Perform template matching
-            result = cv2.matchTemplate(screenshot, template, cv2.TM_CCOEFF_NORMED)
-            min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
-            
-            logger.debug(f"Template matching confidence: {max_val:.3f}")
-            
-            if max_val >= min_confidence:
-                h, w = template.shape[:2]
-                x, y = max_loc
-                return (x, y, w, h, max_val)
-            
+        # Load template
+        template = cv2.imread(str(template_path))
+        if template is None:
+            raise ValueError(f"Failed to load template: {template_path}")
+        if any(a < b for a, b in zip(screenshot.shape[:2], template.shape[:2])):
             return None
-            
-        except Exception as e:
-            logger.error(f"Template matching error: {e}")
-            return None
-    
+
+        # Perform template matching
+        result = cv2.matchTemplate(screenshot, template, cv2.TM_CCOEFF_NORMED)
+        min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
+
+        logger.debug(f"Template matching confidence: {max_val:.3f}")
+
+        if max_val >= min_confidence:
+            h, w = template.shape[:2]
+            x, y = max_loc
+            return (x, y, w, h, max_val)
+
+        return None
+
     def _save_match_debug(self, screenshot: np.ndarray, match_result: tuple, element_name: str):
         """Save debug image with match highlighted (disabled)"""
         # Screenshot saving disabled for GitHub repository

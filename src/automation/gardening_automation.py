@@ -8,10 +8,12 @@ import pyautogui
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths
 from src.garden_status import growth_estimate, save_reading
 from src.utils.game_session import detect_game
+from src.utils.garden_exit import exit_after_gardening
 from src.utils.garden_reader import OcrUnavailable, ScanStats
 from src.utils.garden_scan import find_seedling, game_area, garden_menu_open, hover_points, hovered_plant
 from config import config
@@ -41,6 +43,7 @@ class GardeningAutomation(AutomationBase):
         
         try:
             logger.info("Starting gardening automation")
+            client = detect_game()
 
             # First, navigate to the main garden area
             # Note: Housing navigation is already handled by the modular bot framework
@@ -73,15 +76,18 @@ class GardeningAutomation(AutomationBase):
                 needs_result = self.check_plant_needs()
                 if not needs_result.success:
                     care_failed = True
-                elif needs_result.data and needs_result.data.get('needs_detected', False):
-                    logger.info("Plant needs detected! Handling needs...")
-                    handle_result = self.handle_plant_needs()
+                else:
+                    # The HUD indicator is a hint. A swarm on just a few plants
+                    # can still be visible even when the icon is absent.
+                    indicator = bool((needs_result.data or {}).get("needs_detected"))
+                    handle_result = self.handle_plant_needs(indicator=indicator)
                     if handle_result.success:
-                        actions_performed.append("needs_handling")
+                        if (handle_result.data or {}).get("casts"):
+                            actions_performed.append("needs_handling")
+                    elif handle_result.data and handle_result.data.get("stop_input"):
+                        raise RuntimeError("Garden care failed") from handle_result.error
                     else:
                         care_failed = True
-                else:
-                    logger.info("No plant needs detected")
 
             # Update plant status only after successful navigation/workflow
             logger.info("Updating plant status at end of gardening run...")
@@ -108,6 +114,12 @@ class GardeningAutomation(AutomationBase):
             if not status_result.success:
                 logger.warning("Gardening finished without a new plant reading")
                 return ActionResult.success_result("Gardening finished without a new plant reading")
+            # The visit is recorded. A problem closing the game must never
+            # schedule a repeat of any casts, harvesting or planting.
+            try:
+                exit_after_gardening(client)
+            except Exception as error:
+                logger.warning("Garden exit incomplete (%s): %s", type(error).__name__, error)
             return ActionResult.success_result("Gardening automation completed successfully")
         except Exception as e:
             logger.error(f"Error in gardening automation: {e}")
@@ -130,10 +142,6 @@ class GardeningAutomation(AutomationBase):
         """Navigate to the main garden area"""
         try:
             logger.info("Navigating to garden area...")
-            
-            # Wait 1.5 seconds after housing navigation (handled by modular bot)
-            logger.info("Waiting 1.5 seconds after housing navigation...")
-            time.sleep(1.5)
             
             # Use movement automation to navigate to garden
             result = self.movement_automation.navigate_to_garden()
@@ -220,17 +228,15 @@ class GardeningAutomation(AutomationBase):
                 logger.info("Plants have needs detected!")
                 return ActionResult.success_result("Plants have needs detected", data={'needs_detected': True})
             else:
-                logger.info("No plant needs detected")
+                logger.info("No care icon detected. Checking the bed directly.")
                 return ActionResult.success_result("No plant needs detected", data={'needs_detected': False})
                 
         except Exception as e:
             logger.error(f"Failed to check plant needs: {e}")
             return ActionResult.failure_result("Failed to check plant needs", error=e)
     
-    def handle_plant_needs(self) -> ActionResult:
-        """Handle plant needs based on configured plot plant type and plant database steps.
-        Each configured step selects and casts one spell.
-        """
+    def handle_plant_needs(self, *, indicator=True) -> ActionResult:
+        """Filter configured spells by fresh bed observations and plant tooltips."""
         try:
             # Determine plant type from garden config
             plot_plant_type = (self.garden_config or {}).get('plot_plant_type')
@@ -254,97 +260,15 @@ class GardeningAutomation(AutomationBase):
                 logger.info("No needs_handling steps configured for this plant")
                 return ActionResult.success_result("No needs to handle")
 
-            # Execute each needs step in sequence
-            for index, step in enumerate(needs):
-                is_last_step = index == (len(needs) - 1)
-
-                # Open the gardening menu at the beginning of each step
-                open_result = self._toggle_gardening_menu()
-                if not open_result.success:
-                    return open_result
-
-                category_const = step.get('category')
-                spell_const = step.get('spell')
-                if not category_const or not spell_const:
-                    return ActionResult.failure_result("Invalid needs_handling step; missing category or spell")
-
-                # Resolve constants to template filenames in AssetPaths.GardeningTemplates
-                category_filename = getattr(AssetPaths.GardeningTemplates, category_const, None)
-                spell_filename = getattr(AssetPaths.GardeningTemplates, spell_const, None)
-                if not category_filename or not spell_filename:
-                    return ActionResult.failure_result("Category or spell constant not found in AssetPaths.GardeningTemplates")
-
-                # Find and click the category
-                select_category_result = self._select_gardening_category(category_const, category_filename)
-                if not select_category_result.success:
-                    return select_category_result
-
-                # Reset mouse after category click to avoid tooltip
-                self._reset_mouse_after_category_click()
-
-                # Find and click the spell with pagination
-                select_spell_result = self._select_spell_with_pagination(spell_const, spell_filename)
-                if not select_spell_result.success:
-                    return select_spell_result
-
-                # Move mouse to configured coordinates and wait (for testing)
-                # First spell waits longer (40s), subsequent spells wait shorter (5s)
-                is_first_spell = (index == 0)
-                self._position_mouse_for_spell_casting(is_first_spell=is_first_spell)
-
-                # Close the gardening menu after each step (except the last one)
-                if not is_last_step:
-                    logger.info("Step completed. Closing gardening menu...")
-                    close_result = self._toggle_gardening_menu()
-                    if not close_result.success:
-                        return close_result
-                    
-                    logger.info("Navigating back to the front of the house and then back to garden before next step...")
-                    nav_result = self._navigate_house_front_and_back_to_garden()
-                    if not nav_result.success:
-                        return nav_result
-
-            logger.info("All configured care steps attempted")
-            return ActionResult.success_result("All needs steps processed")
-
+            from src.automation.garden_care import tend
+            casts = tend(needs, indicator=indicator)
+            return ActionResult.success_result("Current needs checked", data={"casts": casts})
         except Exception as e:
-            logger.error(f"Failed to handle plant needs: {e}")
-            return ActionResult.failure_result("Failed to handle plant needs", error=e)
-
-    def _toggle_gardening_menu(self) -> ActionResult:
-        """Toggle the gardening menu by pressing 'g' and waiting briefly."""
-        try:
-            logger.info("Toggling gardening menu...")
-            pyautogui.press('g')
-            time.sleep(1.0)
-            return ActionResult.success_result("Gardening menu toggled")
-        except Exception as e:
-            logger.error(f"Failed to toggle gardening menu: {e}")
-            return ActionResult.failure_result("Failed to toggle gardening menu", error=e)
-
-    def _select_gardening_category(self, category_const: str, category_filename: str) -> ActionResult:
-        """Find and click a gardening category by constant/filename."""
-        try:
-            logger.info(f"Selecting category '{category_const}'...")
-            category_criteria = ElementSearchCriteria(
-                name=f"{category_const.lower()}",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(category_filename),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": f"Category {category_const}"}
-            )
-            category_element = self.ui_detector.find_element(category_criteria)
-            if not category_element:
-                return ActionResult.failure_result(f"Category '{category_const}' not found on screen")
-            click_result = self.click_element(category_element)
-            if not click_result.success:
-                return ActionResult.failure_result(f"Failed to click category '{category_const}'")
-            time.sleep(1.0)
-            return ActionResult.success_result("Category selected")
-        except Exception as e:
-            logger.error(f"Failed to select gardening category: {e}")
-            return ActionResult.failure_result("Failed to select gardening category", error=e)
+            # A spell may still be armed, or the user may have taken control.
+            # Do not move the pointer for the usual final hover scan.
+            logger.error("Visual garden care stopped: %s", e)
+            return ActionResult.failure_result("Failed to handle plant needs", error=e,
+                                               data={"stop_input": True})
 
     def _reset_mouse_after_category_click(self):
         """Move mouse up to avoid tooltip/context bubble obstructing spells."""
@@ -352,82 +276,10 @@ class GardeningAutomation(AutomationBase):
             current_x, current_y = pyautogui.position()
             target_y = max(0, current_y - 100)
             logger.info(f"Resetting mouse to avoid tooltip: moving from ({current_x}, {current_y}) to ({current_x}, {target_y})")
-            pyautogui.moveTo(current_x, target_y)
+            mouse.move_to(current_x, target_y)
             time.sleep(0.3)
         except Exception as move_err:
             logger.warning(f"Failed to reposition mouse after category click: {move_err}")
-
-    def _select_spell_with_pagination(self, spell_const: str, spell_filename: str) -> ActionResult:
-        """Find and click the spell. If not present, paginate right until found or no more pages."""
-        try:
-            logger.info(f"Selecting spell '{spell_const}' with pagination if needed...")
-            arrow_criteria = ElementSearchCriteria(
-                name="gardening_menu_right_arrow",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(AssetPaths.GardeningTemplates.GARDENING_MENU_RIGHT_ARROW),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Gardening menu right arrow for pagination"}
-            )
-
-            while True:
-                spell_criteria = ElementSearchCriteria(
-                    name=f"{spell_const.lower()}",
-                    element_type=ElementType.IMAGE,
-                    template_path=config.get_gardening_template_path(spell_filename),
-                    confidence_threshold=0.8,
-                    detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                    metadata={"description": f"Spell {spell_const}"}
-                )
-                spell_element = self.ui_detector.find_element(spell_criteria)
-                if spell_element:
-                    click_result = self.click_element(spell_element)
-                    if not click_result.success:
-                        return ActionResult.failure_result(f"Failed to click spell '{spell_const}'")
-                    return ActionResult.success_result("Spell selected")
-
-                # Not found; check if there's a next page
-                right_arrow = self.ui_detector.find_element(arrow_criteria)
-                if not right_arrow:
-                    return ActionResult.failure_result(f"Spell '{spell_const}' not found and no more pages available")
-
-                # Click the right arrow to go to the next page
-                logger.info("Spell not found on this page. Clicking right arrow to paginate...")
-                arrow_click = self.click_element(right_arrow)
-                if not arrow_click.success:
-                    return ActionResult.failure_result("Failed to click gardening menu right arrow")
-                time.sleep(0.5)
-        except Exception as e:
-            logger.error(f"Failed during spell selection: {e}")
-            return ActionResult.failure_result("Failed during spell selection", error=e)
-
-    def _position_mouse_for_spell_casting(self, is_first_spell: bool = False):
-        """Move mouse to configured coordinates, click to cast, then wait for post-cast lag."""
-        try:
-            spell_config = self.garden_config.get('spell_casting', {})
-            target_x = spell_config.get('target_x', 960)  # Default to center
-            target_y = spell_config.get('target_y', 540)  # Default to center
-            wait_time = spell_config.get('wait_after_positioning', 60)
-            
-            # Use 40 seconds for first spell, 5 seconds for subsequent spells
-            wait_after_cast = 40 if is_first_spell else 5
-            
-            logger.info(f"Moving mouse naturally to spell casting position at ({target_x}, {target_y}) and waiting {wait_time} seconds before casting...")
-            # Move mouse naturally over 1 second instead of teleporting
-            pyautogui.moveTo(target_x, target_y, duration=5.0)
-            time.sleep(wait_time)
-            
-            # Click to cast the spell
-            logger.info("Casting spell with left click...")
-            pyautogui.click(button='left')
-            
-            # Wait after casting to allow for game lag/animation
-            logger.info(f"Waiting {wait_after_cast} seconds after casting to allow for animations/lag...")
-            time.sleep(wait_after_cast)
-            logger.info("Finished post-cast wait")
-        except Exception as e:
-            logger.warning(f"Failed to position mouse for spell casting: {e}")
-            raise
 
     def _load_garden_config(self) -> dict:
         """Load garden configuration from garden_config.yaml"""
@@ -614,10 +466,6 @@ class GardeningAutomation(AutomationBase):
                 logger.warning("Failed to navigate to house start")
                 return ActionResult.failure_result("Failed to navigate to house start")
             
-            # Wait 1.5 seconds after navigating to house start
-            logger.info("Waiting 1.5 seconds after house navigation...")
-            time.sleep(1.5)
-            
             # Step 2: Navigate back to garden
             logger.info("Step 2: Navigating back to garden...")
             garden_nav_result = self._navigate_to_garden()
@@ -750,14 +598,7 @@ class GardeningAutomation(AutomationBase):
                 
                 logger.info(f"Moving mouse to plant first seed location at ({center_coords.x}, {center_coords.y})")
                 
-                # Move mouse to the location and click to plant
-                pyautogui.moveTo(center_coords.x, center_coords.y)
-                time.sleep(0.5)  # Brief pause after moving mouse
-                
-                logger.info("Mouse positioned at plant first seed location, clicking to plant...")
-                
-                # Click to plant the couch potato
-                pyautogui.click(center_coords.x, center_coords.y)
+                mouse.click(center_coords.x, center_coords.y, delay=.5)
                 time.sleep(1.0)  # Wait for planting action to complete
                 
                 logger.info("Successfully planted first couch potato seed")
@@ -852,16 +693,16 @@ class GardeningAutomation(AutomationBase):
             logger.info(f"Moving mouse to planted couch potato at configured coordinates ({click_x}, {click_y})...")
             
             # Move mouse to the configured position
-            pyautogui.moveTo(click_x, click_y)
+            mouse.move_to(click_x, click_y)
             time.sleep(0.2)  # Brief pause
             
             # Wiggle the mouse slightly to ensure cursor locks onto the plant
             wiggle_result = self._wiggle_mouse(click_x, click_y)
             if not wiggle_result.success:
-                logger.warning("Mouse wiggle failed, but continuing with click")
+                return wiggle_result
             
             logger.info("Mouse positioned and wiggled, clicking on planted couch potato...")
-            pyautogui.click(click_x, click_y)
+            mouse.click(click_x, click_y)
             time.sleep(1.0)  # Wait for action to complete
             
             logger.info("Successfully clicked on planted couch potato")
@@ -927,11 +768,11 @@ class GardeningAutomation(AutomationBase):
                 if game_area(session) != area:
                     logger.warning("Garden scan game")
                     return ActionResult.failure_result("Garden window unavailable")
-                pyautogui.moveTo(px-3, py+2)
+                mouse.move_to(px-3, py+2)
                 if game_area(session) != area:
                     logger.warning("Garden scan game")
                     return ActionResult.failure_result("Garden window unavailable")
-                pyautogui.moveTo(px, py)
+                mouse.move_to(px, py)
                 # Sample once as the tooltip appears and again after it settles.
                 for delay in (0.75, 0.85):
                     time.sleep(delay)
@@ -996,15 +837,15 @@ class GardeningAutomation(AutomationBase):
             logger.info(f"Wiggling mouse at position ({x}, {y}) to lock onto element...")
             
             # Wiggle the mouse slightly in a pattern to ensure cursor locks onto the plant
-            pyautogui.moveTo(x + 2, y + 1)  # Move slightly right and down
+            mouse.move_to(x + 2, y + 1)  # Move slightly right and down
             time.sleep(0.1)
-            pyautogui.moveTo(x - 2, y - 1)  # Move slightly left and up
+            mouse.move_to(x - 2, y - 1)  # Move slightly left and up
             time.sleep(0.1)
-            pyautogui.moveTo(x + 1, y - 2)  # Move slightly right and up
+            mouse.move_to(x + 1, y - 2)  # Move slightly right and up
             time.sleep(0.1)
-            pyautogui.moveTo(x - 1, y + 2)  # Move slightly left and down
+            mouse.move_to(x - 1, y + 2)  # Move slightly left and down
             time.sleep(0.1)
-            pyautogui.moveTo(x, y)  # Return to center
+            mouse.move_to(x, y)  # Return to center
             time.sleep(0.2)  # Brief pause after wiggling
             
             logger.info("Mouse wiggle completed successfully")

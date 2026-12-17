@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from src.constants import AssetPaths
+from src.utils import mouse
 from src.core.element import BoundingBox, Coordinates, DetectionMethod, ElementSearchCriteria, ElementType
 
 
@@ -116,12 +117,15 @@ class GameLogin:
         ), silent=True)
 
     def click(self, point):
-        import pyautogui
         import win32gui
-        self.guard()
-        if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != self.window[0]:
-            raise UnverifiedForm()
-        pyautogui.click(*point)
+
+        def verify():
+            self.guard()
+            if win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != self.window[0]:
+                raise UnverifiedForm()
+
+        verify()
+        mouse.click(*point, guard=verify)
 
     def write(self, value, cursor):
         for char in value:

@@ -3,15 +3,10 @@
 # Which plant is being grown on this plot (matches plant_database keys exactly)
 plot_plant_type: "couch_potatoes"
 
-# Spell casting configuration
+# Legacy diagnostic point and fallback hover hint. Care spells aim visually.
 spell_casting:
-  # Coordinates to move mouse to after selecting a spell (before casting)
-  target_x: 1750    # Center of screen horizontally
-  target_y: 530    # Center of screen vertically
-  # Time to wait after moving mouse (in seconds) - for testing purposes
-  wait_after_positioning: 3
-  # Time to wait after casting a spell (in seconds) - allow for game lag
-  wait_after_casting: 20
+  target_x: 1750
+  target_y: 530
 
 # Planted potato click configuration (for Plant All spell)
 planted_potato_click:

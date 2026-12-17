@@ -8,29 +8,21 @@ import time
 import pyautogui
 import yaml
 import os
-import pyperclip
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.utils.screenshot import ScreenshotManager
 from src.utils.bot_execution_tracker import TriviaBotTracker
 from config import config
 from src.constants import AssetPaths, AutomationConstants
-from src.utils.trivia_matching import normalize_text, find_answer
-from src.utils.foreground_browser import is_chrome_foreground
-from src.utils.trivia_session import chrome_handle, wait_for_session
+from src.utils.trivia_reader import ChromeQuiz, ReadError, quiz_url, wait_for_question
+from src.utils.trivia_results import finish_reward_tab, remember_tab
+from src.utils.trivia_session import chrome_handle, wait_for_login_window, wait_for_session
 from src.account import credentials, AccountError
 from src.trivia_history import DAILY_LIMIT, HistoryError, QuizHistory
-from src.utils.trivia_image_auth import is_trivia_page_url, try_image_login
-
-# Constants for answer positions (pixels to move from question area)
-ANSWER_POSITIONS = {
-    'first': {'x': -200, 'y': 50},    # First answer option
-    'second': {'x': 80, 'y': 50},     # Second answer option  
-    'third': {'x': -200, 'y': 90},    # Third answer option
-    'fourth': {'x': 80, 'y': 90}      # Fourth answer option
-}
+from src.utils.trivia_image_auth import try_image_login
 
 # UI Element Configuration
 # Defines template paths and interaction parameters for all trivia elements
@@ -52,12 +44,6 @@ UI_ELEMENTS = {
         "timeout": 1.5,
         "confidence": AutomationConstants.TRIVIA_CONFIDENCE_THRESHOLD
     },
-    "SUBMIT_BUTTON": {
-        "name": "Submit Answer Button",
-        "template": AssetPaths.TriviaTemplates.SUBMIT_ANSWER_BUTTON,
-        "timeout": 10.0,
-        "confidence": 0.95
-    },
     "CLAIM_REWARD_1": {
         "name": "Claim Your Reward Button",
         "confidence": 0.90,
@@ -76,6 +62,11 @@ UI_ELEMENTS = {
         "name": "Take Another Quiz Button",
         "template": AssetPaths.TriviaTemplates.TAKE_ANOTHER_QUIZ_BUTTON
     },
+    "COME_BACK": {
+        "name": "Come Back Tomorrow",
+        "template": "come_back_tomorrow.png",
+        "confidence": .9,
+    },
     "GOOGLE_SEARCH_ICON": {
         "name": "Google Search Icon",
         "template": AssetPaths.TriviaTemplates.GOOGLE_SEARCH_ICON,
@@ -89,6 +80,9 @@ class TriviaAutomation(AutomationBase):
 
     manual_login = False
     trivia_window = None
+    trivia_tab_id = None
+    retry_completed = False
+    QUIZ_MOUSE_SPEED = 2.0
 
     def confirm_login(self) -> bool:
         """Require explicit operator confirmation before checking the foreground tab."""
@@ -139,7 +133,7 @@ class TriviaAutomation(AutomationBase):
         """
         if element_key not in UI_ELEMENTS:
             return ActionResult.failure_result(f"Unknown element key: {element_key}")
-            
+
         config_data = UI_ELEMENTS[element_key]
         name = config_data.get("name", element_key)
         template = config_data.get("template")
@@ -174,26 +168,6 @@ class TriviaAutomation(AutomationBase):
         logger.info(f"{name} found")
         
         if action == "click":
-            # Special handling for Submit Button to click further left
-            if element_key == "SUBMIT_BUTTON":
-                # Get element first to calculate custom position
-                element = self.ui_detector.find_element(criteria)
-                if element:
-                    center = element.center
-                    # Move 50 pixels to the left of center (or even more if needed)
-                    # The template is only the right side, so center is already biased right
-                    target_x = center.x - 50
-                    target_y = center.y
-                    
-                    pyautogui.moveTo(target_x, target_y)
-                    time.sleep(0.1)
-                    pyautogui.click()
-                    
-                    post_delay = kwargs.get("post_click_delay", config_data.get("post_click_delay", 0.2))
-                    if post_delay > 0:
-                        time.sleep(post_delay)
-                    return ActionResult.success_result(f"{name} clicked successfully at offset position")
-            
             click_result = self.find_and_click(criteria, wait_time=0.2, retries=2)
             if click_result.success:
                 post_delay = kwargs.get("post_click_delay", config_data.get("post_click_delay", 0.2))
@@ -220,6 +194,8 @@ class TriviaAutomation(AutomationBase):
         execution_id = self.execution_tracker.start_execution()["execution_id"]
         completed, skipped, recent = set(), set(), frozenset()
         history = None
+        replace_due = None
+        unavailable = False
 
         def checkpoint():
             if history and (completed or recent) and len(recent) < total:
@@ -242,26 +218,42 @@ class TriviaAutomation(AutomationBase):
                 outcome = ActionResult.failure_result("Trivia database is empty")
                 return outcome
             if self.quiz_history:
-                recent = self.quiz_history.recent().completed
                 history = self.quiz_history
+                batch = history.recent()
+                if self.retry_completed and batch.full:
+                    replace_due = batch.next_change
+                    logger.info("Checking for rewards before the estimated reset")
+                else:
+                    recent = batch.completed
                 if recent:
                     logger.info("Resuming trivia with %d of %d complete", len(recent), total)
             for _ in range(total - len(recent)):
                 outcome = self._find_and_complete_single_trivia(completed | recent, skipped)
                 if not outcome.success:
                     return outcome
+                if (outcome.data or {}).get("reward_unavailable"):
+                    unavailable = True
+                    logger.info("Trivia site says come back tomorrow")
+                    break
                 if (outcome.data or {}).get("exhausted"):
                     break
                 name = (outcome.data or {}).get("trivia_name")
                 if not name or name in completed or name in recent:
                     outcome = ActionResult.failure_result("No new verified quiz result; stopping")
                     return outcome
-                completed.add(name)
                 if history:
-                    history.record(name)
-                    checkpoint()
+                    if replace_due is not None:
+                        history.record(name, replace_batch_due=replace_due)
+                        replace_due = None
+                    else:
+                        history.record(name)
+                completed.add(name)
+                checkpoint()
                 logger.info("Reward flow completed; currency balance was not independently verified")
+                if finish_reward_tab(self.trivia_window, self.trivia_tab_id, self.trivia_database[name]):
+                    break
             outcome = ActionResult.success_result(
+                "No reward available" if unavailable else
                 f"Finished: {len(completed)} quiz flows confirmed, {len(skipped)} already unavailable",
                 data={"completed_trivias": sorted(completed), "skipped_trivias": sorted(skipped)})
             return outcome
@@ -281,6 +273,8 @@ class TriviaAutomation(AutomationBase):
                 execution_id=execution_id, success=outcome.success,
                 trivia_count=len(completed),
                 execution_summary={"message": outcome.message,
+                                   "mode": "reward",
+                                   "reward_unavailable": unavailable,
                                    "previously_completed": len(recent),
                                    "completed_trivias_list": sorted(completed),
                                    "skipped_trivias": len(skipped)})
@@ -407,6 +401,17 @@ class TriviaAutomation(AutomationBase):
         print("Complete the CAPTCHA in Chrome. Keep the trivia tab in front. "
               "The bot will finish login when the check clears.", flush=True)
 
+    def _wait_for_chrome(self, handle=None):
+        """Never type just because the logo is visible behind another window."""
+        logger.warning("Waiting for the original Chrome window")
+        for _ in range(240):
+            current = chrome_handle()
+            if current and (handle is None or current == handle):
+                logger.info("Original Chrome window is back")
+                return current
+            time.sleep(.5)
+        return None
+
     def _handle_login_if_needed(self) -> ActionResult:
         """Only manual mode requests READY. Automatic mode waits on Chrome itself."""
         handle = chrome_handle()
@@ -418,14 +423,26 @@ class TriviaAutomation(AutomationBase):
             state = wait_for_session(handle, None)
             source = "operator_confirmation"
         else:
+            if not handle:
+                handle = self._wait_for_chrome()
+            if handle:
+                handle = wait_for_login_window(handle, initial=True)
+            if not handle:
+                logger.warning("Sign-in verification stopped (chrome_not_foreground)")
+                return ActionResult.failure_result("Original trivia window unavailable",
+                                                   data={"authenticated": False})
             try:
                 username, password = credentials(config)
             except AccountError as error:
                 logger.error("Wizard101 account unavailable")
                 return ActionResult.failure_result(str(error))
             try:
-                auth = try_image_login(username, password,
-                                       config.get_trivia_template_path("login_field.png"), handle)
+                template = config.get_trivia_template_path("login_field.png")
+                auth = try_image_login(username, password, template, handle)
+                # Only this preflight result guarantees no input was sent.
+                # A focus loss during typing must never restart sign-in.
+                if auth["reason"] == "chrome_not_foreground" and wait_for_login_window(handle):
+                    auth = try_image_login(username, password, template, handle)
             finally:
                 del password
             source = auth["reason"]
@@ -447,6 +464,7 @@ class TriviaAutomation(AutomationBase):
 
         if state == "verified":
             self.trivia_window = handle
+            self.trivia_tab_id = remember_tab(handle)
             self.quiz_history = None if self.manual_login else QuizHistory(username, self.trivia_database)
             logger.info("Trivia sign-in verified")
             return ActionResult.success_result(
@@ -456,23 +474,6 @@ class TriviaAutomation(AutomationBase):
         return ActionResult.failure_result(
             "Sign-in could not be verified on the trivia page. No quizzes started.",
             data={"authenticated": False, "reason": state})
-
-    def _foreground_is_trivia_page(self) -> bool:
-        """Read only the address bar, never page credentials or session cookies."""
-        if not is_chrome_foreground():
-            return False
-        previous_clipboard = pyperclip.paste()
-        try:
-            pyperclip.copy("")
-            pyautogui.hotkey("ctrl", "l")
-            pyautogui.hotkey("ctrl", "c")
-            time.sleep(0.2)
-            return is_trivia_page_url(pyperclip.paste())
-        except Exception:
-            return False
-        finally:
-            pyautogui.press("esc")
-            pyperclip.copy(previous_clipboard)
 
     def _load_trivia_database(self) -> dict:
         """Load trivia database from YAML file"""
@@ -516,207 +517,58 @@ class TriviaAutomation(AutomationBase):
                     "Quiz page not recognized. Check login, page layout, or human verification; stopped",
                     data={"needs_human": True, "trivia_name": name})
             result = self._complete_single_trivia(name)
-            if not result.success:
+            if not result.success or (result.data or {}).get("reward_unavailable"):
                 return result
             return ActionResult.success_result("Quiz flow confirmed", data={"trivia_name": name})
         return ActionResult.success_result("All configured quizzes processed", data={"exhausted": True})
 
     def _complete_single_trivia(self, trivia_name: str) -> ActionResult:
-        """Fail closed: no guessing, unchecked submissions, or success on timeout."""
-        previous_question = None
-        for number in range(1, 13):
-            logger.info("Reading trivia question %d", number)
-            result = self._extract_trivia_content(number)
-            if not result.success:
-                return result
-            data = result.data or {}
-            question = data.get("question_text", "").splitlines()
-            question = question[0].strip() if question else ""
-            normalized = normalize_text(question)
-            if not normalized or normalized == previous_question:
-                return ActionResult.failure_result("Question empty or unchanged; stopped without submitting")
-            previous_question = normalized
-            answer = self._find_answer_for_question(trivia_name, question)
-            if answer is None:
-                return ActionResult.failure_result("Unknown or ambiguous question; manual review needed",
-                                                   data={"needs_human": True})
-            if "question_position" not in data:
-                return ActionResult.failure_result("Question position unavailable")
-            time.sleep(1.0)
-            if not self._find_and_click_correct_answer(data["question_position"], answer, question):
-                return ActionResult.failure_result("Answer option not found; nothing submitted")
-            result = self._interact_with_element("SUBMIT_BUTTON", action="click")
-            if not result.success:
-                return result
-            # The thin green submit edge also matches the reward button.
-            # On the last answer wait for the full reward image directly.
-            if number == 12:
-                break
-            result = self._interact_with_element("SUBMIT_BUTTON", action="wait_disappear")
-            if not result.success:
-                return ActionResult.failure_result("Answer transition unconfirmed; stopped")
-            time.sleep(1.0)
+        """Read via UIA, confirm each selection and claim only after Get My Results."""
+        quiz = self.trivia_database.get(trivia_name)
+        if not quiz or not quiz.get("questions") or not quiz.get("url_path"):
+            return ActionResult.failure_result("Trivia reader stopped (unknown)")
+        previous = None
+        try:
+            reader = ChromeQuiz(self.trivia_window, quiz_url(quiz))
+            for number in range(1, 13):
+                self.current_question_count = number
+                logger.info("Reading trivia question %d", number)
+                match, _, _, match_ms = wait_for_question(
+                    reader, quiz["questions"], previous, number)
+
+                def check_target():
+                    reader.verify_target(match, quiz["questions"], previous, number)
+
+                if match.already_checked:
+                    logger.info("Resuming a verified trivia selection")
+                else:
+                    mouse.click(*match.target, guard=check_target, delay=0,
+                                speed=self.QUIZ_MOUSE_SPEED, pause_after=False)
+                    logger.info("Trivia match: visible=%d match_ms=%d", len(match.choices), match_ms)
+                question, scans, scan_ms, ready_ms = wait_for_question(
+                    reader, quiz["questions"], previous, number, selected=match)
+                # The selection scan already located Next or Get My Results.
+                # Use that exact button and verify it again after the glide.
+                x, y = question.button_center
+                mouse.click(x, y, guard=lambda: reader.verify_submit(question, x, y),
+                            delay=0, speed=self.QUIZ_MOUSE_SPEED, pause_after=False)
+                if not match.already_checked:
+                    logger.info("Trivia selection: scans=%d scan_ms=%d ready_ms=%d",
+                                scans, scan_ms, ready_ms)
+                if question.final:
+                    if number < 12:
+                        logger.info("Submitted resumed trivia results after %d questions", number)
+                    break
+                previous = question.text
+            else:
+                return ActionResult.failure_result("Trivia reader stopped (incomplete)")
+        except ReadError as error:
+            return ActionResult.failure_result(f"Trivia reader stopped ({error})")
+        except Exception as error:
+            # UIA exceptions can include names of controls or private page text.
+            logger.warning("Trivia reader exception (%s)", type(error).__name__)
+            return ActionResult.failure_result("Trivia reader stopped (provider)")
         return self._handle_reward_claiming()
-
-    def _check_trivia_banner_present(self) -> ActionResult:
-        """Check if the trivia banner is present to determine if trivia is available"""
-        try:
-            return self._interact_with_element("TRIVIA_BANNER", action="wait")
-        except Exception as e:
-            logger.error(f"Error checking trivia banner: {e}")
-            return ActionResult.failure_result(f"Failed to check trivia banner: {e}", error=e)
-    
-    
-    
-    def _extract_trivia_content(self, current_question_num: int = 0) -> ActionResult:
-        """Extract question from the trivia page using template detection and mouse positioning"""
-        try:
-            self.current_question_count = current_question_num
-            
-            # Wait for trivia banner to appear with retry logic
-            max_attempts = 15  # 15 seconds max wait time
-            attempt = 0
-            
-            while attempt < max_attempts:
-                attempt += 1
-                
-                # Look for trivia banner using template matching
-                banner_criteria = ElementSearchCriteria(
-                    name="Trivia Banner",
-                    element_type=ElementType.BUTTON,
-                    detection_methods=[DetectionMethod.TEMPLATE],
-                    confidence_threshold=AutomationConstants.TRIVIA_CONFIDENCE_THRESHOLD,
-                    template_path=config.get_trivia_template_path(AssetPaths.TriviaTemplates.TRIVIA_BANNER)
-                )
-                
-                # Try to find the trivia banner
-                banner_element = self.ui_detector.find_element(banner_criteria)
-                
-                if banner_element:
-                    # Calculate question position (45 pixels down from banner center)
-                    center = banner_element.center
-                    question_x = center.x
-                    question_y = center.y + 45
-                    
-                    # Extract text from the question position
-                    question_text = self._copy_text_from_position(question_x, question_y)
-                    
-                    # Check if we got a valid question text (not empty and not just whitespace)
-                    if question_text and len(question_text.strip()) > 0:
-                        return ActionResult.success_result("Question text extracted", data={
-                            'question_position': (center.x, question_y),
-                            'question_text': question_text
-                        })
-                    else:
-                        logger.warning(f"Empty question text extracted on attempt {attempt}, retrying...")
-                        time.sleep(1)
-                        continue
-                else:
-                    logger.info(f"Trivia banner not found on attempt {attempt}, waiting 1 second...")
-                    time.sleep(1)
-            
-            return ActionResult.failure_result(
-                "Question banner not found; stopped instead of clicking a guessed location",
-                data={"needs_human": True})
-
-        except Exception as e:
-            logger.error(f"Error positioning mouse for question extraction: {e}")
-            return ActionResult.failure_result(f"Failed to position mouse: {e}", error=e)
-    
-    def _find_answer_for_question(self, trivia_name: str, question_text: str):
-        questions = self.trivia_database.get(trivia_name, {}).get("questions", {})
-        return find_answer(questions, question_text)
-
-    def _questions_match(self, extracted_question: str, database_question: str) -> bool:
-        return bool(normalize_text(extracted_question)) and normalize_text(extracted_question) == normalize_text(database_question)
-
-    def _copy_text_from_position(self, x, y):
-        """Move mouse to position, triple-click, and copy text to clipboard"""
-        pyautogui.moveTo(x, y)
-        time.sleep(0.1)  # Delay after moving mouse
-        pyautogui.tripleClick()
-        time.sleep(0.1)  # Delay after selection
-        pyperclip.copy('')  # Prevent a failed copy from reusing stale clipboard text
-        pyautogui.hotkey('ctrl', 'c')
-        time.sleep(0.1)  # Delay after copying
-        return pyperclip.paste().strip()
-
-    def _click_answer_checkbox(self, answer_x, answer_y, answer_text):
-        """Click the checkbox for an answer option (30 pixels to the left of answer text)"""
-        checkbox_x = answer_x - 30
-        pyautogui.moveTo(checkbox_x, answer_y)
-        pyautogui.click(checkbox_x, answer_y)
-        logger.info("Selected the matched answer")
-
-    def _find_and_click_correct_answer(self, question_position, correct_answer, question_text):
-        """Find the correct answer option and click its checkbox using individual position checks"""
-        try:
-            question_x, question_y = question_position
-            
-            # Order of answer positions to check
-            answer_keys = ['first', 'second', 'third', 'fourth']
-            
-            # Track accumulated Y adjustment for offset handling
-            # This persists across iterations (e.g. if set for 'first', it applies to 'second', 'third', etc.)
-            current_y_adjustment = 0
-            
-            for key in answer_keys:
-                pos = ANSWER_POSITIONS[key]
-                logger.info(f"Checking {key} answer option...")
-                
-                # Calculate coordinates with current adjustment
-                answer_x = question_x + pos['x']
-                base_y = question_y + pos['y']
-                target_y = base_y + current_y_adjustment
-                
-                # Copy text
-                answer_text = self._copy_text_from_position(answer_x, target_y)
-                
-                # Special Handling: Check for offsets based on specific keys
-                
-                # Case 1: First answer offset (Question wrapping pushes everything down)
-                if key == 'first' and (answer_text == '' or answer_text == 'Next Question!'):
-                    logger.info("First answer position is off - copied question/empty instead of answer, adjusting Y position by 30px")
-                    offset = 30
-                    current_y_adjustment += offset
-                    target_y += offset # Apply to current check immediately
-                    
-                    # Retry reading with new adjustment
-                    answer_text = self._copy_text_from_position(answer_x, target_y)
-                
-                # Case 2: Third answer offset (First row answers wrapping pushes second row down)
-                # Note: 'Next Question!' check is likely capturing a button below the answers
-                elif key == 'third' and (answer_text == '' or answer_text == 'Next Question!'):
-                    logger.info("Third answer position is off - copied question/button, adjusting Y position by additional 20px")
-                    offset = 20
-                    current_y_adjustment += offset
-                    target_y += offset # Apply to current check immediately
-                    
-                    # Retry reading with new adjustment
-                    answer_text = self._copy_text_from_position(answer_x, target_y)
-                
-                if not answer_text:
-                    logger.warning("Answer selection empty at option %s", key)
-                elif len(answer_text.splitlines()) > 1:
-                    logger.warning("Answer selection spans multiple lines at option %s", key)
-                
-                # Check if matches
-                if self._answers_match(answer_text, correct_answer):
-                    logger.info("Matched the %s option", key)
-                    self._click_answer_checkbox(answer_x, target_y, answer_text)
-                    return True
-                else:
-                    logger.debug("No match for the %s option", key)
-            
-            logger.warning("Could not find the correct answer among the options")
-            return False
-            
-        except Exception as e:
-            logger.error("Error finding correct answer (%s)", type(e).__name__)
-            return False
-    
-    def _answers_match(self, extracted_answer, correct_answer):
-        return bool(normalize_text(extracted_answer)) and normalize_text(extracted_answer) == normalize_text(correct_answer)
 
     def confirm_reward(self, visible):
         """Terminal fallback. The desktop supplies its own interruptible prompt."""
@@ -751,6 +603,9 @@ class TriviaAutomation(AutomationBase):
             # Wait for and click the first claim reward button
             result = self._interact_with_element("CLAIM_REWARD_1", action="click")
             if not result.success:
+                if (self.trivia_window and chrome_handle() == self.trivia_window
+                        and self._interact_with_element("COME_BACK", action="check").success):
+                    return ActionResult.success_result("No reward available", data={"reward_unavailable": True})
                 return ActionResult.failure_result("First reward button not confirmed")
             logger.info("Clicked first reward button")
             

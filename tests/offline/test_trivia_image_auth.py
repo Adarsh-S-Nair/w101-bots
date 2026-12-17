@@ -1,11 +1,11 @@
 """Image login tests use mocked desktop, no account/browser/secret access."""
 import sys
 import unittest
-from itertools import chain, repeat
+from itertools import chain
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
-from src.utils.trivia_image_auth import ImageLogin, try_image_login, type_character
+from src.utils.trivia_image_auth import ImageLogin, failure_category, try_image_login, type_character
 from src.utils.trivia_auth import UnsafeLoginState
 
 class KeyboardTests(unittest.TestCase):
@@ -28,6 +28,9 @@ class KeyboardTests(unittest.TestCase):
 class ImageLoginTests(unittest.TestCase):
     def setUp(self):
         self.gui = Mock()
+        move = patch("src.utils.mouse.move_to")
+        self.move = move.start()
+        self.addCleanup(move.stop)
         typing = patch("src.utils.trivia_image_auth.type_character")
         self.write = typing.start()
         self.addCleanup(typing.stop)
@@ -40,8 +43,12 @@ class ImageLoginTests(unittest.TestCase):
         self.desktop = Mock()
         self.desktop.from_point.return_value = self.control
         self.foreground = Mock(return_value=True)
+        wait = patch("src.utils.trivia_image_auth.wait_for_login_window", return_value=812)
+        self.window_wait = wait.start()
+        self.addCleanup(wait.stop)
         self.login = ImageLogin(self.gui, self.desktop, Mock(), self.foreground,
                                 Path('assets/templates/trivia/login_field.png'), sleep=Mock())
+        self.login.auth.window.handle = 812
         self.document = SimpleNamespace(
             element_info=SimpleNamespace(control_type='Document', runtime_id=[9]),
             iface_value=SimpleNamespace(CurrentValue='https://www.wizard101.com/game/trivia'),
@@ -54,7 +61,9 @@ class ImageLoginTests(unittest.TestCase):
         submit = Mock(element_info=SimpleNamespace(control_type='Button', name='Login'))
         self.login.auth.ancestors = Mock(return_value=[submit, self.document])
         if mock_fields:
-            self.login.field_target = Mock()
+            user = Mock(element_info=SimpleNamespace(control_type='Edit', element=SimpleNamespace(
+                CurrentIsPassword=False, CurrentHasKeyboardFocus=True, SetFocus=Mock())))
+            self.login.field_target = Mock(side_effect=[user, self.control])
             self.login.field = Mock()
             self.login.document_id = (9,)
             self.desktop.from_point.return_value = submit
@@ -86,7 +95,7 @@ class ImageLoginTests(unittest.TestCase):
             CurrentIsPassword=False, SetFocus=Mock(), CurrentHasKeyboardFocus=True)))
         user.iface_value.CurrentIsReadOnly = False
         self.control.iface_value = Mock(CurrentIsReadOnly=False)
-        self.desktop.from_point.side_effect = [user, self.control, submit]
+        self.desktop.from_point.side_effect = [user, self.control, submit, submit]
         self.element.CurrentHasKeyboardFocus = False
 
         def tab(key, **kwargs):
@@ -152,24 +161,153 @@ class ImageLoginTests(unittest.TestCase):
         self.gui.hotkey.assert_called_once_with('ctrl', 'a', _pause=False)
 
     def test_username_waits_for_control_and_keyboard_focus(self):
-        self.element.CurrentIsPassword = False
-        self.element.CurrentHasKeyboardFocus = False
+        user = self.tab_form(tab_works=True)
+        element = user.element_info.element
+        element.CurrentHasKeyboardFocus = False
         container = SimpleNamespace(element_info=SimpleNamespace(control_type='Group'))
-        self.desktop.from_point.side_effect = chain([container], repeat(self.control))
+        self.desktop.from_point.side_effect = chain([container], self.desktop.from_point.side_effect)
 
         def advance(seconds):
-            if self.element.SetFocus.called and not self.element.CurrentHasKeyboardFocus:
+            if element.SetFocus.called and not self.write.called:
                 self.write.assert_not_called()
                 self.gui.hotkey.assert_not_called()
-                self.element.CurrentHasKeyboardFocus = True
+                element.CurrentHasKeyboardFocus = True
 
         self.login.sleep.side_effect = advance
-        self.fill_field(password=False)
+        self.login.run('user', 'dummy')
 
         self.assertEqual(self.login.sleep.call_args_list[:2], [call(0.1)] * 2)
-        self.element.SetFocus.assert_called_once_with()
+        element.SetFocus.assert_called_once_with()
         self.gui.press.assert_called_once_with('tab', _pause=False)
-        self.assertEqual(self.write.call_count, 5)
+        self.assertEqual(self.write.call_count, 9)
+
+    def retry_form(self):
+        user = self.tab_form(tab_works=True)
+        user.element_info.runtime_id = [2]
+        user.element_info.element.CurrentHasKeyboardFocus = False
+        self.control.is_enabled = self.control.is_visible = Mock(return_value=True)
+        self.login.unique.side_effect = [self.box, self.box, SimpleNamespace(left=135, top=231)]
+        submit = self.login.auth.ancestors.return_value[0]
+        self.desktop.from_point.side_effect = lambda x, y: {186: user, 214: self.control, 242: submit}[y]
+        return user
+
+    def test_reacquires_both_controls_before_retrying_stale_username(self):
+        user = self.retry_form()
+        stale_error = type("ElementNotAvailable", (Exception,), {})
+        stale = Mock(element_info=SimpleNamespace(control_type="Edit", element=SimpleNamespace(
+            CurrentIsPassword=False, SetFocus=Mock(side_effect=stale_error()))))
+        submit = self.login.auth.ancestors.return_value[0]
+        self.desktop.from_point.side_effect = [stale, self.control, user, self.control, submit, submit]
+        user.element_info.element.CurrentHasKeyboardFocus = True
+        self.assertEqual(self.login.run('user', 'dummy')['reason'], 'image_login_submitted')
+        self.assertEqual(self.desktop.from_point.call_args_list[:4], [call(213, 186), call(213, 214)] * 2)
+        self.gui.click.assert_called_once_with(209, 242)
+        self.assertEqual(self.write.call_count, 9)
+
+    def test_verified_username_click_recovers_ignored_focus_requests(self):
+        user = self.retry_form()
+
+        def click(x, y):
+            if y == 186:
+                self.gui.hotkey.assert_not_called()
+                self.write.assert_not_called()
+                user.element_info.element.CurrentHasKeyboardFocus = True
+
+        self.gui.click.side_effect = click
+        self.assertEqual(self.login.run("user", "dummy")["reason"], "image_login_submitted")
+        self.assertEqual(user.element_info.element.SetFocus.call_count, 2)
+        self.assertEqual(self.gui.click.call_args_list, [call(213, 186), call(209, 242)])
+        self.gui.press.assert_called_once_with("tab", _pause=False)
+        self.element.SetFocus.assert_not_called()
+        self.assertEqual([c.args[0] for c in self.write.call_args_list], list("userdummy"))
+
+    def test_unconfirmed_click_never_types_or_submits(self):
+        self.retry_form()
+        with self.assertRaises(UnsafeLoginState) as error:
+            self.login.run('user', 'dummy')
+        self.assertEqual(failure_category(error.exception), "keyboard_focus_missing")
+        self.gui.click.assert_called_once_with(213, 186)
+        self.gui.hotkey.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_rejected_focus_request_can_recover_without_logging_provider_text(self):
+        user = self.retry_form()
+        element = user.element_info.element
+        element.SetFocus.side_effect = type("COMError", (Exception,), {})("private text")
+        self.gui.click.side_effect = lambda x, y: setattr(element, "CurrentHasKeyboardFocus", True)
+        with self.assertLogs('w101_bot', level='INFO') as logs:
+            self.assertEqual(self.login.run('user', 'dummy')['reason'], 'image_login_submitted')
+        self.assertNotIn("private text", str(logs.output))
+        self.assertNotIn("dummy", str(logs.output))
+        self.assertEqual(self.gui.click.call_args_list, [call(213, 186), call(209, 242)])
+
+    def test_waits_for_original_window_before_rematching_the_form(self):
+        user = self.retry_form()
+        element = user.element_info.element
+        def focus():
+            if element.SetFocus.call_count == 1:
+                self.foreground.return_value = False
+            else:
+                element.CurrentHasKeyboardFocus = True
+        def resolve(handle, **kwargs):
+            self.assertEqual(handle, 812)
+            self.gui.hotkey.assert_not_called()
+            self.login.unique.assert_called_once()
+            self.foreground.return_value = True
+            return handle
+        element.SetFocus.side_effect = focus
+        self.window_wait.side_effect = resolve
+        self.assertEqual(self.login.run("user", "dummy")["reason"], "image_login_submitted")
+        self.window_wait.assert_called_once()
+        self.gui.click.assert_called_once_with(209, 242)
+        self.assertEqual(element.SetFocus.call_count, 2)
+
+    def test_window_loss_during_focus_waits_without_typing(self):
+        user = self.retry_form()
+        user.element_info.element.SetFocus.side_effect = lambda: setattr(self.foreground, 'return_value', False)
+        with self.assertRaises(UnsafeLoginState) as error:
+            self.login.run('user', 'dummy')
+        self.assertEqual(failure_category(error.exception), "chrome_not_foreground")
+        self.login.unique.assert_called_once()
+        self.gui.click.assert_not_called()
+        self.gui.hotkey.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_recovery_cannot_switch_to_another_document_at_the_same_url(self):
+        self.retry_form()
+        def match(template):
+            if self.login.document_id:
+                self.document.element_info.runtime_id = [999]
+            return self.box
+        self.login.unique.side_effect = match
+        with self.assertRaises(UnsafeLoginState) as error:
+            self.login.run('user', 'dummy')
+        self.assertEqual(failure_category(error.exception), "form_changed")
+        self.gui.click.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_changed_control_during_mouse_motion_prevents_click(self):
+        user = self.retry_form()
+        def move(*args, **kwargs):
+            new_user = Mock(element_info=SimpleNamespace(
+                control_type='Edit', element=user.element_info.element, runtime_id=[3]))
+            self.desktop.from_point.side_effect = [new_user]
+            return Mock()
+        self.move.side_effect = move
+        with self.assertRaises(UnsafeLoginState) as error:
+            self.login.run('user', 'dummy')
+        self.assertEqual(failure_category(error.exception), "form_changed")
+        self.gui.click.assert_not_called()
+        self.write.assert_not_called()
+
+    def test_never_retries_after_starting_username_entry(self):
+        user = self.tab_form(tab_works=True)
+        self.write.side_effect = lambda char: setattr(user.element_info.element, 'CurrentHasKeyboardFocus', False)
+        with self.assertRaises(UnsafeLoginState):
+            self.login.run('user', 'dummy')
+        self.write.assert_called_once_with('u')
+        self.login.unique.assert_called_once()
+        self.gui.click.assert_not_called()
 
     def test_wrong_field_type_never_enters_secret(self):
         self.element.CurrentIsPassword = False
@@ -237,14 +375,15 @@ class ImageLoginTests(unittest.TestCase):
         submit = self.mock_login_form(mock_fields=False)
         user_element = SimpleNamespace(CurrentHasKeyboardFocus=True, CurrentIsPassword=False, SetFocus=Mock())
         user_control = SimpleNamespace(element_info=SimpleNamespace(control_type='Edit', element=user_element))
-        self.desktop.from_point.side_effect = [user_control, self.control, submit]
+        self.desktop.from_point.side_effect = [user_control, self.control, submit, submit]
 
         def write(character, **kwargs):
             self.assertGreaterEqual(self.desktop.from_point.call_count, 2)
 
         self.write.side_effect = write
         self.assertEqual(self.login.run('user', 'dummy')['reason'], 'image_login_submitted')
-        self.assertEqual(self.desktop.from_point.call_args_list, [call(213, 186), call(213, 214), call(209, 242)])
+        self.assertEqual(self.desktop.from_point.call_args_list,
+                         [call(213, 186), call(213, 214), call(209, 242), call(209, 242)])
         self.assertEqual([c.args[0] for c in self.write.call_args_list], list('userdummy'))
         self.element.SetFocus.assert_not_called()
         self.gui.click.assert_called_once_with(209, 242)

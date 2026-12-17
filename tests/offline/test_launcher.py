@@ -12,6 +12,19 @@ from src.launcher_activity import parse_event
 
 
 class LauncherTests(unittest.TestCase):
+    def test_trivia_login_recovery_reports_only_known_focus_reasons(self):
+        retry = parse_event("Rechecking trivia login fields after keyboard_focus_missing")
+        self.assertEqual(retry.code, "login.retry")
+        prefix = "Automatic sign-in stopped: stage=image_username_focus category="
+        for code, message in (("chrome_not_foreground", "window lost focus"),
+                              ("keyboard_focus_missing", "keyboard input"),
+                              ("form_changed", "fields changed"),
+                              ("control_unavailable", "stopped reporting")):
+            event = parse_event(prefix + code)
+            self.assertIn("username field", event.title)
+            self.assertIn(message, event.detail)
+        self.assertEqual(parse_event(prefix + "private_data").detail, "")
+
     def test_activity_summarizes_selection_failures_without_raw_text(self):
         warning = parse_event("[W101:WARNING:trivia_automation:642] Answer selection spans multiple lines at option fourth")
         self.assertEqual(warning.level, "warning")
@@ -29,6 +42,8 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(args[1:], ["-u", "main.py", "--desktop", "--type",
                                     "trivia", "--custom-only"])
         self.assertNotIn("--manual-login", bot_command("trivia", "Manual"))
+        with self.assertRaises(ValueError):
+            bot_command("trivia", "practice")
 
     def test_game_modes(self):
         garden = bot_command("gardening")

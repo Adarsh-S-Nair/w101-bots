@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QHeaderView, QLabel, Q
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
-from src.launcher_activity import timestamp
+from src.launcher_activity import Event, timestamp
 from src.launcher_widgets import button
 
 LABELS = {"success": "Done", "warning": "Check", "error": "Error", "info": "Step"}
@@ -64,7 +64,8 @@ class ActivityPanel(QWidget):
         self.copy = button("copy", "Copy details", self.copy_details)
         self.copy.setToolTip("Copy a diagnostic report without raw browser or account text")
         tools.addWidget(self.copy)
-        tools.addWidget(button("clear", "Clear", self.clear))
+        self.clear_button = button("clear", "Clear", self.clear)
+        tools.addWidget(self.clear_button)
         layout.addLayout(tools)
         self.rows = QTreeWidget(objectName="events")
         self.animator = ActivityRows(self.rows)
@@ -97,15 +98,35 @@ class ActivityPanel(QWidget):
         self.animator.motion.stop()
         super().hideEvent(event)
 
-    def start_run(self):
+    def start_run(self, report=None):
         self.clear()
+        self.report = report or REPORT
         self.copy.setEnabled(False)  # The active bot also uses the clipboard.
         try:
-            REPORT.parent.mkdir(exist_ok=True)
-            REPORT.write_text("", encoding="utf-8")
+            self.report.parent.mkdir(parents=True, exist_ok=True)
+            self.report.write_text("", encoding="utf-8")
             self.recording = True
         except OSError:
             self.recording = False
+
+    def restore(self, report):
+        """Replay the last local activity without writing it back or changing its times."""
+        self.recording = False
+        self.clear()
+        try:
+            with report.open(encoding="utf-8") as stream:
+                for line in deque(stream, maxlen=self.history.maxlen):
+                    try:
+                        data = json.loads(line)
+                        stamp = data.pop("time")
+                        event = Event(**data)
+                        if event.level in LABELS and all(isinstance(value, str)
+                                                         for value in (stamp, *data.values())):
+                            self.add(event, stamp=stamp)
+                    except (AttributeError, KeyError, TypeError, ValueError):
+                        continue  # Ignore a partial line left by an interrupted worker.
+        except (OSError, UnicodeError):
+            pass
 
     def clear(self):
         self.animator.motion.stop()
@@ -134,13 +155,13 @@ class ActivityPanel(QWidget):
         if row.parent() is None:
             row.setExpanded(not row.isExpanded())
 
-    def add(self, event):
-        stamp = timestamp()
+    def add(self, event, *, stamp=None):
+        stamp = stamp or timestamp()
         record = json.dumps({"time": stamp, **asdict(event)}, ensure_ascii=False)
         self.history.append(record)
         if self.recording:
             try:
-                with REPORT.open("a", encoding="utf-8") as file:
+                with self.report.open("a", encoding="utf-8") as file:
                     file.write(record + "\n")
             except OSError:
                 self.recording = False

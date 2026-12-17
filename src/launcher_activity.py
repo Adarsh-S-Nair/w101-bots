@@ -24,7 +24,10 @@ class ProgressEvent(Event):
 STEPS = {
     "Opening Chrome browser": ("browser.open", "Opening Chrome"),
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
+    "Dismissed Chrome Restore pages": ("login.restore_closed", "Closed Chrome’s restore prompt"),
     "Looking for username field": ("login.form", "Checking the sign-in form"),
+    "Rechecking trivia login fields": ("login.retry", "Checking the sign-in fields again"),
+    "Checking username field for focus click": ("login.focus_click", "Focusing the username field"),
     "Clicked first Login": ("login.submitted", "Submitted the login form"),
     "Original Chrome window is back": ("login.focus_back", "Chrome is back. Checking sign-in"),
     "Checking sign-in after confirmation": ("login.recheck", "Checking the trivia tab again"),
@@ -32,6 +35,10 @@ STEPS = {
     "Starting reward claiming process": ("reward.start", "Checking the quiz reward"),
     "Clicked first reward button": ("reward.first", "First claim sent"),
     "Clicked second reward button": ("reward.second", "Checking for reward confirmation"),
+    "Trivia reward limit reached": ("reward.limit", "No more reward quizzes today"),
+    "Requested trivia tab close": ("browser.close", "Closing the trivia tab"),
+    "Skipped trivia tab close": ("browser.kept", "Couldn’t verify the tab for closing"),
+    "Trivia reward limit unreadable": ("reward.limit_unknown", "Couldn’t read the daily reward limit"),
     "Starting launcher automation": ("game.start", "Opening Wizard101"),
     "Reusing open Wizard101 game": ("game.resume", "Using the open game"),
     "Reusing open Wizard101 launcher": ("game.patcher", "Using the open Wizard101 launcher"),
@@ -43,6 +50,7 @@ STEPS = {
     "Login button clicked successfully": ("game.submitted", "Submitted the game login"),
     "Waiting for game to load (enabled play button)": ("game.patch", "Waiting for Play"),
     "Play button clicked successfully - game starting": ("game.play", "Starting the game"),
+    "Skipping Wizard101 intro screens": ("game.intro", "Skipping the startup screens"),
     "Title screen detected successfully": ("game.title", "Reached the title screen"),
     "Play button detected - clicking it": ("game.character", "Entering the selected wizard"),
     "Spellbook detected successfully": ("game.ready", "Confirmed the game is open"),
@@ -52,10 +60,23 @@ STEPS = {
     "Successfully navigated to garden area": ("garden.arrived", "Reached the garden"),
     "Checking if elder couch potatoes are ready": ("garden.elder", "Checking for Elder plants"),
     "No plant needs detected": ("garden.clear", "No care indicator detected"),
+    "Reading current garden needs": ("garden.check_needs", "Checking plants for water, music and pests"),
+    "Checking garden responsiveness": ("garden.lag", "Waiting for the garden to respond"),
     "Selecting spell 'DOWNPOUR'": ("garden.water", "Selecting Downpour"),
     "Selecting spell 'FLUTE_ENSEMBLE'": ("garden.music", "Selecting Flute Ensemble"),
     "Selecting spell 'GUSTY_WINDS'": ("garden.pests", "Selecting Gusty Winds"),
+    "Garden aim verified": ("garden.aim", "Targeting circle steady · Visible edges covered"),
+    "Garden aim retry: preview=left": ("garden.aim_retry", "Pointer reached the bed · Circle on the left"),
+    "Garden aim retry: preview=right": ("garden.aim_retry", "Pointer reached the bed · Circle on the right"),
+    "Garden reopening toolbar": ("garden.menu_retry", "Circle stuck · Reopening Gardening"),
+    "Garden leaving house": ("garden.leave_retry", "Circle still stuck · Leaving for the common area"),
+    "Garden waiting for Home": ("garden.home_wait", "Waiting for Home to become available"),
+    "Garden returning home": ("garden.home_retry", "Returning to the garden to retry the spell"),
     "Casting spell with left click": ("garden.cast", "Attempting to cast the spell"),
+    "Garden targeting circle cleared": ("garden.cleared", "Targeting circle cleared"),
+    "Garden quit clicked": ("garden.quit", "Returning to character selection"),
+    "Garden exit clicked": ("garden.exit", "Closing Wizard101"),
+    "Garden client closed": ("garden.closed", "Wizard101 closed"),
     "Couch potatoes harvest completed": ("garden.harvested", "Finished the harvest pass"),
     "Successfully clicked on confirm plant all": ("garden.planted", "Confirmed Plant All"),
     "Starting replanting process": ("garden.replant", "Replanting crops"),
@@ -139,6 +160,59 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
+    if line.startswith("Garden exit incomplete"):
+        return event("warning", "garden.exit_incomplete", "Garden saved · Check Wizard101",
+                     "Couldn’t confirm the game closed. The visit is complete.")
+
+    if line.startswith("Visible garden signals: "):
+        signals = {"flute_ensemble": "Music notes", "gusty_winds": "Fly swarm",
+                   "flute_ensemble,gusty_winds": "Music notes and a fly swarm"}
+        label = signals.get(line.removeprefix("Visible garden signals: "))
+        if label:
+            return event("info", "garden.signals", f"{label} detected across the bed")
+    if line.startswith("Garden care plan: "):
+        names = {"downpour": "Downpour", "flute_ensemble": "Flute Ensemble", "gusty_winds": "Gusty Winds"}
+        spells = line.removeprefix("Garden care plan: ").split(",")
+        if spells == ["none"]:
+            return event("info", "garden.plan", "No matching care needed · Skipping spells")
+        if all(spell in names for spell in spells):
+            return event("info", "garden.plan", "Planned care · " + ", ".join(names[s] for s in spells))
+    recovery = re.fullmatch(r"Garden responsive after (\d{1,3}\.\d)s \(\d+ fresh samples\)", line)
+    if recovery:
+        return event("info", "garden.ready", f"Garden responding again after {recovery[1]}s")
+    if line.startswith("Visual garden care stopped: Couldn’t confirm one bed before checking"):
+        return event("error", "garden.bed_missing", "Couldn’t locate the bed · No spells selected")
+    if line.startswith("Visual garden care stopped: Pointer interrupted before the needs scan"):
+        return event("error", "garden.pointer", "Pointer moved before the plant check",
+                     "No spells selected. Leave the mouse still during the next run.")
+    if line.startswith("Visual garden care stopped: Could not read plant needs"):
+        return event("error", "garden.needs_unknown", "Couldn’t read plant needs · No spells selected")
+    if line.startswith("Visual garden care stopped: Garden recovery not confirmed"):
+        return event("error", "garden.lag_timeout", "Couldn’t confirm the game recovered · Stopped after casting")
+    if line.startswith("Visual garden care stopped: Wizard101 lost focus or the window changed"):
+        return event("error", "garden.focus", "Wizard101 lost focus or its window changed",
+                     "Keep the game in front. Press G if a targeting circle is still active.")
+    side = re.fullmatch(r"Visual garden care stopped: Garden aim unverified\. Circle on the (left|right)\. No cast issued\.", line)
+    if side:
+        return event("error", "garden.aim_off_center", f"Circle on the {side[1]} · No cast issued",
+                     "Press G to cancel. Check whether the circle follows your mouse before retrying.")
+    if line.startswith("Visual garden care stopped: Garden aim unverified"):
+        return event("error", "garden.aim_unverified", "Couldn’t confirm the targeting circle · No cast issued",
+                     "Press G if targeting is still active.")
+    if line.startswith("Visual garden care stopped: Garden aim changed"):
+        return event("error", "garden.aim_changed", "Couldn’t verify the final circle · No cast issued",
+                     "Press G if targeting is still active.")
+    if line.startswith("Visual garden care stopped:") and "before selecting " in line:
+        spell = line.rsplit("before selecting ", 1)[1].rstrip(".")
+        if spell in ("Downpour", "Flute Ensemble", "Gusty Winds"):
+            return event("error", "garden.bed_missing", "Couldn’t confirm the full garden bed",
+                         f"Stopped before selecting {spell}. Check that the entire bed is visible.")
+    if line.startswith("Visual garden care stopped:"):
+        return event("error", "garden.aim_stop", "Care stopped · Check the game before retrying",
+                     "Press G if a targeting circle is still active. Earlier spells may have used energy.")
+    lag = re.fullmatch(r"Waiting (40|5) seconds for garden lag", line)
+    if lag:
+        return event("info", "garden.lag", f"Waiting {lag[1]} seconds for the game to catch up")
     if line.startswith("Trivia sign-in verified"):
         return event("success", "login.verified", "Signed in to Wizard101")
     key = line.removeprefix("Garden scan ")
@@ -156,6 +230,9 @@ def parse_event(line):
         title = ("Looking for your username and the Log out button."
                  if check[1] == "unconfirmed" else SESSION[check[1]])
         return event("info", "login.check_" + check[1], title)
+    if line == "Waiting for Chrome Restore pages":
+        return event("warning", "login.restore_wait", "Check Chrome’s Restore pages prompt",
+                     "Resolve the prompt and return to the original trivia tab to continue.")
     if line == "Waiting for the original Chrome window":
         return event("warning", "login.focus_wait", "Waiting for the original Chrome window",
                      "Bring the original trivia window to the front to continue.")
@@ -168,6 +245,43 @@ def parse_event(line):
     patch_wait = re.fullmatch(r"Waiting for Wizard101 Play \((\d{1,2}) min\)", line)
     if patch_wait:
         return event("info", "game.patch_wait", f"Waiting for Play · {patch_wait[1]} min")
+    if line in ("Resuming a verified trivia selection", "Resuming a verified final trivia selection"):
+        return event("info", "quiz.checked", "Answer already selected", "Verifying the selection and button.")
+    resumed = re.fullmatch(r"Submitted resumed trivia results after ([1-9]|1[01]) questions", line)
+    if resumed:
+        return event("info", "quiz.results", "Submitted the last answer on a resumed quiz",
+                     f"Questions seen this attempt · {resumed[1]}. Waiting for the reward page.")
+    match_time = re.fullmatch(r"Trivia match: visible=([1-9]\d*) match_ms=(\d{1,6})", line)
+    if match_time:
+        return event("info", "quiz.match", f"Answer found in {match_time[2]} ms",
+                     f"Choices visible when the match appeared · {match_time[1]}")
+    timing = re.fullmatch(r"Trivia selection: scans=(\d{1,4}) scan_ms=(\d{1,6}) ready_ms=(\d{1,6})", line)
+    if timing:
+        return event("info", "quiz.read", f"Button ready {timing[3]} ms after answer click",
+                     f"Final scan {timing[2]} ms · {timing[1]} total scan{'s' if timing[1] != '1' else ''}")
+    stopped = re.search(r"Trivia reader stopped \(([a-z]+)\)", line)
+    if stopped:
+        reason = {
+            "window": "The original Chrome window lost focus.",
+            "page": "The quiz address changed. Check the active tab.",
+            "transition": "Chrome didn\u2019t finish loading the next quiz page.",
+            "challenge": "A verification prompt needs your attention.",
+            "provider": "Chrome accessibility data was unavailable.",
+            "incomplete": "Couldn’t verify the answer choices and the question button.",
+            "ambiguous": "The answer choices weren’t unique.",
+            "unknown": "No unique match in the question database.",
+            "missing": "The expected answer wasn’t among the visible choices.",
+            "selection": "Chrome didn’t confirm the matched choice was selected.",
+            "stale": "The previous question was still on screen.",
+            "unstable": "The question or click target changed.",
+        }.get(stopped[1], "Couldn’t verify this question.")
+        return event("error", "quiz.reader", "Trivia stopped before submitting", reason)
+    if line == "Checking for rewards before the estimated reset":
+        return event("info", "reward.early", "Checking for rewards early",
+                     "The saved batch stays in place until a new reward is confirmed.")
+    if line == "Trivia site says come back tomorrow":
+        return event("warning", "reward.unavailable", "No reward available",
+                     "The site says to come back tomorrow. No reward recorded for this quiz.")
     if line == "Reward confirmed by user":
         return event("success", "reward.manual", "You confirmed the reward")
     if line.startswith("Reward flow completed"):
@@ -183,10 +297,19 @@ def parse_event(line):
         if stage and stage[1].startswith("image_") and stage[2] == "image_or_focus_guard":
             detail = f"{stage[1]} · {stage[2]}"
         title = "Couldn’t verify the login form"
-        if stage and stage[1] == "image_password_focus":
+        if stage and stage[1] == "image_username_focus":
+            title = "Couldn’t focus the username field"
+        elif stage and stage[1] == "image_password_focus":
             title = "Couldn’t confirm password field focus"
         elif stage and stage[1] == "image_password_entry":
             title = "Password entry stopped before Log in"
+        if stage:
+            detail = {
+                "chrome_not_foreground": "The original Chrome window lost focus. Keep it in front.",
+                "keyboard_focus_missing": "Chrome didn’t confirm where keyboard input would go.",
+                "form_changed": "The page or sign-in fields changed during the check.",
+                "control_unavailable": "Chrome stopped reporting the sign-in fields.",
+            }.get(stage[2], detail)
         return event("warning", "login.form_check", title, detail)
     state = re.fullmatch(r"(Waiting for manual sign-in|Sign-in verification stopped) \(([a-z_]+)\)", line)
     if state and state[2] in SESSION:

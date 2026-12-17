@@ -105,6 +105,14 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(partial.pests)
         self.assertFalse(partial.needs)
 
+    def test_music_and_fly_swarm_on_mature_tooltip(self):
+        for fields in ("Needs: Music\nPest: Fly Swarm (Rnk 1)",
+                       "WEEDS: MUSIC 53\nPEST: FLY SWARM (RINK 1)"):
+            reading = parse_tooltip("Couch Potatoes\nProgress to Elder:\n" + fields)
+            self.assertEqual(reading.needs, ("Music",))
+            self.assertEqual(reading.pests, "Present")
+        self.assertIsNone(parse_tooltip("Another Plant\nWEEDS: MUSIC\nPEST: FLY SWARM"))
+
     def test_unknown_plant_empty_and_ambiguous_text(self):
         for unrelated in ("", "King Parsley\nLikes: Litter", "Couch Potatoes\nunknown",
                           SAMPLE + "\nCouch Potatoes\nDead"):
@@ -254,10 +262,11 @@ class GardenRunTests(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
         cls.body = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in
-                    ("execute", "update_plant_status", "_tracker_data")]
+                    ("execute", "handle_plant_needs", "update_plant_status", "_tracker_data")]
         import yaml
         self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
-                        time=Mock(), pyautogui=Mock(), detect_game=Mock(), OcrUnavailable=OcrUnavailable,
+                        time=Mock(), pyautogui=Mock(), mouse=Mock(), detect_game=Mock(), exit_after_gardening=Mock(),
+                        OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
                         save_reading=Mock(), garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
                         ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
@@ -288,10 +297,33 @@ class GardenRunTests(unittest.TestCase):
                 self.assertEqual(len(readings(path)), i)
                 self.assertEqual(readings(path)[0], record)
                 self.assertEqual(tracker.update_plant_status.call_count, i)
-            self.bot.handle_plant_needs.assert_called_once()
+                self.assertEqual(self.env["exit_after_gardening"].call_count, i)
+            self.assertEqual(self.bot.handle_plant_needs.call_count, 2)
+            self.assertEqual([c.kwargs["indicator"] for c in self.bot.handle_plant_needs.call_args_list],
+                             [False, True])
             self.bot.replant_couch_potatoes.assert_called_once()
             self.assertEqual(self.bot.navigate_to_garden.call_count, 3)
             self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+
+    def test_missing_scan_skips_exit_and_exit_error_preserves_completion(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.update_plant_status = Mock(side_effect=[ActionResult.failure_result("missed"), ok])
+        leave = self.env["exit_after_gardening"]
+        self.assertTrue(self.bot.execute().success)
+        leave.assert_not_called()
+        tracker.complete_execution.reset_mock()
+        leave.side_effect = RuntimeError("Could not verify exit")
+        self.assertTrue(self.bot.execute().success)
+        leave.assert_called_once_with(self.env["detect_game"].return_value)
+        tracker.complete_execution.assert_called_once()
+        self.assertTrue(tracker.complete_execution.call_args.kwargs["success"])
+        self.assertEqual(tracker.complete_execution.call_args.kwargs["execution_summary"]["plant_scan"], "saved")
 
     def test_failed_care_keeps_scan_but_fails_run(self):
         tracker = self.bot.execution_tracker = Mock()
@@ -305,6 +337,31 @@ class GardenRunTests(unittest.TestCase):
         self.assertFalse(self.bot.execute().success)
         self.env["save_reading"].assert_called_once()
         self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+        self.env["exit_after_gardening"].assert_not_called()
+
+    @patch("src.automation.garden_care.tend")
+    def test_visual_care_uses_configured_plan_and_stops_input_on_unsafe_aim(self, tend):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.garden_config = {"plot_plant_type": "couch_potatoes",
+                                  "spell_casting": {"target_x": 123, "target_y": 456}}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+            "ok", data={"needs_detected": True}))
+        self.bot.update_plant_status = Mock(return_value=ActionResult.success_result("ok"))
+        self.assertTrue(self.bot.execute().success)
+        self.assertEqual([step["spell"] for step in tend.call_args.args[0]],
+                         ["DOWNPOUR", "FLUTE_ENSEMBLE", "GUSTY_WINDS"])
+        self.bot.update_plant_status.assert_called_once()
+        self.bot.update_plant_status.reset_mock()
+        tend.side_effect = RuntimeError("Garden aim unverified")
+        self.assertFalse(self.bot.execute().success)
+        self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+        self.bot.update_plant_status.assert_not_called()
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+        self.env["pyautogui"].click.assert_not_called()
+        self.env["mouse"].click.assert_not_called()
 
     def test_open_menu_is_left_open_and_focus_loss_stops_input(self):
         self.env["garden_menu_open"].return_value = True
@@ -316,7 +373,7 @@ class GardenRunTests(unittest.TestCase):
         self.env["game_area"].side_effect = [area, None]
         self.assertFalse(self.bot.update_plant_status().success)
         self.env["pyautogui"].press.assert_not_called()
-        self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
+        self.assertEqual(self.env["mouse"].move_to.call_count, 2)
         self.env["save_reading"].assert_called_once()
 
     def test_automatic_scan_retries_and_saves_observation(self):
@@ -328,7 +385,7 @@ class GardenRunTests(unittest.TestCase):
         self.assertEqual(result.data["next_stage"], "mature")
         self.assertEqual(result.data["modifiers"]["This house"], 15)
         self.env["pyautogui"].press.assert_called_once_with("g")
-        self.assertEqual(self.env["pyautogui"].moveTo.call_count, 2)
+        self.assertEqual(self.env["mouse"].move_to.call_count, 2)
         self.env["save_reading"].assert_called_once_with(record)
 
     def test_tracker_uses_same_estimate_and_keeps_elder_schedule(self):
@@ -340,7 +397,7 @@ class GardenRunTests(unittest.TestCase):
         record = parse_tooltip(SAMPLE)
         self.env["hovered_plant"].side_effect = [None, None, record]
         self.assertTrue(self.bot.update_plant_status().success)
-        self.assertEqual(self.env["pyautogui"].moveTo.call_count, 4)
+        self.assertEqual(self.env["mouse"].move_to.call_count, 4)
         self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
         self.env["save_reading"].assert_called_once_with(record)
 

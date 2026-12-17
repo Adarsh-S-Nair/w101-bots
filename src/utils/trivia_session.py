@@ -26,6 +26,114 @@ def chrome_handle():
     return user32.GetForegroundWindow()
 
 
+def restore_prompt(handle):
+    """Recognize Chrome's native startup bubble from either side of its owner link."""
+    if sys.platform != "win32" or not handle:
+        return None
+    import win32con
+    import win32gui
+    import win32process
+
+    def owner_of(popup):
+        owner = win32gui.GetWindow(popup, win32con.GW_OWNER)
+        if (owner and win32gui.IsWindowVisible(popup)
+                and win32gui.GetClassName(popup) == "Chrome_WidgetWin_1"
+                and win32gui.GetWindowLong(popup, win32con.GWL_STYLE) & win32con.WS_POPUP
+                and win32gui.GetClassName(owner) == "Chrome_WidgetWin_1"
+                and win32process.GetWindowThreadProcessId(owner)[1]
+                == win32process.GetWindowThreadProcessId(popup)[1]
+                and win32gui.GetWindowText(popup) == "Restore pages?"):
+            return owner
+
+    def collect(popup, matches):
+        try:
+            if win32gui.GetWindow(popup, win32con.GW_OWNER) == handle and owner_of(popup) == handle:
+                matches.append((handle, popup))
+        except win32gui.error:
+            pass  # A transient window closed during enumeration.
+
+    try:
+        owner = owner_of(handle)
+        if owner:
+            return owner, handle
+        matches = []
+        win32gui.EnumWindows(collect, matches)
+        return matches[0] if matches else None
+    except win32gui.error:
+        return None
+
+
+def _restore_close_button(owner, popup):
+    """Return only the native X of the crash bubble on the trivia landing page."""
+    if trivia_page(_window(owner)) is None:
+        return None
+    pane = _window(popup)
+    info = pane.element_info
+    if (info.handle != popup or info.control_type != "Pane" or info.name != "Restore pages?"
+            or not pane.is_visible() or not pane.is_enabled()):
+        return None
+    controls = pane.descendants()
+    if (any(c.element_info.control_type == "Document" for c in controls)
+            or not any(c.element_info.class_name == "BubbleFrameView" for c in controls)
+            or not any(c.element_info.control_type == "Text" and c.is_visible()
+                       and c.element_info.name.replace("’", "'") == "Chrome didn't shut down correctly."
+                       for c in controls)):
+        return None
+    buttons = [c for c in controls if c.element_info.control_type == "Button"]
+    if (len(buttons) != 2 or any(c.element_info.process_id != info.process_id
+                                or not c.is_enabled() or not c.is_visible() for c in buttons)
+            or not any(c.element_info.class_name == "MdTextButton" and label(c) == "restore"
+                       for c in buttons)):
+        return None
+    return next((c for c in buttons if c.element_info.class_name == "ImageButton"
+                 and label(c) == "close"), None)
+
+
+def wait_for_login_window(handle, *, initial=False, attempts=240, sleep=time.sleep):
+    """Only before typing. Never direct keyboard input to a popup or another window."""
+    if not handle:
+        return None
+    waiting = None
+    attempted = False
+    requested_close = False
+    for attempt in range(attempts):
+        prompt = restore_prompt(handle)
+        if prompt:
+            # Only resolve an initially foreground bubble to its browser.
+            # Once fields have been found the original HWND is immutable.
+            if initial and attempt == 0:
+                handle = prompt[0]
+            if not attempted and prompt[0] == handle and chrome_handle() in prompt:
+                try:
+                    close = _restore_close_button(*prompt)
+                    if close is not None:
+                        invoke = close.iface_invoke
+                        if restore_prompt(handle) == prompt and chrome_handle() in prompt:
+                            # An invocation can succeed even if UIA reports an error.
+                            # Never try a second click or fall back to a shortcut.
+                            attempted = True
+                            invoke.Invoke()
+                            requested_close = True
+                            sleep(.2)
+                            continue
+                except Exception:
+                    pass  # Never log provider text or act on an unrecognized prompt.
+            reason = "Waiting for Chrome Restore pages"
+        elif chrome_handle() != handle:
+            reason = "Waiting for the original Chrome window"
+        else:
+            if requested_close:
+                logger.info("Dismissed Chrome Restore pages")
+            if waiting:
+                logger.info("Original Chrome window is back")
+            return handle
+        if reason != waiting:
+            logger.warning(reason)
+            waiting = reason
+        sleep(.5)
+    return None
+
+
 def _top_level(document):
     parent = document.parent()
     for _ in range(32):

@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import Mock, patch
 
-from src.utils.trivia_session import TRIVIA_URL, page_state, wait_for_session
+from src.utils.trivia_session import TRIVIA_URL, page_state, wait_for_login_window, wait_for_session
 
 
 def node(role, name="", parent=None):
@@ -13,6 +13,92 @@ def node(role, name="", parent=None):
     item.is_visible.return_value = item.is_enabled.return_value = True
     item.parent.return_value = parent
     return item
+
+
+class RestorePromptTests(unittest.TestCase):
+    def setUp(self):
+        self.browser = node("Window")
+        self.document = node("Document", parent=self.browser)
+        self.document.iface_value.CurrentValue = TRIVIA_URL
+        self.browser.descendants.return_value = [self.document]
+        self.pane = node("Pane", "Restore pages?")
+        self.pane.element_info.handle = 27
+        self.frame = node("Pane")
+        self.frame.element_info.class_name = "BubbleFrameView"
+        self.warning = node("Text", "Chrome didn't shut down correctly.")
+        self.close = node("Button", "Close")
+        self.close.element_info.class_name = "ImageButton"
+        self.restore = node("Button", "Restore")
+        self.restore.element_info.class_name = "MdTextButton"
+        for control in (self.pane, self.close, self.restore):
+            control.element_info.process_id = 3
+        self.pane.descendants.return_value = [self.frame, self.warning, self.close, self.restore]
+        self.prompt = Mock(return_value=(19, 27))
+        self.focus = Mock(return_value=19)
+        def dismiss():
+            self.prompt.return_value = None
+            self.focus.return_value = 19
+        self.close.iface_invoke.Invoke.side_effect = dismiss
+
+    def wait(self, handle=19, **kwargs):
+        with patch("src.utils.trivia_session.restore_prompt", self.prompt), \
+                patch("src.utils.trivia_session.chrome_handle", self.focus), \
+                patch("src.utils.trivia_session._window", side_effect={19: self.browser, 27: self.pane}.get):
+            result = wait_for_login_window(handle, attempts=4, sleep=Mock(), **kwargs)
+        self.restore.iface_invoke.Invoke.assert_not_called()
+        return result
+
+    def test_popup_in_front_at_start_returns_its_verified_owner(self):
+        self.focus.return_value = 27
+        self.assertEqual(self.wait(27, initial=True), 19)
+        self.close.iface_invoke.Invoke.assert_called_once_with()
+
+    def test_popup_after_username_focus_keeps_window_binding(self):
+        self.focus.return_value = 27
+        self.assertEqual(self.wait(19), 19)
+        self.close.iface_invoke.Invoke.assert_called_once_with()
+
+    def test_no_binding_change_once_fields_have_been_found(self):
+        self.focus.return_value = 27
+        self.assertIsNone(self.wait(27))
+        self.close.iface_invoke.Invoke.assert_not_called()
+
+    def test_no_action_in_unrelated_window_or_after_window_switch(self):
+        self.focus.side_effect = [19, 777, 777, 777, 777]
+        self.assertIsNone(self.wait())
+        self.close.iface_invoke.Invoke.assert_not_called()
+
+    def test_rejects_web_content_and_unknown_or_changed_prompts(self):
+        for field, name, value in (
+                (self.pane.element_info, "name", "Save password?"),
+                (self.document.iface_value, "CurrentValue", "https://www.wizard101.com/game/other"),
+                (self.close.element_info, "process_id", 99),
+                (self.close.element_info, "class_name", "OtherButton"),
+                (self.warning.element_info, "name", "Other text"),
+                (self.restore.element_info, "name", "Confirm")):
+            with self.subTest(name=name), patch.object(field, name, value):
+                self.assertIsNone(self.wait())
+                self.close.iface_invoke.Invoke.assert_not_called()
+        for extra in (self.document, self.close):
+            with self.subTest(extra=extra):
+                self.pane.descendants.return_value.append(extra)
+                self.assertIsNone(self.wait())
+                self.close.iface_invoke.Invoke.assert_not_called()
+                self.pane.descendants.return_value.pop()
+
+    def test_ambiguous_invoke_result_only_attempted_once(self):
+        self.close.iface_invoke.Invoke.side_effect = RuntimeError("private UI text")
+        with self.assertLogs("w101_bot", level="WARNING") as logs:
+            self.assertIsNone(self.wait())
+        self.assertNotIn("private UI text", str(logs.output))
+        self.close.iface_invoke.Invoke.assert_called_once_with()
+
+    def test_different_window_never_resumes_login(self):
+        self.prompt.return_value = None
+        self.focus.side_effect = [None, 777, 777, 19]
+        self.assertEqual(self.wait(), 19)
+        self.assertEqual(self.focus.call_count, 4)
+        self.close.iface_invoke.Invoke.assert_not_called()
 
 
 class SessionTests(unittest.TestCase):

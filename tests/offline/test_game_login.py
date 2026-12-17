@@ -30,6 +30,9 @@ class GameLoginTests(unittest.TestCase):
         self.system.process_iter.return_value = []
         self.system.Process.return_value.exe.return_value = self.config.LAUNCHER_PATH
         self.gui = Mock()
+        move = patch("src.utils.mouse.move_to")
+        self.move = move.start()
+        self.addCleanup(move.stop)
         self.gui.click.side_effect = lambda x, y: setattr(self.gui.position, "return_value", (x, y))
         self.detector = Mock()
         self.detector.find_element.side_effect = self.detect
@@ -406,7 +409,9 @@ class GameLoginTests(unittest.TestCase):
             self.detector.find_element.assert_not_called()
             self.gui.click.assert_not_called()
             self.win.GetForegroundWindow.return_value = 42
-        with patch("src.automation.login.time.sleep", side_effect=refocus):
+        with patch("src.automation.login.time") as clock:
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = refocus
             self.assertTrue(login.click_play_button().success)
         self.gui.click.assert_called_once_with(22, 22)
         self.detector.find_element.assert_called_once()
@@ -422,16 +427,102 @@ class GameLoginTests(unittest.TestCase):
         self.gui.click.assert_not_called()
         self.detector.find_element.assert_not_called()
 
-    def test_patcher_timeout_and_character_selection_without_repeat_scan(self):
-        _, login, enter = self.framework("gardening").core_modules
+    def test_patcher_timeout_does_not_click(self):
+        login = self.framework("gardening").core_modules[1]
         self.assertFalse(login.click_play_button(timeout=0).success)
         self.gui.click.assert_not_called()
-        button = SimpleNamespace(center=BoundingBox(700, 500, 140, 48).center)
-        self.detector.find_element.side_effect = [None, button]
+
+    def fresh_game(self, *screens):
+        """Replay game client frames with real markers but no desktop capture or input."""
+        from src.detection.template_matcher import TemplateMatcher
+        folder = Path(__file__).resolve().parents[2] / "assets/templates/game"
+        self.config.get_game_template_path.side_effect = lambda name: str(folder / name)
+        self.detector.template_matcher = TemplateMatcher()
+        self.processes("WizardGraphicalClient.exe")
+        self.win.IsIconic.return_value = False
+        self.win.GetClientRect.return_value = (0, 0, 800, 600)
+        self.win.ClientToScreen.return_value = (100, 50)
+        frames = []
+        for name in screens:
+            frame = Image.new("RGB", (800, 600))
+            if name:
+                with Image.open(folder / (name + ".png")) as icon:
+                    frame.paste(icon, (70, 300))
+            frames.append(frame)
+        capture = patch("src.automation.enter_game_automation.ImageGrab.grab", side_effect=frames)
+        self.capture = capture.start()
+        self.addCleanup(capture.stop)
+        enter = self.framework("gardening").core_modules[-1]
         enter.click_element = Mock(return_value=ActionResult.success_result("ok"))
-        self.assertTrue(enter.wait_and_click_play_button().success)
-        self.assertEqual(self.detector.find_element.call_count, 2)
-        enter.click_element.assert_called_once_with(button)
+        enter.wait_for_spellbook = Mock(return_value=ActionResult.success_result("ok"))
+        self.detector.is_element_present.return_value = False
+        return enter
+
+    def test_fresh_intro_starts_only_in_client_and_can_skip_title_entirely(self):
+        enter = self.fresh_game(None, None, "play_button")
+        with patch("src.automation.enter_game_automation.detect_game", side_effect=[
+                GameSession("launcher", 10), GameSession("closed"), GameSession("client", 10)]) as detect:
+            result = enter.execute()
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(detect.call_count, 3)
+        self.assertEqual(self.capture.call_count, 3)
+        self.capture.assert_called_with(bbox=(100, 50, 900, 650), all_screens=True)
+        self.assertEqual([tap.args for tap in self.gui.press.call_args_list], [("space",)] * 2)
+        enter.click_element.assert_called_once()
+        button = enter.click_element.call_args.args[0]
+        self.assertEqual((button.bounding_box.x, button.bounding_box.y), (170, 350))
+        enter.wait_for_spellbook.assert_called_once()
+
+    def test_fresh_intro_stops_immediately_on_play_or_spellbook(self):
+        for marker in ("play_button", "spellbook"):
+            with self.subTest(marker=marker):
+                enter = self.fresh_game(marker)
+                result = enter.execute()
+                self.assertTrue(result.success, result.error)
+                self.gui.press.assert_not_called()
+                self.assertEqual(enter.click_element.call_count, int(marker == "play_button"))
+                self.assertEqual(enter.wait_for_spellbook.call_count, int(marker == "play_button"))
+
+    def test_intro_focus_loss_during_scan_blocks_input(self):
+        enter = self.fresh_game(None)
+        with patch("src.automation.enter_game_automation.game_area",
+                   side_effect=[(100, 50, 800, 600), None]):
+            result = enter.execute()
+        self.assertEqual(result.message, "Wizard101 window unavailable")
+        self.gui.press.assert_not_called()
+        enter.click_element.assert_not_called()
+
+    def test_slow_start_stops_repeated_taps_but_still_handles_title(self):
+        enter = self.fresh_game(None, None, "title_screen", "play_button")
+        clock = Mock()
+        clock.monotonic.return_value = 0
+        times = iter([35, 40, 45])
+        def advance(_):
+            clock.monotonic.return_value = next(times)
+        clock.sleep.side_effect = advance
+        with patch("src.automation.enter_game_automation.time", clock):
+            result = enter.execute()
+        self.assertTrue(result.success, result.error)
+        self.assertEqual([tap.args for tap in self.gui.press.call_args_list], [("space",)] * 2)
+        enter.click_element.assert_called_once()
+
+    def test_intro_never_taps_background_game_or_waits_indefinitely(self):
+        enter = self.fresh_game()
+        self.win.GetForegroundWindow.return_value = 0
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 0, 0, 91]
+        with patch("src.automation.enter_game_automation.time", clock):
+            result = enter.execute()
+        self.assertEqual(result.message, "Wizard101 window unavailable")
+        self.capture.assert_not_called()
+        self.gui.press.assert_not_called()
+
+    def test_intro_capture_error_never_counts_as_splash(self):
+        enter = self.fresh_game()
+        self.capture.side_effect = OSError("no frame")
+        self.assertFalse(enter.execute().success)
+        self.gui.press.assert_not_called()
+        enter.click_element.assert_not_called()
 
     def test_real_patch_templates_use_desktop_coordinates_and_reject_disabled_play(self):
         from src.core.element import ElementSearchCriteria, ElementType

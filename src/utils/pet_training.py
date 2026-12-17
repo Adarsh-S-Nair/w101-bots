@@ -1,0 +1,142 @@
+"""Guide-directed training, using one guarded game window throughout."""
+import cv2
+
+from src.navigation import NavigationGame, navigate
+from src.navigation.pavilion import GRUMPY_GOBBLERS
+from src.navigation.vision import _candidates, _ink, _near
+from src.pet_builds import ATTRIBUTES
+from src.pet_collection import AGES, Pet, _conflict, load_collection
+from src.utils.pet_menu import (Unreadable, _lines, _number_mask, _read_number, find_panel,
+                                read_key, training_icons)
+from src.utils.pet_scan import GameBook
+
+
+class PavilionGame(GameBook, NavigationGame):
+    """Shared book, movement and interaction guards for pet destinations."""
+
+    def interact(self):
+        import pyautogui
+        import win32api
+        import win32con
+        if any(win32api.GetAsyncKeyState(key) & 0x8000 for key in
+               (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
+                win32con.VK_LWIN, win32con.VK_RWIN, *map(ord, "XMWASD"))):
+            raise RuntimeError("Release the keyboard and try again.")
+        self.wait(0)
+        pyautogui.press("x", _pause=False)
+
+
+class TrainingGame(PavilionGame):
+    stopped_message = "Training stopped."
+
+
+def saved_target(path, data):
+    target = Pet.decode(data)
+    if (AGES[target.age] >= 5 or
+            [p for p in load_collection(path) if p.key == target.key] != [target]):
+        raise Unreadable("The training target changed. Reopen the Guide and try again.")
+    return target
+
+
+def verify_pet(target, pet):
+    if (target.key != pet.key or target.age != pet.age or target.caps != pet.caps
+            or AGES[pet.age] >= 5 or _conflict(target, pet) or pet.xp is None or pet.xp >= pet.xp_max
+            or ("Unknown" not in (pet.socket, target.socket) and pet.socket != target.socket)):
+        raise Unreadable(f"Couldn’t verify {target.name} against the Guide. Rescan this pet.")
+
+
+def equip_target(game, target, report):
+    """Use the direct switch once. The open hand must never receive a click."""
+    first = game.open_talents(report)
+    report(f"Looking for {target.name}…")
+    menu, key = game.read(initial=first, reader=read_key)
+    seen = set()
+    while key != target.key:
+        if key in seen or len(seen) >= 100:
+            raise Unreadable(f"Couldn’t find {target.name} in Pets.")
+        seen.add(key)
+        game.click(menu, "next", quick=True)
+        menu, key = game.read(previous=key, reader=read_key, interval=.03)
+    report(f"Verifying {target.name} · Page {len(seen) + 1}")
+    menu, pet = game.read(initial=menu)
+    verify_pet(target, pet)
+    if not menu.equipped():
+        report(f"Equipping {target.name}…")
+        game.click(menu, "equip", quick=True)
+        deadline = game.clock() + 4
+        while game.clock() < deadline:
+            menu, current = game.read(interval=.03)
+            verify_pet(pet, current)
+            if menu.equipped():
+                pet = current
+                break
+        else:
+            raise Unreadable(f"Couldn’t confirm the switch to {target.name}. Check Pets.")
+    report(f"{pet.name} equipped · {pet.experience_label}")
+    game.press_pets()
+    return pet
+
+
+def gobblers_stats(frame):
+    """Locate Grumpy Gobblers and Select Level, then read the five displayed stat pairs."""
+    icons = training_icons()
+    ink = _ink(frame)
+    for s, center in _candidates(ink, icons["title"]):
+        score, (x, y) = _near(ink, icons["title"], s, center, 6)
+        if score < .53:
+            continue
+        # The two headers span the panel vertically, independent of screen size.
+        score, (u, v) = _near(ink, icons["level"], s, (x - 3*s, y + 692*s), 45*s)
+        if score < .68 or abs(u - x) > 10*s:
+            continue
+        scale = (v - y) / 692
+        if abs(scale - s) > .06*s:
+            continue
+        score, (x, y) = _near(ink, icons["title"], scale, (x, y), 6)
+        if score < .70:
+            continue
+        score, _ = _near(ink, icons["strength"], scale, (x + 152*scale, y + 116*scale), 6)
+        if score < .68:
+            continue
+        left, top = round(x), round(y)
+        right, bottom = round(x + 533*scale), round(y + 685*scale)
+        if right > frame.shape[1] or bottom > frame.shape[0]:
+            continue
+        panel = cv2.resize(frame[top:bottom, left:right], (533, 685), interpolation=cv2.INTER_CUBIC)
+        dark = cv2.inRange(panel, (0, 0, 0), (75,) * 3)
+        fields = [_number_mask(dark[94+i*93:134+i*93, 290:512]) for i in range(5)]
+        return tuple(_read_number(label, text, field)
+                     for label, text, field in zip(ATTRIBUTES, _lines(fields), fields))
+    return None
+
+
+def prepare_training(game, target, report, trace):
+    # Travel first so an unreachable destination never changes the equipped pet.
+    navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
+    pet = equip_target(game, target, report)
+    report("Checking the Grumpy Gobblers prompt…")
+    for _ in range(15):
+        game.wait(.12)
+        frame = game.frame()
+        if find_panel(frame) is None and GRUMPY_GOBBLERS.arrived(frame):
+            game.interact()
+            break
+    else:
+        raise Unreadable("The Grumpy Gobblers prompt disappeared. Move closer and try again.")
+    # Read-only from here on. This preview has no Play, Skip or snack actions.
+    report(f"Checking {pet.name}’s stats at level selection…")
+    reason = "Couldn’t verify Grumpy Gobblers level selection."
+    for _ in range(12):
+        game.wait(.15)
+        try:
+            stats = gobblers_stats(game.frame())
+        except Unreadable:
+            reason = "Couldn’t read all five stats at level selection."
+            continue
+        if stats is None:
+            continue
+        if stats != tuple(zip(pet.trained, pet.caps)):
+            raise Unreadable(f"The Grumpy Gobblers stats don’t match {pet.name}. Check the equipped pet.")
+        report(f"Verified {pet.name} · No energy or snacks used.")
+        return
+    raise Unreadable(reason)

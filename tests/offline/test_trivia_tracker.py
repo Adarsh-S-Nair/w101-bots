@@ -20,6 +20,28 @@ exec(compile(tree, str(path), 'exec'), ns)
 Tracker = ns['TriviaBotTracker']
 
 class TrackerTests(unittest.TestCase):
+    def test_no_reward_does_not_restart_cooldown(self):
+        with TemporaryDirectory() as folder:
+            tracker = Tracker(folder)
+            tracker.complete_execution(tracker.start_execution()['execution_id'], trivia_count=10)
+            before = tracker.get_next_run_time()
+            previous = tracker.tracking_data['last_successful_execution']
+            tracker.complete_execution(tracker.start_execution()['execution_id'],
+                                       execution_summary={'reward_unavailable': True})
+            self.assertEqual(tracker.get_next_run_time(), before)
+            self.assertEqual(tracker.tracking_data['last_successful_execution'], previous)
+
+    def test_practice_cannot_replace_regular_run_or_start_a_cooldown(self):
+        with TemporaryDirectory() as folder:
+            reward = Tracker(folder)
+            reward.complete_execution(reward.start_execution()['execution_id'], trivia_count=10)
+            previous = Path(reward.tracking_file).read_bytes()
+            practice = Tracker(folder, practice=True)
+            practice.complete_execution(practice.start_execution()['execution_id'], trivia_count=10)
+            self.assertIsNone(Tracker(folder, practice=True).get_next_run_time())
+            self.assertEqual(previous, Path(reward.tracking_file).read_bytes())
+            self.assertTrue(Path(practice.tracking_file).exists())
+
     def test_failure_survives_reload(self):
         with TemporaryDirectory() as folder:
             tracker = Tracker(folder)

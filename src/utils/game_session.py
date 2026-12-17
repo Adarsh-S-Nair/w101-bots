@@ -2,6 +2,9 @@
 from dataclasses import dataclass
 import time
 
+CLIENT_NAMES = ("wizardgraphicalclient", "wizard101graphicalclient")
+LAUNCHER_NAMES = ("wizard101", "wizardlauncher")
+
 
 def guard_scheduled_input(launcher_path):
     """Only installed in the isolated auto-run worker. Always allow key releases."""
@@ -100,25 +103,50 @@ class GameSession:
         return False
 
 
-def detect_game():
-    """Prefer the game over its patcher. Never pick an arbitrary account."""
-    try:
-        import psutil
-    except ImportError:
-        return GameSession("unknown")
+def game_area(session):
+    """Return desktop bounds of the foreground game client, excluding its frame."""
+    import win32gui
+    if session.kind != "client" or not session.in_front():
+        return None
+    handle = win32gui.GetForegroundWindow()
+    if not handle or win32gui.IsIconic(handle) or not session.in_front():
+        return None
+    _, _, width, height = win32gui.GetClientRect(handle)
+    x, y = win32gui.ClientToScreen(handle, (0, 0))
+    return x, y, width, height
+
+
+def passive_client():
+    """Use one Windows snapshot for frequent polls instead of opening every process."""
+    import win32ts
+
+    rows = win32ts.WTSEnumerateProcesses(win32ts.WTS_CURRENT_SERVER_HANDLE, 1, 0)
+    return _classify((pid, name) for _, pid, name, _ in rows)
+
+
+def _classify(processes):
     clients, launchers = [], []
-    try:
-        for process in psutil.process_iter(["name"]):
-            name = (process.info.get("name") or "").casefold().removesuffix(".exe")
-            if name in ("wizardgraphicalclient", "wizard101graphicalclient"):
-                clients.append(process.pid)
-            elif name in ("wizard101", "wizardlauncher"):
-                launchers.append(process.pid)
-    except (psutil.Error, OSError):
-        return GameSession("unknown")
+    for pid, name in processes:
+        name = (name or "").casefold().removesuffix(".exe")
+        if name in CLIENT_NAMES:
+            clients.append(pid)
+        elif name in LAUNCHER_NAMES:
+            launchers.append(pid)
     targets = clients or launchers
     if not targets:
         return GameSession("closed")
     if len(targets) > 1:
         return GameSession("multiple")
     return GameSession("client" if clients else "launcher", targets[0])
+
+
+def detect_game():
+    """Prefer the game over its patcher. Never pick an arbitrary account."""
+    try:
+        import psutil
+    except ImportError:
+        return GameSession("unknown")
+    try:
+        return _classify((p.pid, p.info.get("name")) for p in psutil.process_iter(["name"]))
+    except (psutil.Error, OSError):
+        return GameSession("unknown")

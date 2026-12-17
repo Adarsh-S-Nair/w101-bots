@@ -66,6 +66,53 @@ class HistoryTests(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM attempts").fetchone()[0], 0)
 
+    def test_practice_is_separate_from_reward_time_even_across_reset(self):
+        for i, name in enumerate(self.quizzes):
+            self.history.record(name, self.now+i)
+            self.history.record_time(str(i), (400, 300, 243)[i])
+        before = self.history.recent(self.now+10)
+        self.assertEqual(before.elapsed_seconds, 943)
+        self.history.record_practice(544)
+        after = self.history.recent(self.now+15)
+        self.assertEqual(after.completed, before.completed)
+        self.assertEqual(after.next_change, before.next_change)
+        self.assertEqual(after.elapsed_seconds, before.elapsed_seconds)
+        self.assertEqual(after.last_practice_seconds, 544)
+        expired = self.history.recent(after.next_change)
+        self.assertFalse(expired.full)
+        self.assertEqual(expired.elapsed_seconds, 0)
+        self.assertEqual(expired.last_reward_seconds, 943)
+        self.assertEqual(expired.last_practice_seconds, 544)
+        other = QuizHistory("other", self.quizzes, self.path).recent(self.now)
+        self.assertEqual((other.last_reward_seconds, other.last_practice_seconds), (0, 0))
+
+    def test_existing_reward_run_archived_on_first_read_after_reset(self):
+        for i, name in enumerate(self.quizzes):
+            self.history.record(name, self.now+i)
+        self.history.record_time("one", 943)
+        recent = self.history.recent(self.now+RESET_SECONDS+5)
+        self.assertEqual(recent.last_reward_seconds, 943)
+        self.assertFalse(recent.completed)
+
+    def test_early_confirmed_reward_starts_a_fresh_resumable_batch(self):
+        for i, name in enumerate(self.quizzes):
+            self.history.record(name, self.now+i)
+        self.history.record_time("first", 943)
+        before = self.history.recent(self.now+5)
+        other = QuizHistory("other", self.quizzes, self.path)
+        other.record("one", self.now)
+        self.history.record("two", self.now+60, replace_batch_due=before.next_change)
+        self.history.record_time("second", 30)
+        new = self.history.recent(self.now+61)
+        self.assertEqual(new.completed, {"two"})
+        self.assertEqual(new.elapsed_seconds, 30)
+        self.assertEqual(new.last_reward_seconds, 943)
+        self.assertEqual(new.next_change, self.now + 60 + RESET_SECONDS)
+        self.assertEqual(other.recent(self.now+61).completed, {"one"})
+        with self.assertRaises(HistoryError):
+            self.history.record("one", self.now+62, replace_batch_due=before.next_change)
+        self.assertEqual(self.history.recent(self.now+63), new)
+
     def test_damaged_legacy_tracker_preserves_confirmations(self):
         self.tracker.write_text("incomplete")
         self.history.record("one", self.now)
@@ -89,7 +136,7 @@ class HistoryTests(unittest.TestCase):
     def test_full_batch_clears_together_at_last_confirmation_plus_interval(self):
         for i, name in enumerate(self.quizzes):
             self.history.record(name, self.now + i * 60)
-        reset = self.now + 120 + 22 * 3600
+        reset = self.now + 120 + 20 * 3600
         recent = self.history.recent(reset - 1)
         self.assertTrue(recent.full)
         self.assertEqual(recent.next_change, reset)

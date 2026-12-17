@@ -4,10 +4,10 @@ Handles navigation through worlds in Wizard101
 """
 import time
 import yaml
-import pyautogui
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths, WorldConstants
 from config import config
@@ -275,7 +275,7 @@ class WorldNavigationAutomation(AutomationBase):
                 return ActionResult.failure_result("Could not find spiral map right arrow")
             
             # Click the arrow
-            pyautogui.click(element.center.x, element.center.y)
+            mouse.click(element.center.x, element.center.y)
             logger.info("Successfully clicked spiral map right arrow")
             
             return ActionResult.success_result("Successfully clicked spiral map right arrow")
@@ -290,7 +290,7 @@ class WorldNavigationAutomation(AutomationBase):
             logger.info(f"Clicking on {self.target_world}...")
             
             # Click the center of the world element
-            pyautogui.click(world_element.center.x, world_element.center.y)
+            mouse.click(world_element.center.x, world_element.center.y)
             logger.info(f"Successfully clicked on {self.target_world}")
             
             return ActionResult.success_result(f"Successfully clicked on {self.target_world}")
@@ -322,7 +322,7 @@ class WorldNavigationAutomation(AutomationBase):
                 return ActionResult.failure_result("Could not find go_to_world button")
             
             # Click the go_to_world button
-            pyautogui.click(element.center.x, element.center.y)
+            mouse.click(element.center.x, element.center.y)
             logger.info("Successfully clicked go_to_world button")
             
             return ActionResult.success_result("Successfully clicked go_to_world button")
