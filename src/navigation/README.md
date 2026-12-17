@@ -1,0 +1,68 @@
+# Walking to a destination
+
+Use `src.navigation` for travel within a single Wizard101 map. The caller
+starts the worker, owns cancellation and decides what to do after arrival.
+The navigator returns when it sees the destination's arrival indicator. It
+raises `RuntimeError` if it loses the game, cannot verify the map, runs out
+of recovery options or cannot confirm arrival. It never presses X.
+
+## Use an existing destination
+
+The [Pets worker](../../tools/pet_collection.py) uses this pattern in live mode.
+Constructing `NavigationGame` activates the game window. Importing the module
+doesn't send input.
+
+```python
+from src.navigation import NavigationGame, navigate
+from src.navigation.pavilion import DANCE_GAME
+
+def walk_to_dance(stopped, report, trace):
+    game = NavigationGame(stopped.is_set, report=report)
+    navigate(game, DANCE_GAME, report=report, trace=trace)
+```
+
+`report(message)` receives progress text. `trace(**step)` receives the area,
+destination, arrow readings, movement, adjustments, route and blockage flag.
+Speed estimates and failed directions belong to one run.
+
+## Add a destination
+
+1. Reuse the area's `MapReference`. For a new area, capture a map at the
+   original UI scale with the same green arrow style. Choose at least two
+   widely separated labels with dark lettering on pale backgrounds. A third
+   label such as the area title helps distinguish similar maps.
+2. Stand where the game's interaction prompt appears and open the map.
+   Read the arrow center using `area.locate(frame).read(frame).point` after
+   checking that both calls returned a result. Use this point rather than
+   the printed location label. All coordinates are in the reference image.
+3. Provide a read-only `arrived(frame)` function that recognizes the specific
+   destination from a BGR frame. It runs before opening the map and again
+   after closing it near the target. The [Dance Game](pavilion.py) checks
+   both the title and the play instruction.
+4. Create a `Destination` with the name, area, point and arrival function.
+   Optionally provide a mapping of trail points to the next point toward
+   the goal. Each chain must end at the goal. Direct movement and side
+   detours work without trails.
+
+For example, to prepare a new reference from a local OpenCV screenshot,
+supply named label rectangles as `(left, top, width, height)` and use
+`(left, top, right, bottom)` for the search region. Include a margin of at
+least 28 reference units around possible arrow centers.
+
+```python
+from src.navigation import Destination, MapReference
+
+area = MapReference.from_image(area_name, map_frame, label_rectangles, search_region)
+destination = Destination(destination_name, area, standing_point, arrived)
+```
+
+The reference keeps only binary masks. To ship masks without the full frame,
+save them with `numpy.savez_compressed(path, **area.masks)` and construct
+`MapReference(area.name, path, area.anchors, area.region)` with a
+`pathlib.Path` to the archive. The archive can also contain masks used by
+the arrival function.
+
+Run `python -m unittest tests.offline.test_pavilion` for offline checks.
+The tests include a second map built from an image, delayed marker updates,
+obstacle recovery and key release during interruption. Cross-area travel
+and interactions after arrival are outside this module.

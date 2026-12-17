@@ -70,14 +70,8 @@ class ProcessUtils:
         Returns:
             True if Wizard101GraphicalClient is running, False otherwise
         """
-        # Check for various possible process names
-        wizard101_names = [
-            "Wizard101GraphicalClient",
-            "WizardGraphicalClient", 
-            "Wizard101",
-            "Wizard101.exe",
-            "WizardGraphicalClient.exe"
-        ]
+        # Wizard101.exe is the sign-in launcher, not an active game session.
+        wizard101_names = ["Wizard101GraphicalClient", "WizardGraphicalClient"]
         
         for name in wizard101_names:
             if ProcessUtils.is_process_running(name):

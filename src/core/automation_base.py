@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 from src.core.action_result import ActionResult, ActionResultStatus
 from src.core.element import UIElement, ElementSearchCriteria, Coordinates
 from src.detection.ui_detector import UIDetector
+from src.utils import mouse
 from src.utils.logger import logger
 
 class AutomationBase(ABC):
@@ -135,7 +136,7 @@ class AutomationBase(ABC):
         
         return ActionResult.failure_result(f"Element '{criteria.name}' still present after {timeout}s timeout")
     
-    def click_element(self, element: UIElement) -> ActionResult:
+    def click_element(self, element: UIElement, *, delay: float = .2) -> ActionResult:
         """Click on a UI element"""
         try:
             logger.debug(f"Clicking on '{element.name}' at {element.center}")
@@ -143,12 +144,7 @@ class AutomationBase(ABC):
             logger.debug(f"Detection method: {element.detection_method}")
             logger.debug(f"Confidence: {element.confidence:.3f}")
             
-            # Move mouse to element and click
-            pyautogui.moveTo(element.center.x, element.center.y)
-            time.sleep(0.2)  # Small delay for visual feedback and UI stability
-            
-            # Perform the click
-            pyautogui.click()
+            mouse.click(element.center.x, element.center.y, delay=delay)
             logger.debug(f"Click performed at ({element.center.x}, {element.center.y})")
             
             return ActionResult.success_result(
@@ -166,8 +162,7 @@ class AutomationBase(ABC):
             logger.info(f"Typing into '{element.name}' at {element.center}")
             
             # Click on the element first to focus it
-            pyautogui.moveTo(element.center.x, element.center.y)
-            pyautogui.click()
+            mouse.click(element.center.x, element.center.y)
             time.sleep(0.2)
             
             # Clear the field and type new text

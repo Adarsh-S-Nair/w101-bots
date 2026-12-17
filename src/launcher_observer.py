@@ -1,0 +1,182 @@
+"""Shared passive game observation. Workers read pixels, Qt applies results."""
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+import time
+from typing import Callable, Optional
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+
+from src.utils.game_capture import observe_window
+
+
+@dataclass
+class Subscription:
+    monitor: QObject
+    available: Callable[[], bool]
+    due: float = 0
+    future: Optional[Future] = None
+    discard: bool = False
+
+    @property
+    def active(self):
+        return self.monitor.enabled and self.available()
+
+    def reset(self, status="checking"):
+        self.monitor.reset(status)
+        if self.future is not None:
+            # A running OCR call can't be cancelled. Keep its slot occupied
+            # until it exits so repeated pauses can never queue work behind it.
+            self.discard = True
+            self.future.cancel()
+        self.due = 0
+
+
+def _read(sample, frame):
+    stamp = int(time.time())
+    return sample(frame), stamp
+
+
+class GameObserver(QObject):
+    finished = Signal(object)
+    window_changed = Signal(str)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self._probe)
+        self.finished.connect(self._finish, Qt.QueuedConnection)
+        self.pool = self.probe = self.identity = None
+        self.readers = []
+        lib = window.pets.library
+        self.subscribe(window.energy)
+        self.subscribe(lib.watch, lambda: not (lib.worker or lib.error or window.process or window.debug.worker
+                                               or window.widget_preview.isVisible()))
+        lib.busy.connect(self.wake)
+        window.debug.worker_changed.connect(self.wake)
+
+    @property
+    def kind(self):
+        if self.identity is None:
+            return None
+        status = self.identity[0]
+        return "client" if status in ("background", "focused") else status
+
+    def subscribe(self, monitor, available=lambda: True):
+        """Register before start. Only sample(frame) runs off the Qt thread.
+
+        receive(result, timestamp) and failed(error) return the next delay in
+        seconds. reset(status) discards any cross-frame confirmation state.
+        """
+        self.readers.append(Subscription(monitor, available))
+        monitor.changed.connect(self.wake)
+
+    def start(self, folder):
+        if self.pool is not None:
+            return
+        self.window.energy.start(folder)
+        # One discovery and at most one job per feature. A slow OCR call
+        # can neither block another reader nor accumulate a frame backlog.
+        self.pool = ThreadPoolExecutor(max_workers=len(self.readers) + 1, thread_name_prefix="game-observer")
+        self.wake()
+
+    def stop(self):
+        if self.pool is None:
+            return
+        self.timer.stop()
+        pool, self.pool = self.pool, None
+        self.probe = self.identity = None
+        for reader in self.readers:
+            reader.reset()
+            reader.future = None
+        pool.shutdown(wait=False, cancel_futures=True)
+        self.window.energy.stop()
+
+    def _active(self):
+        return self.pool is not None and not (self.window.closing or self.window.reloading
+                                              or self.window.overlay.active)
+
+    def wake(self):
+        self.timer.stop()
+        if self.pool is None:
+            return
+        deadlines = []
+        for reader in self.readers:
+            if not self._active() or not reader.active:
+                reader.reset()
+            elif reader.future is None:
+                deadlines.append(reader.due)
+        if not any(r.active for r in self.readers):
+            self.identity = None
+        if deadlines and self.probe is None:
+            self.timer.start(max(0, round(1000 * (min(deadlines) - time.monotonic()))))
+
+    def _ready(self):
+        # Coalesce nearby deadlines so subscribers share a window and cache.
+        cutoff = time.monotonic() + .04
+        return [r for r in self.readers if r.active and r.future is None and r.due <= cutoff]
+
+    def _probe(self):
+        if not self._active() or self.probe is not None:
+            return
+        if not self._ready():
+            self.wake()
+            return
+        self.probe = self.pool.submit(observe_window)
+        self.probe.add_done_callback(self._notify)
+
+    def _notify(self, future):
+        # Runs on a worker. The Qt receiver may have gone away during exit.
+        try:
+            self.finished.emit(future)
+        except RuntimeError:
+            pass
+
+    def _dispatch(self, future):
+        try:
+            status, frame = future.result()
+        except Exception:
+            status, frame = "unknown", None
+        identity = (status, frame.session.pid, frame.window, frame.area) if frame else (status,)
+        if self.identity != identity:
+            # Translating the same client does not change any client-relative
+            # readings. Keep the current notice and avoid repeating OCR.
+            moved = (frame and self.identity and self.identity[:3] == identity[:3]
+                     and self.identity[3][2:] == frame.area[2:])
+            self.identity = identity
+            if frame and not moved:
+                for reader in self.readers:
+                    reader.reset()
+            self.window_changed.emit(status)
+        if frame is None:
+            delay = 5 if status == "closed" else 2
+            for reader in self.readers:
+                if reader.monitor.enabled:
+                    reader.reset(status)
+                    reader.due = time.monotonic() + delay
+            return
+        for reader in self._ready():
+            reader.discard = False
+            reader.future = self.pool.submit(_read, reader.monitor.sample, frame)
+            reader.future.add_done_callback(self._notify)
+
+    @Slot(object)
+    def _finish(self, future):
+        if self.pool is None:
+            return
+        if future is self.probe:
+            self.probe = None
+            if self._active() and any(r.active for r in self.readers):
+                self._dispatch(future)
+        else:
+            reader = next((r for r in self.readers if r.future is future), None)
+            if reader is None:
+                return
+            reader.future = None
+            if not reader.discard and self._active() and reader.active:
+                try:
+                    delay = reader.monitor.receive(*future.result())
+                except Exception as exc:
+                    delay = reader.monitor.failed(exc)
+                reader.due = time.monotonic() + delay
+        self.wake()

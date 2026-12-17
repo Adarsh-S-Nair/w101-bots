@@ -6,7 +6,9 @@ import json
 import os
 from datetime import datetime, timedelta
 from typing import Dict, Optional, Any, List
+from src.garden_status import stage_check_at
 from src.utils.logger import logger
+from src.trivia_history import RESET_HOURS
 
 
 class BotExecutionTracker:
@@ -203,7 +205,7 @@ class BotExecutionTracker:
     
     def get_execution_stats(self) -> Dict[str, Any]:
         """Get execution statistics"""
-        executions = self.tracking_data.get("executions", [])
+        executions = self.get_execution_history(limit=0)
         
         if not executions:
             return {
@@ -234,94 +236,53 @@ class BotExecutionTracker:
 
 
 class TriviaBotTracker(BotExecutionTracker):
-    """Specialized tracker for trivia bot with 20-hour intervals"""
+    """Summaries of trivia runs. Per-quiz timestamps live in QuizHistory."""
     
-    def __init__(self, tracking_dir: str = "bot_tracking"):
-        super().__init__("trivia", tracking_dir)
+    def __init__(self, tracking_dir: str = "bot_tracking", *, practice=False):
+        self.practice = practice
+        super().__init__("trivia_practice" if practice else "trivia", tracking_dir)
     
-    def complete_execution(self, execution_id: str, success: bool = True, 
-                          trivia_count: int = 0, execution_summary: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """
-        Complete trivia bot execution with trivia-specific data
-        
-        Args:
-            execution_id: ID of the execution to complete
-            success: Whether the execution was successful
-            trivia_count: Number of trivias completed
-            execution_summary: Additional execution summary data
-            
-        Returns:
-            Dict containing completion info and next run time
-        """
-        summary = execution_summary or {}
+    def start_execution(self, additional_data=None):
+        # Migrate the older successful-only payload before replacing last_execution.
+        previous = self.tracking_data.get("last_execution", {})
+        if previous.get("success") and not self.tracking_data.get("next_run_time"):
+            previous_next = previous.get("next_run_time")
+            self.tracking_data["next_run_time"] = (
+                previous_next.get("iso") if isinstance(previous_next, dict) else previous_next)
+            self.tracking_data["last_successful_execution"] = previous
+        return super().start_execution(additional_data)
+
+    def complete_execution(self, execution_id: str, success: bool = True,
+                           trivia_count: int = 0, execution_summary=None):
+        """Persist every result, while failed attempts do not reset eligibility."""
+        current = self.tracking_data.get("last_execution")
+        if not current or current.get("execution_id") != execution_id:
+            raise ValueError("Execution ID does not match the active trivia run")
+        end = datetime.now()
+        start = current.get("start_time")
+        if isinstance(start, str):
+            start = datetime.fromisoformat(start)
+        duration = (end - start).total_seconds() if isinstance(start, datetime) else 0.0
+        summary = dict(execution_summary or {})
         summary["trivias_completed"] = trivia_count
-
-        # Gather current execution (started earlier)
-        current_exec = self.tracking_data.get("last_execution")
-        if not current_exec or current_exec.get("execution_id") != execution_id:
-            logger.error(f"Execution ID {execution_id} not found in tracking data or doesn't match last execution")
-            return {}
-
-        # Compute end and next run times
-        end_time = datetime.now()
-        start_time = current_exec.get("start_time")
-        duration_td = (end_time - start_time) if isinstance(start_time, datetime) else None
-        duration_seconds = duration_td.total_seconds() if duration_td else 0.0
-        duration_formatted = str(duration_td).split('.')[0] if duration_td else "0:00:00"
-
-        next_run_interval_hours = 20.0
-        next_run_time = end_time + timedelta(hours=next_run_interval_hours)
-
-        # Build display (12-hour) and ISO strings
-        def fmt_display(dt: datetime) -> str:
-            return dt.strftime('%Y-%m-%d %I:%M:%S %p')
-
-        def fmt_iso(dt: datetime) -> str:
-            return dt.isoformat()
-
-        # Build last_execution payload
-        last_execution = {
-            "execution_id": execution_id,
-            "bot_type": self.bot_type,
-            "start_time": {
-                "iso": fmt_iso(start_time) if isinstance(start_time, datetime) else str(start_time),
-                "display": fmt_display(start_time) if isinstance(start_time, datetime) else str(start_time)
-            },
-            "end_time": {
-                "iso": fmt_iso(end_time),
-                "display": fmt_display(end_time)
-            },
-            "duration": {
-                "seconds": duration_seconds,
-                "display": duration_formatted
-            },
-            "next_run_time": {
-                "iso": fmt_iso(next_run_time),
-                "display": fmt_display(next_run_time)
-            },
-            "status": "completed" if success else "failed",
-            "success": success,
-            "execution_summary": summary
-        }
-
-        # Only write to disk on success, and overwrite the file with only last_execution
-        if success:
-            self.tracking_data = {
-                "last_execution": last_execution
-            }
-            saved = self._save_tracking_data()
-            if saved:
-                logger.info(f"Saved trivia last_execution for {execution_id}")
-        else:
-            logger.info(f"Not saving tracking data for failed {self.bot_type} bot execution: {execution_id}")
-
-        return {
-            "execution_id": execution_id,
-            "end_time": end_time,
-            "next_run_time": next_run_time,
-            "success": success,
-            "execution_summary": summary
-        }
+        completed = dict(current, end_time=end.isoformat(), duration_seconds=duration,
+                         status="completed" if success else "failed", success=success,
+                         execution_summary=summary)
+        completed["start_time"] = start.isoformat() if isinstance(start, datetime) else start
+        history = list(self.tracking_data.get("executions", []))
+        history.append(completed)
+        self.tracking_data["executions"] = history[-100:]
+        self.tracking_data["last_execution"] = completed
+        no_new_reward = summary.get("previously_completed") or summary.get("reward_unavailable")
+        if success and (trivia_count or not no_new_reward):
+            self.tracking_data["last_successful_execution"] = completed
+            if not self.practice:
+                self.tracking_data["next_run_time"] = (end + timedelta(hours=RESET_HOURS)).isoformat()
+        if not self._save_tracking_data():
+            raise OSError("Could not persist trivia execution result")
+        return {"execution_id": execution_id, "end_time": end,
+                "next_run_time": self.get_next_run_time(), "success": success,
+                "execution_summary": summary}
 
 
 class GardeningBotTracker(BotExecutionTracker):
@@ -329,6 +290,34 @@ class GardeningBotTracker(BotExecutionTracker):
     
     def __init__(self, tracking_dir: str = "bot_tracking"):
         super().__init__("gardening", tracking_dir)
+
+    def get_next_run_time(self) -> Optional[datetime]:
+        """Read the compact gardening record, falling back to older flat schedules."""
+        last = self.tracking_data.get("last_execution") or {}
+        nested = last.get("next_run_time") if isinstance(last, dict) else None
+        for raw in (nested, self.tracking_data.get("next_run_time")):
+            if isinstance(raw, dict):
+                raw = raw.get("iso")
+            if isinstance(raw, str):
+                try:
+                    raw = datetime.fromisoformat(raw)
+                except ValueError:
+                    continue
+            if isinstance(raw, datetime):
+                # The scheduler compares local wall times with datetime.now().
+                return raw.astimezone().replace(tzinfo=None) if raw.tzinfo else raw
+        return None
+
+    def get_execution_history(self, limit: int = 10) -> list:
+        """Current gardening files keep one execution instead of an array."""
+        history = super().get_execution_history(limit)
+        last = self.tracking_data.get("last_execution")
+        if history or not isinstance(last, dict) or last.get("status") == "running":
+            return history
+        duration = last.get("duration")
+        if isinstance(duration, dict) and "duration_seconds" not in last:
+            return [dict(last, duration_seconds=duration.get("seconds"))]
+        return [last]
     
     def complete_execution(self, execution_id: str, success: bool = True, 
                           plant_data: Optional[Dict[str, Any]] = None, 
@@ -351,9 +340,6 @@ class GardeningBotTracker(BotExecutionTracker):
         summary["plant_data"] = plant_data or {}
         summary["actions_performed"] = actions_performed or []
 
-        # Calculate next run time based on plant status
-        next_run_interval_hours = self._calculate_next_run_interval(plant_data)
-
         # Gather current execution (started earlier)
         current_exec = self.tracking_data.get("last_execution")
         if not current_exec or current_exec.get("execution_id") != execution_id:
@@ -367,15 +353,21 @@ class GardeningBotTracker(BotExecutionTracker):
         duration_seconds = duration_td.total_seconds() if duration_td else 0.0
         duration_formatted = str(duration_td).split('.')[0] if duration_td else "0:00:00"
 
-        next_run_time = end_time + timedelta(hours=next_run_interval_hours)
-
         # Extract gardening-specific fields
         plant_info = plant_data or {}
         current_stage = plant_info.get("current_stage")
         next_stage = plant_info.get("next_stage")
         time_to_next_hours = plant_info.get("time_to_next_hours")
+        if time_to_next_hours is None:
+            next_run_time = end_time + timedelta(hours=6)
+        elif time_to_next_hours <= 0:
+            # Retry an already-ready plant in an hour.
+            next_run_time = end_time + timedelta(hours=1)
+        else:
+            observed_at = plant_info.get("observed_at") or end_time.timestamp()
+            next_run_time = datetime.fromtimestamp(stage_check_at(observed_at, time_to_next_hours))
         modifiers = plant_info.get("modifiers", {})
-        likes_seen = list(modifiers.keys()) if isinstance(modifiers, dict) else []
+        likes_seen = list(plant_info.get("likes", modifiers.keys()))
 
         # Time to next formatted
         if isinstance(time_to_next_hours, (int, float)) and time_to_next_hours is not None:
@@ -392,7 +384,9 @@ class GardeningBotTracker(BotExecutionTracker):
         def fmt_iso(dt: datetime) -> str:
             return dt.isoformat()
 
-        # Build last_execution payload per requirements
+        status = "completed" if success else "failed"
+        if success and summary.get("plant_scan") == "missed":
+            status = "partial"
         last_execution = {
             "execution_id": execution_id,
             "bot_type": self.bot_type,
@@ -409,6 +403,7 @@ class GardeningBotTracker(BotExecutionTracker):
                 "display": duration_formatted
             },
             "likes_seen": likes_seen,
+            "dislikes_seen": list(plant_info.get("dislikes", ())),
             "current_stage": current_stage,
             "next_stage": next_stage,
             "time_to_next": {
@@ -419,7 +414,7 @@ class GardeningBotTracker(BotExecutionTracker):
                 "iso": fmt_iso(next_run_time),
                 "display": fmt_display(next_run_time)
             },
-            "status": "completed" if success else "failed",
+            "status": status,
             "success": success
         }
 
@@ -444,30 +439,6 @@ class GardeningBotTracker(BotExecutionTracker):
             "success": success,
             "execution_summary": summary
         }
-    
-    def _calculate_next_run_interval(self, plant_data: Optional[Dict[str, Any]]) -> float:
-        """
-        Calculate next run interval based on plant status
-        
-        Args:
-            plant_data: Current plant status data
-            
-        Returns:
-            Hours until next run (using exact time_to_next_hours)
-        """
-        if not plant_data:
-            # Default to 6 hours if no plant data
-            return 6.0
-        
-        time_to_next = plant_data.get('time_to_next_hours', 0)
-        
-        if time_to_next <= 0:
-            # Plant is ready, check again in 1 hour
-            return 1.0
-        else:
-            # Use the exact time_to_next_hours from plant data
-            # Add a small buffer (0.5 hours) to ensure we don't miss the timing
-            return max(0.5, time_to_next + 0.5)
     
     def update_plant_status(self, plant_status: Dict[str, Any]) -> bool:
         """
@@ -523,7 +494,7 @@ class GardeningBotTracker(BotExecutionTracker):
         try:
             all_updates = []
             
-            executions = self.tracking_data.get("executions", [])
+            executions = self.get_execution_history(limit=0)
             logger.debug(f"Found {len(executions)} executions in tracking data")
             
             # Get plant status updates from all executions
@@ -542,9 +513,12 @@ class GardeningBotTracker(BotExecutionTracker):
                     logger.debug(f"Found plant_data in execution: {plant_data.get('current_stage', 'N/A')}")
                     # Add timestamp if not present
                     if "timestamp" not in plant_data:
+                        stamp = execution.get("end_time") or execution.get("start_time", "")
+                        if isinstance(stamp, dict):
+                            stamp = stamp.get("iso", "")
                         plant_data_with_timestamp = {
                             **plant_data,
-                            "timestamp": execution.get("end_time", execution.get("start_time", ""))
+                            "timestamp": stamp
                         }
                     else:
                         plant_data_with_timestamp = plant_data
@@ -576,7 +550,7 @@ class GardeningBotTracker(BotExecutionTracker):
             total_replants = 0
             total_needs_handled = 0
             
-            for execution in self.tracking_data.get("executions", []):
+            for execution in self.get_execution_history(limit=0):
                 actions = execution.get("execution_summary", {}).get("actions_performed", [])
                 total_harvests += actions.count("harvest")
                 total_replants += actions.count("replant")

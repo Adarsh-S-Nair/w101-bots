@@ -68,7 +68,13 @@ class AssetPaths:
         GRIZZLEHEIM = "grizzleheim.png"
         # Add more game templates here as needed
     
-    class GardeningTemplates:
+    class CareSpellTemplates:
+        """Only area spells that can be previewed and canceled in the mock cycle."""
+        DOWNPOUR = "downpour.png"
+        FLUTE_ENSEMBLE = "flute_ensemble.png"
+        GUSTY_WINDS = "gusty_winds.png"
+
+    class GardeningTemplates(CareSpellTemplates):
         """Gardening-specific template files"""
         ELDER_COUCH_POTATOES_READY = "elder_couch_potatoes_ready.png"
         SEEDS_GARDENING_MENU = "seeds_gardening_menu.png"
@@ -81,9 +87,6 @@ class AssetPaths:
         PLANTS_HAVE_NEEDS = "plants_have_needs.png"
         GROWING_SPELLS = "growing_spells.png"
         PEST_SPELLS = "pest_spells.png"
-        DOWNPOUR = "downpour.png"
-        FLUTE_ENSEMBLE = "flute_ensemble.png"
-        GUSTY_WINDS = "gusty_winds.png"
         GARDENING_MENU_RIGHT_ARROW = "gardening_menu_right_arrow.png"
         
         # Plant likes/modifiers templates

@@ -7,6 +7,7 @@ import pyautogui
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths
 from config import config
@@ -128,9 +129,6 @@ class HousingNavigationAutomation(AutomationBase):
             # Press 'b' key
             pyautogui.press('b')
             
-            # Wait a moment for the action to register
-            time.sleep(0.3)
-            
             logger.info("'b' key pressed successfully")
             return ActionResult.success_result("'b' key pressed successfully")
             
@@ -148,12 +146,12 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.HOUSING_NAV),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Housing navigation button"}
             )
             
             # Wait for the housing navigation to appear
-            result = self.wait_for_element(housing_nav_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(housing_nav_criteria, timeout=timeout, check_interval=.12)
             
             if not result.success:
                 logger.warning("Housing navigation not found within timeout")
@@ -162,7 +160,7 @@ class HousingNavigationAutomation(AutomationBase):
             logger.info("Housing navigation detected successfully")
             
             # Click the housing navigation button
-            click_result = self.find_and_click(housing_nav_criteria, wait_time=1.0, retries=3)
+            click_result = self.click_element(result.data["element"], delay=.06)
             
             if click_result.success:
                 logger.info("Housing navigation clicked successfully")
@@ -185,12 +183,12 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.CASTLES),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Castles button"}
             )
             
             # Wait for the castles to appear
-            result = self.wait_for_element(castles_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(castles_criteria, timeout=timeout, check_interval=.12)
             
             if not result.success:
                 logger.warning("Castles not found within timeout")
@@ -199,7 +197,7 @@ class HousingNavigationAutomation(AutomationBase):
             logger.info("Castles detected successfully")
             
             # Click the castles button
-            click_result = self.find_and_click(castles_criteria, wait_time=1.0, retries=3)
+            click_result = self.click_element(result.data["element"], delay=.06)
             
             if click_result.success:
                 logger.info("Castles clicked successfully")
@@ -228,38 +226,20 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.TEXT,
                 template_path=template_path,
                 confidence_threshold=0.6,  # Reduced from 0.8 to handle background color variations
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": f"{self.house_type} text to click on"}
             )
             
             # Wait for the house text to appear
-            result = self.wait_for_element(house_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(house_criteria, timeout=timeout, check_interval=.12)
             
             if not result.success:
-                logger.warning(f"{self.house_type} text not found within timeout")
-                # Try with even lower confidence threshold as fallback
-                logger.info(f"Trying fallback detection with lower confidence threshold...")
-                fallback_criteria = ElementSearchCriteria(
-                    name=f"{self.house_type}_fallback",
-                    element_type=ElementType.TEXT,
-                    template_path=template_path,
-                    confidence_threshold=0.4,  # Even lower threshold for fallback
-                    detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                    metadata={"description": f"{self.house_type} text fallback detection"}
-                )
-                
-                fallback_result = self.wait_for_element(fallback_criteria, timeout=10.0, check_interval=1.0)
-                if fallback_result.success:
-                    logger.info(f"{self.house_type} detected with fallback confidence threshold")
-                    # Update the criteria to use the fallback result
-                    house_criteria = fallback_criteria
-                else:
-                    return ActionResult.failure_result(f"{self.house_type} text not found even with fallback detection")
-            
+                return result
+
             logger.info(f"{self.house_type} text detected successfully")
             
             # Click the house text
-            click_result = self.find_and_click(house_criteria, wait_time=1.0, retries=3)
+            click_result = self.click_element(result.data["element"], delay=.06)
             
             if click_result.success:
                 logger.info(f"{self.house_type} clicked successfully")
@@ -301,7 +281,7 @@ class HousingNavigationAutomation(AutomationBase):
                     element_type=ElementType.TEXT,
                     template_path=template_path,
                     confidence_threshold=confidence,
-                    detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                    detection_methods=[DetectionMethod.TEMPLATE],
                     metadata={"description": f"{self.house_type} test detection at {confidence}"}
                 )
                 
@@ -329,46 +309,33 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.UNEQUIP),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Unequip button indicating red barn farm is equipped"}
             )
-            
-            # Check if unequip button is present
-            if self.ui_detector.is_element_present(unequip_criteria):
-                logger.info("Red barn farm is already equipped (unequip button found)")
-                return ActionResult.success_result("Red barn farm is already equipped")
-            
-            # If no unequip button, look for equip button
-            logger.info("Red barn farm not equipped, looking for equip button...")
             
             equip_criteria = ElementSearchCriteria(
                 name="equip",
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.EQUIP),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Equip button to equip red barn farm"}
             )
             
-            # Wait for equip button to appear
-            result = self.wait_for_element(equip_criteria, timeout=timeout, check_interval=1.0)
-            
-            if not result.success:
-                logger.warning("Equip button not found within timeout")
-                return ActionResult.failure_result("Equip button not found - cannot equip red barn farm")
-            
-            logger.info("Equip button detected successfully")
-            
-            # Click the equip button
-            click_result = self.find_and_click(equip_criteria, wait_time=1.0, retries=3)
-            
-            if click_result.success:
-                logger.info("Equip button clicked successfully - red barn farm equipped")
-                return ActionResult.success_result("Red barn farm equipped successfully")
-            else:
-                logger.error("Failed to click equip button")
-                return ActionResult.failure_result("Failed to click equip button")
-                
+            # The selected house can take a few frames to update. Either
+            # button can appear late, including when the house is equipped.
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if self.ui_detector.is_element_present(unequip_criteria):
+                    logger.info("Red barn farm is already equipped (unequip button found)")
+                    return ActionResult.success_result("Red barn farm is already equipped")
+                equip = self.ui_detector.find_element(equip_criteria, silent=True)
+                if equip:
+                    logger.info("Equip button detected successfully")
+                    return self.click_element(equip, delay=.06)
+                time.sleep(.12)
+            return ActionResult.failure_result("Could not confirm house equip status")
+
         except Exception as e:
             logger.error(f"Failed to handle equip/unequip logic: {e}")
             return ActionResult.failure_result("Failed to handle equip/unequip logic", error=e)
@@ -384,12 +351,12 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.GO_HOME),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Go home button to return to the game world"}
             )
             
             # Wait for go home button to appear
-            result = self.wait_for_element(go_home_criteria, timeout=timeout, check_interval=1.0)
+            result = self.wait_for_element(go_home_criteria, timeout=timeout, check_interval=.12)
             
             if not result.success:
                 logger.warning("Go home button not found within timeout")
@@ -398,7 +365,7 @@ class HousingNavigationAutomation(AutomationBase):
             logger.info("Go home button detected successfully")
             
             # Click the go home button
-            click_result = self.find_and_click(go_home_criteria, wait_time=1.0, retries=3)
+            click_result = self.click_element(result.data["element"], delay=.06)
             
             if not click_result.success:
                 logger.error("Failed to click go home button")
@@ -434,7 +401,7 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.SPELLBOOK),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Spellbook button that should disappear during loading"}
             )
             
@@ -445,7 +412,7 @@ class HousingNavigationAutomation(AutomationBase):
                     logger.info("Spellbook disappeared - loading screen detected")
                     return ActionResult.success_result("Spellbook disappeared - loading screen detected")
                 
-                time.sleep(0.5)  # Check every 0.5 seconds
+                time.sleep(.12)
             
             logger.warning("Spellbook did not disappear within timeout")
             return ActionResult.failure_result("Spellbook did not disappear within timeout - navigation may have failed")
@@ -457,7 +424,7 @@ class HousingNavigationAutomation(AutomationBase):
     def wait_for_spellbook_reappear(self, timeout: float = 30.0) -> ActionResult:
         """Wait for spellbook to reappear (indicates successful navigation to house)"""
         try:
-            logger.info("Waiting for spellbook to reappear (navigation complete)...")
+            logger.info("Waiting for spellbook to reappear...")
             
             # Define search criteria for spellbook
             spellbook_criteria = ElementSearchCriteria(
@@ -465,15 +432,18 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.SPELLBOOK),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Spellbook button that should reappear when navigation is complete"}
             )
             
             # Wait for spellbook to reappear
-            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=1.0)
+            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=.12)
             
             if result.success:
-                logger.info("Spellbook reappeared - navigation to house completed successfully")
+                # The HUD returns while the teleport still locks the wizard in
+                # place. Do not spend part of the timed walk during that lock.
+                logger.info("Spellbook visible. Allowing 1.5s for the teleport animation.")
+                time.sleep(1.5)
                 return ActionResult.success_result("Spellbook reappeared - navigation to house completed successfully")
             else:
                 logger.warning("Spellbook did not reappear within timeout")
@@ -494,7 +464,7 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.PLACE_OBJECT),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Place object button indicating player is in house"}
             )
             
@@ -513,6 +483,7 @@ class HousingNavigationAutomation(AutomationBase):
     def execute_house_navigation_flow(self) -> ActionResult:
         """Execute the house navigation flow when player is already in house"""
         try:
+            started = time.monotonic()
             logger.info("Executing house navigation flow...")
             
             # Press 'h' key to toggle housing menu and look for house_start button
@@ -520,8 +491,8 @@ class HousingNavigationAutomation(AutomationBase):
             if not result.success:
                 return result
             
-            # Wait for outside_button to appear and click it
-            result = self.wait_and_click_outside_button()
+            # The prompt that confirmed House Start is already ready to click.
+            result = self.click_element(result.data["element"], delay=.06)
             if not result.success:
                 return result
             
@@ -530,7 +501,10 @@ class HousingNavigationAutomation(AutomationBase):
             if not result.success:
                 return result
             
-            logger.info("House navigation flow completed successfully")
+            result = self.wait_for_spellbook_reappear()
+            if not result.success:
+                return result
+            logger.info("House navigation flow completed successfully in %.2fs", time.monotonic()-started)
             return ActionResult.success_result("House navigation flow completed successfully")
             
         except Exception as e:
@@ -548,12 +522,15 @@ class HousingNavigationAutomation(AutomationBase):
                 element_type=ElementType.BUTTON,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.PLACE_OBJECT),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Place object button"}
             )
             
             # Click the place_object button
-            click_result = self.find_and_click(place_object_criteria, wait_time=1.0, retries=3)
+            result = self.wait_for_element(place_object_criteria, timeout=timeout, check_interval=.12)
+            if not result.success:
+                return result
+            click_result = self.click_element(result.data["element"], delay=.06)
             
             if click_result.success:
                 logger.info("Place object button clicked successfully")
@@ -566,236 +543,49 @@ class HousingNavigationAutomation(AutomationBase):
             logger.error(f"Failed to click place object button: {e}")
             return ActionResult.failure_result("Failed to click place object button", error=e)
     
-    def wait_and_click_house_start(self, timeout: float = 15.0) -> ActionResult:
-        """Wait for house_start to appear and click it with retry logic"""
-        try:
-            logger.info("Waiting for house_start to appear...")
-            
-            # Define search criteria for house_start
-            house_start_criteria = ElementSearchCriteria(
-                name="house_start",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.HOUSE_START),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "House start button"}
-            )
-            
-            # Define search criteria for outside_button (to verify click success)
-            outside_button_criteria = ElementSearchCriteria(
-                name="outside_button",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.OUTSIDE_BUTTON),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Outside button"}
-            )
-            
-            # Wait for the house_start to appear initially
-            result = self.wait_for_element(house_start_criteria, timeout=timeout, check_interval=2.0)
-            
-            if not result.success:
-                logger.warning("House start button not found within timeout")
-                return ActionResult.failure_result("House start button not found within timeout")
-            
-            logger.info("House start button detected successfully")
-            
-            # Retry logic: try up to 3 times
-            max_retries = 3
-            for attempt in range(1, max_retries + 1):
-                logger.info(f"Attempt {attempt}/{max_retries}: Clicking house start button...")
-                
-                # Click the house_start button
-                click_result = self.find_and_click(house_start_criteria, wait_time=1.0, retries=1)
-                
-                if not click_result.success:
-                    logger.warning(f"Failed to click house start button on attempt {attempt}")
-                    if attempt < max_retries:
-                        logger.info("Moving mouse up 50 pixels and waiting 5 seconds before retry...")
-                        current_x, current_y = pyautogui.position()
-                        pyautogui.moveTo(current_x, current_y - 50)
-                        time.sleep(5.0)
-                        continue
-                    else:
-                        return ActionResult.failure_result("Failed to click house start button after all retries")
-                
-                # Wait 1 second and check for outside_button
-                logger.info("Waiting 1 second to check if outside button appears...")
-                time.sleep(1.0)
-                
-                if self.ui_detector.is_element_present(outside_button_criteria):
-                    logger.info(f"Success! Outside button appeared after attempt {attempt}")
-                    return ActionResult.success_result("House start button clicked successfully")
-                else:
-                    logger.warning(f"Outside button not found after attempt {attempt} - button may have been grayed out")
-                    if attempt < max_retries:
-                        logger.info("Moving mouse up 50 pixels and waiting 5 seconds before retry...")
-                        current_x, current_y = pyautogui.position()
-                        pyautogui.moveTo(current_x, current_y - 50)
-                        time.sleep(5.0)
-                    else:
-                        logger.error("Failed to get outside button to appear after all retries")
-                        return ActionResult.failure_result("Failed to navigate to house start: Outside button not found within timeout")
-                
-        except Exception as e:
-            logger.error(f"Failed to wait for and click house start button: {e}")
-            return ActionResult.failure_result("Failed to wait for and click house start button", error=e)
-    
-    def wait_and_click_outside_button(self, timeout: float = 15.0) -> ActionResult:
-        """Wait for outside_button to appear and click it"""
-        try:
-            logger.info("Waiting for outside_button to appear...")
-            
-            # Define search criteria for outside_button
-            outside_button_criteria = ElementSearchCriteria(
-                name="outside_button",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.OUTSIDE_BUTTON),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Outside button"}
-            )
-            
-            # Wait for the outside_button to appear
-            result = self.wait_for_element(outside_button_criteria, timeout=timeout, check_interval=2.0)
-            
-            if not result.success:
-                logger.warning("Outside button not found within timeout")
-                return ActionResult.failure_result("Outside button not found within timeout")
-            
-            logger.info("Outside button detected successfully")
-            
-            # Click the outside_button
-            click_result = self.find_and_click(outside_button_criteria, wait_time=1.0, retries=3)
-            
-            if click_result.success:
-                logger.info("Outside button clicked successfully")
-                return ActionResult.success_result("Outside button clicked successfully")
-            else:
-                logger.error("Failed to click outside button")
-                return ActionResult.failure_result("Failed to click outside button")
-                
-        except Exception as e:
-            logger.error(f"Failed to wait for and click outside button: {e}")
-            return ActionResult.failure_result("Failed to wait for and click outside button", error=e)
-    
+    @staticmethod
+    def _button(name, image):
+        return ElementSearchCriteria(
+            name=name, element_type=ElementType.BUTTON,
+            template_path=config.get_game_template_path(image),
+            confidence_threshold=.8, detection_methods=[DetectionMethod.TEMPLATE])
+
     def toggle_housing_menu_and_find_house_start(self) -> ActionResult:
-        """Press 'h' key to toggle housing menu and find house_start button with retry logic"""
-        try:
-            logger.info("Pressing 'h' key to toggle housing menu...")
-            
-            # Define search criteria for house_start
-            house_start_criteria = ElementSearchCriteria(
-                name="house_start",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.HOUSE_START),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "House start button"}
-            )
-            
-            # Define search criteria for outside_button (to verify click success)
-            outside_button_criteria = ElementSearchCriteria(
-                name="outside_button",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.OUTSIDE_BUTTON),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Outside button"}
-            )
-            
-            # Retry loop: Press 'h' multiple times until house_start appears
-            max_attempts = 5
-            for attempt in range(1, max_attempts + 1):
-                pyautogui.press('h')
-                time.sleep(0.3)  # Wait for menu to toggle
-                
-                if attempt == 1:
-                    logger.info("Waiting for house_start to appear...")
-                else:
-                    logger.info(f"Waiting for house_start to appear after {attempt}th 'h' press...")
-                
-                result = self.wait_for_element(house_start_criteria, timeout=2.0, check_interval=0.5)
-                
-                if result.success:
-                    if attempt == 1:
-                        logger.info("House start button found after first 'h' press")
-                    else:
-                        logger.info(f"House start button found after {attempt}th 'h' press")
-                    # Click the house_start button with retry logic
-                    return self._click_house_start_with_retry(house_start_criteria, outside_button_criteria)
-                else:
-                    if attempt < max_attempts:
-                        logger.info(f"House start button not found after {attempt}th 'h' press, trying again...")
-            
-            # If we get here, all attempts failed
-            logger.error(f"House start button not found after {max_attempts} 'h' presses")
-            return ActionResult.failure_result(f"House start button not found after {max_attempts} 'h' presses")
-            
-        except Exception as e:
-            logger.error(f"Failed to toggle housing menu and find house start: {e}")
-            return ActionResult.failure_result("Failed to toggle housing menu and find house start", error=e)
-    
-    def _click_house_start_with_retry(self, house_start_criteria, outside_button_criteria) -> ActionResult:
-        """Click house_start button with retry logic"""
-        try:
-            logger.info("House start button detected successfully")
-            
-            # Retry logic: try up to 3 times
-            max_retries = 3
-            for attempt in range(1, max_retries + 1):
-                logger.info(f"Attempt {attempt}/{max_retries}: Clicking house start button...")
-                
-                # Click the house_start button
-                click_result = self.find_and_click(house_start_criteria, wait_time=1.0, retries=1)
-                
-                if not click_result.success:
-                    logger.warning(f"Failed to click house start button on attempt {attempt}")
-                    if attempt < max_retries:
-                        logger.info("Moving mouse up 50 pixels and waiting 5 seconds before retry...")
-                        current_x, current_y = pyautogui.position()
-                        pyautogui.moveTo(current_x, current_y - 50)
-                        time.sleep(5.0)
-                        continue
-                    else:
-                        return ActionResult.failure_result("Failed to click house start button after all retries")
-                
-                # Wait 1 second and check for outside_button
-                logger.info("Waiting 1 second to check if outside button appears...")
-                time.sleep(1.0)
-                
-                if self.ui_detector.is_element_present(outside_button_criteria):
-                    logger.info(f"Success! Outside button appeared after attempt {attempt}")
-                    return ActionResult.success_result("House start button clicked successfully")
-                else:
-                    logger.warning(f"Outside button not found after attempt {attempt} - button may have been grayed out")
-                    if attempt < max_retries:
-                        logger.info("Moving mouse up 50 pixels and waiting 5 seconds before retry...")
-                        current_x, current_y = pyautogui.position()
-                        pyautogui.moveTo(current_x, current_y - 50)
-                        time.sleep(5.0)
-                    else:
-                        logger.error("Failed to get outside button to appear after all retries")
-                        return ActionResult.failure_result("Failed to navigate to house start: Outside button not found within timeout")
-            
-        except Exception as e:
-            logger.error(f"Failed to click house start button with retry: {e}")
-            return ActionResult.failure_result("Failed to click house start button with retry", error=e)
+        """Open housing and return the Outside prompt from the successful click."""
+        start = self._button("house_start", AssetPaths.GameTemplates.HOUSE_START)
+        outside = self._button("outside_button", AssetPaths.GameTemplates.OUTSIDE_BUTTON)
+        for attempt in range(1, 6):
+            logger.info("Opening housing menu (attempt %d)", attempt)
+            pyautogui.press("h")
+            result = self.wait_for_element(start, timeout=2, check_interval=.12)
+            if result.success:
+                return self._click_house_start_with_retry(result.data["element"], start, outside)
+        return ActionResult.failure_result("House start button not found after five tries")
+
+    def _click_house_start_with_retry(self, button, start, outside) -> ActionResult:
+        """Poll for the prompt during cooldown. Never replay an interrupted click."""
+        for attempt in range(1, 4):
+            logger.info("Clicking house start button (attempt %d)", attempt)
+            clicked = self.click_element(button, delay=.06)
+            if not clicked.success:
+                return clicked
+            # House Start may still be disabled after recent travel. Allow the
+            # original cooldown, but take the first positive match immediately.
+            result = self.wait_for_element(outside, timeout=6, check_interval=.12)
+            if result.success or attempt == 3:
+                return result
+            # A tooltip can cover the button. Move off it only on a slow path.
+            x, y = pyautogui.position()
+            mouse.move_to(x, max(0, y-50))
+            button = self.ui_detector.find_element(start, silent=True)
+            late = self.ui_detector.find_element(outside, silent=True)
+            if late:
+                return ActionResult.success_result("Outside prompt ready", data={"element": late})
+            if not button:
+                return ActionResult.failure_result("House start and Outside buttons unavailable")
 
     def close_housing_menu(self) -> ActionResult:
-        """Press the 'H' key to close the housing menu"""
-        try:
-            logger.info("Pressing 'H' key to close housing menu...")
-            
-            # Press 'H' key
-            pyautogui.press('h')
-            
-            # Wait a moment for the action to register
-            time.sleep(0.3)
-            
-            logger.info("'H' key pressed successfully - housing menu should be closed")
-            return ActionResult.success_result("'H' key pressed successfully - housing menu closed")
-            
-        except Exception as e:
-            logger.error(f"Failed to press 'H' key: {e}")
-            return ActionResult.failure_result("Failed to press 'H' key", error=e)
+        """Close housing. The caller waits for the game HUD to return."""
+        logger.info("Closing housing menu")
+        pyautogui.press("h")
+        return ActionResult.success_result("Housing menu close requested")

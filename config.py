@@ -3,13 +3,10 @@ Configuration management for Wizard101 Gardening Bot
 """
 import os
 import yaml
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from pathlib import Path
 from typing import Dict, Any
 from src.constants import AssetPaths
-
-# Load environment variables
-load_dotenv()
 
 class Config:
     """Configuration class for the bot"""
@@ -18,12 +15,13 @@ class Config:
         self.config_file = config_file
         self._config_data = self._load_config()
         
-        # Load credentials from .env
-        self.USERNAME = os.getenv('WIZARD101_USERNAME', '')
-        self.PASSWORD = os.getenv('WIZARD101_PASSWORD', '')
+        # Keep .env values out of the environment inherited by Chrome and the game.
+        local = dotenv_values(Path(__file__).with_name(".env"))
+        self.USERNAME = os.getenv("WIZARD101_USERNAME", local.get("WIZARD101_USERNAME") or "")
+        self.PASSWORD = os.getenv("WIZARD101_PASSWORD", local.get("WIZARD101_PASSWORD") or "")
         
         # Override config with environment variables if present
-        self._apply_env_overrides()
+        self._apply_env_overrides(local)
     
     def _load_config(self) -> Dict[str, Any]:
         """Load configuration from YAML file"""
@@ -35,14 +33,16 @@ class Config:
         except yaml.YAMLError as e:
             raise ValueError(f"Invalid YAML in config file: {e}")
     
-    def _apply_env_overrides(self):
+    def _apply_env_overrides(self, local):
         """Apply environment variable overrides"""
         # Allow environment variables to override YAML settings
-        if os.getenv('WIZARD101_LAUNCHER_PATH'):
-            self._config_data['launcher']['path'] = os.getenv('WIZARD101_LAUNCHER_PATH')
+        path = os.getenv("WIZARD101_LAUNCHER_PATH", local.get("WIZARD101_LAUNCHER_PATH"))
+        if path:
+            self._config_data['launcher']['path'] = path
         
-        if os.getenv('WIZARD101_DEBUG_MODE'):
-            self._config_data['bot']['debug_mode'] = os.getenv('WIZARD101_DEBUG_MODE').lower() == 'true'
+        debug = os.getenv("WIZARD101_DEBUG_MODE", local.get("WIZARD101_DEBUG_MODE"))
+        if debug:
+            self._config_data['bot']['debug_mode'] = debug.lower() == 'true'
     
     # Convenience properties for easy access
     @property
@@ -162,10 +162,7 @@ class Config:
     
     def validate_config(self):
         """Validate that required configuration is present"""
-        # Check credentials
-        if not self.USERNAME or not self.PASSWORD:
-            raise ValueError("Wizard101 credentials not found in .env file")
-        
+        # The sign-in step resolves the shared account only when needed.
         # Check launcher path
         if not os.path.exists(self.LAUNCHER_PATH):
             raise FileNotFoundError(f"Wizard101 launcher not found at: {self.LAUNCHER_PATH}")

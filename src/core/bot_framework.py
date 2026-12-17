@@ -11,6 +11,8 @@ from src.automation.login import LoginAutomation
 from src.automation.enter_game_automation import EnterGameAutomation
 from src.utils.logger import logger
 from src.utils.process_utils import ProcessUtils
+from src.utils.game_session import detect_game
+from src.utils.game_login import launcher_window
 from config import config
 
 class BotFramework:
@@ -52,6 +54,35 @@ class BotFramework:
         for module in modules:
             self.add_custom_module(module)
     
+    def _resume_gardening(self, session) -> ActionResult:
+        launcher, login, enter = self.core_modules
+        if session.kind == "multiple":
+            return ActionResult.failure_result("Multiple Wizard101 sessions detected")
+        if session.kind == "unknown" or not session.activate():
+            return ActionResult.failure_result("Wizard101 window unavailable")
+        if session.kind == "client":
+            logger.info("Reusing open Wizard101 game")
+            return enter.resume_game(session)
+
+        # A patcher may already be signed in. Require the configured
+        # executable before using either the login form or Play.
+        window = launcher_window(config.LAUNCHER_PATH)
+        if not window or window[1] != session.pid:
+            return ActionResult.failure_result("Game login form unverified")
+        logger.info("Reusing open Wizard101 launcher")
+        ready = launcher.wait_for_launcher(signed_in=login.is_logged_in)
+        if not ready.success:
+            return ready
+        if (ready.data or {}).get("signed_in"):
+            logger.info("Wizard101 launcher already signed in")
+            result = login.click_play_button()
+        else:
+            result = login.execute()
+        if not result.success:
+            return result
+        enter.set_initial_state(False)
+        return enter.execute()
+
     def run_core_workflow(self) -> ActionResult:
         """Run the core workflow (launcher, login, enter game)"""
         try:
@@ -59,14 +90,26 @@ class BotFramework:
             logger.info("Starting Core Bot Workflow...")
             logger.info("=" * 50)
             
-            # Validate configuration
-            config.validate_config()
+            # An existing game session and browser-only runs need no game launcher.
+            if self.bot_type == "gardening":
+                # Recheck at launch. The game may have changed since the UI preview.
+                session = detect_game()
+                if session.kind != "closed":
+                    config.setup_directories()
+                    result = self._resume_gardening(session)
+                    if not result.success:
+                        logger.error("Gardening startup failed: %s", result.message)
+                    return result
+                game_already_running = False
+            else:
+                game_already_running = bool(self.core_modules) and ProcessUtils.is_wizard101_running()
+            if self.core_modules and not game_already_running:
+                config.validate_config()
             config.setup_directories()
             
             logger.info("Configuration validated successfully")
             
             # Check initial state once at the beginning
-            game_already_running = ProcessUtils.is_wizard101_running()
             logger.info(f"Initial game state: {'Already running' if game_already_running else 'Fresh startup required'}")
             
             # Execute core modules in sequence based on initial state

@@ -1,0 +1,1252 @@
+"""Windows desktop launcher. Open with Launch W101.bat or python launcher.py."""
+import ctypes
+from datetime import datetime
+import math
+import os
+from queue import Empty, Queue
+import sys
+import time
+
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QLockFile, QProcess, QSize, Qt, QTimer, QVariantAnimation
+from PySide6.QtGui import QColor, QIcon, QShortcut
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout,
+                               QLabel, QVBoxLayout, QWidget)
+
+from src.account_settings import AccountSettings
+from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
+                          start_process)
+from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
+from src.launcher_activity import Event, parse_event
+from src.launcher_feed import ActivityPanel
+from src.launcher_dashboard import Dashboard, RunList
+from src.launcher_garden import GardenPanel
+from src.launcher_garden_debug import GardenDebug
+from src.launcher_monitor import GameMonitor, PetNotice, WidgetPreview
+from src.widget_position import WidgetPosition
+from src.launcher_pets import PetPanel
+from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_time, next_visit
+from src.launcher_energy import EnergyMonitor
+from src.energy import garden_action
+from src.launcher_observer import GameObserver
+from src.launcher_overlay import GameOverlay
+from src.garden_status import readings
+from src.launcher_progress import RunTimer, TriviaProgress, format_run_time
+from src.launcher_theme import colors_for, stylesheet
+from src.launcher_widgets import AutoSwitch, Selector, Sidebar, TitleBar, button, pixmap
+from src.trivia_history import Recent, launcher_recent
+from src.utils.game_session import detect_game
+
+TITLE = "W101 Bot Launcher"
+BOTS = {"Trivia": "Answer quizzes in Chrome.",
+        "Gardening": "Tend, harvest and replant crops.",
+        "Farming": "Repeat battles until stopped.",
+        "Pets": "Plan a pet goal."}
+SECTIONS = ("Home", *BOTS)
+HELP = {
+    "Full workflow": "Open the game, sign in and run the bot.",
+    "Already in game": "Keep the game window in front.",
+    "Game startup only": "Open the game and sign in without running bot tasks.",
+}
+GARDEN_STATUS = {
+    "closed": "Wizard101 is closed. It will open automatically.",
+    "launcher": "Wizard101 launcher open. Sign-in will resume there.",
+    "client": "Wizard101 is open. Using the current session.",
+    "multiple": "Multiple windows detected. Keep one game open.",
+    "unknown": "Couldn’t check whether Wizard101 is open.",
+}
+
+
+def restyle(widget, key, value):
+    widget.setProperty(key, value)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+    widget.update()
+
+
+class Launcher(QWidget):
+    SHADOW_MARGIN = 16
+
+    def __init__(self, schedule=None):
+        super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle(TITLE)
+        self.desktop = None
+        self.setWindowIcon(QIcon(str(ROOT / "assets/launcher.ico")))
+        self.settings = load_settings()
+        self.colors = colors_for(self.settings["theme"])
+        self.process = None
+        self.waiting_on_chrome = False
+        self.reward_request = None
+        self.stopping = self.closing = False
+        self.reloading = False
+        self.reload_key = QShortcut("Ctrl+R", self, activated=self.reload_launcher)
+        self.reload_key.setAutoRepeat(False)
+        self.pinned = False
+        self.scan_warning = ""
+        self.schedule = schedule or GardenAuto()
+        self.energy = EnergyMonitor()
+        self.auto_timer = QTimer(self, interval=5000)
+        self.auto_timer.timeout.connect(self.check_auto)
+        self.recent = Recent()
+        self.early_run = False
+        self.reward_unavailable = False
+        self.reset_timer = QTimer(self, interval=1000)
+        self.reset_timer.timeout.connect(self.update_reset)
+        self.overview_timer = QTimer(self, interval=30000)
+        self.overview_timer.timeout.connect(lambda: self.refresh_overview(reuse=True))
+        self.game_timer = QTimer(self, interval=3000)
+        self.game_timer.timeout.connect(self.refresh_game)
+        self.monitor = QTimer(self, interval=60)
+        self.monitor.timeout.connect(self.poll)
+        if sys.platform == "win32":
+            self.hotkey = QTimer(self, interval=30)
+            self.hotkey.timeout.connect(self.watch_stop_key)
+        else:
+            QShortcut("F8", self, activated=self.stop)
+
+        # Keep the effect on a static surface behind the animated WebEngine view.
+        self.shadow_surface = QFrame(self, objectName="shadowSurface")
+        self.shadow_surface.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shadow = QGraphicsDropShadowEffect(self.shadow_surface)
+        self.shadow_surface.setGraphicsEffect(self.shadow)
+        self.shell = QFrame(self, objectName="shell")
+        self.sidebar = Sidebar(SECTIONS, self)
+        self.sidebar.selected.connect(self.select)
+        self.slide = QVariantAnimation(self, duration=170)
+        self.slide.setStartValue(0)
+        self.slide.setEndValue(self.sidebar.WIDTH)
+        self.slide.setEasingCurve(QEasingCurve.InOutCubic)
+        self.slide.valueChanged.connect(self.reveal_sidebar)
+        layout = QVBoxLayout(self.shell)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.bar = TitleBar(self)
+        layout.addWidget(self.bar)
+        self.account = AccountSettings(self.settings["theme"], self.change_theme)
+        self.escape = QShortcut("Escape", self, activated=self.escape_panel)
+        self.escape.setEnabled(False)
+        self.account.hide()
+        layout.addWidget(self.account)
+        self.home = QWidget()
+        layout.addWidget(self.home)
+        content = QVBoxLayout(self.home)
+        content.setContentsMargins(24, 17, 24, 20)
+        content.setSpacing(0)
+
+        header = QHBoxLayout()
+        self.back = button("pageButton", "", self.go_back)
+        self.back.setAccessibleName("Back")
+        self.back.setToolTip("Back (Esc)")
+        self.back.setFixedSize(30, 32)
+        self.back.setIconSize(QSize(20, 20))
+        header.addWidget(self.back)
+        self.heading = QLabel(objectName="heading")
+        self.heading.setFixedHeight(34)
+        header.addWidget(self.heading)
+        header.addStretch()
+        self.status = QLabel(objectName="status")
+        header.addWidget(self.status)
+        self.context = QLabel(objectName="muted")
+        header.addWidget(self.context)
+        self.history_button = button("historyButton", " History", self.open_history)
+        header.addWidget(self.history_button)
+        content.addLayout(header)
+        self.description = QLabel(objectName="muted")
+        content.addWidget(self.description)
+        content.addSpacing(20)
+
+        self.dashboard = Dashboard()
+        self.dashboard.selected.connect(self.select)
+        self.dashboard.expired.connect(lambda: self.refresh_overview(reuse=True))
+        content.addWidget(self.dashboard)
+        self.history = RunList()
+        self.history.resized.connect(self.fit_window)
+        content.addWidget(self.history)
+        self.pets = PetPanel()
+        header.addWidget(self.pets.open)
+        self.pets.status_changed.connect(self.pet_status)
+        self.pets.library.detail_changed.connect(self.pet_status)
+        self.pets.resized.connect(self.fit_window)
+        self.pets.library.busy.connect(self.pet_scan_busy)
+        self.pets.library.progress.connect(self.pet_scan_step)
+        content.addWidget(self.pets)
+        self.debug = GardenDebug()
+        self.widget_position = WidgetPosition(self.pets.library.path.with_name("game-widget.json"))
+        self.debug.monitor.placement = self.widget_position
+        self.widget_preview = WidgetPreview(self.widget_position)
+        self.widget_preview.error.connect(self.account.position_error)
+        self.widget_preview.finished.connect(lambda: self.account.move_widget.setText("Move widget"))
+        self.observer = GameObserver(self)
+        self.widget_preview.finished.connect(self.observer.wake)
+        self.observer.window_changed.connect(self.refresh_game)
+        self.debug.dismissed.connect(self.close_debug)
+        self.debug.hide()
+        content.addWidget(self.debug)
+        self.bot_panel = QWidget()
+        content.addWidget(self.bot_panel)
+        content = QVBoxLayout(self.bot_panel)
+        content.setContentsMargins(0, 0, 0, 0)
+        content.setSpacing(0)
+        self.progress = TriviaProgress()
+        self.game_monitor = GameMonitor(self.progress, placement=self.widget_position)
+        self.pet_notice = PetNotice(self)
+        self.overlay = GameOverlay(self)
+        content.addWidget(self.progress)
+        self.run_timer = RunTimer()
+        content.addWidget(self.run_timer)
+        self.last_reward = QLabel(objectName="muted")
+        content.addWidget(self.last_reward)
+        self.garden = GardenPanel()
+        content.addWidget(self.garden)
+        self.auto_row = QWidget()
+        auto_row = QHBoxLayout(self.auto_row)
+        auto_row.setContentsMargins(0, 7, 0, 6)
+        auto_row.addWidget(QLabel("Auto-run", objectName="plantCaption"))
+        auto_row.addStretch()
+        self.auto_note = QLabel(objectName="muted")
+        auto_row.addWidget(self.auto_note)
+        self.auto_switch = AutoSwitch()
+        self.auto_switch.clicked.connect(self.toggle_auto)
+        auto_row.addWidget(self.auto_switch)
+        content.addWidget(self.auto_row)
+        self.mode = Selector("Run mode", OPTIONS["farming"])
+        self.mode.changed.connect(self.change)
+        content.addWidget(self.mode)
+        self.hint = QLabel(objectName="muted", wordWrap=True)
+        content.addSpacing(8)
+        content.addWidget(self.hint)
+        content.addSpacing(15)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.activity = button("activity", " Activity", self.toggle_log)
+        actions.addWidget(self.activity)
+        self.debug_button = button("copy", "Debug tools", self.open_debug)
+        actions.addWidget(self.debug_button)
+        self.mock_log = button("copy", "Mock log", self.open_mock_log)
+        self.mock_log.setToolTip("View the latest mock cycle in Debug tools")
+        actions.addWidget(self.mock_log)
+        actions.addStretch()
+        self.confirm = button("confirm", "I’m signed in", self.ready)
+        self.confirm.hide()
+        self.action = button("launch", "", self.toggle_run)
+        self.countdown = QLabel(objectName="countdown")
+        self.countdown.setFixedHeight(36)
+        self.countdown.hide()
+        actions.addWidget(self.countdown)
+        for control in (self.confirm, self.action):
+            control.setFixedHeight(36)
+            actions.addWidget(control)
+        content.addLayout(actions)
+        self.log = ActivityPanel()
+        content.addWidget(self.log)
+        self.garden.resized.connect(self.fit_window)
+        self.select("Home")
+        self.show_auto()
+        self.log.hide()
+        self.apply_theme()
+        QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
+        self.setFocus()
+
+    def nativeEvent(self, kind, message):
+        if sys.platform == "win32" and kind == b"windows_generic_MSG":
+            from ctypes import wintypes
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0312 and msg.wParam == GameOverlay.HOTKEY:  # WM_HOTKEY
+                self.overlay.toggle()
+                return True, 0
+        return super().nativeEvent(kind, message)
+
+    def dismiss(self):
+        if not self.debug.isHidden():
+            self.close_debug()
+        elif self.overlay.active and self.account.isHidden():
+            self.overlay.leave()
+        elif self.account.isHidden():
+            self.close()
+        else:
+            self.toggle_settings()
+
+    def reload_launcher(self):
+        """Reload application code from this checkout without stopping a worker."""
+        if self.process or self.pets.library.worker or self.debug.worker or self.closing or self.reloading:
+            return
+        if not self.account.isHidden() and (self.account.username.isModified()
+                                            or self.account.password.text() or self.account.confirming):
+            self.account.message("Save or clear your edits before reloading.", "warning")
+            return
+        self.reloading = True
+        if not self.close():
+            self.reloading = False
+            self.observer.wake()
+
+    def restore_reload(self, args):
+        """Restore navigation from the old launcher, including legacy overlay arguments."""
+        if len(args) not in (3, 7, 10) or args[0] not in SECTIONS:
+            return
+        self.select(args[0])
+        try:
+            self.move(int(args[1]), int(args[2]))
+            if (self.bot == "pets" and len(args) == 10 and args[7] == "--pet-tab"
+                    and args[8] in self.pets.tabs and args[9].startswith("--goal=")):
+                goal = args[9].removeprefix("--goal=")
+                build = next((b for b in self.pets.builds if b.name == goal), None)
+                if build:
+                    self.pets.show_build(build)
+                if build or not goal:
+                    self.pets.switch(args[8])
+            self.overlay.restore(args[3:7])
+        except (ValueError, OverflowError):
+            pass
+
+    def escape_panel(self):
+        if not self.debug.isHidden():
+            self.close_debug()
+        elif not self.account.isHidden():
+            self.toggle_settings()
+        elif self.bar.menu.isChecked():
+            self.toggle_sidebar(False)
+        elif not self.back.isHidden():
+            self.go_back()
+
+    def toggle_sidebar(self, opened):
+        self.bar.menu.setChecked(opened)
+        self.escape.setEnabled(opened or not self.back.isHidden())
+        if opened:
+            if self.sidebar.isHidden():
+                self.place_sidebar()
+                self.sidebar.show()
+            self.sidebar.items[self.bot.title()].setFocus()
+        else:
+            self.bar.menu.setFocus()
+            if not self.sidebar.exposed:
+                self.reset_sidebar()
+                return
+        self.slide.setDirection(QAbstractAnimation.Forward if opened else QAbstractAnimation.Backward)
+        if self.slide.state() != QAbstractAnimation.Running:
+            self.slide.start()
+
+    def place_sidebar(self):
+        # At the left screen edge, reveal the drawer over the content, leaving
+        # the title bar accessible. The launcher itself stays where it was.
+        overlay = self.overlay.active or self.x() < self.screen().availableGeometry().left()
+        self.sidebar.place(self.shell.geometry(), self.bar.height(), overlay)
+
+    def moveEvent(self, event):
+        super().moveEvent(event)
+        if not self.sidebar.isHidden():
+            self.place_sidebar()
+
+    def reveal_sidebar(self, width):
+        self.sidebar.reveal(width)
+        if not width and not self.bar.menu.isChecked():
+            self.sidebar.hide()
+
+    def reset_sidebar(self):
+        if not self.sidebar.isHidden():
+            self.slide.stop()
+            self.bar.menu.setChecked(False)
+            self.escape.setEnabled(not self.back.isHidden())
+            self.reveal_sidebar(0)
+
+    def system_theme_changed(self):
+        if self.settings["theme"] == "System":
+            self.apply_theme()
+
+    def change_theme(self, theme):
+        self.settings["theme"] = theme
+        self.apply_theme()
+        try:
+            save_settings(self.settings)
+        except OSError:
+            self.account.message("Couldn’t save the theme preference.", "error")
+
+    def apply_theme(self):
+        self.colors = colors_for(self.settings["theme"])
+        self.shadow.setColor(QColor(self.colors["shadow"]))
+        self.setStyleSheet(stylesheet(self.colors))
+        self.sidebar.recolor(self.colors)
+        self.bar.recolor(self.colors)
+        for selector in self.findChildren(Selector):
+            selector.recolor(self.colors)
+        self.log.recolor(self.colors)
+        self.debug.log.recolor(self.colors)
+        self.garden.recolor(self.colors)
+        self.pets.recolor(self.colors)
+        self.dashboard.recolor(self.colors)
+        self.history.recolor(self.colors)
+        self.back.setIcon(QIcon(pixmap("back", self.colors["text"], 20)))
+        self.history_button.setIcon(QIcon(pixmap("history", self.colors["secondary"], 16)))
+        for widget in (self.progress, self.run_timer):
+            widget.colors = self.colors
+            widget.update()
+        if self.account.notice.text():
+            self.account.message(self.account.notice.text(), self.account.notice_color)
+        self.status_text(*self.current_status)
+        self.set_log(not self.log.isHidden())
+
+    def toggle_settings(self):
+        if self.process or self.pets.library.worker or not self.debug.isHidden():
+            return
+        self.reset_sidebar()
+        opening = self.account.isHidden()
+        if opening:
+            self.account.refresh()
+        else:
+            self.widget_preview.dismiss()
+            self.account.reset()
+        self.home.setVisible(not opening)
+        self.account.setVisible(opening)
+        if not opening and not self.history.isHidden():
+            self.history.load()
+        elif not opening and self.bot == "home":
+            self.refresh_overview()
+        elif not opening and self.bot == "trivia":
+            self.status_text("Ready")
+            self.description.setText(BOTS["Trivia"])
+            self.refresh_history()
+        self.bar.editing(opening)
+        self.escape.setEnabled(opening or not self.back.isHidden())
+        self.setFocus()
+        self.fit_window()
+
+    def open_mock_log(self):
+        if self.process or self.bot != "gardening" or not self.debug.isHidden():
+            return
+        self.open_debug()
+        self.debug.cycle.setChecked(True)
+        self.debug.toggle_activity()
+
+    def open_debug(self):
+        if self.process or self.bot != "gardening":
+            return
+        self.reset_sidebar()
+        self.game_timer.stop()
+        self.bar.editing(True)
+        close = self.bar.controls["close"]
+        close.setAccessibleName("Close debug tools")
+        close.setToolTip("Close debug tools")
+        self.escape.setEnabled(True)
+        self.bot_panel.hide()
+        self.heading.setText("Debug tools")
+        self.description.setText("Gardening   /   Plot center and spell coverage")
+        self.status_text("Preview only", "info")
+        self.debug.show()
+        self.fit_window()
+
+    def close_debug(self):
+        self.debug.reset()
+        self.debug.hide()
+        self.bar.editing(False)
+        self.escape.setEnabled(False)
+        self.select("Gardening")
+
+    def pet_status(self):
+        if self.bot == "pets":
+            detail = self.pets.page == "Collection" and self.pets.library.selected is not None
+            self.back.setVisible(detail)
+            self.escape.setEnabled((detail and not self.desktop) or self.bar.menu.isChecked()
+                                   or not self.account.isHidden())
+            self.status.setVisible(bool(self.pets.status[0]))
+            self.status_text(*self.pets.status)
+
+    def pet_scan_busy(self, busy):
+        self.lock(busy)
+        library = self.pets.library
+        if busy:
+            label = "Find Partner" if library.searching else library.trainee.name if library.training else "pets"
+            visible = self.game_monitor.present(label, self.colors, self.screen())
+            library.record("monitor", visible=visible)
+            self.hide()
+        elif self.closing:
+            self.game_monitor.dismiss()
+            self.close()
+        else:
+            result = (library.search_result if library.searching else
+                      library.train_result if library.training else library.result)
+            if (library.training and result["level"] == "success" or
+                    library.searching and library.partners and result["level"] != "error"):
+                self.showMinimized()
+            else:
+                self.reveal()
+            self.game_monitor.show_result(**result)
+            if result["level"] == "error":
+                QApplication.alert(self)
+
+    def pet_scan_step(self, message):
+        if self.game_monitor.timer.isActive():
+            library = self.pets.library
+            self.game_monitor.set_step(message if library.training or library.searching else f"{message}\n{len(library.pending)} verified",
+                                       "warning" if library.canceling else "active")
+
+    def refresh_overview(self, *, reuse=False):
+        if self.process or not self.account.isHidden():
+            return
+        if not self.history.isHidden():
+            if self.history_day != datetime.now().date():
+                self.history_day = datetime.now().date()
+                self.history.change_week(0)
+            return
+        if self.bot != "home":
+            return
+        now = datetime.now()
+        self.context.setText(f"{now:%A, %b} {now.day}")
+        if not reuse or self.recent is None or (self.recent.next_change and self.recent.next_change <= time.time()):
+            try:
+                self.recent = launcher_recent()
+            except Exception:
+                self.recent = None
+        records = readings()
+        reading = records[0] if records else None
+        self.dashboard.refresh(self.recent, self.schedule, reading,
+                               self.settings["farming"], self.pets, bool(self.scan_warning))
+        self.energy.update_plan(self.pets, self.dashboard.garden_visit, garden_action(reading, self.scan_warning))
+
+    def open_history(self):
+        if self.process or self.bot != "trivia":
+            return
+        self.reset_sidebar()
+        self.reset_timer.stop()
+        self.game_timer.stop()
+        self.bot_panel.hide()
+        self.history_button.hide()
+        self.status.hide()
+        self.description.hide()
+        self.heading.setText("Trivia history")
+        self.context.setText("This PC")
+        self.context.show()
+        self.history_day = datetime.now().date()
+        self.history.load()
+        self.history.show()
+        self.back.show()
+        self.escape.setEnabled(True)
+        self.overview_timer.start()
+        self.fit_window()
+
+    def go_back(self):
+        if self.bot == "pets":
+            self.pets.library.list_pets()
+        else:
+            self.select(self.bot.title())
+
+    def select(self, name, *, preserve_run=False):
+        if self.pets.library.worker:
+            return
+        if self.bar.menu.isChecked():
+            self.toggle_sidebar(False)
+        self.overview_timer.stop()
+        self.history.hide()
+        self.back.hide()
+        self.escape.setEnabled(False)
+        self.bot = name.lower()
+        self.heading.setText(name)
+        self.sidebar.set_current(name)
+        self.dashboard.setVisible(self.bot == "home")
+        self.history_button.setVisible(self.bot == "trivia" and not self.process)
+        self.status.setVisible(self.bot != "home")
+        self.context.setVisible(self.bot == "home")
+        self.description.setText(BOTS.get(name, ""))
+        bot_page = self.bot not in ("pets", "home")
+        self.description.setVisible(bot_page)
+        self.bot_panel.setVisible(bot_page)
+        self.pets.setVisible(self.bot == "pets")
+        self.pets.open.setVisible(self.bot == "pets")
+        self.game_timer.stop()
+        self.reset_timer.stop()
+        if self.bot == "home":
+            self.status_text("Ready")
+            self.refresh_overview()
+            self.refresh_game()
+            self.game_timer.start()
+            self.overview_timer.start()
+            self.fit_window()
+            return
+        if self.bot == "pets":
+            self.pet_status()
+            self.fit_window()
+            return
+        trivia = self.bot == "trivia"
+        self.last_reward.hide()
+        self.progress.setVisible(trivia)
+        self.mode.setVisible(self.bot == "farming")
+        self.garden.setVisible(self.bot == "gardening")
+        self.debug_button.setVisible(self.bot == "gardening")
+        self.mock_log.setVisible(self.bot == "gardening")
+        self.auto_row.setVisible(self.bot == "gardening")
+        self.hint.setVisible(not trivia)
+        if not trivia:
+            self.run_timer.show_total(0)
+        if self.bot == "gardening":
+            self.refresh_game()
+            self.game_timer.start()
+        elif self.bot == "farming":
+            self.mode.set_value(self.settings[self.bot])
+            self.hint.setText(HELP[self.settings[self.bot]])
+        self.hint.setFixedHeight(20)
+        self.action.setText(f"Launch {name}")
+        self.status_text("Ready")
+        if self.bot == "gardening":
+            self.show_missed_run()
+
+        self.countdown.hide()
+        self.action.show()
+        if trivia:
+            self.refresh_history(preserve_run)
+        self.fit_window()
+
+    def refresh_game(self):
+        if self.bot == "home" and not self.process and self.account.isHidden() and self.history.isHidden():
+            tile = self.dashboard.rows["Farming"]
+            state = self.observer.kind or detect_game().kind
+            if state != tile.session:
+                tile.session_changed(state, self.settings["farming"])
+            return
+        if self.bot == "gardening" and not self.process and self.account.isHidden():
+            state = self.observer.kind or detect_game().kind
+            self.hint.setText(GARDEN_STATUS[state])
+            if not self.garden.missed.isHidden():
+                self.garden.missed.refresh_time()
+            records = readings()
+            if records != self.garden.records:
+                self.garden.load(records)
+                if records and self.scan_warning:
+                    self.scan_warning = ""
+                    self.description.setText(BOTS["Gardening"])
+                    self.status_text("Ready")
+
+    def show_missed_run(self):
+        missed = self.garden.missed
+        if self.schedule.reason == "expired":
+            due = self.schedule.missed_at
+            if due is None and self.garden.records:
+                # Older launchers discarded the due time on expiry. Reconstruct
+                # it only for display, never to schedule an overdue visit.
+                previous = next_visit(self.garden.records[0])
+                if previous and previous <= time.time():
+                    due = previous
+            missed.display(due)
+            self.status_text("Action needed", "warning")
+        elif not missed.isHidden():
+            missed.hide()
+            if self.current_status[0] == "Action needed":
+                self.status_text("Ready")
+        self.garden.resize_panel()
+
+    def show_auto(self):
+        plan = self.schedule
+        self.auto_switch.setChecked(plan.enabled)
+        messages = {
+            "off": "Off", "armed": "On · Keep launcher open", "running": "Running",
+            "needs_scan": "Paused · Run once for a fresh scan",
+            "paused": "Paused · Check Activity and run manually",
+            "storage": "Couldn’t save schedule", "expired": "Paused until a fresh scan",
+            "locked": "Waiting for Windows to unlock", "active": "Waiting for 1 minute idle",
+            "busy": "Waiting for launcher", "multiple": "Waiting for one game window",
+            "unknown": "Waiting for game detection",
+        }
+        self.auto_note.setText("Can’t save diagnostics" if plan.log_failed
+                               else messages[plan.blocker or plan.reason])
+        if plan.due and not self.auto_timer.isActive():
+            self.auto_timer.start()
+        elif not plan.due:
+            self.auto_timer.stop()
+        if self.bot == "gardening":
+            self.show_missed_run()
+        elif self.bot == "home":
+            self.refresh_overview(reuse=True)
+
+    def toggle_auto(self, enabled):
+        records = readings() if enabled and not self.garden.scan_missed else []
+        self.schedule.set_plan(enabled, records[0] if records else None)
+        self.show_auto()
+
+    def check_auto(self):
+        plan = self.schedule
+        now = time.time()
+        if not plan.due:
+            return
+        if now < plan.due:
+            plan.pending(now)
+            return
+        if now - plan.due > 900:
+            plan.set_plan(True, reason="expired")
+            self.show_auto()
+            return
+        records = readings()
+        reading = records[0] if records else None
+        if not reading or reading.observed_at != plan.observed or next_visit(reading) != plan.due:
+            plan.set_plan(True, reading)
+            self.show_auto()
+            return
+        busy = (self.process or self.pets.library.worker or self.closing or self.reloading or self.overlay.active
+                or not self.account.isHidden() or not self.debug.isHidden()
+                or QApplication.activeModalWidget() is not None)
+        blocker = "busy" if busy else desktop_blocker()
+        if not blocker:
+            state = detect_game().kind
+            if state in ("multiple", "unknown"):
+                blocker = state
+        if blocker:
+            if blocker != plan.blocker:
+                plan.blocker = blocker
+                plan.record("auto.wait", reason=blocker)
+                self.show_auto()
+            return
+        self.select("Gardening")
+        self.toggle_run(automatic=True)
+
+    def refresh_history(self, preserve_run=False):
+        self.reset_timer.stop()
+        try:
+            self.recent = launcher_recent()
+        except Exception:
+            # Storage/provider errors must never expose account data in Activity.
+            self.recent = Recent()
+            self.log.add(Event("warning", "Couldn’t load local quiz progress", "quiz.storage"))
+        recent = self.recent
+        count = len(recent.completed)
+        self.run_timer.label = "Reward run time" if recent.full else "Total run time"
+        self.last_reward.setVisible(bool(recent.last_reward_seconds and not recent.full))
+        self.last_reward.setText(f"Last reward run  {format_run_time(recent.last_reward_seconds)}")
+        if not preserve_run or count:
+            self.run_timer.show_total(recent.elapsed_seconds)
+        if recent.full or not preserve_run:
+            self.progress.reset(recent.total, count, recent.next_change if recent.full else None)
+        self.action.show()
+        self.countdown.setVisible(recent.full)
+        self.action.setText("Resume Trivia" if count and not recent.full else "Run Trivia")
+        if recent.full:
+            self.status_text("Completed")
+            self.description.setText("Rewards may reset earlier or later. You can try again anytime.")
+        else:
+            self.description.setText(BOTS["Trivia"])
+        if recent.next_change is not None:
+            self.reset_timer.start()
+            if recent.full:
+                self.show_remaining(max(0, math.ceil(recent.next_change - time.time())))
+
+    def update_reset(self):
+        if self.process or self.bot != "trivia" or self.recent.next_change is None:
+            return
+        remaining = math.ceil(self.recent.next_change - time.time())
+        if remaining <= 0:
+            self.status_text("Ready")
+            self.refresh_history()
+            self.fit_window()
+        elif self.recent.full:
+            self.show_remaining(remaining)
+
+    def show_remaining(self, remaining):
+        hours, seconds = divmod(remaining, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        self.countdown.setText(f"Est. reset in  {hours:02}:{minutes:02}:{seconds:02}")
+
+    def change(self, mode):
+        self.settings[self.bot] = mode
+        self.hint.setText(HELP[mode])
+        try:
+            save_settings(self.settings)
+        except OSError:
+            self.log.add(Event("warning", "Couldn’t save preferences", "settings.write"))
+            self.set_log(True)
+
+    def status_text(self, text, color="success"):
+        self.current_status = text, color
+        self.status.setText(f'<span style="color:{self.colors[color]}">●</span> &nbsp;{text}')
+
+    def toggle_log(self):
+        self.set_log(self.log.isHidden())
+
+    def set_log(self, visible):
+        self.log.setVisible(visible)
+        self.activity.setIcon(QIcon(pixmap("up" if visible else "down", self.colors["muted"], 15)))
+        self.activity.setAccessibleName("Hide activity" if visible else "Show activity")
+        self.fit_window()
+
+    def enable_desktop(self):
+        from src.desktop import Desktop
+        self.desktop = Desktop(self)
+        self.shell.layout().addWidget(self.desktop)
+        self.bar.menu.hide()
+        self.pets.library.busy.connect(self.desktop.bridge.publish)
+        self.fit_window()
+
+    def _size_shell(self, width, height, gutter=0):
+        pad = self.SHADOW_MARGIN
+        if self.overlay.active:
+            area = self.overlay.area
+            self.setFixedSize(area.size())
+            self.move(area.topLeft())
+            self.overlay.shade.setGeometry(self.rect())
+            self.shell.resize(QSize(width, height).boundedTo(area.size()))
+            self.overlay.place_panel()
+        else:
+            left = max(pad, gutter)
+            self.setFixedSize(left + width + pad, height + 2 * pad)
+            self.shell.setGeometry(left, pad, width, height)
+        self.shadow_surface.setGeometry(self.shell.geometry())
+        # Qt's effect parameters are in device pixels.
+        self.shadow.setBlurRadius(13 * self.devicePixelRatioF())
+        self.shadow.setOffset(0, 3 * self.devicePixelRatioF())
+
+    def fit_window(self):
+        if self.desktop and self.desktop.sync():
+            area = self.screen().availableGeometry()
+            space = 2 * self.SHADOW_MARGIN
+            self._size_shell(min(640, area.width() - space), min(560, area.height() - space))
+            if self.isVisible() and not self.overlay.active:
+                self.move(max(area.left(), min(self.x(), area.right() - self.width() + 1)),
+                          max(area.top(), min(self.y(), area.bottom() - self.height() + 1)))
+            return
+        panel = self.account if self.home.isHidden() else self.home
+        if panel == self.home and not self.bot_panel.isHidden():
+            self.bot_panel.layout().activate()
+            self.bot_panel.updateGeometry()
+        panel.layout().activate()
+        panel.updateGeometry()
+        self.shell.layout().activate()
+        width = 466 if self.debug.isHidden() else min(820, self.screen().availableGeometry().width()-2*self.SHADOW_MARGIN)
+        if self.pinned and self.log.isHidden() and self.confirm.isHidden():
+            width = min(400, max(344, self.screen().availableGeometry().width() // 4))
+        # Keep the translucent native surface stable throughout the slide.
+        # Only the drawer moves inside this transparent strip.
+        gutter = 0 if self.pinned or self.desktop else self.sidebar.WIDTH
+        height = self.shell.sizeHint().height()
+        self._size_shell(width, height, gutter)
+        if not self.sidebar.isHidden():
+            self.place_sidebar()
+        if self.isVisible() and not self.overlay.active:
+            area = self.screen().availableGeometry()
+            if self.geometry().right() > area.right():
+                self.move(area.right() - self.width() + 1, self.y())
+            if self.geometry().bottom() > area.bottom():
+                self.move(self.x(), max(area.top(), area.bottom() - self.height()))
+
+    def pin_monitor(self, enabled):
+        """Keep progress visible without taking keyboard focus from the target app."""
+        if self.pinned == enabled:
+            return
+        area = self.screen().availableGeometry()
+        if enabled:
+            self.saved_position = self.pos()
+        self.pinned = enabled
+        flags = Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
+        self.setWindowFlag(flags, enabled)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, enabled)
+        self.fit_window()
+        if enabled:
+            self.move(area.right() - self.width() - 11 + self.SHADOW_MARGIN, area.top() + 12 - self.SHADOW_MARGIN)
+        else:
+            self.move(self.saved_position)
+        if enabled:
+            self.show()
+
+    def show_trivia_prompt(self):
+        """Use an interactive surface only when the user needs a button."""
+        self.game_monitor.hide()
+        self.pin_monitor(True)
+
+    def resume_trivia_monitor(self):
+        if self.pinned:
+            self.pin_monitor(False)
+            self.hide()
+            if self.game_monitor.timer.isActive():
+                self.game_monitor.show()
+
+    def toggle_run(self, *, automatic=False):
+        if self.bot in ("home", "pets") or not self.debug.isHidden() or not self.history.isHidden():
+            return
+        if self.process:
+            if not automatic:
+                self.stop()
+            return
+        self.early_run = False
+        self.reward_unavailable = False
+        if self.bot == "trivia":
+            self.refresh_history()
+            self.early_run = self.recent.full
+            if self.early_run:
+                self.countdown.hide()
+                self.progress.reset(self.recent.total)
+                self.run_timer.label = "Total run time"
+                self.run_timer.show_total(0)
+            self.reset_timer.stop()
+            self.last_reward.hide()
+        self.scan_warning = ""
+        if self.bot == "gardening":
+            can_start = self.schedule.begin(automatic)
+            self.show_auto()
+            if not can_start:
+                self.schedule.end("Storage unavailable", None)
+                self.show_auto()
+                return
+            self.schedule.record("game.detect", state=detect_game().kind)
+        self.lock(True)
+        self.action.setText("Stop   F8")
+        self.log.start_run()
+        self.game_timer.stop()
+        mode = self.settings["farming"] if self.bot == "farming" else None
+        self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
+                           detail="Scheduled check" if automatic else mode or "Manual launch"))
+        if self.bot == "trivia":
+            self.description.setText("Starting Chrome…")
+            self.run_timer.start()
+        elif self.bot == "gardening":
+            self.description.setText("Checking plants and tending your garden…")
+            self.garden.show_index(0)
+        visible = self.game_monitor.present(
+            self.bot, self.colors, self.screen(),
+            run_timer=self.run_timer if self.bot == "trivia" else None)
+        self.hide()
+        if not visible:
+            self.log.add(Event("warning", "Status panel hidden to keep screenshots clear", "monitor.hidden"))
+        self.output = Queue()
+        self.exited_at = None
+        self.eof = False
+        try:
+            command = bot_command(self.bot, mode)
+            if self.early_run:
+                command.append("--retry-completed")
+            if automatic:
+                command.append("--garden-auto")
+            self.process = start_process(command, self.output,
+                                         trivia_started=self.run_timer.started)
+            self.observer.wake()
+        except OSError as exc:
+            self.log.add(Event("error", "Couldn’t start Python", "process.start",
+                               detail=f"System error {exc.errno}"))
+            self.finish("Launch failed", "error")
+            return
+        self.status_text("Running")
+        self.monitor.start()
+
+    def lock(self, busy):
+        if busy:
+            self.overlay.leave()
+        self.history_button.setVisible(self.bot == "trivia" and not busy)
+        self.debug_button.setVisible(not busy and self.bot == "gardening")
+        self.mock_log.setVisible(not busy and self.bot == "gardening")
+        if busy:
+            self.reset_sidebar()
+        for widget in (self.bar.menu, self.mode, self.bar.settings, self.auto_switch):
+            widget.setDisabled(busy)
+        restyle(self.action, "busy", busy)
+        if sys.platform == "win32":
+            if busy:
+                self.hotkey.start()
+            else:
+                self.hotkey.stop()
+
+    def trivia_event(self, event):
+        self.progress.consume(event)
+        self.game_monitor.meters.refresh()
+        if event.code == "reward.unavailable":
+            self.reward_unavailable = True
+        if self.stopping:
+            return
+        if event.code in ("login.focus_wait", "login.restore_wait"):
+            self.waiting_on_chrome = True
+            self.status_text("Waiting for Chrome", "warning")
+            message = (event.title if event.code == "login.restore_wait"
+                       else "Bring the Chrome trivia tab to the front.")
+            self.description.setText(message)
+            self.game_monitor.set_step(message, "warning")
+            if not self.game_monitor.timer.isActive():
+                self.show_trivia_prompt()
+            QApplication.alert(self)
+        elif event.code in ("login.focus_back", "login.finish", "login.verified",
+                             "reward.returned", "quiz.open"):
+            self.reward_request = None
+            self.waiting_on_chrome = False
+            self.confirm.hide()
+            self.hint.hide()
+            self.resume_trivia_monitor()
+            self.status_text("Running")
+            self.description.setText(event.title)
+            self.fit_window()
+        elif event.code.startswith("login.check_"):
+            self.description.setText("Verifying sign-in…")
+            self.hint.setText(event.title)
+            self.hint.setFixedHeight(38)
+            self.hint.show()
+            self.fit_window()
+        elif event.code in ("browser.open", "browser.loaded", "login.form", "login.submitted",
+                             "quiz.resume", "reward.start", "reward.first", "reward.second"):
+            self.description.setText(event.title)
+        elif event.code == "quiz.question":
+            self.description.setText("Answering questions in Chrome.")
+            self.game_monitor.set_step("Answering in Chrome")
+
+    def poll(self):
+        for _ in range(80):
+            try:
+                line = self.output.get_nowait()
+            except Empty:
+                break
+            if line is None:
+                self.eof = True
+                break
+            if line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
+                if not self.stopping:
+                    self.ask_login(captcha=line == CAPTCHA_PROMPT)
+            elif line.startswith(REWARD_PROMPT + " "):
+                request = line[len(REWARD_PROMPT) + 1:]
+                if (self.bot == "trivia" and not self.stopping
+                        and request.isascii() and request.isdecimal() and len(request) <= 4):
+                    self.ask_reward(request)
+            elif line:
+                event = parse_event(line)
+                if self.bot == "gardening":
+                    self.schedule.step(event, line)
+                if event:
+                    self.log.add(event)
+                    if self.game_monitor.timer.isActive() and not self.stopping:
+                        self.game_monitor.set_step(event.title, event.level)
+                    if self.bot == "trivia":
+                        self.trivia_event(event)
+                    elif self.bot == "gardening" and event.code.startswith("garden.scan"):
+                        self.scan_warning = event.title if event.level == "warning" else ""
+                        self.description.setText(event.title)
+                        if event.code == "garden.scan.saved":
+                            self.garden.load(readings())
+                        elif self.scan_warning:
+                            self.garden.scan_missed = True
+                            self.garden.tick()
+        code = self.process.poll()
+        if code is None:
+            if (self.schedule.run and self.schedule.automatic and not self.stopping
+                    and time.monotonic() - self.schedule.started > 1200):
+                self.schedule.record("run.timeout")
+                self.stop()
+            return
+        # Chrome or the game can inherit the output handle, delaying EOF.
+        self.exited_at = self.exited_at or time.monotonic()
+        if not self.eof and time.monotonic() - self.exited_at < 0.5:
+            return
+        self.monitor.stop()
+        self.process.stdin.close()
+        self.process = None
+        self.observer.wake()
+        if self.stopping:
+            self.finish("Stopped", "warning")
+        elif code:
+            self.finish(f"Failed (exit {code})", "error")
+        else:
+            self.finish("Completed")
+
+    def reveal(self):
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def ask_login(self, captcha=False):
+        if captcha:
+            self.waiting_on_chrome = True
+            self.status_text("CAPTCHA", "warning")
+            self.hint.setText("Complete the CAPTCHA in Chrome. Leave the tab in front for the next Log in click.")
+            self.log.add(Event("warning", "Waiting for you to complete the CAPTCHA", "login.captcha_prompt"))
+        else:
+            self.status_text("Sign in", "warning")
+            self.hint.setText("Check your account in Chrome. Click “I’m signed in” here, then "
+                              "focus the trivia tab within 5 seconds.")
+            self.confirm.setText("I’m signed in")
+            self.log.add(Event("warning", "Waiting for you to sign in", "login.prompt"))
+        self.hint.setFixedHeight(38)
+        self.hint.show()
+        self.confirm.setVisible(not captcha)
+        if captcha:
+            self.description.setText("Waiting for human verification.")
+            self.game_monitor.set_step("Complete the CAPTCHA in Chrome. Keep that tab in front.", "warning")
+            if not self.game_monitor.timer.isActive():
+                self.show_trivia_prompt()
+            QApplication.alert(self)
+        else:
+            self.show_trivia_prompt()
+        self.fit_window()
+
+    def ask_reward(self, request):
+        self.reward_request = request
+        self.status_text("Check reward", "warning")
+        self.description.setText("Waiting for reward confirmation in Chrome.")
+        self.hint.setText("Complete any CAPTCHA in Chrome. If you received the reward "
+                          "and the launcher is still waiting, click Reward collected.")
+        self.hint.setFixedHeight(54)
+        self.hint.show()
+        self.confirm.setText("Reward collected")
+        self.confirm.show()
+        self.log.add(Event("warning", "Check your reward in Chrome", "reward.prompt",
+                           detail="Waiting for the result screen or your confirmation."))
+        self.show_trivia_prompt()
+        self.fit_window()
+        QApplication.alert(self)
+
+    def send(self, command):
+        try:
+            self.process.stdin.write(command + "\n")
+            self.process.stdin.flush()
+        except OSError:
+            self.log.add(Event("error", "Lost contact with the bot", "process.pipe"))
+            self.set_log(True)
+
+    def ready(self):
+        self.confirm.hide()
+        self.resume_trivia_monitor()
+        if self.reward_request is not None:
+            self.send(f"COLLECTED {self.reward_request}")
+            self.reward_request = None
+            self.hint.hide()
+            self.status_text("Running")
+            self.description.setText("Saving quiz progress…")
+            self.fit_window()
+            return
+        self.status_text("Running")
+        self.hint.setText("Focus the Chrome trivia tab.")
+        self.send("READY")
+
+    def watch_stop_key(self):
+        if ctypes.windll.user32.GetAsyncKeyState(0x77) & 0x8000:
+            self.stop()
+
+    def stop(self):
+        if self.pets.library.worker:
+            self.pets.library.cancel()
+            return
+        if self.process and not self.stopping:
+            self.stopping = True
+            self.confirm.hide()
+            self.action.setDisabled(True)
+            self.status_text("Stopping", "warning")
+            if self.game_monitor.timer.isActive():
+                self.game_monitor.set_step("Stopping…", "warning")
+            self.send("STOP")
+
+    def finish(self, status, color="success"):
+        if self.desktop:
+            self.desktop.bridge.history = None
+        self.game_monitor.dismiss()
+        if self.schedule.run:
+            records = readings() if not self.scan_warning else []
+            self.schedule.end(status, records[0] if records else None)
+            self.show_auto()
+        if self.run_timer.started is not None:
+            self.run_timer.advance()
+            self.run_timer.show_total(self.run_timer.elapsed)
+        if self.closing:
+            self.close()
+            return
+        self.stopping = False
+        self.waiting_on_chrome = False
+        self.reward_request = None
+        self.confirm.hide()
+        self.pin_monitor(False)
+        self.lock(False)
+        self.action.setEnabled(True)
+        self.select(self.bot.title(), preserve_run=not self.early_run)
+        summary = "Run failed" if status.startswith("Failed") else status
+        if self.reward_unavailable and color == "success":
+            summary, color = "No reward available", "warning"
+        if self.scan_warning and color == "success":
+            summary, color = "No plant reading", "warning"
+            if not self.garden.records:
+                self.garden.empty.setText("No plant details saved yet. The next run will check again.")
+                self.fit_window()
+        self.status_text(summary, color)
+        self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
+                           detail=status if status.startswith("Failed") else ""))
+        self.log.recording = False
+        self.log.copy.setEnabled(True)
+        self.reveal()
+        if self.scan_warning and status != "Stopped":
+            self.description.setText(self.scan_warning)
+        elif color == "error":
+            self.description.setText("Open Activity to see what stopped the run.")
+
+    def closeEvent(self, event):
+        if self.process or self.pets.library.worker:
+            event.ignore()
+            self.closing = True
+            self.stop()
+        elif not self.pets.can_discard():
+            self.closing = False
+            self.observer.wake()
+            event.ignore()
+        else:
+            self.game_monitor.dismiss()
+            if self.reloading:
+                position = self.overlay.position if self.overlay.active else self.pos()
+                args = [str(ROOT / "launcher.py"), "--reload", self.bot.title(),
+                        str(position.x()), str(position.y())]
+                if self.overlay.active:
+                    handle, pid = self.overlay.game
+                    args.extend(["--overlay", str(handle), str(pid), str(int(self.overlay.minimized))])
+                    if self.bot == "pets":
+                        goal = self.pets.original
+                        name = goal.name if goal in self.pets.builds else ""
+                        args.extend(["--pet-tab", self.pets.page, f"--goal={name}"])
+                launched, pid = QProcess.startDetached(sys.executable, args, str(ROOT))
+                if not launched:
+                    event.ignore()
+                    self.status_text("Reload failed", "error")
+                    return
+                if self.overlay.active and self.overlay.timer.isActive():
+                    ctypes.windll.user32.AllowSetForegroundWindow(pid)
+            self.overlay.leave()
+            self.overlay.stop()
+            self.observer.stop()
+            self.widget_preview.dismiss()
+            self.debug.reset()
+            self.account.reset()
+            event.accept()
+
+
+def main():
+    # On reload the old window may still exist. The lock below serializes
+    # the handoff even when the new Python process starts immediately.
+    reload_args = sys.argv[2:] if sys.argv[1:2] == ["--reload"] else []
+    if sys.platform == "win32" and not reload_args:
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.restype = wintypes.HWND
+        existing = user32.FindWindowW(None, TITLE)
+        if existing:
+            if user32.IsIconic(wintypes.HWND(existing)):
+                user32.ShowWindow(wintypes.HWND(existing), 9)
+            user32.SetForegroundWindow(wintypes.HWND(existing))
+            return
+    QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    folder = local_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(folder / "launcher.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(5000 if reload_args else 0):
+        return
+    schedule = GardenAuto(folder)
+    if "--enable-garden-auto" in sys.argv:
+        records = readings()
+        schedule.set_plan(True, records[0] if records else None)
+    window = Launcher(schedule)
+    if "--native" not in sys.argv:
+        try:
+            window.enable_desktop()
+            window.observer.start(folder.parent)
+            app.aboutToQuit.connect(window.observer.stop)
+        except (ImportError, OSError):
+            schedule.record("launcher.native", reason="React bundle or Qt WebEngine unavailable")
+    if reload_args:
+        window.restore_reload(reload_args)
+    window.show()
+    window.overlay.start()
+    schedule.record("launcher.open", pid=os.getpid(), state=schedule.reason, overlay=window.overlay.active,
+                    due=local_time(schedule.due) if schedule.due else None,
+                    timer_active=window.auto_timer.isActive())
+    result = app.exec()
+    schedule.record("launcher.close", state=schedule.reason)
+    lock.unlock()
+    sys.exit(result)
+
+
+if __name__ == "__main__":
+    main()

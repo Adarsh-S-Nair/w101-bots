@@ -8,6 +8,7 @@ import pyautogui
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths
 from config import config
@@ -81,11 +82,10 @@ class FarmingAutomation(AutomationBase):
         logger.info("Starting to spin in circle (holding 'w' and 'a' keys)")
         logger.info("Waiting for first enemy...")
         
-        # Start spinning
-        pyautogui.keyDown('w')
-        pyautogui.keyDown('a')
-        
         try:
+            pyautogui.keyDown('w')
+            pyautogui.keyDown('a')
+
             # Get the first enemy template path
             from config import config
             first_enemy_path = config.get_farming_template_path(AssetPaths.FarmingTemplates.FIRST_ENEMY)
@@ -464,7 +464,7 @@ class FarmingAutomation(AutomationBase):
                 # Keep checking pips until we find one that's not 'e' or 'f'
                 while True:
                     # Move mouse to current pip position
-                    pyautogui.moveTo(pip_x, pip_y, duration=0.1)
+                    mouse.move_to(pip_x, pip_y)
                     
                     # Get the color of the current pip
                     pip_color = pyautogui.pixel(pip_x, pip_y)
@@ -674,7 +674,7 @@ class FarmingAutomation(AutomationBase):
         screen_width, screen_height = pyautogui.size()
         top_middle_x = screen_width // 2
         top_middle_y = 50  # Near the top of the screen
-        pyautogui.moveTo(top_middle_x, top_middle_y, duration=0.1)
+        mouse.move_to(top_middle_x, top_middle_y)
     
     def _click_pass_button(self) -> bool:
         """Click the pass button to skip a round (with timeout like trivia/gardening bots)"""

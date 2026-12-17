@@ -15,6 +15,8 @@ from src.utils.logger import logger
 
 def safe_input(prompt="Press Enter to exit..."):
     """Safely handle input with fallback for non-interactive environments"""
+    if not sys.stdin or not sys.stdin.isatty():
+        return None
     try:
         return input(prompt)
     except (EOFError, KeyboardInterrupt):
@@ -24,6 +26,9 @@ def safe_input(prompt="Press Enter to exit..."):
 
 def main():
     """Main function to run the bot"""
+    # Config has already resolved legacy environment settings for this worker.
+    for key in ("WIZARD101_PASSWORD", "WIZARD101_USERNAME"):
+        os.environ.pop(key, None)
     # Log the process ID
     pid = os.getpid()
     logger.info(f"Bot started with PID: {pid}")
@@ -51,7 +56,18 @@ def main():
         help="List available automation types and exit"
     )
     
+    parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--garden-auto", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--retry-completed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--manual-login", action="store_true",
+                        help="Sign in to trivia in Chrome yourself")
     args = parser.parse_args()
+    if args.garden_auto and (not args.desktop or args.type != "gardening"):
+        parser.error("--garden-auto requires desktop Gardening")
+    if args.manual_login and args.type != "trivia":
+        parser.error("--manual-login is only available for trivia")
+    if args.retry_completed and (not args.desktop or args.type != "trivia" or args.manual_login):
+        parser.error("--retry-completed requires desktop Trivia with a saved account")
     
     try:
         # List available types if requested
@@ -64,8 +80,33 @@ def main():
                 print(f"  - {automation_type}: {info.get('module_count', 0)} modules")
             return 0
         
+        if args.desktop:
+            import logging
+            from src.launcher_control import DesktopControl
+            for handler in logger.handlers:
+                if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
+                    handler.setFormatter(logging.Formatter(
+                        "[W101:%(levelname)s:%(module)s:%(lineno)d] %(message)s"))
+            control = DesktopControl()
+            control.start()
+
+        if args.garden_auto:
+            from config import config
+            from src.utils.game_session import guard_scheduled_input
+            guard_scheduled_input(config.LAUNCHER_PATH)
+
         # Create and run the bot
         bot = ModularBot(args.type)
+        if args.type == "trivia":
+            from src.automation.trivia_automation import TriviaAutomation
+            for module in bot.framework.custom_modules:
+                if isinstance(module, TriviaAutomation):
+                    module.manual_login = args.manual_login
+                    module.retry_completed = args.retry_completed
+                    if args.desktop:
+                        module.confirm_login = control.confirm_login
+                        module.notify_captcha = control.notify_captcha
+                        module.confirm_reward = control.confirm_reward
         
         # Run based on arguments
         if args.core_only:

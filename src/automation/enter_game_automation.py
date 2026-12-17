@@ -3,12 +3,16 @@ Enter game automation module
 Handles entering the game from any state (fresh startup or already running)
 """
 import time
+import cv2
+import numpy as np
 import pyautogui
+from PIL import ImageGrab
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
-from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils.game_session import detect_game, game_area
+from src.utils import mouse
 from src.utils.logger import logger
-from src.utils.process_utils import ProcessUtils
 from src.constants import AssetPaths
 from config import config
 
@@ -34,13 +38,55 @@ class EnterGameAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Enter game automation failed", error=e)
     
-    def _handle_already_running_game(self) -> ActionResult:
+    def resume_game(self, session) -> ActionResult:
+        """An open client may be loading, at the title, selecting a wizard, or in game."""
+        templates = AssetPaths.GameTemplates
+
+        def marker(name, image):
+            return ElementSearchCriteria(
+                name=name, element_type=ElementType.IMAGE,
+                template_path=config.get_game_template_path(image),
+                confidence_threshold=0.8, detection_methods=[DetectionMethod.TEMPLATE])
+
+        book = marker("spellbook", templates.SPELLBOOK)
+        title = marker("title_screen", templates.TITLE_SCREEN)
+        play = marker("play_button", templates.PLAY_BUTTON)
+        title_handled = play_handled = False
+        for _ in range(120):
+            if not session.in_front():
+                return ActionResult.failure_result("Wizard101 window unavailable")
+            if self.ui_detector.find_element(book, silent=True):
+                if not session.in_front():
+                    return ActionResult.failure_result("Wizard101 window unavailable")
+                return self._handle_already_running_game(book_visible=True)
+            if not play_handled:
+                button = self.ui_detector.find_element(play, silent=True)
+                if button:
+                    if not session.in_front():
+                        return ActionResult.failure_result("Wizard101 window unavailable")
+                    logger.info("Entering selected wizard")
+                    result = self.click_element(button)
+                    if not result.success:
+                        return result
+                    play_handled = True
+                elif not title_handled and self.ui_detector.find_element(title, silent=True):
+                    if not session.in_front():
+                        return ActionResult.failure_result("Wizard101 window unavailable")
+                    logger.info("Continuing from Wizard101 title screen")
+                    result = self.press_spacebar()
+                    if not result.success:
+                        return result
+                    title_handled = True
+            time.sleep(0.5)
+        return ActionResult.failure_result("Wizard101 game screen unrecognized")
+
+    def _handle_already_running_game(self, *, book_visible=False) -> ActionResult:
         """Handle case where game is already running"""
         try:
-            # Wait for spellbook to verify we're in the game
-            result = self.wait_for_spellbook()
-            if not result.success:
-                return result
+            if not book_visible:
+                result = self.wait_for_spellbook()
+                if not result.success:
+                    return result
             
             # Check for crown shop and close it if present (only after confirming we're in the game)
             result = self._check_and_close_crown_shop()
@@ -57,26 +103,14 @@ class EnterGameAutomation(AutomationBase):
     def _handle_fresh_startup(self) -> ActionResult:
         """Handle fresh game startup from launcher"""
         try:
-            # Wait for title screen to appear
-            result = self.wait_for_title_screen()
-            if not result.success:
-                return result
-            
-            # Press spacebar when title screen is detected
-            result = self.press_spacebar()
-            if not result.success:
-                return result
-            
-            # Wait for play button to appear and click it
             result = self.wait_and_click_play_button()
             if not result.success:
                 return result
-            
-            # Wait for spellbook to appear (verify we're in the game)
-            result = self.wait_for_spellbook()
-            if not result.success:
-                return result
-            
+            if not (result.data or {}).get("book_visible"):
+                result = self.wait_for_spellbook()
+                if not result.success:
+                    return result
+
             # Check for crown shop and close it if present (only after confirming we're in the game)
             result = self._check_and_close_crown_shop()
             if not result.success:
@@ -115,9 +149,7 @@ class EnterGameAutomation(AutomationBase):
                 element = self.ui_detector.find_element(crown_shop_criteria)
                 if element:
                     logger.info(f"Clicking on crown shop window at {element.center} to focus it")
-                    pyautogui.moveTo(element.center.x, element.center.y)
-                    time.sleep(0.2)
-                    pyautogui.click()
+                    mouse.click(element.center.x, element.center.y, delay=.2)
                     time.sleep(0.5)  # Wait for window to be focused
                 else:
                     logger.warning("Could not find crown shop element for clicking")
@@ -149,83 +181,84 @@ class EnterGameAutomation(AutomationBase):
             logger.error(f"Failed to check and close crown shop: {e}")
             return ActionResult.failure_result("Failed to check and close crown shop", error=e)
     
-    def wait_for_title_screen(self, timeout: float = 60.0) -> ActionResult:
-        """Wait for title screen to appear"""
-        try:
-            logger.info("Waiting for title screen to appear...")
-            
-            # Define search criteria for the title screen
-            title_screen_criteria = ElementSearchCriteria(
-                name="title_screen",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.TITLE_SCREEN),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Title screen indicating game is loaded"}
-            )
-            
-            # Wait for the title screen to appear
-            result = self.wait_for_element(title_screen_criteria, timeout=timeout, check_interval=2.0)
-            
-            if result.success:
-                logger.info("Title screen detected successfully")
-                return ActionResult.success_result("Title screen detected - game is loaded")
-            else:
-                logger.warning("Title screen not found within timeout")
-                return ActionResult.failure_result("Title screen not found - game may not have loaded")
-                
-        except Exception as e:
-            logger.error(f"Failed to wait for title screen: {e}")
-            return ActionResult.failure_result("Failed to wait for title screen", error=e)
-    
     def press_spacebar(self) -> ActionResult:
         """Press spacebar to proceed from title screen"""
         try:
             logger.info("Pressing spacebar to proceed from title screen...")
             pyautogui.press('space')
-            time.sleep(2.0)  # Wait for transition
+            # The character screen is detected by the following wait.
             return ActionResult.success_result("Spacebar pressed successfully")
         except Exception as e:
             logger.error(f"Failed to press spacebar: {e}")
             return ActionResult.failure_result("Failed to press spacebar", error=e)
     
-    def wait_and_click_play_button(self, timeout: float = 30.0) -> ActionResult:
-        """Wait for play button to appear and click it"""
-        try:
-            logger.info("Waiting for play button to appear...")
-            
-            # Define search criteria for the play button
-            play_button_criteria = ElementSearchCriteria(
-                name="play_button",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.PLAY_BUTTON),
-                confidence_threshold=0.7,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Play button to start the game"}
-            )
-            
-            # Wait for the play button to appear
-            result = self.wait_for_element(play_button_criteria, timeout=timeout, check_interval=2.0)
-            
-            if result.success:
-                logger.info("Play button detected - clicking it")
-                # Click the play button
-                click_result = self.find_and_click(play_button_criteria, wait_time=1.0, retries=3)
-                
-                if click_result.success:
-                    logger.info("Play button clicked successfully")
-                    return ActionResult.success_result("Play button clicked successfully")
-                else:
-                    logger.error("Failed to click play button")
-                    return ActionResult.failure_result("Failed to click play button")
+    def _startup_markers(self, area, skip_until):
+        """Check the HUD and Play against one frame before deciding whether to tap."""
+        x, y, width, height = area
+        image = ImageGrab.grab(bbox=(x, y, x + width, y + height), all_screens=True)
+        frame = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
+
+        def marker(name, image_name, threshold=0.8):
+            criteria = ElementSearchCriteria(
+                name=name, element_type=ElementType.IMAGE, region=BoundingBox(*area),
+                template_path=config.get_game_template_path(image_name),
+                confidence_threshold=threshold, detection_methods=[DetectionMethod.TEMPLATE])
+            return self.ui_detector.template_matcher.find_in_frame(frame, criteria)
+
+        templates = AssetPaths.GameTemplates
+        if marker("spellbook", templates.SPELLBOOK):
+            return "in_game", None
+        button = marker("play_button", templates.PLAY_BUTTON, 0.7)
+        if button:
+            return "selection", button
+        if time.monotonic() < skip_until or marker("title_screen", templates.TITLE_SCREEN):
+            return "advance", None
+        return "wait", None
+
+    def wait_and_click_play_button(self, timeout: float = 90.0) -> ActionResult:
+        """After patcher Play, skip the intros until character selection is visible."""
+        started = time.monotonic()
+        session = None
+        taps = 0
+        while time.monotonic() - started < timeout:
+            tick = time.monotonic()
+            if session is None:
+                candidate = detect_game()
+                area = game_area(candidate)
+                if not area or min(area[2:]) <= 0:
+                    time.sleep(0.2)
+                    continue
+                session = candidate
+                # Bound speculative taps. Slow loads can still advance on a confirmed title.
+                skip_until = tick + 30.0
+                logger.info("Skipping Wizard101 intro screens")
             else:
-                logger.warning("Play button not found within timeout")
-                return ActionResult.failure_result("Play button not found - game may not have loaded")
-                
-        except Exception as e:
-            logger.error(f"Failed to wait and click play button: {e}")
-            return ActionResult.failure_result("Failed to wait and click play button", error=e)
-    
+                area = game_area(session)
+                if not area:
+                    return ActionResult.failure_result("Wizard101 window unavailable")
+
+            state, button = self._startup_markers(area, skip_until)
+            current = game_area(session)
+            if not current:
+                return ActionResult.failure_result("Wizard101 window unavailable")
+            if current != area:
+                continue  # Resolution changed while loading. Discard the stale frame.
+            if state == "in_game":
+                return ActionResult.success_result("Already in game", data={"book_visible": True})
+            if state == "selection":
+                logger.info("Play button detected - clicking it (%.1fs after launch, %d Space taps)",
+                            time.monotonic() - started, taps)
+                return self.click_element(button)
+            if state == "advance":
+                pyautogui.press("space")
+                taps += 1
+            time.sleep(max(0, 0.45 - (time.monotonic() - tick)))
+
+        if session is None:
+            return ActionResult.failure_result("Wizard101 window unavailable")
+        logger.warning("Play button not found within timeout")
+        return ActionResult.failure_result("Play button not found - game may not have loaded")
+
     def wait_for_spellbook(self, timeout: float = 60.0) -> ActionResult:
         """Wait for spellbook to appear on screen (verify we're in the game)"""
         try:
@@ -237,12 +270,12 @@ class EnterGameAutomation(AutomationBase):
                 element_type=ElementType.IMAGE,
                 template_path=config.get_game_template_path(AssetPaths.GameTemplates.SPELLBOOK),
                 confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
+                detection_methods=[DetectionMethod.TEMPLATE],
                 metadata={"description": "Spellbook icon indicating we are in the game"}
             )
             
             # Wait for the spellbook to appear
-            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=2.0)
+            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=0.5)
             
             if result.success:
                 logger.info("Spellbook detected successfully - confirmed we are in the game")

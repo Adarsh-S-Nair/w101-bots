@@ -1,0 +1,409 @@
+"""Offline plant observations. No game, desktop capture or live history."""
+import ast
+from dataclasses import replace
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import cv2
+import numpy as np
+
+from src.core.action_result import ActionResult
+from src.garden_status import LIMIT, growth_estimate, readings, save_reading
+from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, ScanStats, TEMPLATES,
+                                     _growth_percent, parse_tooltip, read_plant)
+from src.utils.garden_scan import find_seedling, garden_menu_open, hover_points, hovered_plant
+
+
+SAMPLE = """COUCH POTATOES
+PROGRESS TO MATURE:
+NEEDS: NONE CURRENTLY
+PESTS: NONE CURRENTLY
+LIKES: GARDEN GNOMES
+LIKES: KING PARSLEY
+LIKES: SANDWICH STATION
+LIKES: LITTER
+LIKES: THIS HOUSE"""
+
+
+class ReaderTests(unittest.TestCase):
+    def test_seedling_to_elder_percent_is_continuous_across_stages(self):
+        reading = parse_tooltip(SAMPLE)
+        for likes in ((), reading.likes):
+            def estimate(stage, progress):
+                return growth_estimate(replace(reading, stage=stage, progress=progress, likes=likes))
+
+            self.assertEqual(estimate("Seedling", 0).elder_percent(), 0)
+            self.assertEqual(estimate("Seedling", 100).elder_percent(), estimate("Young", 0).elder_percent())
+            self.assertEqual(estimate("Young", 100).elder_percent(), estimate("Mature", 0).elder_percent())
+            self.assertEqual(estimate("Mature", 100).elder_percent(), 100)
+            young = estimate("Young", 0)
+            remaining = (29 * (1 - .139) + 216) * young.time_factor * 3600
+            self.assertEqual(young.elder_percent(remaining), 6.6)
+            self.assertEqual(young.elder_percent(1), 99.99)
+
+    def test_growth_time_combines_likes_dislikes_and_observed_progress(self):
+        reading = replace(parse_tooltip(SAMPLE), progress=6)
+        estimate = growth_estimate(reading)
+        self.assertEqual(estimate.next_stage, "Mature")
+        self.assertAlmostEqual(estimate.time_factor, 0.75 * 0.9 * 0.9 * 0.8 * 0.85)
+        self.assertAlmostEqual(estimate.hours, 29 * 0.94 * estimate.time_factor)
+        self.assertAlmostEqual(estimate.stage_hours, 29 * estimate.time_factor)
+        self.assertAlmostEqual(estimate.elder_hours, (29 * 0.94 + 216) * estimate.time_factor)
+        self.assertEqual(estimate.suggestions, {"Pixie": 20})
+        slowed = growth_estimate(replace(reading, dislikes=("Stinkweed",)))
+        self.assertAlmostEqual(slowed.hours, estimate.hours * 1.25)
+        self.assertIsNone(growth_estimate(replace(reading, stage="Elder")).hours)
+        self.assertIsNone(growth_estimate(replace(reading, condition="Wilting")).hours)
+
+    def test_elder_includes_all_future_stages_without_assuming_suggestions(self):
+        reading = replace(parse_tooltip(SAMPLE), stage="Seedling", progress=40, likes=("Litter",))
+        estimate = growth_estimate(reading)
+        self.assertAlmostEqual(estimate.elder_hours, (13 * 0.60 + 29 + 216) * 0.90)
+        self.assertIn("King Parsley", estimate.suggestions)
+        self.assertNotIn("Ultra King Parsley", estimate.suggestions)
+        self.assertNotIn("Litter", estimate.suggestions)
+        for likes in [("King Parsley",), ("Ultra King Parsley",), ("King Parsley", "Ultra King Parsley")]:
+            estimate = growth_estimate(replace(reading, likes=likes))
+            self.assertAlmostEqual(estimate.time_factor, 0.90)
+            self.assertNotIn("King Parsley", estimate.suggestions)
+            self.assertNotIn("Ultra King Parsley", estimate.suggestions)
+        mature = growth_estimate(replace(reading, stage="Mature"))
+        self.assertEqual(mature.elder_hours, mature.hours)
+        self.assertIsNone(growth_estimate(replace(reading, stage="Elder")).elder_hours)
+        self.assertFalse(growth_estimate(replace(reading, stage="Elder")).suggestions)
+
+    def test_tooltip_observed_fields_and_destination(self):
+        record = parse_tooltip(SAMPLE)
+        self.assertEqual(record.stage, "Young")
+        self.assertEqual(record.needs, ("None currently",))
+        self.assertEqual(record.pests, "None currently")
+        self.assertEqual(record.likes, ("Garden Gnomes", "King Parsley", "Litter",
+                                        "Sandwich Station", "This house"))
+        self.assertFalse(record.dislikes)
+
+    def test_different_stages_and_conditions(self):
+        for line, expected in (("Progress to Young", "Seedling"), ("Progress to Elder", "Mature"),
+                               ("Stage: Elder", "Elder"), ("Mature", "Mature")):
+            self.assertEqual(parse_tooltip("Couch Potatoes\n" + line).stage, expected)
+        for state in ("Dead", "Wilting", "Ready to harvest"):
+            self.assertEqual(parse_tooltip(f"Couch Potatoes\n{state}").condition, state)
+
+    def test_partial_results_dislikes_and_no_invented_fields(self):
+        sample = "Couch Potatoes\nDislikes: Stinkweed\nLikes: Pixie\nNeeds: Water Music\nPests: Rank 2"
+        r = parse_tooltip(sample, ("Stinkweed",))
+        self.assertEqual(r.likes, ("Pixie",))
+        self.assertEqual(r.dislikes, ("Stinkweed",))
+        self.assertEqual(r.needs, ("Music", "Water"))
+        self.assertEqual(r.pests, "Present")
+        self.assertIsNone(r.stage)
+        partial = parse_tooltip("Couch Potatoes\nLikes: This house")
+        self.assertIsNone(partial.stage)
+        self.assertIsNone(partial.pests)
+        self.assertFalse(partial.needs)
+
+    def test_music_and_fly_swarm_on_mature_tooltip(self):
+        for fields in ("Needs: Music\nPest: Fly Swarm (Rnk 1)",
+                       "WEEDS: MUSIC 53\nPEST: FLY SWARM (RINK 1)"):
+            reading = parse_tooltip("Couch Potatoes\nProgress to Elder:\n" + fields)
+            self.assertEqual(reading.needs, ("Music",))
+            self.assertEqual(reading.pests, "Present")
+        self.assertIsNone(parse_tooltip("Another Plant\nWEEDS: MUSIC\nPEST: FLY SWARM"))
+
+    def test_unknown_plant_empty_and_ambiguous_text(self):
+        for unrelated in ("", "King Parsley\nLikes: Litter", "Couch Potatoes\nunknown",
+                          SAMPLE + "\nCouch Potatoes\nDead"):
+            self.assertIsNone(parse_tooltip(unrelated))
+
+    def test_growth_requires_a_single_gold_bar_and_green_fill(self):
+        panel = np.zeros((100, 400, 3), dtype=np.uint8)
+        self.assertIsNone(_growth_percent(panel))
+        cv2.rectangle(panel, (110, 20), (350, 48), (25, 212, 220), 3)
+        self.assertIsNone(_growth_percent(panel))
+        cv2.rectangle(panel, (113, 24), (229, 44), (50, 138, 32), -1)
+        self.assertAlmostEqual(_growth_percent(panel), 50, delta=2)
+        self.assertIsNone(_growth_percent(np.vstack((panel, panel))))
+
+    @unittest.skipUnless(shutil.which("tesseract") or Path(
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe").exists(), "Tesseract not installed")
+    def test_real_ocr_and_repository_lettering_at_multiple_scales(self):
+        panel = np.full((525, 610, 3), (119, 184, 238), dtype=np.uint8)
+        for y, text in [(50, "COUCH POTATOES"), (110, "PROGRESS TO ELDER"),
+                        (437, "DISLIKES: STINKWEED"), (498, "NEEDS: WATER, MUSIC")]:
+            cv2.putText(panel, text, (30, y), cv2.FONT_HERSHEY_DUPLEX, 1.22, (14, 7, 7), 2, cv2.LINE_AA)
+        for i, key in enumerate(LIKE_IMAGES):
+            image = cv2.imread(str(TEMPLATES / f"likes_{key}.png"))
+            h, w = image.shape[:2]
+            top = 135 + 44*i
+            panel[top:top+h, 30:30+w] = image
+        for scale in (1, 0.5):
+            image = cv2.resize(panel, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            # Tooltip shown far outside the old 720px cursor crop on an ultrawide client.
+            image = cv2.copyMakeBorder(image, 50, 35, 2650, 90, cv2.BORDER_CONSTANT, value=(30, 125, 48))
+            stats = ScanStats()
+            record = read_plant(image, stats=stats)
+            self.assertEqual(stats.frames, 1)
+            self.assertGreaterEqual(stats.titles, 1)
+            self.assertEqual(record.stage, "Mature")
+            self.assertEqual(set(record.likes), set(LIKE_IMAGES.values()))
+            self.assertEqual(record.dislikes, ("Stinkweed",))
+            self.assertEqual(record.needs, ("Music", "Water"))
+
+    def test_history_is_bounded_and_ignores_malformed_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "scan.json"
+            path.write_text('not json')
+            self.assertFalse(readings(path))
+            path.write_text('[{"observed_at":1,"stage":"private"}, null]')
+            self.assertFalse(readings(path))
+            record = parse_tooltip(SAMPLE + "\nprivate screen text")
+            for i in range(15):
+                save_reading(replace(record, observed_at=100 + i), path)
+            rows = readings(path)
+            self.assertEqual(len(rows), LIMIT)
+            self.assertEqual(rows[0].observed_at, 114)
+            self.assertNotIn("private", path.read_text())
+
+    def test_images_are_excluded_from_live_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "garden.json"
+            path.write_text('[{"observed_at":1,"stage":"Young","source":"image"}]')
+            self.assertEqual(readings(path), [])
+            with self.assertRaises(ValueError):
+                save_reading(replace(parse_tooltip(SAMPLE), source="image"), path)
+            save_reading(parse_tooltip(SAMPLE), path)
+            self.assertEqual([r.source for r in readings(path)], ["game"])
+
+    def test_menu_detection_uses_only_game_window_at_different_scales(self):
+        area = (-1000, 20, 960, 540)
+        frame = np.zeros((540, 960, 3), dtype=np.uint8)
+        with patch("src.utils.garden_scan.game_area", return_value=area), \
+                patch("PIL.ImageGrab.grab", return_value=frame) as grab:
+            self.assertFalse(garden_menu_open(None, area))
+            grab.assert_called_once_with(bbox=(-1000, 20, -40, 560), all_screens=True)
+            for name, scale in (("seeds", 1), ("utility", 0.75), ("seeds", 0.5)):
+                frame.fill(0)
+                icon = cv2.imread(str(TEMPLATES / f"{name}_gardening_menu.png"))
+                icon = cv2.resize(icon, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                h, w = icon.shape[:2]
+                frame[30:30+h, 44:44+w] = cv2.cvtColor(icon, cv2.COLOR_BGR2RGB)
+                self.assertTrue(garden_menu_open(None, area), (name, scale))
+
+    def test_capture_stays_in_client_and_discards_result_after_focus_change(self):
+        win = Mock()
+        win.GetForegroundWindow.return_value = 42
+        win.GetAncestor.return_value = 42
+        win.IsIconic.return_value = False
+        win.GetClientRect.return_value = (0, 0, 1600, 900)
+        win.ClientToScreen.return_value = (200, 150)
+        win.GetCursorPos.return_value = (400, 200)
+        client = Mock(kind="client")
+        client.in_front.return_value = False
+        with patch.dict(sys.modules, win32gui=win), patch("PIL.ImageGrab.grab") as grab, \
+                patch("src.utils.garden_scan.read_plant") as read:
+            self.assertIsNone(hovered_plant(client))
+            grab.assert_not_called()
+            client.in_front.return_value = True
+            grab.side_effect = lambda **kwargs: setattr(client.in_front, "return_value", False)
+            self.assertIsNone(hovered_plant(client))
+            grab.assert_called_once_with(bbox=(200, 150, 1800, 1050), all_screens=True)
+            read.assert_not_called()
+
+    def test_only_tooltip_regions_go_to_ocr_in_game(self):
+        empty = np.full((810, 1420, 3), (80, 140, 210), dtype=np.uint8)
+        with patch("src.utils.garden_reader._ocr") as ocr:
+            stats = ScanStats()
+            self.assertIsNone(read_plant(empty, stats=stats))
+            self.assertEqual(stats, ScanStats(frames=1))
+            ocr.assert_not_called()
+
+    def test_retry_uses_normalized_panel_when_first_ocr_misses_title_or_stage(self):
+        frame = np.full((450, 950, 3), (30, 125, 48), dtype=np.uint8)
+        frame[80:380, 200:700] = (119, 184, 238)
+        cv2.putText(frame, "COUCH POTATOES", (220, 140), cv2.FONT_HERSHEY_DUPLEX, 1.3, (0, 0, 0), 3)
+        for first in ("Unreadable title", "Couch Potatoes\nNeeds: Music"):
+            with patch("src.utils.garden_reader._ocr", side_effect=[first, SAMPLE]) as ocr:
+                stats = ScanStats()
+                plant = read_plant(frame, stats=stats)
+                self.assertEqual(plant.stage, "Young")
+                self.assertEqual(plant.needs, ("None currently",))
+                self.assertEqual(ocr.call_args.args[0].shape[1], 640 + 28)
+                self.assertEqual(stats, ScanStats(frames=1, panels=1, titles=1))
+
+    def test_planted_position_first_and_all_hover_points_inside_game(self):
+        config = {"planted_potato_click": {"x": 2043, "y": 573},
+                  "spell_casting": {"target_x": 1750, "target_y": 530}}
+        points = list(hover_points((0, 0, 3440, 1440), config))
+        self.assertEqual(points[:2], [(2043, 573), (1750, 530)])
+        points = list(hover_points((-1800, 75, 1600, 900), config))
+        self.assertTrue(points)
+        self.assertTrue(all(-1800 < x < -200 and 75 < y < 975 for x, y in points))
+
+    def test_visible_seedling_takes_priority_over_fallback_positions(self):
+        area = (-1800, 75, 1600, 900)
+        plot = np.zeros((525, 800, 3), dtype=np.uint8)
+        icon = cv2.imread(str(TEMPLATES / "planted_couch_potato.png"))
+        h, w = icon.shape[:2]
+        with patch("src.utils.garden_scan.game_area", return_value=area), \
+                patch("PIL.ImageGrab.grab", return_value=plot):
+            self.assertIsNone(find_seedling(None, area))
+            plot[130:130+h, 230:230+w] = cv2.cvtColor(icon, cv2.COLOR_BGR2RGB)
+            point = find_seedling(None, area)
+            self.assertEqual(point, (-1400+230+w//2, 225+130+h//2))
+            self.assertEqual(next(hover_points(area, {}, point)), point)
+
+
+class GardenRunTests(unittest.TestCase):
+    def setUp(self):
+        path = TEMPLATES.parents[2] / "src/automation/gardening_automation.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
+        cls.body = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in
+                    ("execute", "handle_plant_needs", "update_plant_status", "_tracker_data")]
+        import yaml
+        self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
+                        time=Mock(), pyautogui=Mock(), mouse=Mock(), detect_game=Mock(), exit_after_gardening=Mock(),
+                        OcrUnavailable=OcrUnavailable,
+                        hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
+                        save_reading=Mock(), garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
+                        ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
+        exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
+        self.bot = self.env["GardeningAutomation"]()
+        self.bot.garden_config = {}
+        self.bot._navigate_house_front_and_back_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+
+    def test_run_updates_without_manual_input_after_check_tending_or_replanting(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.harvest_couch_potatoes = Mock(return_value=ok)
+        self.bot.replant_couch_potatoes = Mock(return_value=ok)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "garden.json"
+            self.env["save_reading"] = lambda r: save_reading(r, path)
+            for i, (ready, needs) in enumerate(((False, False), (False, True), (True, False)), 1):
+                self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+                    "ok", data={"couch_potatoes_ready": ready}))
+                self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+                    "ok", data={"needs_detected": needs}))
+                record = replace(parse_tooltip(SAMPLE), observed_at=i)
+                self.env["hovered_plant"].return_value = record
+                self.assertTrue(self.bot.execute().success)
+                self.assertEqual(len(readings(path)), i)
+                self.assertEqual(readings(path)[0], record)
+                self.assertEqual(tracker.update_plant_status.call_count, i)
+                self.assertEqual(self.env["exit_after_gardening"].call_count, i)
+            self.assertEqual(self.bot.handle_plant_needs.call_count, 2)
+            self.assertEqual([c.kwargs["indicator"] for c in self.bot.handle_plant_needs.call_args_list],
+                             [False, True])
+            self.bot.replant_couch_potatoes.assert_called_once()
+            self.assertEqual(self.bot.navigate_to_garden.call_count, 3)
+            self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+
+    def test_missing_scan_skips_exit_and_exit_error_preserves_completion(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.update_plant_status = Mock(side_effect=[ActionResult.failure_result("missed"), ok])
+        leave = self.env["exit_after_gardening"]
+        self.assertTrue(self.bot.execute().success)
+        leave.assert_not_called()
+        tracker.complete_execution.reset_mock()
+        leave.side_effect = RuntimeError("Could not verify exit")
+        self.assertTrue(self.bot.execute().success)
+        leave.assert_called_once_with(self.env["detect_game"].return_value)
+        tracker.complete_execution.assert_called_once()
+        self.assertTrue(tracker.complete_execution.call_args.kwargs["success"])
+        self.assertEqual(tracker.complete_execution.call_args.kwargs["execution_summary"]["plant_scan"], "saved")
+
+    def test_failed_care_keeps_scan_but_fails_run(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+            "ok", data={"needs_detected": True}))
+        self.bot.handle_plant_needs = Mock(return_value=ActionResult.failure_result("failed"))
+        self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
+        self.assertFalse(self.bot.execute().success)
+        self.env["save_reading"].assert_called_once()
+        self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+        self.env["exit_after_gardening"].assert_not_called()
+
+    @patch("src.automation.garden_care.tend")
+    def test_visual_care_uses_configured_plan_and_stops_input_on_unsafe_aim(self, tend):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.garden_config = {"plot_plant_type": "couch_potatoes",
+                                  "spell_casting": {"target_x": 123, "target_y": 456}}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_plant_needs = Mock(return_value=ActionResult.success_result(
+            "ok", data={"needs_detected": True}))
+        self.bot.update_plant_status = Mock(return_value=ActionResult.success_result("ok"))
+        self.assertTrue(self.bot.execute().success)
+        self.assertEqual([step["spell"] for step in tend.call_args.args[0]],
+                         ["DOWNPOUR", "FLUTE_ENSEMBLE", "GUSTY_WINDS"])
+        self.bot.update_plant_status.assert_called_once()
+        self.bot.update_plant_status.reset_mock()
+        tend.side_effect = RuntimeError("Garden aim unverified")
+        self.assertFalse(self.bot.execute().success)
+        self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+        self.bot.update_plant_status.assert_not_called()
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+        self.env["pyautogui"].click.assert_not_called()
+        self.env["mouse"].click.assert_not_called()
+
+    def test_open_menu_is_left_open_and_focus_loss_stops_input(self):
+        self.env["garden_menu_open"].return_value = True
+        self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
+        self.assertTrue(self.bot.update_plant_status().success)
+        self.env["pyautogui"].press.assert_not_called()
+        self.env["garden_menu_open"].return_value = False
+        area = self.env["game_area"].return_value
+        self.env["game_area"].side_effect = [area, None]
+        self.assertFalse(self.bot.update_plant_status().success)
+        self.env["pyautogui"].press.assert_not_called()
+        self.assertEqual(self.env["mouse"].move_to.call_count, 2)
+        self.env["save_reading"].assert_called_once()
+
+    def test_automatic_scan_retries_and_saves_observation(self):
+        record = parse_tooltip(SAMPLE)
+        self.env["hovered_plant"].side_effect = [None, record]
+        result = self.bot.update_plant_status()
+        self.assertTrue(result.success)
+        self.assertEqual(result.data["current_stage"], "young")
+        self.assertEqual(result.data["next_stage"], "mature")
+        self.assertEqual(result.data["modifiers"]["This house"], 15)
+        self.env["pyautogui"].press.assert_called_once_with("g")
+        self.assertEqual(self.env["mouse"].move_to.call_count, 2)
+        self.env["save_reading"].assert_called_once_with(record)
+
+    def test_tracker_uses_same_estimate_and_keeps_elder_schedule(self):
+        reading = replace(parse_tooltip(SAMPLE), progress=40)
+        self.assertEqual(self.bot._tracker_data(reading)["time_to_next_hours"], growth_estimate(reading).hours)
+        self.assertEqual(self.bot._tracker_data(replace(reading, stage="Elder"))["time_to_next_hours"], 0)
+
+    def test_in_place_retry_moves_to_next_plant_after_two_missed_frames(self):
+        record = parse_tooltip(SAMPLE)
+        self.env["hovered_plant"].side_effect = [None, None, record]
+        self.assertTrue(self.bot.update_plant_status().success)
+        self.assertEqual(self.env["mouse"].move_to.call_count, 4)
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+        self.env["save_reading"].assert_called_once_with(record)
+
+    def test_missed_hover_and_missing_ocr_leave_last_scan_alone(self):
+        self.env["hovered_plant"].return_value = None
+        self.assertFalse(self.bot.update_plant_status().success)
+        self.env["hovered_plant"].side_effect = OcrUnavailable()
+        self.assertFalse(self.bot.update_plant_status().success)
+        self.env["save_reading"].assert_not_called()

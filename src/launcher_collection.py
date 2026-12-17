@@ -1,0 +1,766 @@
+"""Pets collection and next-step guide. Interactive scans run in a separate process."""
+from base64 import b64decode
+from dataclasses import asdict
+from functools import lru_cache
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+
+from PySide6.QtCore import QProcess, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+
+from src.launcher import ROOT
+from src.launcher_activity import timestamp
+from src.launcher_pet_watch import PetMonitor
+from src.launcher_theme import DARK
+from src.launcher_widgets import button, pixmap
+from src.pet_builds import ATTRIBUTES, bonuses, summary
+from src.pet_collection import (RARITIES, Pet, assess, load_collection, merge_collection,
+                                portrait_path, rank, rank_collection, save_portrait)
+from src.pet_strategy import recommend, search_body
+from src.pet_family import Family
+
+
+@lru_cache(maxsize=4)
+def portrait_frame(size):
+    """One transparent brass rim shared by all square portraits."""
+    rim = QPixmap(size * 2, size * 2)
+    rim.setDevicePixelRatio(2)
+    rim.fill(Qt.transparent)
+    brass = QLinearGradient(0, 0, size * .45, size)
+    for stop, color in ((0, "#ffdf8a"), (.26, "#b8792b"), (.48, "#ffda77"),
+                        (.73, "#9f6028"), (1, "#edc06a")):
+        brass.setColorAt(stop, QColor(color))
+    with QPainter(rim) as painter:
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.fillRect(0, 0, size, size, QColor("#43263a"))
+        painter.fillRect(1, 1, size - 2, size - 2, brass)
+        painter.setCompositionMode(QPainter.CompositionMode_Clear)
+        painter.fillRect(3, 3, size - 6, size - 6, Qt.transparent)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        painter.setPen(QPen(QColor("#492336"), 1.5))
+        painter.drawRect(QRectF(3.25, 3.25, size - 6.5, size - 6.5))
+        # Rotate a four-point star into each corner.
+        star = QPainterPath()
+        star.moveTo(6, 0)
+        for x, y in ((7.6, 4.4), (12, 6), (7.6, 7.6), (6, 12),
+                     (4.4, 7.6), (0, 6), (4.4, 4.4)):
+            star.lineTo(x, y)
+        star.closeSubpath()
+        painter.setPen(QPen(QColor("#683919"), .8))
+        painter.setBrush(brass)
+        for _ in range(4):
+            painter.drawPath(star)
+            painter.fillRect(5, 5, 2, 2, QColor("#fff1bd"))
+            painter.translate(size, 0)
+            painter.rotate(90)
+    return rim
+
+
+class Portrait(QLabel):
+    def __init__(self, path, size, *, square=False):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.setAlignment(Qt.AlignCenter)
+        self.square = square
+        source = QPixmap(str(path)) if path else QPixmap()
+        self.placeholder = source.isNull()
+        if self.placeholder:
+            return
+        # Keep the portrait sharp on high-DPI displays.
+        side = size * 2
+        photo = QPixmap(side, side)
+        photo.fill(Qt.transparent)
+        with QPainter(photo) as painter:
+            painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            if not square:
+                clip = QPainterPath()
+                clip.addEllipse(0, 0, side, side)
+                painter.setClipPath(clip)
+            painter.drawPixmap(photo.rect(), source)
+        photo.setDevicePixelRatio(2)
+        self.setPixmap(photo)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.square:
+            with QPainter(self) as painter:
+                painter.drawPixmap(0, 0, portrait_frame(self.width()))
+
+    def recolor(self, colors):
+        if self.placeholder:
+            self.setPixmap(pixmap("familiar", colors["dim"], self.width() // 2))
+
+
+TALENT_MARKS = (("success", "Match"), ("error", "Off goal"), ("track", "Open"))
+
+
+class Dot(QLabel):
+    def __init__(self, color):
+        super().__init__()
+        self.color = color
+        self.setFixedSize(8, 8)
+
+    def recolor(self, colors):
+        self.setStyleSheet(f"background: {colors[self.color]}; border-radius: 4px;")
+
+
+class TalentDots(QWidget):
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(5)
+        self.dots = [Dot("track") for _ in range(5)]
+        for dot in self.dots:
+            row.addWidget(dot)
+
+    def show_match(self, match):
+        counts = (len(match.matches), len(match.outside), 5 - len(match.pet.talents))
+        colors = [color for (color, _), n in zip(TALENT_MARKS, counts) for _ in range(n)]
+        for dot, color in zip(self.dots, colors):
+            dot.color = color
+        description = f"{counts[0]} match · {counts[1]} off goal · {counts[2]} open"
+        self.setToolTip(description)
+        self.setAccessibleName(description)
+
+
+def text(value, style="muted", wrap=False):
+    field = QLabel(value, objectName=style, wordWrap=wrap)
+    field.setTextFormat(Qt.PlainText)
+    if wrap:
+        field.setMaximumWidth(402)
+    return field
+
+
+def divider(box):
+    rule = QFrame(objectName="divider")
+    rule.setFixedHeight(1)
+    box.addWidget(rule)
+
+
+def pair(box, left, right, style="caption"):
+    line = QHBoxLayout()
+    line.addWidget(text(left, "muted"))
+    line.addStretch()
+    line.addWidget(text(right, style))
+    box.addLayout(line)
+
+
+def section(box, title, detail):
+    box.addSpacing(5)
+    box.addWidget(text(title, "overviewTitle", True))
+    box.addWidget(text(detail, "muted", True))
+
+
+class PetLibrary(QWidget):
+    busy = Signal(bool)
+    progress = Signal(str)
+    guide_requested = Signal()
+    detail_changed = Signal()
+
+    def __init__(self, path):
+        super().__init__()
+        self.path = path
+        self.report = path.with_name("pet-scan-latest.jsonl")
+        self.result = None
+        self.training = False
+        self.train_result = None
+        self.searching = False
+        self.search_result = self.partners = self.search_id = None
+        self.worker = self.goal = self.selected = None
+        self.watch = PetMonitor(self)
+        self.gallery_scroll = 0
+        self.guide = False
+        self.tree = False
+        self.family_path = path.with_name("pet-family.json")
+        self.family_error = self.hatch_error = ""
+        try:
+            self.family = Family.load(self.family_path)
+        except (OSError, ValueError):
+            self.family = Family()
+            self.family_error = "Couldn’t read pet-family.json. The file is protected."
+        self.error = ""
+        try:
+            self.pets = load_collection(path)
+        except (OSError, ValueError):
+            self.pets = []
+            self.error = "Couldn’t read pet-collection.json. The saved file is protected."
+
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(9)
+        heading = QHBoxLayout()
+        self.title = text("", "crop")
+        self.title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.title.setFixedHeight(25)
+        self.matches = TalentDots()
+        heading.addWidget(self.title, 1)
+        heading.addWidget(self.matches)
+        box.addLayout(heading)
+        self.view = QScrollArea()
+        self.view.setFrameShape(QFrame.NoFrame)
+        self.view.setWidgetResizable(True)
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        box.addWidget(self.view)
+        self.note = text("", "tileNote", True)
+        actions = QHBoxLayout()
+        self.legend = QWidget()
+        keys = QHBoxLayout(self.legend)
+        keys.setContentsMargins(0, 0, 0, 0)
+        keys.setSpacing(5)
+        for color, label in TALENT_MARKS:
+            keys.addWidget(Dot(color))
+            keys.addWidget(text(label, "tileNote"))
+            keys.addSpacing(7)
+        self.primary = button("launch", "Scan collection", self.primary_action)
+        self.primary.setFixedHeight(36)
+        self.train = button("launch", "Train", lambda: self.cancel() if self.worker else
+                            self.start(training_id=self.step["trainingId"]))
+        self.train.setFixedHeight(36)
+        self.train.setToolTip("Equip the Guide pet and stop at Grumpy Gobblers level selection. F8 stops setup.")
+        self.train.hide()
+        self.partner = button("launch", "Find Partner", lambda: self.cancel() if self.worker else
+                              self.start(partner_id=self.step["partnerId"]))
+        self.partner.setFixedHeight(36)
+        self.partner.hide()
+        actions.addWidget(self.legend)
+        actions.addWidget(self.note)
+        actions.addStretch(1)
+        actions.addWidget(self.primary)
+        actions.addWidget(self.partner)
+        actions.addWidget(self.train)
+        self.actions = actions
+        actions.addStretch(0)
+        box.addLayout(actions)
+
+    def primary_action(self):
+        if self.worker:
+            self.cancel()
+        elif self.tree:
+            self.parentWidget().switch("Guide")
+        elif self.guide and not self.goal:
+            self.parentWidget().switch("Goal")
+        elif self.guide:
+            pet = self.review
+            self.list_pets()
+            if pet:
+                self.detail(pet)
+        elif self.selected:
+            self.guide_requested.emit()
+        else:
+            self.start()
+
+    def recolor(self, colors):
+        for mark in self.findChildren(Dot) + self.findChildren(Portrait):
+            mark.recolor(colors)
+
+    def message(self, value):
+        self.note.setText(value)
+        self.note.setVisible(bool(value))
+        self.legend.setVisible(bool(not value and self.pets and self.goal and
+                                    not self.selected and not self.guide and not self.tree))
+
+    def list_pets(self):
+        self.selected = None
+        if self.guide:
+            self.parentWidget().switch("Collection")
+        else:
+            self.render()
+
+    def detail(self, pet):
+        self.gallery_scroll = self.view.verticalScrollBar().value()
+        self.selected = pet
+        self.render()
+
+    def render(self):
+        content = QWidget(self.view.viewport())
+        box = QVBoxLayout(content)
+        detail = bool(self.selected and not self.guide)
+        box.setContentsMargins(0, 0, 7 if detail else 0, 0)
+        box.setSpacing(6)
+        self.title.setVisible(detail)
+        self.matches.setVisible(detail and self.goal is not None)
+        height = min(504, self.screen().availableGeometry().height() - 230)
+        self.view.setFixedHeight(438 if self.guide else height - (34 if detail else 0))
+        self.actions.setStretch(self.actions.count() - 1, int(self.guide))
+        self.primary.setEnabled(not self.error or self.guide)
+        self.train.hide()
+        self.partner.hide()
+        self.primary.setText("Collection" if self.guide else "View guide" if detail else "Scan collection")
+        self.primary.setToolTip("" if detail or self.guide else
+                                "Opens Pets and selects Talents. Leave the keyboard and mouse free. F8 stops the scan.")
+        self.message(self.error or (
+            f"{self.result['title']} · {self.result['detail']}"
+            if self.result and not detail and not self.guide else ""))
+        if self.tree:
+            self.primary.setText("View guide")
+            self.primary.setToolTip("")
+            self.message(self.family_error)
+            records = self.family.project(self.goal)
+            if not records:
+                section(box, "No hatches yet", "Record a hatch in the desktop Family tree.")
+            for h in reversed(records):
+                kiosk = isinstance(h.second, str)
+                second = self.family.kiosk[h.second] if kiosk else h.second
+                section(box, h.child.name, f"{h.first.name} × {second.name}" +
+                        (" (kiosk)" if kiosk else "") + f" · {h.day}")
+            box.addStretch()
+        elif self.guide:
+            self._guide(box)
+        elif detail:
+            self._detail(box, self.selected)
+            box.addStretch()
+        elif self.pets:
+            self._gallery(box)
+            box.addStretch()
+        else:
+            self._step(box, "Scan your pets", "Enter the world with your wizard. The scanner opens Pets for you.")
+        self.view.setWidget(content)
+        if not self.guide and not detail:
+            self.view.verticalScrollBar().setValue(self.gallery_scroll)
+        self.recolor(getattr(self.window(), "colors", DARK))
+        self.detail_changed.emit()
+
+    def _gallery(self, box):
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 4, 0, 4)
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(11)
+        for col in range(3):
+            grid.setColumnStretch(col, 1)
+        entries = ([(r.pet, r) for r in rank_collection(self.pets, self.goal)] if self.goal
+                   else [(pet, None) for pet in self.pets])
+        for i, (pet, match) in enumerate(entries):
+            tile = button("petTile", "", lambda checked, p=pet: self.detail(p))
+            tile.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            tile.setFixedHeight(158)
+            layout = QVBoxLayout(tile)
+            layout.setContentsMargins(0, 0, 0, 3)
+            layout.setSpacing(4)
+            photo = Portrait(portrait_path(self.path, pet), 120, square=True)
+            layout.addWidget(photo, 0, Qt.AlignCenter)
+            name = text(pet.name, "petName")
+            name.ensurePolished()
+            name.setText(name.fontMetrics().elidedText(pet.name, Qt.ElideRight, 125))
+            layout.addWidget(name, 0, Qt.AlignCenter)
+            info = [pet.name, pet.body + " · " + pet.age]
+            if match:
+                marks = TalentDots()
+                marks.show_match(match)
+                layout.addWidget(marks, 0, Qt.AlignCenter)
+                place = f"Rank {match.place}" if match.place else "Unranked"
+                info.append(f"{place} · {marks.accessibleName()}")
+            tile.setToolTip("\n".join(info))
+            tile.setAccessibleName(". ".join(info))
+            for child in tile.findChildren(QWidget):
+                child.setAttribute(Qt.WA_TransparentForMouseEvents)
+            grid.addWidget(tile, i // 3, i % 3)
+        box.addLayout(grid)
+
+    def _detail(self, box, pet):
+        self.title.setText(pet.name)
+        self.title.setToolTip(pet.name)
+        entry = assess(pet, self.goal, include_jewel=True) if self.goal else None
+        if entry:
+            self.matches.show_match(entry)
+        pair(box, pet.body, pet.age)
+        pair(box, "Experience", pet.experience_label)
+        pair(box, "Jewel", pet.socket)
+        divider(box)
+        pair(box, "Training", "Current / cap     ·     Goal")
+        base = pet.base_caps()
+        for i, key in enumerate(ATTRIBUTES):
+            target = self.goal.caps[i] if self.goal else "—"
+            pair(box, key, f"{pet.trained[i]} / {pet.caps[i]}      ·      {target}")
+        divider(box)
+        pair(box, "Full talent view" if pet.pool else "Manifested talents", f"{len(pet.talents)} of 5 revealed")
+        goal_names = {v.casefold() for v in entry.matches} if entry else set()
+        for i, item in enumerate(pet.pool or pet.talents):
+            hidden = item in RARITIES
+            status = "Hidden" if hidden else ("Matches" if item.casefold() in goal_names else "Outside goal")
+            pair(box, f"{i+1:02}    {item}", status if self.goal or hidden else "Revealed",
+                 "muted" if hidden else "petGood" if status == "Matches" else "petOffGoal" if self.goal else "caption")
+        if not pet.pool:
+            box.addWidget(text("Scan Full Talent View to see all ten slots.", "tileNote"))
+        elif entry and entry.missing and len(pet.talents) < 5:
+            self._pool(box, entry)
+        if self.goal and base:
+            section(box, "If the goal talents were trained at these caps",
+                    summary(bonuses(base, self.goal.slots), pet.body))
+
+    def _step(self, box, heading, detail, pets=(), backups=()):
+        self.step = dict(heading=heading, detail=detail,
+                         pets=[self.pets.index(pet) for pet in pets],
+                         backups=[self.pets.index(r.pet) for r in backups])
+        box.addStretch()
+        images = QHBoxLayout()
+        images.setSpacing(12)
+        images.addStretch()
+        if not pets:
+            images.addWidget(Portrait(None, 96))
+        for pet in pets:
+            images.addWidget(Portrait(portrait_path(self.path, pet), 114 if len(pets) > 1 else 144))
+        images.addStretch()
+        box.addLayout(images)
+        box.addSpacing(14)
+        lines = [(heading, "statValue"), (detail, "plantCaption")]
+        if backups:
+            lines.append(("Keep as backups" if len(backups) > 1 else "Keep as a backup", "overviewTitle"))
+            lines.extend((f"{r.pet.name} · {r.pet.age}", "plantCaption") for r in backups)
+        for value, style in lines:
+            field = text(value, style, True)
+            field.setFixedWidth(345)
+            field.setAlignment(Qt.AlignCenter)
+            box.addWidget(field, 0, Qt.AlignHCenter)
+            field.ensurePolished()
+            field.setFixedHeight(field.heightForWidth(field.width()))
+        box.addStretch()
+
+    def breeding_plan(self, *, project=None):
+        goal = project or self.goal
+        if not goal or self.family_error:
+            return None
+        ranked = rank(self.pets, goal)
+        members = self.family.members(goal)
+        if members:
+            # A hatch record proves lineage, not suitability. Include clean
+            # matches from other lines, but don't adopt unrelated babies.
+            ranked = [r for r in ranked if r.pet.key in members or
+                      (r.same_body and r.matches and not r.outside)]
+        return recommend(ranked, goal, None if project else self.selected,
+                         donors=self.family.donors(goal)) if ranked else None
+
+    def _training_id(self, plan):
+        # Bind the rendered action to the specific goal, pet reading and destination age.
+        return sha256(repr((self.goal, plan.parent.pet, plan.target)).encode()).hexdigest()
+
+    def _partner_id(self, plan):
+        if (not plan or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
+                or self.goal not in getattr(self.parentWidget(), "builds", ())):
+            return None
+        parent = plan.parent.pet
+        body = search_body(self.goal, parent, self.family.donors(self.goal))
+        if body:
+            return sha256(repr((self.goal, parent, body)).encode()).hexdigest()
+
+    def _guide(self, box):
+        goal = self.goal
+        self.review = None
+        if not goal:
+            self.primary.setText("Choose goal")
+            self._step(box, "Choose a goal", "Select a body and five talents to get started.")
+            return
+        if not self.pets:
+            self._step(box, "Scan your pets", "Open Collection to scan your Pets menu.")
+            return
+        if self.family_error:
+            self._step(box, "Check your family tree", self.family_error)
+            return
+        plan = self.breeding_plan()
+        if not plan:
+            self._step(box, "Rescan your project pets", "No saved family members are in this collection.")
+            return
+        members = self.family.members(goal)
+        if self.selected and plan.parent.pet != self.selected:
+            self._step(box, f"{self.selected.name} is outside this project",
+                       "Return to the project plan to see the recommended pet.", (self.selected,))
+            return
+        pet = plan.parent.pet
+        if plan.route == "fresh":
+            self._step(box, f"Find your goal body · {goal.body}",
+                       "Check that you can receive this body. For an exclusive, you must have owned it before.")
+            return
+        self.review = pet
+        self.primary.setText("View pet")
+        if plan.route == "pair":
+            other = plan.pair.second.pet
+            detail = ("Keep both parents at their current ages. " if members else "")
+            detail += f"Train the baby to {plan.target}. Stop at the first off-goal talent."
+            if plan.pair.missing:
+                detail += " Unconfirmed in this pair — " + ", ".join(plan.pair.missing) + "."
+            self._step(box, f"Hatch {pet.name} with {other.name}", detail, (pet, other))
+            self.primary.setText("View collection")
+            self.review = None
+        elif plan.route == "kiosk":
+            if plan.donor:
+                detail = (f"Check whether {plan.donor.name} is available and the hatch can keep "
+                          f"{goal.body}. Train the baby toward {plan.target}, stopping on a mismatch.")
+            else:
+                detail = (f"Search the kiosk for {' + '.join(plan.search)}. Prefer another {goal.body} or a "
+                          "donor whose body you can’t receive. Train the baby to Adult.")
+            self._step(box, f"Hatch with {pet.name}", detail, (pet,))
+        elif plan.route == "verify":
+            self._step(box, f"Check {pet.name}", "Verify the socket, stat caps and talent names.", (pet,))
+        elif plan.route == "train":
+            detail = "Rescan after each talent. Stop on a mismatch."
+            if plan.donor:
+                fit = plan.parent.fit
+                options = [name for name, slots in fit.slots if slots] if fit else plan.parent.missing
+                aim = "Aim for " + " or ".join(options) + ". " if 0 < len(options) <= 2 else ""
+                detail = (aim + f"If training misses, check the kiosk for {plan.donor.name}.")
+                if pet.socket == "Unknown":
+                    detail += " Confirm the hidden socket in regular view."
+            self._step(box, f"Train {pet.name} to {plan.target}", detail, (pet,), plan.backups)
+            if not self.error:
+                self.step["preview"] = "Preview only · Equips this pet and stops at Grumpy Gobblers level selection."
+                self.message(self.step["preview"])
+                self.step["trainingId"] = self._training_id(plan)
+                self.train.setText(f"Train {pet.name}")
+                self.train.show()
+        elif plan.route == "keep":
+            detail = ("Keep this parent available in case training fails." if plan.parent in plan.backups
+                      else "Follow the collection plan before investing more snacks here.")
+            self._step(box, f"Keep {pet.name} at {pet.age}", detail, (pet,))
+        elif plan.route == "stop":
+            self._step(box, f"Stop training {pet.name}",
+                       "Outside this goal — " + ", ".join(plan.parent.outside) + ".", (pet,))
+        else:
+            _, action = plan.parent.advice(goal, None)
+            self._step(box, f"{pet.name} matches all five", action, (pet,))
+        partner_id = self._partner_id(plan)
+        if partner_id:
+            self.step["partnerId"] = partner_id
+            self.step["partnerName"] = pet.name
+            self.partner.setToolTip(f"Compare Sparkling Elves for {pet.name}. No hatch. F8 stops.")
+            self.partner.show()
+
+    @staticmethod
+    def _pool(box, entry):
+        if not entry.pet.pool:
+            return
+        divider(box)
+        fit = entry.fit
+        if fit is None:
+            section(box, "Pool comparison unavailable", "Check the scan and talent names. Only supported talents with consistent order can be compared.")
+            return
+        box.addWidget(text(f"Possible slots on {entry.pet.name}", "overviewTitle", True))
+        for talent, slots in fit.slots:
+            pair(box, talent, ", ".join(map(str, slots)) if slots else "No compatible slot",
+                 "caption" if slots else "petBelow")
+        message = "These slots are possibilities only. Hidden talents are unconfirmed."
+        box.addWidget(text(message, "tileNote", True))
+
+    def record(self, event, **fields):
+        """Keep only the latest scan. Never write worker payloads or image bytes here."""
+        try:
+            self.report.parent.mkdir(parents=True, exist_ok=True)
+            with self.report.open("w" if event == "start" else "a", encoding="utf-8") as stream:
+                entry = dict(time=timestamp(), event=event, verified=len(self.pending), **fields)
+                stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        except OSError:
+            pass  # A diagnostic file must not prevent scanning or saving pets.
+
+    def report_progress(self, message):
+        if not self.training and not self.searching:
+            self.message(message)
+        self.record("step", message=message)
+        self.progress.emit(message)
+
+    def start(self, *, training_id=None, partner_id=None):
+        if self.worker or self.error:
+            return
+        train = training_id is not None
+        search = partner_id is not None
+        if search:
+            if train or not self.guide or self.step.get("partnerId") != partner_id:
+                return
+            plan = self.breeding_plan()
+            if self._partner_id(plan) != partner_id:
+                self.render()
+                return
+            request = dict(goal=asdict(self.goal), parent=asdict(plan.parent.pet))
+            self.partner.setText("Stop   F8")
+            self.train.setEnabled(False)
+            self.primary.setEnabled(False)
+        elif train:
+            if not self.guide or self.step.get("trainingId") != training_id:
+                return
+            plan = self.breeding_plan()
+            if not plan or plan.route != "train" or self._training_id(plan) != training_id:
+                self.render()
+                return
+            self.trainee = plan.parent.pet
+            self.train.setText("Stop   F8")
+            self.partner.setEnabled(False)
+            self.primary.setEnabled(False)
+        self.training = train
+        self.searching = search
+        self.search_id = partner_id
+        self.partners = self.search_result = None
+        self.train_result = None
+        task = "kiosk" if search else "train" if train else "scan"
+        self.report = self.path.with_name(f"pet-{task}-latest.jsonl")
+        if not train and not search:
+            self.result = None
+            self.primary.setToolTip("Stop scanning")
+            self.primary.setText("Stop   F8")
+        self.canceling = False
+        self.pending = []
+        self.portraits = {}
+        self.view.setDisabled(True)
+        self.problem = ""
+        self.stop_reason = ""
+        self.complete = False
+        self.record("start", collection=len(self.pets))
+        worker = QProcess(self)
+        self.worker = worker
+        worker.setWorkingDirectory(str(ROOT))
+        worker.readyReadStandardOutput.connect(self.read_output)
+        worker.finished.connect(self.finished)
+        worker.errorOccurred.connect(self.failed)
+        python = Path(sys.executable)
+        if python.name.lower() == "pythonw.exe":
+            python = python.with_name("python.exe")
+        self.busy.emit(True)
+        self.report_progress("Looking for Wizard101…")
+        args = ["-u", "-m", "tools.pet_collection", "--launcher", "--live"]
+        if train:
+            args.extend(("--train", json.dumps(asdict(self.trainee))))
+        elif search:
+            args.extend(("--partner", json.dumps(request)))
+        worker.start(str(python), args)
+
+    def cancel(self):
+        if self.worker and not self.canceling:
+            self.canceling = True
+            self.worker.write(b"STOP\n")
+            self.report_progress("Stopping…")
+            if not self.training:
+                self.primary.setEnabled(False)
+
+    def read_output(self):
+        while self.worker and self.worker.canReadLine():
+            try:
+                line = json.loads(bytes(self.worker.readLine()))
+                if "progress" in line and not self.canceling:
+                    self.report_progress(line["progress"])
+                if self.training and "movement" in line:
+                    self.record("movement", step=line["movement"])
+                if self.searching and "search" in line:
+                    self.record("search", step=line["search"])
+                if self.searching and "partners" in line:
+                    self.partners = line["partners"]
+                if not (self.training or self.searching) and "pet" in line:
+                    pet = Pet.decode(line["pet"])
+                    self.pending.append(pet)
+                    if line.get("portrait"):
+                        self.portraits[pet.key] = b64decode(line["portrait"], validate=True)
+                    self.record("verified", name=pet.name, portrait=pet.key in self.portraits,
+                                xp_read=pet.has_xp, socket_read=pet.socket != "Unknown")
+                if "error" in line:
+                    self.problem = line["error"]
+                    self.stop_reason = line.get("reason", "")
+                    self.record("error", message=self.problem, reason=self.stop_reason)
+                if line.get("complete"):
+                    self.complete = True
+            except (ValueError, TypeError, AttributeError):
+                self.problem = "Couldn’t verify the worker output."
+
+    def failed(self, error):
+        if error == QProcess.FailedToStart:
+            self.problem = ("Couldn’t start the kiosk search." if self.searching else
+                            "Couldn’t start training." if self.training else "Couldn’t start the scanner.")
+            self.finished(-1)
+
+    def _finish_search(self, code):
+        self.partner.setText("Find Partner")
+        self.primary.setEnabled(True)
+        if self.canceling or self.problem == "Search stopped.":
+            level, title, detail = "warning", "Search stopped", self.stop_reason or "No hatch made."
+        elif self.problem or code or not self.complete or not self.partners:
+            level, title = "error", "Search incomplete"
+            detail = self.problem or "Couldn’t verify the final comparison."
+        else:
+            found = self.partners
+            best = found["top"][0]
+            level = "success" if best["verdict"] == "Good hatch" else "warning"
+            title = f"{best['name']} · {best['matches']}/5"
+            detail = f"{found['parent']} · {best['verdict']} · {found['checked']} checked. No hatch made."
+            self.record("ranked", **found)
+        self.search_result = dict(level=level, title=title, detail=detail)
+        self.message(f"{title} · {detail}")
+        self.record("finish", exit_code=code, **self.search_result)
+        self.busy.emit(False)
+        self.searching = False
+
+    def finished(self, code):
+        if self.worker is None:
+            return
+        self.read_output()
+        self.worker.deleteLater()
+        self.worker = None
+        self.view.setEnabled(True)
+        self.train.setEnabled(True)
+        self.partner.setEnabled(True)
+        if self.searching:
+            self._finish_search(code)
+            return
+        if self.training:
+            self.train.setText(f"Train {self.trainee.name}")
+            self.primary.setEnabled(True)
+            if self.canceling or self.problem == "Training stopped.":
+                level, title = "warning", "Training stopped"
+                detail = self.stop_reason or ("Launcher requested a stop." if self.canceling
+                                              else "Check the current game screen.")
+            elif self.problem or code or not self.complete:
+                level, title = "error", "Training incomplete"
+                detail = self.problem or "The training worker exited unexpectedly."
+            else:
+                level, title = "success", f"{self.trainee.name} equipped"
+                detail = "Grumpy Gobblers ready. No energy spent."
+            self.train_result = dict(level=level, title=title, detail=detail)
+            self.record("finish", exit_code=code, **self.train_result)
+            self.busy.emit(False)
+            self.training = False
+            return
+        count = len(self.pending)
+        conflicts = {}
+        stopped = self.canceling or self.problem == "Scan stopped."
+        if count:
+            try:
+                self.pets = merge_collection(self.path, self.pending, conflicts=conflicts)
+            except (OSError, ValueError):
+                self.problem = "Couldn’t save. Check the collection file and duplicate pet names."
+                stopped = False
+                count = 0
+            else:
+                if conflicts:
+                    count -= len(conflicts)
+                    skipped = [p for p in self.pending if p.key in conflicts]
+                    for pet in skipped:
+                        self.record("conflict", name=pet.name, body=pet.body, reason=conflicts[pet.key])
+                    first = skipped[0]
+                    warning = f"Kept saved {first.name} · {conflicts[first.key]}."
+                    if len(skipped) > 1:
+                        warning += f" {len(skipped)} conflicts in the scan log."
+                    self.problem = f"{warning} {self.problem}".strip()
+                    stopped = False
+                for pet in self.pending:
+                    if pet.key not in conflicts and pet.key in self.portraits:
+                        try:
+                            save_portrait(self.path, pet, self.portraits[pet.key])
+                        except OSError:
+                            self.problem = "Couldn’t save all portraits."
+                            stopped = False
+        self.portraits.clear()
+        saved = f"{count} pet{'s' if count != 1 else ''} saved."
+        missing = [p.name for p in self.pending if not p.has_xp and p.key not in conflicts] if count else []
+        if missing:
+            who = missing[0] if len(missing) == 1 else f"{len(missing)} pets"
+            saved += f" Couldn’t update XP for {who}."
+        if stopped:
+            level, title, detail = "warning", "Scan stopped", saved
+        elif self.problem or code or not self.complete or not count:
+            reason = self.problem or ("No pets were read." if self.complete else "The scanner exited unexpectedly.")
+            level, title, detail = "error", "Scan incomplete" if count else "Scan failed", f"{saved} {reason}"
+        else:
+            level, title, detail = "success", "Scan complete", saved
+        self.result = dict(level=level, title=title, detail=detail)
+        self.record("finish", exit_code=code, saved=count, **self.result)
+        self.render()
+        self.busy.emit(False)

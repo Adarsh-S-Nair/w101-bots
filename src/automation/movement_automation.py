@@ -17,8 +17,9 @@ from config import config
 class MovementAutomation(AutomationBase):
     """Handles player movement and navigation based on garden configuration"""
     
-    def __init__(self, ui_detector, config=None):
+    def __init__(self, ui_detector, config=None, *, wait=None):
         super().__init__(ui_detector)
+        self.wait = wait or time.sleep
         self.garden_config = None
         if config:
             self.garden_config = config
@@ -102,7 +103,7 @@ class MovementAutomation(AutomationBase):
                     return ActionResult.failure_result(f"Pattern command failed: {command}")
                 
                 # Small delay between commands
-                time.sleep(0.1)
+                self.wait(0.1)
             
             logger.info(f"Pattern '{pattern_name}' executed successfully")
             return ActionResult.success_result(f"Pattern '{pattern_name}' executed successfully")
@@ -132,9 +133,12 @@ class MovementAutomation(AutomationBase):
             logger.info(f"Pressing key '{key}' for {duration} seconds")
             
             # Press and hold the key
-            pyautogui.keyDown(key)
-            time.sleep(duration)
-            pyautogui.keyUp(key)
+            self.wait(0)
+            try:
+                pyautogui.keyDown(key)
+                self.wait(duration)
+            finally:
+                pyautogui.keyUp(key)
             
             logger.info(f"Successfully pressed key '{key}' for {duration} seconds")
             return ActionResult.success_result(f"Pressed key '{key}' for {duration} seconds")

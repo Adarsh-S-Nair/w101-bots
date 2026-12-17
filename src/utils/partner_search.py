@@ -1,0 +1,215 @@
+"""Browse exclusive Sparkling Elves for a Guide parent. No hatch or equip actions."""
+from dataclasses import asdict
+
+from src.navigation import navigate
+from src.navigation.pavilion import HATCHMAKING_KIOSK
+from src.pet_builds import load_builds
+from src.pet_collection import load_collection
+from src.pet_family import Family
+from src.pet_strategy import rank_partner, search_body
+from src.utils import kiosk_screen as screen
+from src.utils.pet_kiosk import Comparison
+from src.utils.pet_menu import Unreadable
+from src.utils.pet_training import PavilionGame
+
+
+def saved_search(path, request):
+    """Revalidate the launcher's snapshots before activating the game."""
+    def matches(value, key):
+        data = {k: list(v) if isinstance(v, tuple) else v for k, v in asdict(value).items()}
+        return data == request[key]
+
+    goals = [g for g in load_builds(path) if matches(g, "goal")]
+    pets = [p for p in load_collection(path.with_name("pet-collection.json"))
+            if matches(p, "parent")]
+    if len(goals) != 1 or len(pets) != 1:
+        raise Unreadable("The goal or parent changed. Save the goal and reopen Guide.")
+    goal, parent = goals[0], pets[0]
+    donors = Family.load(path.with_name("pet-family.json")).donors(goal)
+    if search_body(goal, parent, donors) != "Sparkling Elf":
+        raise Unreadable("No verified exclusive route for this goal and parent.")
+    return goal, parent, donors
+
+
+class KioskGame(PavilionGame):
+    stopped_message = "Search stopped."
+
+    def choose(self, page, action):
+        # Only header arrows on comparison pages. A live re-read after moving
+        # catches a changed client screen, a relocated control or a new pet.
+        detect = screen.comparison if page.comparison else (
+            screen.home if page.state == "home" else screen.catalog)
+        point = page.target(action)
+        target = tuple(a+b for a, b in zip(self.area, point))
+        self.move(target, seconds=.12)
+        # One retry for the highlight animation. Never repeat a mouse-down.
+        for delay in (.05, .12):
+            self.wait(delay)
+            live = detect(self.frame())
+            if live and action in live.controls:
+                break
+        else:
+            raise Unreadable(f"Couldn’t verify {action} under the pointer.")
+        if live.target(action) != point:
+            raise Unreadable(f"The kiosk moved before {action}.")
+        if page.state != live.state and action not in ("Exclusive Pets", "Sparkling Elf"):
+            raise Unreadable(f"The kiosk selection changed before {action}.")
+        self._click_at_cursor(target)
+        self._confirm_release(action)
+        # Move off controls so hover highlights and tooltips never drive paging.
+        offset = -70 if action == "Browse by Type" else 65
+        self.move((target[0], target[1] + round(offset*page.scale)), seconds=.06)
+
+
+def _wait(game, detect, label, previous=None):
+    last = None
+    for _ in range(18):
+        game.wait(.09)
+        page = detect(game.frame())
+        if page and (previous is None or page.state != previous.state):
+            if last == page.state:
+                return page
+            last = page.state
+        else:
+            last = None
+    raise Unreadable(f"Couldn’t confirm {label}. Check the kiosk and try again.")
+
+
+def _open_catalog(game, report, trace):
+    frame = game.frame()
+    catalog = screen.catalog(frame)
+    if catalog:
+        return catalog
+    home = screen.home(frame)
+    if not home:
+        if screen.comparison(frame):
+            raise Unreadable("Go back to Browse Pets so I can verify the Pet Tome first.")
+        navigate(game, HATCHMAKING_KIOSK, report=report, trace=trace)
+        report("Opening the Hatchmaking Kiosk…")
+        if not HATCHMAKING_KIOSK.arrived(game.frame()):
+            raise Unreadable("The Hatchmaking Kiosk prompt disappeared.")
+        game.interact()
+        home = _wait(game, screen.home, "Hatchmaking")
+    report("Opening Browse Pets…")
+    game.choose(home, "Browse Pets")
+    return _wait(game, screen.catalog, "Browse Pets")
+
+
+def _find_elf(game, page, report):
+    if not page.state[0]:
+        report("Opening Exclusive Pets…")
+        game.choose(page, "Exclusive Pets")
+        page = _wait(game, screen.catalog, "Exclusive Pets", page)
+    # Start from any catalog page. Search forward, then back if necessary.
+    direction = "next page"
+    for i in range(20):
+        if not page.state[0]:
+            raise Unreadable("Couldn’t verify the Exclusive Pets tab.")
+        if "Sparkling Elf" in page.controls:
+            if not page.state[1]:
+                game.choose(page, "Sparkling Elf")
+                page = _wait(game, screen.catalog, "the Sparkling Elf selection", page)
+            if "Browse by Type" not in page.controls:
+                raise Unreadable("Couldn’t verify Sparkling Elf is absent from your Pet Tome. Check body eligibility.")
+            report("Sparkling Elf · In Pet Tome? No")
+            game.choose(page, "Browse by Type")
+            return _wait(game, screen.comparison, "the two kiosk Talents panels")
+        if direction not in page.controls:
+            direction = "previous page"
+            if direction not in page.controls:
+                break
+        report(f"Looking for Sparkling Elf · {i+1} pages checked")
+        game.choose(page, direction)
+        page = _wait(game, screen.catalog, "another Exclusive Pets page", page)
+    raise Unreadable("Couldn’t find Sparkling Elf in Exclusive Pets.")
+
+
+def _select_parent(game, page, parent, report):
+    seen = set()
+    report(f"Finding {parent.name} in My Pet…")
+    for _ in range(100):
+        key = page.comparison.signature(0)
+        if key in seen:
+            break
+        seen.add(key)
+        if page.comparison.owned_key() == parent.key:
+            own = page.comparison.owned()
+            if ((own.name.casefold(), own.body.casefold()) == parent.key
+                    and own.displayed_stats == parent.caps and set(own.talents) == set(parent.talents)):
+                return page, own
+            raise Unreadable(f"{parent.name}’s stats or talents changed. Rescan this pet.")
+        game.choose(page, "next parent")
+        page = _wait(game, screen.comparison, "the next owned pet", page)
+    raise Unreadable(f"Couldn’t find {parent.name} in My Pet.")
+
+
+def _scan(game, page, own, goal, donors, report, trace, limit=150):
+    owned = page.comparison.signature(0)
+    order, results = [], []
+    skipped = 0
+    end = "scan limit"
+    for index in range(limit):
+        signature = page.comparison.signature(0)
+        if signature != owned:
+            # A one-pixel shift of either tab can change the normalized crop.
+            if page.comparison.owned() != own:
+                raise Unreadable("The selected parent changed during the search.")
+            owned = signature
+        key = page.comparison.signature(1)
+        if order and order[0] == key:
+            end = "first listing repeated"
+            break
+        order.append(key)
+        try:
+            donor = page.comparison.donor()
+        except Unreadable:
+            skipped += 1
+            report(f"Listing {index+1} unreadable · Skipping")
+            if skipped >= 3 and not results:
+                raise Unreadable("Couldn’t verify Sparkling Elf listings. Check the Talents panels.")
+        else:
+            if donor.body != "Sparkling Elf":
+                raise Unreadable("The kiosk left Sparkling Elf. Search stopped.")
+            priority, perfect, row = rank_partner(Comparison(own, donor), goal, donors)
+            results.append((priority, index, donor, row))
+            trace(listing=index+1, **row)
+            report(f"{index+1} · {donor.name} · {row['matches']}/5 · {row['verdict']}")
+            if perfect:
+                end = "full coverage and max stats"
+                break
+        if "next donor" not in page.controls:
+            end = "no next arrow"
+            break
+        if index + 1 < limit:
+            game.choose(page, "next donor")
+            page = _wait(game, screen.comparison, "a different kiosk pet", page)
+    if not results:
+        raise Unreadable("No readable kiosk pets found.")
+    results.sort(key=lambda item: item[0], reverse=True)
+    _, best, winner, row = results[0]
+    if index != best:
+        report(f"Returning to {winner.name}…")
+    # Once the list wraps we're already at position zero. Take the shorter
+    # way back, but verify each listing in case the kiosk refreshed.
+    forward = index == len(order) and best < index-best
+    steps = range(1, best+1) if forward else range(index-1, best-1, -1)
+    for step in steps:
+        game.choose(page, "next donor" if forward else "previous donor")
+        page = _wait(game, screen.comparison, "the expected donor", page)
+        if ((page.comparison.signature(0) != owned and page.comparison.owned() != own)
+                or page.comparison.signature(1) != order[step]):
+            raise Unreadable("Kiosk order changed while returning. Run Find Partner again.")
+    current = _wait(game, screen.comparison, "the final pairing")
+    if current.comparison.read() != Comparison(own, winner):
+        raise Unreadable("The final comparison changed. Check both pets.")
+    game.wait(0)
+    return dict(parent=own.name, checked=len(order), skipped=skipped, end=end,
+                top=[entry[3] for entry in results[:3]])
+
+
+def find_partner(game, goal, parent, donors, report, trace):
+    catalog = _open_catalog(game, report, trace)
+    page = _find_elf(game, catalog, report)
+    page, own = _select_parent(game, page, parent, report)
+    report(f"Comparing Sparkling Elves for {own.name}…")
+    return _scan(game, page, own, goal, donors, report, trace)

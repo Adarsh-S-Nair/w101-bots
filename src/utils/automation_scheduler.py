@@ -64,13 +64,25 @@ class AutomationScheduler:
         if plant_history:
             latest_status = plant_history[0]  # Most recent
             plant_name = latest_status.get("plant_name", "Unknown")
-            current_stage = latest_status.get("current_stage", "Unknown")
-            time_to_next = latest_status.get("time_to_next_hours", 0)
-            
-            if time_to_next <= 0:
-                recommendations.append(f"Plant {plant_name} is ready for harvest (stage: {current_stage})")
-            else:
-                recommendations.append(f"Plant {plant_name} will be ready in {time_to_next:.1f} hours (stage: {current_stage})")
+            current_stage = latest_status.get("current_stage") or "unknown"
+            target = latest_status.get("next_stage")
+            hours = latest_status.get("time_to_next_hours")
+            if latest_status.get("condition") in ("Wilting", "Dead"):
+                recommendations.append(f"Check {plant_name} now. Last condition was {latest_status['condition']}.")
+            elif current_stage.lower() == "elder":
+                recommendations.append(f"{plant_name} reached Elder at the last check.")
+            elif target and isinstance(hours, (float, int)) and latest_status.get("progress") is not None:
+                # The stored interval was measured at the last observation, not now.
+                try:
+                    observed = datetime.fromtimestamp(latest_status["observed_at"])
+                    due = observed + timedelta(hours=hours)
+                except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                    due = None
+                if due:
+                    recommendations.append(f"{plant_name}: estimated {target.title()} transition {due:%Y-%m-%d %H:%M}.")
+            needs = latest_status.get("needs") or ()
+            if any(need != "None currently" for need in needs) or latest_status.get("pests") == "Present":
+                recommendations.append("Check for unresolved needs or pests before waiting for the next stage.")
         else:
             recommendations.append("No recent plant status data available")
         
@@ -83,12 +95,13 @@ class AutomationScheduler:
             plant_history = self.gardening_tracker.get_plant_status_history(limit=50)
             execution_history = self.gardening_tracker.get_execution_history(limit=10)
             current_time = datetime.now()
+            next_run = self.gardening_tracker.get_next_run_time()
             
             schedule = {
                 "current_time": current_time.isoformat(),
                 "plant_status_history": plant_history,
                 "execution_history": execution_history,
-                "next_run_time": self.gardening_tracker.get_next_run_time().isoformat() if self.gardening_tracker.get_next_run_time() else None,
+                "next_run_time": next_run.isoformat() if next_run else None,
                 "should_run_now": self.gardening_tracker.is_time_to_run()
             }
             

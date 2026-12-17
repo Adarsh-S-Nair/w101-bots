@@ -1,0 +1,758 @@
+# W101 Bot Launcher
+
+On Windows, double-click **Launch W101.bat**. The launcher uses the project's
+`venv` or `.venv` and opens on **Home**. Selecting a dashboard row opens its
+section without starting a bot. Gardening Auto-run keeps its existing schedule.
+Use the left navigation to switch between **Home**, **Trivia**, **Gardening**,
+**Farming** and **Pets**. Drag the top bar to move the window. The main screens
+use React inside Qt WebEngine. Everything loads from the local build without a
+web server. Windows account settings, garden debug tools, compact monitors
+and interactive sign-in prompts stay in Qt. Credentials never enter React.
+Click the gear to manage the shared account and choose **Dark**, **Light**
+or **System**. Theme changes save immediately. In settings, **×** or **Esc**
+returns to the selected bot and clears unsaved credentials.
+
+With one windowed or borderless Wizard101 client focused and the launcher idle,
+press **Shift+Tab** to open the launcher over the dimmed game. Press it again or
+click the dimmed area to return. Drag the launcher title bar to move it within
+the game, or double-click the bar to center it. The overlay remembers its own
+position separately from the desktop window and small widget. Starting a bot
+also closes the overlay.
+Another program using the same shortcut or exclusive fullscreen can prevent it
+from opening.
+
+Hold **Ctrl** in Wizard101 and drag a live widget. Release the mouse to save.
+Pet notices, scans, Gardening and Farming share the position relative to the
+game window. Release Ctrl to resume click-through. Trivia keeps its separate
+top-right position. When no widget is showing, **Settings → In-game widget →
+Move widget** opens a preview. Right-click the preview to cancel or use
+**Reset** for the default position partway down the right edge.
+
+Press **Ctrl+R** with the idle launcher focused to reload the latest files
+saved in this project, including the compiled React bundle. The launcher returns
+to the same section and window position. From the overlay, **Ctrl+R** reopens
+the overlay over the same visible Wizard101 window, including the active Pets
+tab and saved goal. If that game closes, is minimized or can’t be identified,
+the launcher opens normally. A regular launch still opens on Home.
+Reload leaves running bots and debug sessions alone. Save or
+clear account edits first. The shortcut does not pull changes from GitHub.
+
+## Background observation
+
+Energy and Pets share a single observer in the React launcher. Each has its
+own switch. The observer stops when both are off. When the game is closed it
+checks again after about five seconds. When the game is in the background it
+checks again after about two seconds. Only one focused, visible game client
+can supply screen regions. The observer sends no mouse or keyboard input.
+
+Readers due together share a window check and reuse identical regions within
+that pass. The observer keeps at most one read in progress per feature. A slow
+pet read leaves energy monitoring available. Pets checks about every 750 ms
+during play and every 250 ms on a visible Talents page. Text recognition runs
+only after the page settles. The pet reader pauses during manual collection
+scans, bot runs and gardening diagnostics. Energy can still read the garden HUD.
+
+## Energy
+
+Click the energy orb in the upper-right corner of **Home** to pause monitoring
+or set your energy maximum, regeneration rate, garden budget and next snack.
+Hover over the orb for its status. Choose **Regular gear** or **Energy gear**
+next to **Maximum energy** and enter the corresponding total from your character
+menu. Switch the preset when you change gear. The launcher never opens that menu.
+The liquid represents the fraction of the selected maximum. If the maximum is
+unknown or lower than the reading, only the number is shown.
+The React launcher checks about every five seconds
+while it is open, including when minimized. It samples only the lower-left and
+upper-center HUD regions of a single foreground Wizard101 client. It sends no
+input, saves no captures, and requires two matching readings from the same
+process. Numeric readings, times and settings stay in `energy.json` and
+`energy-gear.json` under `%LOCALAPPDATA%\W101 Bot Launcher`. This tracks one wizard at a time.
+Switching characters can replace the reading. Check your maximum after changing
+gear. The rate starts at 7m 30s per point. Switch to 10m when membership ends.
+
+Forecasts assume no spending after the last reading. The lightning bolt next to
+the Gardening timer shows the planned energy cost. Gardening and the energy
+orb show the projected balance or shortfall. A healthy Mature plot approaching
+Elder or an Elder harvest reserves 2 energy per seed (138 for 69 Couch Potatoes).
+Other care visits use the adjustable budget of 40 for Downpour, Flute Ensemble
+and Gusty Winds. Actual spending depends on which spells are needed. Change the
+plant count or care budget in the orb. The training estimate follows the
+Guide's trainee to the recommended age, cycling 40, 45 and 50 XP snacks with Skip
+Game and no bonuses. Enter updated XP for the session or scan the collection
+again. The planner leaves the collection, Auto-run and game controls alone.
+
+## Home and Trivia history
+
+Each gem on Home represents one trivia quiz. Gardening fills a vine as the
+last scan's estimated progress toward Elder advances. Farming shows the game
+session and selected run mode. When the Guide recommends training, Pets shows
+the current XP bar for the next age. Other steps show the recommended action.
+
+The energy orb shows the time until full at the selected regeneration rate,
+assuming no spending. Click it to see the Guide's training cost and finish estimate.
+When the cost exceeds the orb maximum, the countdown estimates the earliest
+finish across refills. Train before the orb fills to keep regeneration going.
+The estimate includes the next garden budget when it affects the finish time.
+If the garden itself is short, the countdown covers training only.
+
+Open **Trivia** and select **History**. The top arrows
+move through seven-day periods. Scroll through the runs in that week.
+Select a row for details and press **Esc** to return.
+
+The chart counts newly recorded quizzes by local start date, including partial
+runs. The estimate uses 10 crowns per quiz and cannot verify your account
+balance. Run time sums the individual worker durations, including failed
+attempts. The Trivia page separately shows time for the current batch,
+including launcher startup and retries. History covers up to 100 saved
+attempts across accounts in this installation's `bot_tracking/trivia_execution.json`.
+Practice runs are excluded. A manual reward missing from this file will
+also be missing from the chart.
+
+## Plan a pet
+
+Open **Pets** to edit the Fire example or choose **New goal**. Type a pet body,
+enter the five base caps before talents such as Mighty, then choose five
+target talents and optionally the talent granted by a jewel. Check jewel
+availability in game. Custom talent names are saved and marked uncalculated.
+
+**Bonus** shows the fully trained value for each talent. If a value falls
+short, the row turns amber and shows the maximum with perfect base stats.
+Hover over a bonus for the unrounded estimates.
+The Wizard101 stat icons from [Wizard's Companion](https://nerothon.github.io/tools/pets/statistics-calculator/)
+are bundled in `assets/pet_stats` for offline use. Wizard101 artwork belongs to KingsIsle Entertainment.
+Totals add the displayed values, omit mixed-school totals for the same stat,
+and include the Dapper Corgi's 8 energy. Other body effects are excluded.
+The estimates use the [Wizard's Companion formulas](https://nerothon.github.io/tools/pets/statistics-calculator/)
+and [Final Bastion stat boosts](https://finalbastion.com/wizard101-guides/w101-pet-guides/how-important-are-selfish-talents/).
+
+**Save goal** writes to `%LOCALAPPDATA%\W101 Bot Launcher\pet-builds.json`
+on this PC. Editing a saved goal updates that entry when saved. Choose
+**New goal** to start another goal. The dropdown beside **Pets** switches
+between saved goals on every tab. Collection updates the ranking and talent
+dots immediately. Open a pet before switching to compare that same pet against
+another goal. Guide picks a next step for the newly selected goal.
+
+### Preview pet training
+
+Stand in the Pet Pavilion with chat closed and either the normal HUD or the
+Pavilion map visible. Open **Pets → Guide** and check the goal and pet.
+**Train [pet name]** appears only for a training recommendation. Leave the
+keyboard and mouse free. **F8** stops setup. The widget shows progress.
+
+Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
+and watches the player arrow while holding **W**. It steers as it walks.
+If progress stalls, it tries a mapped path that leads away from the blockage
+or turns to one side, checks for movement and aims back at the tent.
+It remembers blocked directions during the run and stops if it runs out of
+alternatives. The movement log labels each leg as direct, trail or bypass.
+At the **Grumpy Gobblers** prompt, it opens Pets, checks the recommended pet
+against the collection and uses Equip once if needed. It verifies the equipped
+badge and the Unequip control, closes Pets and checks the prompt again before
+pressing **X**. It compares all five displayed stat pairs with the pet it just read.
+It stops at level selection and leaves that pet equipped. It never selects a
+level, plays, skips or feeds. Switch back to your energy pet manually if needed.
+
+The route uses the paths drawn on the English Pavilion map. Obstacles or
+an obscured marker can interrupt it. If it stops, try starting on the open
+path near Grumpy Gobblers. The latest movement log is in
+`%LOCALAPPDATA%\W101 Bot Launcher\pet-train-latest.jsonl`.
+
+The [shared navigator](src/navigation/README.md) handles movement inside one
+area. The [Pet Pavilion definition](src/navigation/pavilion.py) supplies the
+map and separate arrival checks for Grumpy Gobblers, the Dance Game and the
+Hatchmaking Kiosk.
+
+### Find a kiosk partner
+
+In **Pets → Guide**, check the named parent and select **Find Partner**.
+This first route searches Sparkling Elf for a saved Fire build or a project
+with a matching previous Sparkling Elf donor. The parent must be Adult or
+older and already have the goal body. A search is optional even when the
+Guide still recommends training. Leave the keyboard and mouse free. **F8** stops it.
+
+Start in the Pet Pavilion with chat closed, the Pavilion map open, or the
+Hatchmaking or Browse Pets menu open. If you’re already comparing pets, go
+back to Browse Pets first. The worker verifies the interaction prompt before
+pressing **X**, browses Exclusive Pets by type, and requires **In Pet Tome? No**
+for Sparkling Elf. It uses the left panel to select the parent and checks its
+name, body, displayed stats and talents before paging through donors on the right.
+
+The Guide shows up to three matches for the selected goal. The search can
+stop early at five matching talents with max base stats and full combined
+coverage including the planned jewel. Otherwise it checks up to 150 listings,
+stopping when the first listing repeats or the forward arrow is unavailable.
+Unreadable listings are excluded. Identical listings can look like a repeat.
+It verifies the highest-ranked pair on screen, even if the verdict is **Skip**.
+The search never equips a pet, clicks Hatch, or changes the collection or family tree.
+The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
+
+### Scan a pet collection
+
+**Pets → Collection → Auto-update** is on by default in the desktop launcher.
+With Wizard101 focused, open **Pets** with **I** or the book and pause on the
+English Talents page for about two seconds. Use the arrows normally. The
+launcher checks for a stable page, adds new pets and refreshes compatible
+training progress, including the Home energy estimate. It sends no input and
+doesn't listen to keys or clicks. It skips Derby, unreadable XP and pages you
+flip through quickly, and pauses during a bot run or manual scan.
+
+While Auto-update is on, a small click-through notice in
+the game shows when a pet is being checked, added or updated. An unchanged
+pet gets a brief confirmation. Leave both **Talents** panels visible on the
+kiosk comparison screen to see the best match across saved goals. The
+verdict stays until you change the pair, leave the screen or switch apps.
+The notice needs the same Windows capture exclusion support as the run widget.
+
+The comparison checks for the goal body on either side, looks at visible
+talents (including a planned jewel talent) and checks projected bonuses
+using the higher normalized caps from the pair. A good match means the
+donor adds something and the pair shows at least five distinct goal talents
+with no visible off-goal talents. Body return and hidden talents are still
+uncertain. Comparing never adds the donor, records a hatch or spends gold.
+
+The regular view shows the socket. Full Talent View shows the ten ordered
+slots. Auto-update reads whichever view you choose, keeping the last known
+jewel when hidden. After a new talent appears in regular view, open Full
+Talent View to verify its slot. Use **Scan collection** to check both views
+and visit every pet automatically.
+
+Enter the world with one Wizard101 character, outside combat, with chat closed.
+In the launcher select **Pets → Collection → Scan collection** and leave the
+keyboard and mouse free. After activating the game, the scanner waits for the
+pointer to stay still for 0.2 seconds (up to 4 seconds), then checks for Pets.
+If the book is closed and the spellbook icon is visible, it presses **I** once.
+If Derby is selected, it switches to Talents. Either the regular or full
+English Talents view works. The scanner reads the visible view first, switches
+at most once per pet, then advances directly from that view. When the first
+pet returns, it restores the starting view if needed. **F8** stops the scan.
+If the pointer shifts briefly, the scanner waits for it to settle inside
+Wizard101 and checks the panel again. It never repeats a sent click. It can
+recover once per page and up to three times per scan. Sustained movement,
+mouse buttons, focus loss, unreadable pets or a stuck arrow can stop it.
+Verified pets from a partial run are retained. Unreadable
+XP alone does not stop the scan. The launcher keeps the last known XP for the
+same age or shows “XP unavailable” and logs which readings were missed.
+The in-game widget shows the current step, elapsed time and verified count.
+If Windows cannot hide it from game captures, only the final notice appears.
+The result stays in Collection until the next scan or launcher restart.
+The most recent scan log is `%LOCALAPPDATA%\W101 Bot Launcher\pet-scan-latest.jsonl`.
+The scanner only clicks Talents, the talent-view toggle and next-pet arrow. It never
+hatches, trains, equips, deletes or spends resources.
+
+Scanning requires Tesseract with English data. Full Talent View shows all ten
+slots in order. Hidden slots show rarity only. A jewel shown as a sixth
+talent in the regular view is recorded separately from natural talents.
+The scanner reads Full Talent View for every pet. It can stay there if the
+socket is visibly locked or a saved socket has a matching name, body, age,
+XP, five trained stats, five caps, learned talents and all ten ordered slots.
+Otherwise it checks the socket in regular view. If you change a jewel without
+changing those fields, start the scan on that pet in regular view to refresh
+its socket. Review the readings before making a hatch decision.
+
+The collection lives in `%LOCALAPPDATA%\W101 Bot Launcher\pet-collection.json`.
+Live launcher scans save a small portrait crop in the adjacent `pet-portraits`
+folder. Full screenshots are never saved. Pets missing from later scans stay
+in the collection. Name and body locate a candidate across this PC. Compatible
+training progress updates that entry. A conflicting reading leaves the saved
+pet and portrait intact and is flagged in the scan log. Other verified pets
+can still be saved. Give pets of the same body distinct names because the
+book doesn't show a unique ID.
+
+### Choose a parent
+
+**Collection** shows pets with the selected goal's body first, then sorts by
+the most matching natural talents and fewest off-goal talents. A naturally
+learned talent counts even if you planned to socket it. A matching jewel
+can break a tie but never adds a natural talent dot. The gallery checks for
+known stat shortfalls and compares open slots when all tied pets have usable
+full scans. Green dots match the goal, red falls outside it and gray is
+unrevealed. Hover for rank and counts, or select a portrait for full details.
+
+**Guide** compares the active goal with visible natural talents and projected
+bonuses at full training. It shows one next step. Select a pet in **Collection** and
+choose **View guide** for an individual comparison. Open **Collection** again
+to clear that selection. The planned jewel can manifest naturally. In that
+case the remaining talent becomes the suggested jewel at Mega. An equipped
+jewel never counts as a natural talent. The guide favors
+eligible parents whose caps can reach the goal bonuses. Equal
+results share a rank. When every tied pet has a comparable ten-slot scan,
+the guide checks how many missing goal talents could fit at the same time.
+It favors fewer conflicts, with equal possibilities still tied. Until then,
+a complete scan only affects the display order within a tie.
+
+The slot check uses rarity and relative display order from the community
+[Project O table](https://finalbastion.com/w101-pet-talent-calculator/).
+It tests distinct slots and the known talents around them. Only a subset of
+talents has order data. Unsupported missing talents or inconsistent scans
+disable the comparison. A possible slot never counts as a confirmed talent.
+
+### Family tree
+
+**Pets → Family tree** shows the selected goal's hatches. Pick an offspring
+from the dropdown, then select a portrait to see the stat caps and talent
+pool. **View hatch** follows a parent back another generation. The offspring
+uses its current scan when available. Parent data stays as it was when
+recorded. A kiosk portrait can appear on multiple branches without adding
+the kiosk pet to Collection.
+
+After hatching in the game, scan the collection and choose **Record hatch**.
+Check the suggested parents, choose the offspring and date, and optionally
+enter the gold cost. For a kiosk parent, reuse a saved entry or enter its name
+and body. Saving records a relationship locally. It never clicks Hatch or
+spends gold. A scan alone cannot confirm the parents.
+
+Hatches are kept in `%LOCALAPPDATA%\W101 Bot Launcher\pet-family.json`,
+separately from scans. The goal name identifies a project. Owned pets are
+matched by name and body across rescans. Use distinct pet names for each body.
+
+### Plan the next hatch
+
+**Pets → Guide** recalculates from the selected goal and the last saved scans.
+The Guide considers recorded family members and pets of the desired body
+whose revealed natural talents all match, even without a recorded hatch.
+Unlinked babies with no revealed talent stay outside an existing project.
+Goals without records use the whole collection. The guide never infers
+parentage from a match. Rescan after each new talent. The guide cannot see unscanned
+changes or tell which pets have moved out of the book.
+
+* Start with two Adults of the goal body whose caps can reach the goal bonuses
+  and whose revealed talents all match. With one good parent, the guide can
+  suggest a kiosk search or training a new pet to Adult.
+* A recorded kiosk parent with five distinct matching natural talents and a
+  prior hatch that kept the goal body lets you protect just one verified pet
+  at your highest successful stage. With two matching Epics, keep one at Epic
+  and train the other toward Mega. With one Epic, train a promising younger
+  pet or hatch the Epic with the kiosk parent to rebuild. The guide favors
+  a viable talent pool, then possible slots matching revealed donor talents.
+  These are clues only. Check the donor's availability and the game's body
+  warnings before a new hatch.
+* An Ancient or Epic scanned in Full Talent View can be a trainee with a
+  hidden socket if the visible caps look sufficient and a verified backup
+  is available. Check regular view to confirm the socket. An unknown socket
+  cannot qualify a pet as the protected parent or confirm a finished build.
+* Otherwise, keep a pair available while training another pet. The guide
+  prefers more advanced parents, then complementary talents, compatible hidden
+  slots and good caps. It labels unconfirmed talents. When both pools can be
+  checked, a pair must have room for the missing talents across the two pools.
+  A pet with an unwanted talent can help start a line but never counts as a
+  protected backup.
+* With an Ancient and two Adults, for example, the guide can recommend training
+  one Adult to Ancient while keeping the other Adult and the Ancient as backups.
+  If that pet learns an unwanted talent, stop training and rescan. The guide
+  excludes it from the backup pair and looks for another candidate or hatch.
+* Repeat for Epic and Mega. Five matching natural talents complete the
+  breeding goal. Check the availability and requirements of the remaining jewel.
+
+Select a backup to inspect it. **View guide** explains its role and **Collection
+plan** returns to the overall recommendation. These are resource-saving
+heuristics. The app does not predict inheritance, hatch pets
+or spend snacks automatically.
+
+For a read-only comparison, run `python -m tools.pet_scan "kiosk.png"` in the
+project environment with Tesseract installed. Use a local screenshot with the
+whole kiosk panel and Talents selected. The prototype reports readable panels
+separately and compares them with saved goals. Check the displayed numbers
+against the pet menu before treating them as base caps. The comparison counts
+only manifested talents and keeps the planned jewel separate. It cannot reveal
+hidden talents or predict inheritance. It does not control the game or save scans.
+
+## Run trivia
+
+1. Click the gear to save your Wizard101 account.
+2. Click **Run Trivia**. The bot starts immediately with automatic sign-in. Keep the trivia tab in front and let the bot control the mouse and keyboard.
+3. The bot checks the form and clicks **Log in**. Only a detected CAPTCHA prompts you. Solve it in Chrome and keep the tab in front. When the check clears, the bot activates the second **Log in** button once if needed. If sign-in already succeeded, it skips that button.
+
+The compact top-right panel shows the current question, completed quizzes
+in this session and elapsed time. It passes clicks through to Chrome. Press
+**F8** to stop. If Chrome is behind another window during startup, bring
+the trivia tab forward within two minutes. The full launcher returns for
+manual confirmation and at the end of the run. The session count advances
+when a reward is confirmed.
+On the last question the reward run looks for
+the full **Claim Your Reward** button. After both claim steps, the launcher
+looks for **Take Another Quiz**. If that takes a few seconds, it shows
+**Check reward** and keeps watching while you complete any CAPTCHA in Chrome.
+If the site confirms your reward and the launcher is still waiting, click
+**Reward collected**. This records one quiz and continues the batch. If
+you are unsure, click **Stop** or press **F8** to leave it unconfirmed.
+The terminal version asks you to type `COLLECTED` for manual confirmation.
+
+For manual sign-in, use the command-line option below and follow the terminal prompts.
+
+Both paths require the Windows accessibility adapter. Before opening any quiz,
+the bot checks the original Chrome window, exact trivia URL, absence of a
+visible challenge and presence of a logout control. Automatic sign-in also
+checks the configured account when available. If those checks fail, the bot
+stops and shows the reason in Activity. It never solves a CAPTCHA. If a
+completed check remains unrecognizable, press F8 and check **Activity**.
+
+Before entering credentials, Trivia checks for Chrome's **Restore pages?**
+prompt after an unclean shutdown. It closes that prompt with its native X
+only after verifying the original browser, the trivia page, the crash message
+and both controls. This dismisses the offer to restore your previous tabs.
+If you want to recover them, choose **Restore** before starting Trivia.
+An unrecognized prompt gets no clicks. If Chrome loses focus during the
+username check, return to the original trivia window within two minutes.
+
+If Chrome doesn't focus the username field, the bot checks the form and
+both fields again in the original window and document. If needed, it clicks
+the verified username field once and waits for keyboard focus. This recovery
+is available only before typing starts.
+
+Automatic sign-in types your username, presses **Tab**, checks that the
+password field has focus and types your password. It pauses 75–115 ms
+between characters. Losing focus during typing stops entry immediately.
+If Chrome loses focus during verification after **Log in**, bring the
+original trivia window back to the front. The bot allows up to two minutes
+away from that window and resumes checking without retyping your password.
+
+Press **F8** during a run or click **Stop**.
+The bot may take a moment to finish its current action. The launcher returns
+to its normal position when the bot exits. **Activity** starts collapsed.
+Open it to see the latest steps or diagnose a failure. Stopping leaves the browser and game open.
+
+Trivia can submit answers and attempt to claim rewards. Stay present and review
+the site's rules before running it. A completed run does not verify the account
+balance. See [the trivia review](TRIVIA_REVIEW.md) for limitations.
+
+## Resume trivia and estimate the next run
+
+Automatic sign-in saves each confirmed quiz immediately, even if a later
+quiz fails. **Resume Trivia** skips those quizzes. After a full batch,
+**Run Trivia** stays available beside the estimated reset countdown.
+Click it to run early and try claiming any rewards the site offers.
+The first confirmed reward starts a fresh batch. Until then, the prior
+batch and its timer stay intact. The launcher does not start trivia on its own.
+
+**Total run time** adds the time spent running trivia across attempts for
+the same account and batch. It includes sign-in and time waiting for you
+during a run. It pauses between attempts and stays visible beside the
+completed batch until reset. A batch starts with its first confirmed quiz,
+including the time spent reaching it. For older runs, the launcher can
+recover durations from `bot_tracking/trivia_execution.json` when both
+the quiz name and confirmation time match.
+
+Trivia reads questions and choices through Windows UI Automation in Chrome.
+After each submission it looks for the current quiz document again. As
+soon as the matching answer and its checkbox appear, the bot moves to
+the checkbox and verifies the match again before clicking. It checks for
+**Next Question** or **Get My Results** every 25 ms between scans. The
+pointer moves on the first scan with an enabled question button and a
+unique, correct selection. The reader checks the visible checkbox labels
+without assuming a fixed answer count. On reopening a quiz, the bot can reuse an already
+checked answer that matches the database. The bot verifies the selection
+and the button under the pointer again before clicking. These quiz moves
+take half the usual glide time. Activity shows the time to find the
+answer and the remaining wait after clicking. Only confirmed rewards
+advance the saved batch. Blue marks the active question and quiz in the
+widget and launcher. Questions turn green after submission. The quiz
+stays blue until its reward is confirmed.
+
+After saving each confirmed quiz, the bot checks the reward page for the
+number of quizzes still eligible for Crowns. At zero it stops and closes
+the original trivia tab if Chrome is still in front and the tab and quiz
+address are verified. Other tabs stay open. If the trivia tab is the last
+one in its window, closing it also closes that window.
+
+[KingsIsle](https://kingsisleblog.com/2020/06/03/freekigames-trivia-quizzes-location-change/)
+describes a daily limit of 10 quizzes, with each quiz eligible once per day.
+A [Wizard101 administrator](https://www.wizard101.com/forum/halstons-laboratory/trivia-8ad6a416473e3efb01477d4105256ed6)
+estimated about 22 hours. Rewards have been observed earlier, so the
+launcher uses a [player-reported 20-hour estimate](https://www.reddit.com/r/Wizard101/comments/19a6goj/)
+for each quiz in a partial batch and counts from the last confirmation
+for a full batch. The site determines actual eligibility. You can still
+run early.
+
+Progress lives in `%LOCALAPPDATA%\W101 Bot Launcher\trivia.sqlite3`.
+It contains a hash of the account name, quiz and attempt identifiers,
+UTC timestamps and elapsed seconds.
+The launcher clears expired entries when it checks progress, including
+after a restart. The countdown only reflects automatic runs on this PC.
+Manual sign-in does not establish which saved account to update.
+
+## Manage the shared Wizard101 account
+
+Trivia, Gardening and Farming share one username and password for automatic
+sign-in, including runs started from the command line. The launcher keeps
+the original Windows Credential Manager entry `W101 Bot Launcher/Trivia`
+so an account you already saved works for all three bots. To replace
+the saved pair, enter both fields and click **Save account**. The password
+field opens empty. Use **Remove** and confirm to delete the launcher’s copy.
+These actions do not change your password on the website.
+
+Before the first save, all bots can use the existing environment or
+`.env` values. After removal, the bots do not silently switch back to them.
+The launcher never edits `.env`, so any existing plaintext password there
+remains.
+The vault password is never placed in launcher preferences, command arguments,
+environment variables, the clipboard or activity reports. Treat other apps
+running under your Windows account as trusted. They may access saved credentials.
+
+## Troubleshooting a run
+
+Open **Activity** and select a step for its event code and source location.
+After the run, use **Copy details** to share the diagnostic events. The button
+stays disabled during automation.
+The latest run is also saved in `logs/launcher-latest.jsonl`. This report
+uses predefined descriptions and excludes raw browser text, credentials,
+clipboard content and exception messages. The separate daily Python log
+has more detail and may contain local paths. Review it before sharing.
+
+## Other bots
+
+**Gardening** checks whether Wizard101 is open. Click **Launch Gardening**
+to start the game, reuse the sign-in window or continue in the current game.
+At character selection it uses the selected wizard. In an open game it
+waits for the spellbook before navigating to the garden. If multiple game
+clients are running, leave only the one you want open. Gardening checks,
+tends, harvests or replants crops.
+
+During Gardening and Farming, a compact in-game panel shows the current
+step and elapsed time. Clicks pass through to the application behind it.
+Use **F8** to stop. The full launcher returns when the run ends. On Windows
+the panel requests exclusion from screen captures and stays hidden if
+Windows cannot confirm it. Exclusive fullscreen games may cover the panel.
+The bot leaves the game's display mode and resolution alone.
+
+The bots share the spell-aiming cursor motion for clicks and hovers. The
+pointer eases into and out of a shallow, slightly different curve on each
+move. Distance sets the usual travel time, up to 0.56 seconds. The target
+stays exact. Keep the target window in front and the mouse still while a
+bot is moving. A change of focus or unexpected pointer movement interrupts
+the approach before the click.
+
+When Wizard101 is closed, Gardening and Farming use the official launcher.
+If `Wizard101.exe` starts `WizardLauncher.exe`, the bot verifies that the
+new executable is in the same installation under `PatchClient\BankA` or
+`PatchClient\BankB` and has a valid KingsIsle signature before sending
+sign-in input. Windows PowerShell performs this local signature check.
+After sign-in, the bot allows up to 15 minutes for updates and checks for
+the enabled Play button every half second plus image processing time.
+It searches inside the verified launcher window and clicks as soon as
+Play is ready. The worker logs a progress message each minute during long
+updates. For the fastest start, use an already connected game session.
+
+On a fresh launch, keep the game in front. The bot taps Space about twice
+a second to skip the KingsIsle logo and Wizard101 title screen. It stops
+when it sees character selection or the in-game spellbook, and stops the
+run if the game loses focus during the skip. After 30 seconds it only
+taps on a recognized title screen. The bot log records the time from
+launcher Play to character selection and how many taps it sent.
+
+### Check Couch Potatoes
+
+When starting at Red Barn Farm, the bot uses the outside starting point to
+line up its route to the garden. It clicks House Start and Outside as soon
+as each button is detected. Once the spellbook appears it allows another
+1.5 seconds for the teleport animation before beginning the timed walk.
+It checks plant status right at the plot without another trip to the house.
+Keep Wizard101 in front and leave the mouse still during the run.
+
+Before care, manual and scheduled runs check the bed even when the general
+care icon is missing. The bot watches three views of the bed before it
+hovers over three spots to read Couch Potatoes tooltips. Multiple music
+notes in at least two views can trigger Flute Ensemble. Multiple fly
+matches in at least two views must also change position to trigger Gusty
+Winds. Activity shows the visual evidence and the resulting spell plan.
+
+A tooltip reporting music or pests also qualifies the corresponding spell.
+A clear plant never cancels evidence from another spot. Downpour requires
+an explicit Water reading. Each spell runs at most once per visit, and the
+bot never assumes an unreadable field means a spell is needed. Hidden or
+isolated pests can still escape detection. The dashboard describes the
+single plant sampled at the end of the visit.
+**Debug tools → Full cycle** still previews the entire configured plan.
+
+Each care spell gets a fresh bed measurement and a stable targeting circle.
+The stroke from a spell icon to the bed takes up to 1.6 seconds. If the
+circle stays far off center or cannot be measured, the pointer makes one
+short, slower sweep back to the center without clicking or reselecting.
+If the same displaced circle persists through the sweep, live care and the
+full mock cycle close and reopen Gardening and retry that spell. If it sticks
+again, they can make one round trip per run. End takes the wizard to the
+common area. After confirming arrival, the bot waits 30 seconds and checks
+for an active Home button before pressing Home. It checks for the housing
+controls, repeats the configured walk, and finds the plot again. A missing
+bed, unclear preview, or unconfirmed cast does not trigger travel.
+The live bot waits for two consistent, covered previews and clicks once when
+the visible edges look covered. If mature Couch Potatoes hide the soil, the
+bot looks for a single group of blue couches and orange heads, then checks
+for exposed soil against the wooden deck on both sides and at the front.
+The gold outline in this case estimates the bed under the plants.
+Raised soil can hide the rear of the circle.
+After a cast the bot stays at the plot and waits for the circle to disappear
+and the game view to update steadily for at least two seconds. This estimates
+responsiveness from visible motion. A frozen or completely static scene
+cannot pass the check. After 65 seconds without confirmation, the bot stops.
+Between spells it keeps Gardening open and rechecks the bed. If the game
+closed the toolbar, the bot opens it again. An uncertain aim stops care
+without a fixed-coordinate retry. Press **G**
+if targeting remains active and check the garden before retrying.
+
+For the status scan the bot looks for a visible seedling, tries the planting and legacy spell positions
+from `config/garden_config.yaml`, then searches nearby. It checks each hover
+twice and looks for the tooltip anywhere in the game window. Only the
+recognized plant details can update the dashboard.
+
+After a successful live Gardening run and saved scan, the bot closes the
+Gardening menu, presses Escape, clicks **Quit**, then waits for character
+selection and clicks **Exit**. This applies to manual and scheduled visits,
+including when Wizard101 was already open. Keep the game in front until
+the run finishes. If the bot cannot verify either button, it stops without
+forcing the game closed. The saved visit still counts for scheduling.
+Debug tools, failed runs and missed scans leave the game open.
+
+The launcher shows one observed plant per run. The stage beside Couch Potatoes
+comes from the last game scan. The large timer estimates time left until Elder.
+The percentage and progress bar show how far the plant has come from Seedling
+to Elder. The smaller timer below the bar counts down to the next stage
+when it comes before Elder. Needs and pests appear together.
+“Unknown” means a field was missing or unreadable. Expand **Likes & dislikes**
+to see how each item changes stage time. Each percentage applies to the
+time left after the preceding effects. **Missing likes** stays visible even
+when the list is collapsed. It shows the known likes missing from the scan,
+ordered by potential time savings while active. Expand the list for any
+dislikes you can remove. Only observed effects count toward the timers.
+
+**Next check** gives the suggested return time in your local time zone.
+If you cleared all needs and pests and left the garden, you can usually
+wait until the next stage. The suggestion includes a 30-minute cushion
+to reduce the chance of arriving early. For example, with 8h 48m left
+until Mature, the suggested visit is in 9h 18m. Return then, check for
+new needs and pests, and clear them before leaving. The launcher flags
+unresolved care first. It samples just one plant, so check the rest of the
+garden during your visit too.
+
+The game bar measures the current stage. The launcher weights each stage
+by its duration in `config/plant_database.yaml` and applies the detected
+effects. With the default durations, 13.9% through Young is about 6.6%
+of the full cycle. The percentage advances with the Elder timer, including
+while the launcher is closed. Estimates assume conditions stay the same.
+[Players report](https://www.wizard101.com/forum/housing-gardening/plant-growth-while-offline-8ad6a42462d7cf7501631257e5442a7b)
+that visiting the garden starts the next stage. The launcher pauses the
+Elder estimate at that boundary until a fresh scan updates the reading.
+Timers are hidden when progress is unreadable or growth has stopped.
+Use the arrows to see earlier estimates
+as they stood at the time of each reading.
+
+Until the first successful check the panel stays empty. A missed check keeps
+the previous reading and timestamp. **No plant reading** means the garden
+routine finished without saving fresh details. Activity shows the reason.
+
+Run `python check_plants.py` to see the recommended next check without
+opening Wizard101. Use `python check_plants.py --schedule` for the saved
+stage and in-game progress. The tracker uses the same cushion for the next
+stage. It suggests a retry after six hours if it has no timing data and one
+hour if the plant was already due at the scan. These are advisory retry
+times. Only a scheduled **Auto-run** starts the bot without a click.
+
+### Gardening Auto-run
+
+Turn on **Auto-run** in Gardening to run at each future **Next check**.
+It starts off by default and remembers the switch on this Windows account.
+Leave the launcher open or minimized, with the PC awake and Windows unlocked.
+There is no Windows task or automatic unlock. Closing the app stops its timer.
+Reopening restores a pending visit. The timer works on other bot tabs too.
+
+The launcher waits for a minute of idle time, a free launcher, and an
+unlocked desktop. If blocked for more than 15 minutes past the check time,
+it pauses. The bot opens Wizard101 with your saved account if needed, or
+uses the open session and selected wizard. It uses the keyboard and mouse
+and can spend energy, harvest, and replant. Press **F8** to stop a run.
+Turn off the switch to cancel future visits.
+
+Each visit is consumed before startup. A successful run with a new, healthy
+game scan and a readable growth bar schedules the next visit. A failed or
+stopped run, unresolved care, or missing scan pauses the schedule. Check
+**Activity**, resolve the issue, and use **Launch Gardening** once to resume.
+Auto-run leaves the game open. A disconnected client or a sign-in prompt
+that needs your input can prevent the next run.
+
+Daily diagnostic reports live under
+`%LOCALAPPDATA%\W101 Bot Launcher\gardening\YYYY-MM-DD.jsonl`.
+They record the schedule, hourly timer checks, blocked starts, run IDs,
+step timings, recognized errors, scan counters, plant data and outcomes.
+They exclude raw process output, credentials, screenshots and raw OCR.
+The existing worker log under `logs/` is separate.
+For a failed bed, camera or preview check, the worker can also keep the
+latest game plot crops for that check under
+`%LOCALAPPDATA%\W101 Bot Launcher\gardening\probes\last-care`.
+These local images can show character names and are separate from **Copy details**.
+
+The reader uses local Tesseract with English data and the garden reference
+images. It saves only the last 12 structured readings for this Windows user
+in `%LOCALAPPDATA%\W101 Bot Launcher\garden.json`. Scans are shared across
+wizards on this PC. The scanner stores no screenshots or raw OCR text.
+To test an image offline without saving it, run
+`python -m tools.scan_garden --image "path-to-screenshot.png"`.
+
+### Farming
+
+**Farming** runs battles continuously until stopped. Its run modes are listed below.
+
+| Run mode | What it does |
+| --- | --- |
+| Full workflow | Starts the game, signs in and runs the bot |
+| Already in game | Skips startup and runs the bot in the current game window |
+| Game startup only | Starts the game and signs in without running bot tasks |
+
+When game startup requires sign-in, keep the Wizard101 launcher in front.
+For the side-by-side form the bot checks a remembered username against
+your saved account using local OCR. A match skips username entry. If
+the name differs or is unreadable, the bot clears it and verifies the
+empty field before entering the saved name. It never logs the username
+or saves the crop. While waiting for Play, switching away pauses input
+until the same launcher window returns to the foreground. The 15-minute
+timeout still applies. Game login supports printable ASCII characters. If the
+form cannot be verified, sign in yourself and launch Gardening again.
+For Farming, choose **Already in game** after signing in yourself.
+
+The launcher saves the theme and Farming mode in `data/launcher.json`.
+Advanced bot settings are in [config](config/README.md).
+
+## Setup and command line
+
+For an existing installation, run the launcher requirements and React build
+steps below once. For a fresh setup install Python, Chrome and Node.js with
+npm, then run these commands from PowerShell in the repository.
+
+```powershell
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install pyautogui pyperclip pillow opencv-python numpy pytesseract psutil pyyaml python-dotenv colorama
+.\venv\Scripts\python.exe -m pip install -r requirements-launcher.txt
+.\venv\Scripts\python.exe -m pip install -r requirements-trivia-auth.txt
+Push-Location desktop
+npm.cmd ci
+npm.cmd run build
+Pop-Location
+.\venv\Scripts\python.exe launcher.py
+```
+
+During UI development, run `npm.cmd run watch` in `desktop` and use Ctrl+R
+after the bundle updates. Normal launches do not require Node.js. If the bundle
+or Qt WebEngine is missing, the native launcher remains available. You can
+also start it explicitly with `.\venv\Scripts\python.exe launcher.py --native`.
+For an offscreen React smoke test, run `.\venv\Scripts\python.exe -m tools.preview_desktop`.
+Add `--hover` to check pointer feedback and capture hover previews without moving
+the desktop cursor. Use `--theme Light` to check the light theme.
+This uses a fake worker and schedule, sample run history and local pet data.
+Previews go into `%TEMP%\w101-preview`.
+
+The trivia requirements add the Windows accessibility adapter.
+For game workflows, check the launcher path in `config/config.yaml` or set
+`WIZARD101_LAUNCHER_PATH`. Save your account using the gear.
+OCR features also use the Tesseract executable.
+
+For direct trivia startup, double-click **run_trivia_bot.bat** or run
+`.\venv\Scripts\python.exe main.py --type trivia --custom-only`. Add
+`--manual-login` to skip automatic sign-in. For the offline tests, run
+`.\venv\Scripts\python.exe -m unittest discover tests/offline`.
+
+### Preview without starting a bot
+
+Run `.\venv\Scripts\python.exe -m tools.preview_launcher` to render the launcher,
+settings, progress, countdown and activity panels in both themes to `%TEMP%\w101-preview`.
+The command uses synthetic data and hidden Qt widgets. It does not read your
+saved account, control the desktop or launch a bot. Optional arguments include
+`--bot Home` for the dashboard and Trivia history, `--bot Gardening`,
+`--theme Light` and `--output PATH`.
