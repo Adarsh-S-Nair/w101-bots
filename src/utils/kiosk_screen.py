@@ -23,8 +23,11 @@ def _gray(frame):
     return cv.cvtColor(frame, cv.COLOR_BGR2GRAY)
 
 
-def _gold(frame):
-    return cv.inRange(frame, (0, 182, 210), (150, 255, 255))
+def _button_text(frame):
+    # The same glyphs change from yellow to white as the pointer arrives.
+    gold = cv.inRange(frame, (0, 182, 210), (150, 255, 255))
+    white = cv.inRange(frame, (205,)*3, (255,)*3)
+    return cv.bitwise_or(gold, white)
 
 
 def _has(field, name, x, y, threshold=.70, radius=6):
@@ -62,11 +65,13 @@ def home(frame):
         if score < .62:
             continue
         origin = x-448*s, y-23*s
-        image = _box(frame, origin, s, (880, 365))
+        image = _box(frame, origin, s, (880, 450))
         if image is None:
             continue
-        gold = _gold(image)
-        if _has(gold, "browse", 448, 199, .63) and _has(gold, "offer", 448, 306, .63):
+        text = _button_text(image)
+        # The Browse Pets tooltip covers Offer Pets, leaving Manage Pets visible.
+        if (_has(text, "browse", 448, 199, .63)
+                and (_has(text, "offer", 448, 306, .63) or _has(text, "manage", 448, 414, .63))):
             return Page(origin, s, {"Browse Pets": (448, 200)}, "home")
 
 
@@ -94,8 +99,8 @@ def catalog(frame):
         image = _box(frame, origin, scale, (1435, 1045))
         if image is None:
             continue
-        gray, dark, gold = _gray(image), _ink(image), _gold(image)
-        if not (_has(dark, "school", 305, 633) and _has(gold, "by_type", 1085, 1001, .62)
+        gray, dark, text = _gray(image), _ink(image), _button_text(image)
+        if not (_has(dark, "school", 305, 633) and _has(text, "by_type", 1085, 1001, .62)
                 and _has(gray, "egg", 852, 115, .66)):
             continue
         # A raised tab has a light parchment panel on both sides of the egg.
@@ -106,7 +111,7 @@ def catalog(frame):
         if exclusive:
             for i in range(8):
                 cy = 228 + round(83.7*i)
-                if _has(gold, "row", 1089, cy, .68, 13):
+                if _has(text, "row", 1089, cy, .68, 13):
                     controls["Sparkling Elf"] = (1080, cy)
                     if selected and eligible:
                         controls["Browse by Type"] = (1080, 1000)
@@ -115,7 +120,7 @@ def catalog(frame):
                 if _red_arrow(image, x, 913, direction):
                     controls[name] = (x, 913)
         # Ignore highlighting, animation and the selected pet on the left.
-        labels = cv.resize(gold[200:835, 860:1300], (44, 64), interpolation=cv.INTER_AREA)
+        labels = cv.resize(text[200:835, 860:1300], (44, 64), interpolation=cv.INTER_AREA)
         return Page(origin, scale, controls, (exclusive, selected, eligible, (labels > 48).tobytes()))
 
 

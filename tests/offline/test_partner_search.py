@@ -38,6 +38,37 @@ def comparison(donor, parent=PAIR.owned):
 
 
 class SearchTests(TestCase):
+    def test_browse_hover_white_text_and_tooltip_covering_offer(self):
+        masks = screen.masks()
+        menu = np.full((500, 950, 3), 160, np.uint8)
+        menu[20:66, 316:620] = 255 - masks["home"][:, :, None]
+        for name, x, y in (("browse", 348, 195), ("offer", 358, 302), ("manage", 338, 410)):
+            h, w = masks[name].shape
+            menu[y:y+h, x:x+w][masks[name] != 0] = (0, 255, 255)
+        hover = menu.copy()
+        hover[195:243, 348:588][masks["browse"] != 0] = 255
+        hover[280:350, 175:] = 255
+        for scale in (1., .75, .5):
+            with self.subTest(scale=scale):
+                idle, highlighted = (cv.resize(img, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
+                                     for img in (menu, hover))
+                page = screen.home(idle)
+                game = Mock(area=(0, 0, 950, 500))
+                game.frame.side_effect = [np.zeros_like(idle), highlighted]
+                KioskGame.choose(game, page, "Browse Pets")
+                game._click_at_cursor.assert_called_once_with(page.target("Browse Pets"))
+                game._confirm_release.assert_called_once_with("Browse Pets")
+        hover[410:458] = 0
+        self.assertIsNone(screen.home(hover))
+
+    def test_missing_or_moved_browse_control_blocks_click(self):
+        page = screen.Page((0, 0), 1, {"Browse Pets": (448, 200)}, "home")
+        for live in (None, replace(page, origin=(0, 100))):
+            game = Mock(area=(0, 0, 950, 500))
+            with patch.object(screen, "home", return_value=live), self.assertRaises(Unreadable):
+                KioskGame.choose(game, page, "Browse Pets")
+            game._click_at_cursor.assert_not_called()
+
     def test_prompt_requires_both_masks_and_trails_end_at_registered_point(self):
         for scale in (1, .75, .5):
             frame = np.full((600, 1280, 3), 255, np.uint8)

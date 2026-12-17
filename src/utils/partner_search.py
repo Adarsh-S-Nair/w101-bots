@@ -42,9 +42,15 @@ class KioskGame(PavilionGame):
         point = page.target(action)
         target = tuple(a+b for a, b in zip(self.area, point))
         self.move(target, seconds=.12)
-        self.wait(.05)
-        live = detect(self.frame())
-        if not live or live.target(action) != point:
+        # One retry for the highlight animation. Never repeat a mouse-down.
+        for delay in (.05, .12):
+            self.wait(delay)
+            live = detect(self.frame())
+            if live and action in live.controls:
+                break
+        else:
+            raise Unreadable(f"Couldn’t verify {action} under the pointer.")
+        if live.target(action) != point:
             raise Unreadable(f"The kiosk moved before {action}.")
         if page.state != live.state and action not in ("Exclusive Pets", "Sparkling Elf"):
             raise Unreadable(f"The kiosk selection changed before {action}.")
