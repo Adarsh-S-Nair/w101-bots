@@ -752,6 +752,34 @@ class DesktopTests(unittest.TestCase):
             self.command("reading", 1)
             self.assertNotIn("energy", self.bridge.snapshot()["garden"])
 
+    def test_home_and_guide_share_training_allowance_and_follow_new_care_alert(self):
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        self.window.pets.library.pets = [LEXIE, B, C]
+        now = int(time.time())
+        self.window.energy.gear = Gear(regular=261)
+        self.window.energy.state = Energy().observe(57, now)
+        alert = PlantReading(now, stage="Young", needs=("Music",), pests="Present")
+        with patch("launcher.readings", return_value=[alert]):
+            self.command("select", "Home")
+            home = self.bridge.snapshot()["home"]["energy"]
+            self.assertEqual((home["reserve"], home["pet"]["runsNow"]), (25, 5))
+            self.command("select", "Pets")
+            self.command("tab", "Guide")
+            guide = self.bridge.snapshot()["pets"]["energy"]
+            self.assertEqual(guide["pet"]["runsNow"], 5)
+            self.assertEqual(guide["pet"]["atVisit"], 27)
+            self.command("select", "Gardening")
+            self.assertEqual(self.bridge.snapshot()["garden"]["energy"]["reserve"], 25)
+        with patch("launcher.readings", return_value=[PlantReading(now, stage="Elder")]):
+            self.command("select", "Pets")
+            self.command("tab", "Guide")
+            guide = self.bridge.snapshot()["pets"]["energy"]
+            self.assertEqual((guide["reserve"], guide["pet"]["runsNow"]), (138, 0))
+
     def test_home_uses_project_training_step_and_current_energy(self):
         from src.energy import Energy
         from tests.offline.test_pet_strategy import LEXIE, B, C

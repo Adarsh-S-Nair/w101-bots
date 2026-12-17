@@ -16,6 +16,58 @@ LUCKY = SimpleNamespace(name="Princess Lucky", age="Epic", xp=239, xp_max=2125)
 
 
 class PlannerTests(unittest.TestCase):
+    def test_runs_now_keep_replant_covered_at_both_rates(self):
+        for rate, runs, balance in ((450, 11, 139), (600, 7, 147)):
+            state = Energy(cap=261, rate=rate).observe(121, 1000)
+            visit = 1000 + 16 * 3600
+            plan = state.forecast(visit, LUCKY, now=1000, action="replant")["pet"]
+            self.assertEqual((plan["runsNow"], plan["spendNow"], plan["atVisit"]),
+                             (runs, runs * 10, balance))
+            self.assertLess(balance - 10, 138)
+            self.assertTrue(plan["split"])
+
+    def test_care_estimates_known_spells_and_budgets_for_future_needs(self):
+        state = Energy(cap=180, reserve=45).observe(72, 1000)
+        scan = PlantReading(1000, stage="Young", needs=("Water",), pests="Present")
+        for reading, due, reserve, runs in (
+                (scan, 950, 25, 5),
+                (replace(scan, needs=("Music", "Water")), 1000, 40, 4),
+                (replace(scan, needs=("None currently",)), 1000, 10, 7),
+                (replace(scan, pests=None), 1000, 45, 3),
+                (replace(scan, needs=("None currently",), pests="None currently"), 1000+5*450, 45, 4)):
+            result = state.forecast(due, REMY, now=1000, action=garden_action(reading), reading=reading)
+            self.assertEqual((result["reserve"], result["pet"]["runsNow"]), (reserve, runs))
+            self.assertEqual(result["careBudget"], 45)
+
+    def test_spending_opens_refill_room_and_never_banks_time_at_cap(self):
+        state = Energy(cap=150, reserve=150).observe(150, 1000)
+        due = 1000 + 10 * 450
+        for now, runs in ((1000, 1), (1001, 0)):
+            plan = state.forecast(due, LUCKY, now=now, action="care")["pet"]
+            self.assertEqual((plan["runsNow"], plan["atVisit"]), (runs, 150))
+        partial = state.observe(149, 1000).forecast(due+450, LUCKY, now=1100, action="care")
+        self.assertEqual(partial["pet"]["runsNow"], 1)
+
+    def test_runs_limited_by_energy_on_hand_goal_and_age_costs(self):
+        state = Energy(cap=200, reserve=30).observe(13, 1000)
+        baby = SimpleNamespace(name="Scout", age="Baby", xp=80, xp_max=125)
+        for snack, runs, cost in ((40, 4, 12), (45, 3, 10)):
+            plan = replace(state, snack=snack).forecast(90000, baby, now=1000, action="care",
+                                                       target="Adult")["pet"]
+            self.assertEqual((plan["runsNow"], plan["spendNow"]), (runs, cost))
+        near = state.forecast(90000, LUCKY, xp=2124, now=1000, action="care")["pet"]
+        self.assertEqual((near["runsNow"], near["atVisit"]), (1, 200))
+
+    def test_shortfalls_and_unknowns_do_not_recommend_spending(self):
+        state = Energy(cap=120).observe(90, 1000)
+        for due, action in ((90000, "replant"), (1000, "replant")):
+            result = state.forecast(due, LUCKY, now=1000, action=action)
+            self.assertGreater(result["short"], 0)
+            self.assertEqual(result["pet"]["runsNow"], 0)
+        for s, due, action in ((state, None, "care"), (state, 90000, None),
+                               (Energy(cap=261), 90000, "care"), (replace(state, cap=0), 90000, "care")):
+            self.assertNotIn("runsNow", s.forecast(due, LUCKY, now=1000, action=action)["pet"])
+
     def test_garden_budget_follows_next_visit_instead_of_last_spend(self):
         clear = PlantReading(1000, stage="Mature", needs=("None currently",),
                              pests="None currently", progress=1)

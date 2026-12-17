@@ -15,6 +15,7 @@ import {
 import { Dropdown, Section, Tabs, Fold, pad } from './ui'
 import { icons, send } from './bridge'
 import { FamilyTree } from './family'
+import { trainingAllowance } from './energy'
 
 function Dots({ pet }) {
   return (
@@ -421,6 +422,7 @@ function Editor({ p }) {
 
 function Guide({ p, photos, selected }) {
   const { heading, detail, pets, backups, trainingId, partnerId, partnerName } = p.guide
+  const allowance = trainingAllowance(p.energy)
   const byId = new Map(p.collection.map((pet) => [pet.id, pet]))
   return (
     <div className="scroll">
@@ -504,9 +506,16 @@ function Guide({ p, photos, selected }) {
             </button>
           )}
         </div>
+        {allowance && (
+          <small className="trainingPreview" title={allowance.spend}>
+            <b className={allowance.tone}>{allowance.label}</b> · {allowance.balance}
+          </small>
+        )}
         {trainingId && <small className="trainingPreview">{p.guide.preview}</small>}
         {partnerId && !p.partners && (
-          <small className="trainingPreview">Find Partner · {partnerName} × Sparkling Elf · No hatch</small>
+          <small className="trainingPreview">
+            Find Partner · {partnerName} × Sparkling Elf · No hatch
+          </small>
         )}
         {p.partners && (
           <div className="partnerResults" role="status">

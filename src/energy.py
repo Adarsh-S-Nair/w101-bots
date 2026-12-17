@@ -10,6 +10,19 @@ STAGES = ("Baby", "Teen", "Adult", "Ancient", "Epic", "Mega")
 # Only used beyond the bar visible in the scan, for multi-age Guide steps.
 STAGE_XP = (125, 250, 525, 1050, 2125)
 ENERGY_PER_SEED = 2
+CARE_COSTS = {"Water": 15, "Music": 15, "Pests": 10}
+
+
+def care_needs(reading):
+    """Price a known care alert once per area spell. Future needs use the care budget."""
+    if not reading or not reading.needs or not reading.pests:
+        return ()
+    needs = set(reading.needs) - {"None currently"}
+    if reading.pests == "Present":
+        needs.add("Pests")
+    if not needs.issubset(CARE_COSTS):
+        return ()
+    return tuple(name for name in CARE_COSTS if name in needs)
 
 
 def garden_action(reading, missed=False):
@@ -56,7 +69,7 @@ class Gear:
         tmp.replace(folder / "energy-gear.json")
 
 
-def training(pet, first=40, xp=None, target=None):
+def training(pet, first=40, xp=None, target=None, *, budget=None):
     if not pet or pet.age not in STAGES[:-1] or not pet.xp_max or pet.xp is None:
         return None
     stage = STAGES.index(pet.age)
@@ -66,15 +79,21 @@ def training(pet, first=40, xp=None, target=None):
     current = pet.xp if xp is None else xp
     progress = current
     count, cost, start = 0, 0, SNACKS.index(first)
+    runs_now = spend_now = 0
     for age in range(stage, end):
         required = pet.xp_max if age == stage else STAGE_XP[age]
         while progress < required:
             progress += SNACKS[(start + count) % len(SNACKS)]
             cost += 2 * (age + 1)
             count += 1
+            if budget is not None and cost <= budget:
+                runs_now, spend_now = count, cost
         progress -= required
-    return dict(name=pet.name, target=STAGES[end], nextStage=STAGES[stage + 1], xp=current, total=pet.xp_max,
+    plan = dict(name=pet.name, target=STAGES[end], nextStage=STAGES[stage + 1], xp=current, total=pet.xp_max,
                 count=count, cost=cost, scanned=pet.xp, perFeed=2 * end)
+    if budget is not None:
+        plan.update(runsNow=runs_now, spendNow=spend_now)
+    return plan
 
 
 @dataclass(frozen=True)
@@ -121,14 +140,17 @@ class Energy:
         return replace(self, value=value, seen=now, anchor=self.anchor if same_tick else now,
                        cap=self.cap if value <= self.cap else 0)
 
-    def forecast(self, due=None, pet=None, xp=None, now=None, *, target=None, action=None):
+    def forecast(self, due=None, pet=None, xp=None, now=None, *, target=None, action=None, reading=None):
         now = int(time.time()) if now is None else now
         result = asdict(self)
-        plan = training(pet, self.snack, xp, target)
-        reserve = self.plants * ENERGY_PER_SEED if action == "replant" else self.reserve
-        result.update(pet=plan, due=due, current=None, fullAt=None, gardenAction=action,
+        needs = care_needs(reading) if action == "care" else ()
+        reserve = sum(CARE_COSTS[n] for n in needs) if needs else self.reserve
+        if action == "replant":
+            reserve = self.plants * ENERGY_PER_SEED
+        result.update(due=due, current=None, fullAt=None, gardenAction=action, careNeeds=needs,
                       reserve=reserve, careBudget=self.reserve, perSeed=ENERGY_PER_SEED)
         if not self.seen or now < self.seen:
+            result["pet"] = training(pet, self.snack, xp, target)
             return result
 
         def at(when):
@@ -139,10 +161,21 @@ class Energy:
         result.update(current=current, live=now - self.seen <= 20 and self.enabled and current == self.value)
         if self.cap and current < self.cap:
             result["fullAt"] = self.anchor + (self.cap - self.value) * self.rate
+        budget = None
+        # Spending now can make room for ticks that would otherwise be lost
+        # at the cap. A full orb starts a new interval after the first spend.
+        tick = now if current == self.cap else self.anchor + (current - self.value) * self.rate
         if due is not None:
             visit = max(now, math.floor(due))
             result.update(garden=at(visit), short=max(0, reserve - at(visit)))
+            if self.cap and action in ("care", "replant"):
+                ticks = (visit - tick) // self.rate
+                budget = 0 if result["short"] else min(current, current + ticks - reserve)
+                result["spendable"] = budget
+        plan = result["pet"] = training(pet, self.snack, xp, target, budget=budget)
         if plan:
+            if budget is not None:
+                plan["atVisit"] = min(self.cap, current - plan["spendNow"] + ticks)
             cost = plan["cost"]
             split = bool(self.cap and cost > self.cap)
             ready = self.anchor + max(0, cost - self.value) * self.rate
@@ -154,7 +187,6 @@ class Energy:
                 # A full orb has no partial tick saved toward the next point.
                 if self.cap < plan["perFeed"]:
                     return result
-                tick = now if current == self.cap else self.anchor + (current - self.value) * self.rate
                 finish = tick + remaining * self.rate
                 plan["finish"] = finish
                 if due is not None and reserve:

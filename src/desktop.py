@@ -58,7 +58,7 @@ def garden_state(w):
             due = g.check_at if g.tone == "success" else None
             if g.tone == "warning" or g.records[0].stage == "Elder" or g.records[0].condition:
                 due = time.time()
-            state["energy"] = w.energy.project(due, action)
+            state["energy"] = w.energy.project(due, action, reading=g.records[0])
         state.update(stage=g.stage.text(), health=g.health.text(), tone=g.tone,
                      percent=g.growth.percent, elder=g.elder_remaining.text(), note=g.note.text(),
                      stageTime=g.remaining.text(), next=g.next_check.text() if not g.index else "",
@@ -177,6 +177,9 @@ class Bridge(QObject):
             data["home"] = home_state(w)
         elif w.bot == "pets":
             data["pets"] = pets_state(w.pets)
+            guide = data["pets"].get("guide")
+            if guide and guide.get("trainingId"):
+                data["pets"]["energy"] = w.energy.for_pet(w.pets.library.review, guide["target"])
             self.send_portraits()
         else:
             if self.activity is None or self.activity[0] != tuple(w.log.history):

@@ -95,7 +95,7 @@ class Dashboard(QWidget):
             last = format_run_time(recent.last_reward_seconds)
             tile.display(count, f"Last run  {last}" if recent.last_reward_seconds else "Start a new batch")
 
-    def _garden(self, reading, schedule, scan_missed, now):
+    def refresh_garden(self, reading, schedule, scan_missed, now):
         tile = self.rows["Gardening"]
         due = schedule.due or next_visit(reading)
         problem = ""
@@ -149,7 +149,7 @@ class Dashboard(QWidget):
     def refresh(self, recent, schedule, reading, mode, pets, scan_missed, now=None):
         now = time.time() if now is None else now
         self._trivia(recent, now)
-        self._garden(reading, schedule, scan_missed, now)
+        self.refresh_garden(reading, schedule, scan_missed, now)
         self.rows["Pets"].show_pet(pets)
         farming = self.rows["Farming"]
         farming.session_changed(farming.session, mode)

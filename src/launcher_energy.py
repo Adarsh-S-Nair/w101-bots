@@ -13,7 +13,7 @@ class EnergyMonitor(QObject):
         super().__init__()
         self.path = self.pending = None
         self.pet = self.xp = self.due = self.target = self.route = None
-        self.garden_action = None
+        self.garden_action = self.reading = None
         self.state = Energy()
         self.gear = Gear()
         self.gear_warning = ""
@@ -39,9 +39,10 @@ class EnergyMonitor(QObject):
         if self.state.seen != self.saved_at:
             self.store(self.state)
 
-    def update_plan(self, panel, due, action=None):
+    def update_plan(self, panel, due, action=None, reading=None):
         self.due = due
         self.garden_action = action
+        self.reading = reading
         goal = panel.original if panel.original in panel.builds else next(iter(panel.builds), None)
         plan = panel.library.breeding_plan(project=goal) if goal and not panel.read_error else None
         pet = plan.parent.pet if plan and plan.route == "train" else None
@@ -52,15 +53,20 @@ class EnergyMonitor(QObject):
         self.route = plan.route if plan else None
 
     def snapshot(self):
-        return self.project(self.due, self.garden_action, self.pet, self.xp, self.target)
+        return self.for_pet(self.pet, self.target)
 
-    def project(self, due, action, pet=None, xp=None, target=None):
+    def for_pet(self, pet, target):
+        xp = self.xp if pet == self.pet else None
+        return self.project(self.due, self.garden_action, pet, xp, target, reading=self.reading)
+
+    def project(self, due, action, pet=None, xp=None, target=None, *, reading=None):
         cap = self.gear.maximum
         warning = self.error or self.warning or self.gear_warning
         if cap and self.state.value > cap:
             warning = warning or "Energy exceeds this maximum. Check your gear selection."
             cap = 0
-        projected = replace(self.state, cap=cap).forecast(due, pet, xp, target=target, action=action)
+        projected = replace(self.state, cap=cap).forecast(due, pet, xp, target=target, action=action,
+                                                         reading=reading)
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
 

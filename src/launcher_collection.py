@@ -510,6 +510,7 @@ class PetLibrary(QWidget):
                 self.step["preview"] = "Preview only · Equips this pet and stops at Grumpy Gobblers level selection."
                 self.message(self.step["preview"])
                 self.step["trainingId"] = self._training_id(plan)
+                self.step["target"] = plan.target
                 self.train.setText(f"Train {pet.name}")
                 self.train.show()
         elif plan.route == "keep":

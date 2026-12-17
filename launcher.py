@@ -500,7 +500,8 @@ class Launcher(QWidget):
         reading = records[0] if records else None
         self.dashboard.refresh(self.recent, self.schedule, reading,
                                self.settings["farming"], self.pets, bool(self.scan_warning))
-        self.energy.update_plan(self.pets, self.dashboard.garden_visit, garden_action(reading, self.scan_warning))
+        self.energy.update_plan(self.pets, self.dashboard.garden_visit,
+                                garden_action(reading, self.scan_warning), reading)
 
     def open_history(self):
         if self.process or self.bot != "trivia":
@@ -562,6 +563,11 @@ class Launcher(QWidget):
             self.fit_window()
             return
         if self.bot == "pets":
+            # The Guide can open directly after a garden scan, bypassing Home.
+            reading = next(iter(readings()), None)
+            self.dashboard.refresh_garden(reading, self.schedule, bool(self.scan_warning), time.time())
+            self.energy.update_plan(self.pets, self.dashboard.garden_visit,
+                                    garden_action(reading, self.scan_warning), reading)
             self.pet_status()
             self.fit_window()
             return

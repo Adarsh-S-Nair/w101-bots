@@ -74,9 +74,20 @@ Forecasts assume no spending after the last reading. The lightning bolt next to
 the Gardening timer shows the planned energy cost. Gardening and the energy
 orb show the projected balance or shortfall. A healthy Mature plot approaching
 Elder or an Elder harvest reserves 2 energy per seed (138 for 69 Couch Potatoes).
-Other care visits use the adjustable budget of 40 for Downpour, Flute Ensemble
-and Gusty Winds. Actual spending depends on which spells are needed. Change the
-plant count or care budget in the orb. The training estimate follows the
+For a care alert with complete needs and pest information, the planner estimates
+one area cast per observed need (15 each for water and music, 10 for pests).
+A single plant may not represent the entire plot. Future or incomplete care
+checks use the editable care budget, initially 40. Change the plant count or
+care budget in the orb.
+
+**Runs now** on Home and in the Guide counts complete training rounds you
+can pay for now while leaving enough energy at the next planned garden check.
+Open the energy orb to see the cost of those runs and the predicted balance at
+the visit. The forecast counts whole refill ticks after spending, respects the
+selected gear maximum and stops at the recommended age. A shortfall means
+zero runs. Missing energy, maximum or visit information hides the estimate.
+Check your gear preset after changing pets and refresh the HUD after spending.
+The training estimate follows the
 Guide's trainee to the recommended age, cycling 40, 45 and 50 XP snacks with Skip
 Game and no bonuses. Enter updated XP for the session or scan the collection
 again. The planner leaves the collection, Auto-run and game controls alone.

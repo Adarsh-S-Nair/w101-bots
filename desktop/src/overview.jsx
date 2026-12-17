@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronRight, Zap } from 'lucide-react'
-import { gardenBalance, gardenCost } from './energy'
+import { gardenBalance, gardenCost, trainingAllowance } from './energy'
 import { Countdown, Spark, nav } from './ui'
 
 // A small arc of stars in the space between the date and the energy dial.
@@ -152,12 +152,16 @@ function Schedule({ name, row, energy }) {
           <>
             {quiz ? 'Reset' : 'Check'} in <Countdown compact end={row.deadline} />
           </>
+        ) : e ? (
+          row.primary
         ) : (
-          e ? row.primary : [row.caption, row.primary].filter(Boolean).join(' · ')
+          [row.caption, row.primary].filter(Boolean).join(' · ')
         )}
         {e && (
           <span className={e.short ? 'warning' : ''} aria-label={energyHint}>
-            {' · '}<Zap size={12} aria-hidden="true" />{e.reserve}
+            {' · '}
+            <Zap size={12} aria-hidden="true" />
+            {e.reserve}
           </span>
         )}
       </small>
@@ -204,6 +208,7 @@ function PetProgress({ row, pet }) {
 
 export function OverviewRow({ name, row, energy, index }) {
   const pet = energy.pet
+  const allowance = name === 'Pets' && trainingAllowance(energy)
   let subtitle = [row.value, row.status].filter(Boolean).join(' · ')
   if (name === 'Farming') subtitle = row.value
   if (name === 'Pets' && pet) subtitle = `Train ${pet.name} to ${pet.nextStage}`
@@ -217,6 +222,15 @@ export function OverviewRow({ name, row, energy, index }) {
       <Emblem name={name} />
       <div className="grow">
         <strong>{name}</strong>
+        {allowance && (
+          <span
+            className={'runsNow ' + allowance.tone}
+            title={allowance.spend + ' · ' + allowance.balance}
+          >
+            <Zap size={12} />
+            {allowance.label}
+          </span>
+        )}
         <small title={subtitle}>{subtitle}</small>
       </div>
       {name === 'Pets' ? (

@@ -187,15 +187,57 @@ function gardenText(e) {
 }
 
 export function gardenCost(e) {
-  return e.gardenAction === 'replant'
-    ? `Replant ${e.plants} · ${e.reserve} energy`
-    : `Care budget · ${e.reserve} energy`
+  const task =
+    e.gardenAction === 'replant' ? 'Replant ' + e.plants : e.careNeeds.join(' + ') || 'Care budget'
+  return `${task} · ${e.reserve} energy`
 }
 
 export function gardenBalance(e) {
   if (e.garden == null || !e.cap) return gardenText(e)
   const balance = e.short ? e.short + ' short' : e.garden - e.reserve + ' left'
   return `Est. ${e.garden} available · ${balance}`
+}
+
+export function trainingAllowance(e) {
+  const p = e?.pet
+  if (p?.runsNow == null) return null
+  const runs = p.runsNow
+  const label = (e.live ? '' : 'Est. ') + runs + (runs === 1 ? ' run now' : ' runs now')
+  const visit = e.gardenAction === 'replant' ? 'replant' : 'care'
+  const balance = e.short
+    ? `Already ${e.short} short for ${visit}`
+    : `${p.atVisit} at ${visit} · ${e.reserve} needed`
+  const spend = `${p.spendNow} energy · ${e.current - p.spendNow} left now`
+  return { label, balance, spend, tone: runs ? 'success' : 'warning' }
+}
+
+function TrainingBudget({ e }) {
+  const allowance = trainingAllowance(e)
+  if (!allowance) {
+    const reason =
+      !e.gardenAction || e.due == null
+        ? 'Scan the garden to plan training around your next visit.'
+        : e.current === null
+          ? 'Waiting for an energy reading.'
+          : 'Set your maximum energy to estimate runs.'
+    return <small className="trainingBudget">{reason}</small>
+  }
+  const { label, spend, balance, tone } = allowance
+  return (
+    <div className="trainingBudget">
+      <div>
+        <strong className={tone}>
+          <Zap size={14} />
+          {label}
+        </strong>
+        <small>{spend}</small>
+      </div>
+      <div className="energyTime">
+        <b>After training</b>
+        <small className={e.short ? 'warning' : ''}>{balance}</small>
+      </div>
+    </div>
+  )
 }
 
 function trainingTime(e) {
@@ -294,6 +336,7 @@ export function Energy({ e, back }) {
           </div>
         )}
       </div>
+      {p && <TrainingBudget e={e} />}
       <div className="eyebrow">Planning settings</div>
       <div className="row">
         <span>Regeneration</span>
@@ -315,7 +358,7 @@ export function Energy({ e, back }) {
         </div>
       </div>
       <label className="row">
-        Care budget <small className="grow">Water, music and pests</small>
+        Care budget <small className="grow">When future needs are unknown</small>
         <NumberField label="Care budget" field="reserve" value={e.careBudget} />
       </label>
       <label className="row">
