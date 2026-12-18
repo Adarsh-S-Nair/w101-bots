@@ -1,5 +1,5 @@
 """Guide-directed training, using one guarded game window throughout."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 import time
 
@@ -14,6 +14,7 @@ from src.pet_collection import AGES, Pet, _conflict, load_collection
 from src.utils.pet_menu import (Unreadable, _lines, _number_mask, _read_number, find_panel,
                                 read_key, training_icons)
 from src.utils.pet_scan import GameBook
+from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, locate
 
 
 class PavilionGame(GameBook, NavigationGame):
@@ -180,23 +181,112 @@ def preview_batch(game, pet, budget):
     return f"{count} {unit} available · {offer.energy}/{offer.cap} energy · {offer.cost} per skip."
 
 
-def skip_once(game, pet, budget, report, charged):
+def skip_once(game, pet, budget, report, charged, *, completed=0):
     """Exactly one paid click. No retries, feeding, or further game input."""
     report("Checking the skip price and garden reserve…")
-    offer = skip_offer(game.frame())
-    if not check_offer(offer, pet, budget):
+    offer = _wait_for(game, skip_offer, "Couldn’t find the Grumpy Gobblers skip offer.")
+    if not check_offer(offer, pet, budget, completed):
         raise Unreadable("No skip available after reserving energy for the garden.")
     target = tuple(a+b for a, b in zip(game.area, offer.point))
     game.move(target, seconds=.12)
     game.wait(.12)
     live = skip_offer(game.frame())
-    if live != offer or not check_offer(live, pet, budget):
+    if live != offer or not check_offer(live, pet, budget, completed):
         raise Unreadable("The skip offer or energy changed. No skip clicked.")
     report(f"Skipping once for {pet.name} · {live.cost} energy")
     game._click_at_cursor(target)
     # Account for a possible charge even if a later check or the worker fails.
     charged(live.energy, live.cost)
     game._confirm_release("Skip Game")
+    return live
+
+
+def _wait_for(game, read, message):
+    """Poll during screen transitions. Never retry an input."""
+    for _ in range(15):
+        value = read(game.frame())
+        if value is not None:
+            return value
+        game.wait(.12)
+    raise Unreadable(message)
+
+
+def _click(game, point, action):
+    if point is None:
+        raise Unreadable(f"Couldn’t confirm {action}.")
+    target = tuple(a+b for a, b in zip(game.area, point))
+    game.move(target, seconds=.12)
+    game._click_at_cursor(target)
+    game._confirm_release(action)
+
+
+def _panel_stats(panel):
+    return _stats(panel.image[43:728, 558:1091])
+
+
+def feed_once(game, pet, report):
+    panel = _wait_for(game, lambda f: locate(f, FEED), "Couldn’t find Feed Your Pet.")
+    if panel.xp() != (pet.xp, pet.xp_max) or _panel_stats(panel) != tuple(zip(pet.trained, pet.caps)):
+        raise Unreadable(f"Couldn’t match the feeding screen to {pet.name}.")
+    tray = panel.snacks()
+    best = choose(tray)
+    if panel.button("feed_pet") or any(s.selected for s in tray):
+        raise Unreadable("A snack was already selected. Check the tray.")
+    counts = " / ".join(str(s.count) for s in tray)
+    report(f"Mega snacks {counts} · Selecting {best.name}")
+    _click(game, panel.point(best.x, 800), best.name)
+    expected = tuple(replace(s, selected=s == best) for s in tray)
+
+    def selection(frame):
+        current = locate(frame, FEED)
+        button = current.button("feed_pet") if current else None
+        if not button:
+            return None
+        # A hover enlarges the card. Only the selected card has a white outline.
+        return button if current.snacks() == expected else None
+
+    feed = _wait_for(game, selection, f"Couldn’t confirm {best.name} was selected.")
+    report(f"Feeding {best.name} to {pet.name}…")
+    _click(game, feed, "Feed Pet")
+
+    def settled_reward(frame):
+        reward = locate(frame, REWARD)
+        if reward is None:
+            return None
+        xp, cap = reward.xp()
+        if xp == pet.xp and cap == pet.xp_max:
+            return None
+        return reward, xp, cap
+
+    reward, xp, cap = _wait_for(game, settled_reward,
+                                "Feed Pet clicked. Check the reward or new talent before continuing.")
+    if cap != pet.xp_max or xp == cap:
+        raise Unreadable("Pet may have aged up. Check the new talent and rescan.")
+    trained, caps = zip(*_panel_stats(reward))
+    # Accept liked/loved bonuses and double XP only when visible on the reward.
+    gains = {factor * (SNACKS[best.name] + bonus) for factor in (1, 2) for bonus in range(3)}
+    if (xp - pet.xp not in gains or caps != pet.caps
+            or any(not 0 <= new-old <= 20 for old, new in zip(pet.trained, trained))):
+        raise Unreadable("Feed Pet clicked. Couldn’t verify the XP or stats. Check the reward.")
+    return replace(pet, xp=xp, trained=trained), best, reward
+
+
+def train_batch(game, pet, budget, report, charged, verified):
+    """Follow one verified pet until the requested limit, reserve or a new talent."""
+    start = pet.xp
+    for completed in range(budget.runs):
+        report(f"{pet.name} · Run {completed+1} of up to {budget.runs}")
+        offer = skip_once(game, pet, budget, report, charged, completed=completed)
+        pet, snack, reward = feed_once(game, pet, report)
+        verified(pet, snack.name)
+        report(f"{snack.name} · {pet.experience_label}")
+        count = completed + 1
+        remaining = budget.remaining(count, offer.energy-offer.cost, offer.cap, time.time())
+        if not remaining or snack.count == 1:
+            _click(game, reward.button("finish"), "Finish")
+            break
+        _click(game, reward.button("again"), "Play Again")
+    return f"{count} run{'s' if count != 1 else ''} · +{pet.xp-start} XP · {count*budget.cost} energy"
 
 
 def prepare_training(game, target, report, trace):

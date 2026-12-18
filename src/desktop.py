@@ -311,6 +311,11 @@ class Bridge(QObject):
     def pet_action(self, action, arg):
         p = self.w.pets
         lib = p.library
+        batch = action == "trainBatch"
+        if batch:
+            if not isinstance(arg, dict) or type(arg.get("runs")) is not int or arg["runs"] < 1:
+                return
+            requested, arg = arg["runs"], arg.get("id")
         if action == "tab" and arg in p.tabs:
             lib.hatch_error = ""
             p.switch(arg)
@@ -344,19 +349,19 @@ class Bridge(QObject):
             lib.list_pets()
         elif action == "guide" and lib.guide and p.page == "Guide":
             lib.primary_action()
-        elif action in ("train", "skipOnce") and p.page == "Guide" and isinstance(arg, str):
-            paid = action == "skipOnce"
+        elif action in ("train", "skipOnce", "trainBatch") and p.page == "Guide" and isinstance(arg, str):
+            paid = action != "train"
             budget = None
             if lib.review and lib.step.get("trainingId") == arg:
                 forecast = self.w.energy.for_pet(lib.review, lib.step.get("target"))
                 runs = (forecast.get("pet") or {}).get("runsNow")
                 if runs and forecast.get("enabled") and not forecast.get("warning"):
-                    budget = TrainingBudget.from_plan(forecast, lib.review, runs)
+                    budget = TrainingBudget.from_plan(forecast, lib.review, min(requested, runs) if batch else runs)
             if paid and (not budget or budget.cost != lib.step.get("skipCost") or self.w.scan_warning):
                 lib.train_result = dict(level="error", title="Skip unavailable",
                                         detail="Recheck the Guide and garden allowance. No energy spent.")
                 return
-            lib.start(training_id=arg, budget=budget, skip_once=paid)
+            lib.start(training_id=arg, budget=budget, skip_once=action == "skipOnce", batch=batch)
         elif action == "findPartner" and p.page == "Guide" and isinstance(arg, str):
             lib.start(partner_id=arg)
         elif action == "scan" and p.page == "Collection" and not lib.selected:

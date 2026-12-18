@@ -1,6 +1,6 @@
 """Pets collection and next-step guide. Interactive scans run in a separate process."""
 from base64 import b64decode
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import lru_cache
 from hashlib import sha256
 import json
@@ -564,11 +564,11 @@ class PetLibrary(QWidget):
         self.record("step", message=message)
         self.progress.emit(message)
 
-    def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False):
+    def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False, batch=False):
         if self.worker or self.error:
             return
         train = training_id is not None
-        if skip_once and (not train or not budget):
+        if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
         search = partner_id is not None
         if search:
@@ -591,8 +591,10 @@ class PetLibrary(QWidget):
                 return
             self.trainee = plan.parent.pet
             self.training_summary = ""
-            self.skip_cost = budget.cost if skip_once else None
-            self.skip_sent = False
+            self.skip_cost = budget.cost if skip_once or batch else None
+            self.batch_limit = budget.runs if batch else 0
+            self.skips = self.feeds = 0
+            self.updated_pet = None
             self.train.setText("Stop   F8")
             self.partner.setEnabled(False)
             self.primary.setEnabled(False)
@@ -631,9 +633,9 @@ class PetLibrary(QWidget):
             args.extend(("--train", json.dumps(asdict(self.trainee))))
             if budget:
                 args.extend(("--budget", json.dumps(asdict(budget))))
-            if skip_once:
-                args.append("--skip-once")
-                self.record("skip_requested", **asdict(budget))
+            if skip_once or batch:
+                args.append("--batch" if batch else "--skip-once")
+                self.record("batch_requested" if batch else "skip_requested", **asdict(budget))
         elif search:
             args.extend(("--partner", json.dumps(request)))
         worker.start(str(python), args)
@@ -656,15 +658,26 @@ class PetLibrary(QWidget):
                     self.record("movement", step=line["movement"])
                 if self.training and "trainingSummary" in line:
                     self.training_summary = line["trainingSummary"]
-                if self.training and self.skip_cost and not self.skip_sent and "skip" in line:
+                if self.training and self.skip_cost and "skip" in line:
                     skip = line["skip"]
                     before = skip.get("before")
-                    if (type(before) is not int or not self.skip_cost <= before <= 999
+                    if (self.skips != self.feeds or self.skips >= (self.batch_limit or 1)
+                            or type(before) is not int or not self.skip_cost <= before <= 999
                             or skip.get("cost") != self.skip_cost):
                         raise ValueError("Invalid skip reading.")
-                    self.skip_sent = True
+                    self.skips += 1
                     self.skip_clicked.emit(before, self.skip_cost)
                     self.record("skip_clicked", before=before, cost=self.skip_cost)
+                if self.training and self.batch_limit and "reward" in line:
+                    reward = line["reward"]
+                    previous = self.updated_pet or self.trainee
+                    current = replace(previous, xp=reward.get("xp"), trained=tuple(reward.get("trained")))
+                    if (self.skips != self.feeds + 1 or current.xp <= (previous.xp or 0)
+                            or not isinstance(reward.get("snack"), str)):
+                        raise ValueError("Unexpected training reward.")
+                    self.updated_pet = current
+                    self.feeds += 1
+                    self.record("feed_verified", run=self.feeds, xp=current.xp, snack=reward["snack"])
                 if self.searching and "search" in line:
                     self.record("search", step=line["search"])
                 if self.searching and "partners" in line:
@@ -727,21 +740,36 @@ class PetLibrary(QWidget):
         if self.training:
             self.train.setText(f"Train {self.trainee.name}")
             self.primary.setEnabled(True)
+            if self.updated_pet:
+                try:
+                    self.pets = merge_collection(self.path, [self.updated_pet])
+                    if self.selected == self.trainee:
+                        self.selected = self.updated_pet
+                    self.render()
+                except (OSError, ValueError):
+                    self.problem = "Couldn’t save training progress. Rescan your pets."
             if self.canceling or self.problem == "Training stopped.":
                 level, title = "warning", "Training stopped"
                 detail = self.stop_reason or ("Launcher requested a stop." if self.canceling
                                               else "Check the current game screen.")
-            elif self.problem or code or not self.complete or (self.skip_cost and not self.skip_sent):
+            elif (self.problem or code or not self.complete or (self.skip_cost and not self.skips)
+                  or (self.batch_limit and (self.feeds != self.skips or not self.training_summary))):
                 level, title = "error", "Training incomplete"
                 detail = self.problem or "The training worker exited unexpectedly."
-            elif self.skip_sent:
+            elif self.batch_limit:
+                level, title = "success", f"Trained {self.trainee.name}"
+                detail = self.training_summary
+            elif self.skips:
                 level, title = "success", f"Skip clicked · {self.trainee.name}"
                 detail = f"{self.skip_cost} energy budgeted. Stopped before feeding."
             else:
                 level, title = "success", f"{self.trainee.name} equipped"
                 detail = (self.training_summary or "Grumpy Gobblers ready.") + " No energy spent."
-            if self.skip_sent and level != "success":
-                detail += " Skip was clicked. Check the snack screen before trying again."
+            if self.skips and level != "success":
+                if self.feeds:
+                    detail += f" {self.feeds} verified. {self.skips*self.skip_cost} energy budgeted."
+                if self.skips > self.feeds:
+                    detail += " Skip was clicked. Check the game before trying again."
             self.train_result = dict(level=level, title=title, detail=detail)
             self.record("finish", exit_code=code, **self.train_result)
             self.busy.emit(False)

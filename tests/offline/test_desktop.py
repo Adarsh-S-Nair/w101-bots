@@ -394,6 +394,46 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(w.energy.state.value, 180)
             self.assertFalse(w.energy.skip_pending)
 
+    def test_batch_debits_every_skip_and_saves_verified_progress_on_failure(self):
+        from src.energy import Energy, Gear
+        from src.pet_collection import merge_collection, load_collection
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("save")
+        w = self.window
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        self.command("tab", "Guide")
+        token = lib.step["trainingId"]
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.garden_action = "replant"
+        w.energy.due = now
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            w.energy.state = Energy().observe(138, now)
+            self.command("trainBatch", dict(id=token, runs=9))
+            w.energy.state = Energy().observe(150, now)
+            self.command("trainBatch", dict(id=token, runs=True))
+            self.command("trainBatch", dict(id="stale", runs=9))
+            process.assert_not_called()
+            self.command("trainBatch", dict(id=token, runs=9))
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertIn("--batch", args)
+            self.assertEqual(json.loads(args[args.index("--budget")+1])["runs"], 2)
+            worker.canReadLine.side_effect = [True, True, True, False]
+            worker.readLine.side_effect = [
+                b'{"skip":{"before":150,"cost":6}}',
+                b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
+                b'{"skip":{"before":144,"cost":6}}']
+            lib.finished(1)
+            self.assertEqual(lib.train_result["level"], "error")
+            self.assertEqual(w.energy.state.value, 138)
+            self.assertEqual(lib.review.xp, 55)
+            self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
+            self.assertNotEqual(lib.step["trainingId"], token)
+
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state
         from tests.offline.test_pet_strategy import LEXIE, B, C

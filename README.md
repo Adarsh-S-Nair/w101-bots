@@ -143,12 +143,19 @@ between saved goals on every tab. Collection updates the ranking and talent
 dots immediately. Open a pet before switching to compare that same pet against
 another goal. Guide picks a next step for the newly selected goal.
 
-### Preview pet training
+### Train a pet
 
 Stand in the Pet Pavilion with chat closed and either the normal HUD or the
 Pavilion map visible. Open **Pets → Guide** and check the goal and pet.
 **Train [pet name]** appears only for a training recommendation. Leave the
-keyboard and mouse free. **F8** stops setup. The widget shows progress.
+keyboard and mouse free. **F8** stops training. The widget shows progress.
+
+* **Preview only** equips the pet and stops at level selection without spending energy.
+* **Skip only** pays for one skip and leaves the snack choice to you.
+* **Train once** skips, feeds one mega snack, checks the reward and clicks Finish.
+* **Train up to N** repeats with Play Again. The displayed count and energy
+  cost are upper limits. Each skip requires enough live energy to preserve
+  the planned garden visit. A skip counts against energy even if feeding fails.
 
 Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
 and watches the player arrow while holding **W**. It steers as it walks.
@@ -160,8 +167,13 @@ At the **Grumpy Gobblers** prompt, it opens Pets, checks the recommended pet
 against the collection and uses Equip once if needed. It verifies the equipped
 badge and the Unequip control, closes Pets and checks the prompt again before
 pressing **X**. It compares all five displayed stat pairs with the pet it just read.
-It stops at level selection and leaves that pet equipped. It never selects a
-level, plays, skips or feeds. Switch back to your energy pet manually if needed.
+
+Automatic feeding reads the visible quantities of Fancy Yogurt, Captain
+Canteloupe and Golden Wheat Bread. It selects the largest stack, breaking
+ties from left to right. It stops if it cannot verify all three stacks, the
+selection, or the reward. Check the game before restarting an interrupted
+run. Verified XP and stats update the collection. Rescan after a new talent.
+Switch back to your energy pet manually if needed.
 
 The route uses the paths drawn on the English Pavilion map. Obstacles or
 an obscured marker can interrupt it. If it stops, try starting on the open

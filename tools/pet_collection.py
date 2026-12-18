@@ -29,7 +29,9 @@ def main():
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
-    parser.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
+    paid = parser.add_mutually_exclusive_group()
+    paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
+    paid.add_argument("--batch", action="store_true", help="Skip and feed within the Guide allowance")
     travel.add_argument("--partner", metavar="SEARCH", help="Find a kiosk partner without hatching")
     args = parser.parse_args()
     if args.dance and not args.live:
@@ -38,8 +40,8 @@ def main():
         parser.error("--train requires --live and --launcher")
     if args.budget and not args.train:
         parser.error("--budget requires --train")
-    if args.skip_once and not args.budget:
-        parser.error("--skip-once requires --train and --budget")
+    if (args.skip_once or args.batch) and not args.budget:
+        parser.error("Paid training requires --train and --budget")
     if args.partner is not None and not (args.live and args.launcher):
         parser.error("--partner requires --live and --launcher")
     try:
@@ -73,14 +75,23 @@ def main():
         elif args.train is not None:
             import cv2
             from src.energy import TrainingBudget
-            from src.utils.pet_training import TrainingGame, prepare_training, preview_batch, saved_target, skip_once
+            from src.utils.pet_training import (TrainingGame, prepare_training, preview_batch, saved_target,
+                                                skip_once, train_batch)
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
             target = saved_target(builds_path().with_name("pet-collection.json"), json.loads(args.train))
             game = TrainingGame(stopped.is_set, report=report)
             pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
-            if args.skip_once:
-                skip_once(game, pet, budget, report, lambda before, cost: emit(skip=dict(before=before, cost=cost)))
+            def charged(before, cost):
+                emit(skip=dict(before=before, cost=cost))
+
+            def verified(current, snack):
+                emit(reward=dict(xp=current.xp, trained=current.trained, snack=snack))
+
+            if args.batch:
+                emit(trainingSummary=train_batch(game, pet, budget, report, charged, verified))
+            elif args.skip_once:
+                skip_once(game, pet, budget, report, charged)
             elif budget:
                 emit(trainingSummary=preview_batch(game, pet, budget))
         elif args.dance:

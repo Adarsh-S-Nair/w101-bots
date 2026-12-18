@@ -426,10 +426,11 @@ function Guide({ p, photos, selected }) {
   const byId = new Map(p.collection.map((pet) => [pet.id, pet]))
   const [pending, confirm] = useState(null)
   const choosing = trainingId && pending === trainingId && !p.scan
-  const canSkip = p.energy?.enabled && !p.energy.warning && p.energy.pet?.runsNow > 0
-  const start = (action) => {
+  const runs = p.energy?.pet?.runsNow ?? 0
+  const canSkip = p.energy?.enabled && !p.energy.warning && runs > 0
+  const start = (action, limit) => {
     confirm(null)
-    send(action, trainingId)
+    send(action, limit ? { id: trainingId, runs: limit } : trainingId)
   }
   return (
     <div className="scroll">
@@ -483,9 +484,19 @@ function Guide({ p, photos, selected }) {
             <button className="link" onClick={() => start('train')}>
               Preview only
             </button>
-            <button className="primary" disabled={!canSkip} onClick={() => start('skipOnce')}>
-              <Play size={15} /> Skip once · {p.guide.skipCost} energy
+            <button className="link" disabled={!canSkip} onClick={() => start('skipOnce')}>
+              Skip only · {p.guide.skipCost} energy
             </button>
+            {canSkip && (
+              <button className={runs > 1 ? 'secondary' : 'primary'} onClick={() => start('trainBatch', 1)}>
+                Train once · {p.guide.skipCost} energy
+              </button>
+            )}
+            {canSkip && runs > 1 && (
+              <button className="primary" onClick={() => start('trainBatch', runs)}>
+                <Play size={15} /> Train up to {runs} · {runs * p.guide.skipCost} energy
+              </button>
+            )}
           </div>
         ) : (
           <div className="cluster">
@@ -532,10 +543,7 @@ function Guide({ p, photos, selected }) {
         )}
         {allowance && (
           <small className="trainingPreview" title={allowance.spend}>
-            <b className={allowance.tone}>{allowance.label}</b> ·{' '}
-            {choosing && canSkip
-              ? `${p.energy.current - p.guide.skipCost} energy after one skip`
-              : allowance.balance}
+            <b className={allowance.tone}>{allowance.label}</b> · {allowance.balance}
           </small>
         )}
         {trainingId && !p.scan && (
@@ -543,8 +551,8 @@ function Guide({ p, photos, selected }) {
             {choosing && !canSkip
               ? p.energy?.warning || 'Check energy and the garden budget to enable a skip.'
               : choosing
-                ? 'Preview stops before Skip Game. A single skip stops before feeding.'
-                : 'Grumpy Gobblers · Choose a preview or one paid skip. No snacks used.'}
+                ? 'Train skips and feeds from the largest mega snack stack. Skip only stops before feeding. F8 stops training.'
+                : 'Grumpy Gobblers · Preview, skip once, or train with mega snacks.'}
           </small>
         )}
         {partnerId && !p.partners && !choosing && (
