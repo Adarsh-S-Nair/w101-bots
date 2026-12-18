@@ -9,12 +9,13 @@ from unittest.mock import Mock, call, patch
 import cv2 as cv
 import numpy as np
 
+from src.energy import TrainingBudget
 from src.navigation import MapReference, Pose, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS, dance_prompt, gobblers_prompt
 from src.pet_collection import merge_collection
 from src.utils.pet_menu import Menu, Unreadable, read_key, training_icons
-from src.utils.pet_training import (TrainingGame, equip_target, gobblers_stats, prepare_training,
-                                    saved_target, verify_pet)
+from src.utils.pet_training import (SkipOffer, TrainingGame, check_offer, equip_target, gobblers_stats,
+                                    prepare_training, preview_batch, saved_target, skip_offer, skip_once, verify_pet)
 from tests.offline.test_pavilion import SimulatedGame, stamp
 from tests.offline.test_pet_strategy import EPIC_LEXIE, LUCKY
 
@@ -37,6 +38,64 @@ def prompt():
 
 
 class TrainingTests(unittest.TestCase):
+    def test_offer_requires_skip_and_matching_prices(self):
+        scene = np.full((1200, 1600, 3), 220, np.uint8)
+        panel = scene[:685, :533]
+        stats = tuple(zip(LUCKY.trained, LUCKY.caps))
+        with patch("src.utils.pet_training._gobblers_panel", return_value=(panel, 782, 150, 1)), \
+                patch("src.utils.pet_training._stats", return_value=stats), \
+                patch("src.utils.pet_training._lines") as ocr:
+            ocr.return_value = ["10", "181/218", "Skip Game", "10"]
+            self.assertEqual(skip_offer(scene), SkipOffer((782, 1111), 181, 218, 10, stats))
+            for fields in (["10", "181/218", "Play", "10"], ["10", "181/218", "Skip Game", "8"],
+                           ["10", "181/118", "Skip Game", "10"], ["10", "18I/218", "Skip Game", "10"]):
+                ocr.return_value = fields
+                with self.assertRaises(Unreadable):
+                    skip_offer(scene)
+
+    @patch("src.utils.pet_training.time.time", return_value=1000)
+    def test_paid_skip_stops_after_one_mouse_up_even_on_interruption(self, clock):
+        budget = TrainingBudget(9, 10, 138, 23500, 450, 181)
+        offer = SkipOffer((500, 940), 171, 218, 10, tuple(zip(LUCKY.trained, LUCKY.caps)))
+        for interrupted in (False, True):
+            game = Mock(area=(25, 50, 1920, 1080))
+            charged = Mock()
+            with patch("src.utils.pet_training.skip_offer", return_value=offer):
+                if interrupted:
+                    game._confirm_release.side_effect = RuntimeError("Focus lost")
+                    with self.assertRaises(RuntimeError):
+                        skip_once(game, LUCKY, budget, Mock(), charged)
+                else:
+                    skip_once(game, LUCKY, budget, Mock(), charged)
+            charged.assert_called_once_with(171, 10)
+            game._click_at_cursor.assert_called_once_with((525, 990))
+            self.assertEqual(game.method_calls[-1], call._confirm_release("Skip Game"))
+
+    @patch("src.utils.pet_training.time.time", return_value=1000)
+    def test_no_click_if_energy_insufficient_or_offer_changes_on_hover(self, clock):
+        budget = TrainingBudget(9, 10, 138, 23500, 450, 181)
+        offer = SkipOffer((500, 940), 181, 218, 10, tuple(zip(LUCKY.trained, LUCKY.caps)))
+        for readings in ([replace(offer, energy=97)], [offer, None], [offer, replace(offer, cost=8)],
+                         [offer, replace(offer, point=(501, 940))], [offer, replace(offer, stats=())]):
+            game = Mock(area=(25, 50, 1920, 1080))
+            charged = Mock()
+            with patch("src.utils.pet_training.skip_offer", side_effect=readings), self.assertRaises(Unreadable):
+                skip_once(game, LUCKY, budget, Mock(), charged)
+            game._click_at_cursor.assert_not_called()
+            charged.assert_not_called()
+
+    def test_post_switch_preview_never_clicks_or_accepts_different_stats(self):
+        game = Mock()
+        budget = TrainingBudget(9, 10, 138, 23500, 450, 181)
+        offer = SkipOffer((500, 940), 176, 218, 10, tuple(zip(LUCKY.trained, LUCKY.caps)))
+        with patch("src.utils.pet_training.skip_offer", return_value=offer), \
+                patch("src.utils.pet_training.time.time", return_value=1000):
+            self.assertIn("8 runs", preview_batch(game, LUCKY, budget))
+            self.assertEqual(game.method_calls, [call.frame()])
+            for other in (None, replace(offer, cost=8), replace(offer, stats=())):
+                with self.assertRaises(Unreadable):
+                    check_offer(other, LUCKY, budget)
+
     def test_prompt_and_route_from_dance_game(self):
         self.assertTrue(gobblers_prompt(prompt()))
         self.assertFalse(dance_prompt(prompt()))

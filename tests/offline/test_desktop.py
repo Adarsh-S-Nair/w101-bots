@@ -354,6 +354,46 @@ class DesktopTests(unittest.TestCase):
             self.assertIs(lib.result, saved)
             merge.assert_not_called()
 
+    def test_paid_skip_requires_budget_and_debits_even_if_worker_exits_after_click(self):
+        from src.energy import Energy, Gear
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        w = self.window
+        self.command("select", "Pets")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = [LEXIE, B, C]
+        self.command("tab", "Guide")
+        token = lib.step["trainingId"]
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.garden_action = "replant"
+        w.energy.due = now
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            w.energy.state = Energy().observe(138, now)
+            self.command("skipOnce", token)
+            process.assert_not_called()
+            w.energy.state = Energy().observe(192, now)
+            self.command("skipOnce", "stale")
+            process.assert_not_called()
+            worker = process.return_value
+            self.command("skipOnce", token)
+            args = worker.start.call_args.args[1]
+            self.assertIn("--skip-once", args)
+            self.assertEqual(json.loads(args[args.index("--budget")+1])["runs"], 9)
+            worker.canReadLine.side_effect = [True, False]
+            worker.readLine.return_value = b'{"skip":{"before":192,"cost":6}}'
+            lib.finished(1)
+            self.assertEqual(lib.train_result["level"], "error")
+            self.assertIn("Skip was clicked", lib.train_result["detail"])
+            energy = self.bridge.snapshot()["pets"]["energy"]
+            self.assertEqual((energy["current"], energy["pet"]["runsNow"]), (186, 8))
+            self.assertFalse(energy["live"])
+            w.energy.accept((42, 180), now+1)
+            w.energy.accept((42, 180), now+2)
+            self.assertEqual(w.energy.state.value, 180)
+            self.assertFalse(w.energy.skip_pending)
+
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state
         from tests.offline.test_pet_strategy import LEXIE, B, C

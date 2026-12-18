@@ -424,6 +424,13 @@ function Guide({ p, photos, selected }) {
   const { heading, detail, pets, backups, trainingId, partnerId, partnerName } = p.guide
   const allowance = trainingAllowance(p.energy)
   const byId = new Map(p.collection.map((pet) => [pet.id, pet]))
+  const [pending, confirm] = useState(null)
+  const choosing = trainingId && pending === trainingId && !p.scan
+  const canSkip = p.energy?.enabled && !p.energy.warning && p.energy.pet?.runsNow > 0
+  const start = (action) => {
+    confirm(null)
+    send(action, trainingId)
+  }
   return (
     <div className="scroll">
       <div className="guide" key={heading + p.original}>
@@ -468,51 +475,79 @@ function Guide({ p, photos, selected }) {
             })}
           </div>
         )}
-        <div className="cluster">
-          {p.project && (
-            <button className="link" onClick={() => send('tab', 'Family tree')}>
-              Family tree
+        {choosing ? (
+          <div className="cluster">
+            <button className="link" onClick={() => confirm(null)}>
+              Back
             </button>
-          )}
-          {selected && (
-            <button className="link" onClick={() => send('collectionPlan')}>
-              <ArrowLeft size={15} />
-              {p.project ? 'Project plan' : 'Collection plan'}
+            <button className="link" onClick={() => start('train')}>
+              Preview only
             </button>
-          )}
-          <button className={trainingId || partnerId ? 'link' : 'primary'} onClick={() => send('guide')}>
-            {p.button}
-          </button>
-          {partnerId && (
+            <button className="primary" disabled={!canSkip} onClick={() => start('skipOnce')}>
+              <Play size={15} /> Skip once · {p.guide.skipCost} energy
+            </button>
+          </div>
+        ) : (
+          <div className="cluster">
+            {p.project && (
+              <button className="link" onClick={() => send('tab', 'Family tree')}>
+                Family tree
+              </button>
+            )}
+            {selected && (
+              <button className="link" onClick={() => send('collectionPlan')}>
+                <ArrowLeft size={15} />
+                {p.project ? 'Project plan' : 'Collection plan'}
+              </button>
+            )}
             <button
-              className={trainingId ? 'link' : 'primary'}
-              disabled={p.scan && !p.searching}
-              title={`Walk to the kiosk and compare Sparkling Elves for ${partnerName}. No hatch. F8 stops.`}
-              onClick={() => (p.searching ? send('scanStop') : send('findPartner', partnerId))}
+              className={trainingId || partnerId ? 'link' : 'primary'}
+              onClick={() => send('guide')}
             >
-              {p.searching ? <CircleStop size={15} /> : <Search size={15} />}
-              {p.searching ? 'Stop · F8' : 'Find Partner'}
+              {p.button}
             </button>
-          )}
-          {trainingId && (
-            <button
-              className="primary"
-              disabled={p.scan && !p.training}
-              title="Equip this pet and open Grumpy Gobblers in the Pet Pavilion. F8 to stop."
-              onClick={() => (p.training ? send('scanStop') : send('train', trainingId))}
-            >
-              {p.training ? <CircleStop size={15} /> : <Play size={15} />}
-              {p.training ? 'Stop · F8' : 'Train ' + byId.get(pets[0]).name}
-            </button>
-          )}
-        </div>
+            {partnerId && (
+              <button
+                className={trainingId ? 'link' : 'primary'}
+                disabled={p.scan && !p.searching}
+                title={`Walk to the kiosk and compare Sparkling Elves for ${partnerName}. No hatch. F8 stops.`}
+                onClick={() => (p.searching ? send('scanStop') : send('findPartner', partnerId))}
+              >
+                {p.searching ? <CircleStop size={15} /> : <Search size={15} />}
+                {p.searching ? 'Stop · F8' : 'Find Partner'}
+              </button>
+            )}
+            {trainingId && (
+              <button
+                className="primary"
+                disabled={p.scan && !p.training}
+                title="Equip this pet and open Grumpy Gobblers in the Pet Pavilion. F8 to stop."
+                onClick={() => (p.training ? send('scanStop') : confirm(trainingId))}
+              >
+                {p.training ? <CircleStop size={15} /> : <Play size={15} />}
+                {p.training ? 'Stop · F8' : 'Train ' + byId.get(pets[0]).name}
+              </button>
+            )}
+          </div>
+        )}
         {allowance && (
           <small className="trainingPreview" title={allowance.spend}>
-            <b className={allowance.tone}>{allowance.label}</b> · {allowance.balance}
+            <b className={allowance.tone}>{allowance.label}</b> ·{' '}
+            {choosing && canSkip
+              ? `${p.energy.current - p.guide.skipCost} energy after one skip`
+              : allowance.balance}
           </small>
         )}
-        {trainingId && <small className="trainingPreview">{p.guide.preview}</small>}
-        {partnerId && !p.partners && (
+        {trainingId && !p.scan && (
+          <small className="trainingPreview">
+            {choosing && !canSkip
+              ? p.energy?.warning || 'Check energy and the garden budget to enable a skip.'
+              : choosing
+                ? 'Preview stops before Skip Game. A single skip stops before feeding.'
+                : 'Grumpy Gobblers · Choose a preview or one paid skip. No snacks used.'}
+          </small>
+        )}
+        {partnerId && !p.partners && !choosing && (
           <small className="trainingPreview">
             Find Partner · {partnerName} × Sparkling Elf · No hatch
           </small>

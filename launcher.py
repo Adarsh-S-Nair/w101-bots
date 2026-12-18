@@ -170,6 +170,7 @@ class Launcher(QWidget):
         self.pets.resized.connect(self.fit_window)
         self.pets.library.busy.connect(self.pet_scan_busy)
         self.pets.library.progress.connect(self.pet_scan_step)
+        self.pets.library.skip_clicked.connect(self.energy.account_for_skip)
         content.addWidget(self.pets)
         self.gear = GearPanel(self.pets.library.path.with_name("gear-sets.json"))
         content.addWidget(self.gear)

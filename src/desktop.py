@@ -12,7 +12,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src.launcher import OPTIONS, ROOT
-from src.energy import garden_action
+from src.energy import TrainingBudget, garden_action
 from src.launcher_pets import STAT_ICONS
 from src.launcher_theme import LIGHT
 from src.pet_builds import ATTRIBUTES, BODIES, MAX_CAPS, RULES, bonuses, summary
@@ -344,8 +344,19 @@ class Bridge(QObject):
             lib.list_pets()
         elif action == "guide" and lib.guide and p.page == "Guide":
             lib.primary_action()
-        elif action == "train" and p.page == "Guide" and isinstance(arg, str):
-            lib.start(training_id=arg)
+        elif action in ("train", "skipOnce") and p.page == "Guide" and isinstance(arg, str):
+            paid = action == "skipOnce"
+            budget = None
+            if lib.review and lib.step.get("trainingId") == arg:
+                forecast = self.w.energy.for_pet(lib.review, lib.step.get("target"))
+                runs = (forecast.get("pet") or {}).get("runsNow")
+                if runs and forecast.get("enabled") and not forecast.get("warning"):
+                    budget = TrainingBudget.from_plan(forecast, lib.review, runs)
+            if paid and (not budget or budget.cost != lib.step.get("skipCost") or self.w.scan_warning):
+                lib.train_result = dict(level="error", title="Skip unavailable",
+                                        detail="Recheck the Guide and garden allowance. No energy spent.")
+                return
+            lib.start(training_id=arg, budget=budget, skip_once=paid)
         elif action == "findPartner" and p.page == "Guide" and isinstance(arg, str):
             lib.start(partner_id=arg)
         elif action == "scan" and p.page == "Collection" and not lib.selected:

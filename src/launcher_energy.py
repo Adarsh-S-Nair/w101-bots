@@ -1,5 +1,6 @@
 """Energy settings, confirmation and forecasts for the desktop observer."""
 from dataclasses import replace
+import time
 
 from PySide6.QtCore import QObject, Signal
 
@@ -20,6 +21,7 @@ class EnergyMonitor(QObject):
         self.saved_at = 0
         self.warning = self.error = ""
         self.status = "checking"
+        self.skip_pending = False
 
     def start(self, folder):
         self.path = folder / "energy.json"
@@ -67,8 +69,17 @@ class EnergyMonitor(QObject):
             cap = 0
         projected = replace(self.state, cap=cap).forecast(due, pet, xp, target=target, action=action,
                                                          reading=reading)
+        if self.skip_pending:
+            projected["live"] = False
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
+
+    def account_for_skip(self, before, cost):
+        # Use the observed pre-click balance, never decrement the estimated HUD
+        # balance twice. Two fresh readings supersede this provisional debit.
+        self.pending = None
+        self.skip_pending = True
+        self.store(self.state.observe(before-cost, int(time.time())))
 
     def store(self, state):
         self.state = state
@@ -122,6 +133,7 @@ class EnergyMonitor(QObject):
         if not reading or not previous or previous[0] != reading or not 0 < now - previous[1] <= 15:
             return
         _, value = reading
+        self.skip_pending = False
         state = self.state.observe(value, now)
         if state.value != self.state.value or not self.state.seen or now - self.saved_at >= 60:
             self.store(state)

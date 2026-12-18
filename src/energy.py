@@ -1,4 +1,4 @@
-"""Single-wizard energy estimates. Never used to authorize a bot run."""
+"""Single-wizard energy estimates. Paid training also requires a live game reading."""
 from dataclasses import asdict, dataclass, replace
 import json
 import math
@@ -94,6 +94,43 @@ def training(pet, first=40, xp=None, target=None, *, budget=None):
     if budget is not None:
         plan.update(runsNow=runs_now, spendNow=spend_now)
     return plan
+
+
+@dataclass(frozen=True)
+class TrainingBudget:
+    """Fixed ceilings for a user-requested batch. Live checks can only reduce them."""
+    runs: int
+    cost: int
+    reserve: int
+    due: int
+    rate: int
+    available: int
+
+    def __post_init__(self):
+        if (not all(type(n) is int for n in asdict(self).values())
+                or not 1 <= self.runs <= 500 or self.cost not in (2, 4, 6, 8, 10)
+                or self.rate not in (450, 600) or not 0 <= self.reserve <= 999
+                or not 0 < self.due <= 4102444800 or not self.runs*self.cost <= self.available <= 999):
+            raise ValueError("Invalid training budget.")
+
+    @classmethod
+    def from_plan(cls, projection, pet, requested):
+        plan = projection.get("pet") or {}
+        if (type(requested) is not int or not 1 <= requested <= plan.get("runsNow", 0)
+                or not projection.get("enabled") or projection.get("warning")
+                or plan.get("name") != pet.name or pet.age not in STAGES[:-1]):
+            raise ValueError("Training allowance changed. Check the Guide and energy settings.")
+        return cls(requested, 2*(STAGES.index(pet.age)+1), projection["reserve"],
+                   int(projection["due"]), projection["rate"], projection["current"])
+
+    def remaining(self, completed, energy, cap, now):
+        # No partial tick credit and no reliance on the pre-equip maximum.
+        ticks = max(0, self.due - math.ceil(now)) // self.rate
+        balance = min(energy, self.available - completed*self.cost)
+        if not 0 <= completed < self.runs or not 0 <= energy <= cap or cap < self.reserve:
+            return 0
+        spendable = min(balance, balance + ticks - self.reserve)
+        return max(0, min(self.runs - completed, spendable // self.cost))
 
 
 @dataclass(frozen=True)

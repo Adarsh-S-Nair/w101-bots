@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from src.energy import Energy, Gear, garden_action, training
+from src.energy import Energy, Gear, TrainingBudget, garden_action, training
 from src.garden_status import PlantReading
 
 
@@ -16,6 +16,23 @@ LUCKY = SimpleNamespace(name="Princess Lucky", age="Epic", xp=239, xp_max=2125)
 
 
 class PlannerTests(unittest.TestCase):
+    def test_training_batch_checks_live_post_equip_energy_and_remaining_ticks(self):
+        now = 1000
+        due = now + 50 * 450
+        forecast = Energy(cap=261).observe(181, now).forecast(due, LUCKY, now=now, action="replant")
+        budget = TrainingBudget.from_plan(forecast, LUCKY, 9)
+        self.assertEqual(budget.remaining(0, 181, 218, now), 9)
+        self.assertEqual(budget.remaining(0, 176, 218, now), 8)
+        self.assertEqual(budget.remaining(0, 128, 128, now), 0)
+        self.assertEqual(budget.remaining(8, 101, 218, now), 1)
+        self.assertEqual(budget.remaining(8, 101, 218, now + 4*450), 0)
+        self.assertEqual(budget.remaining(9, 200, 218, now), 0)
+        for runs in (0, 10, True, -1):
+            with self.assertRaises(ValueError):
+                TrainingBudget.from_plan(forecast, LUCKY, runs)
+        with self.assertRaises(ValueError):
+            TrainingBudget.from_plan(dict(forecast, warning="unknown"), LUCKY, 1)
+
     def test_runs_now_keep_replant_covered_at_both_rates(self):
         for rate, runs, balance in ((450, 11, 139), (600, 7, 147)):
             state = Energy(cap=261, rate=rate).observe(121, 1000)

@@ -1,5 +1,10 @@
 """Guide-directed training, using one guarded game window throughout."""
+from dataclasses import dataclass
+import re
+import time
+
 import cv2
+import numpy as np
 
 from src.navigation import NavigationGame, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS
@@ -77,8 +82,8 @@ def equip_target(game, target, report):
     return pet
 
 
-def gobblers_stats(frame):
-    """Locate Grumpy Gobblers and Select Level, then read the five displayed stat pairs."""
+def _gobblers_panel(frame):
+    """Register the title, level selector and strength field at game UI scale."""
     icons = training_icons()
     ink = _ink(frame)
     for s, center in _candidates(ink, icons["title"]):
@@ -103,11 +108,89 @@ def gobblers_stats(frame):
         if right > frame.shape[1] or bottom > frame.shape[0]:
             continue
         panel = cv2.resize(frame[top:bottom, left:right], (533, 685), interpolation=cv2.INTER_CUBIC)
-        dark = cv2.inRange(panel, (0, 0, 0), (75,) * 3)
-        fields = [_number_mask(dark[94+i*93:134+i*93, 290:512]) for i in range(5)]
-        return tuple(_read_number(label, text, field)
-                     for label, text, field in zip(ATTRIBUTES, _lines(fields), fields))
+        return panel, x, y, scale
     return None
+
+
+def _stats(panel):
+    dark = cv2.inRange(panel, (0, 0, 0), (75,) * 3)
+    fields = [_number_mask(dark[94+i*93:134+i*93, 290:512]) for i in range(5)]
+    return tuple(_read_number(label, text, field)
+                 for label, text, field in zip(ATTRIBUTES, _lines(fields), fields))
+
+
+def gobblers_stats(frame):
+    result = _gobblers_panel(frame)
+    return _stats(result[0]) if result else None
+
+
+@dataclass(frozen=True)
+class SkipOffer:
+    point: tuple
+    energy: int
+    cap: int
+    cost: int
+    stats: tuple
+
+
+def skip_offer(frame):
+    result = _gobblers_panel(frame)
+    if not result:
+        return None
+    panel, x, y, scale = result
+    # Offsets from the Grumpy Gobblers title. Never use a fixed screen point.
+    def crop(left, top, width, height):
+        return cv2.warpAffine(frame, np.float32([[scale, 0, x+left*scale], [0, scale, y+top*scale]]),
+                              (width, height), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
+
+    reading = cv2.inRange(crop(-437, 258, 299, 47), (0,)*3, (75,)*3)
+    button = crop(-164, 938, 283, 47)
+    text = (cv2.inRange(button, (0, 180, 205), (160, 255, 255))
+            | cv2.inRange(button, (205,)*3, (255,)*3))
+    cost, balance, label, price = _lines([reading[:, :60], reading[:, 129:], text[:, :221], text[:, 228:]])
+    pair = re.fullmatch(r"(\d{1,3})/(\d{1,3})", balance.replace(" ", ""))
+    if (not pair or label.upper().replace(" ", "") != "SKIPGAME" or cost != price
+            or not re.fullmatch("[1-9][0-9]?", cost)):
+        raise Unreadable("Couldn’t verify Skip Game, its price and the available energy.")
+    value, cap = map(int, pair.groups())
+    if not 0 <= value <= cap or not cap:
+        raise Unreadable("Invalid Grumpy Gobblers energy reading.")
+    return SkipOffer((round(x), round(y+961*scale)), value, cap, int(cost), _stats(panel))
+
+
+def check_offer(offer, pet, budget, completed=0):
+    if offer is None or offer.stats != tuple(zip(pet.trained, pet.caps)):
+        raise Unreadable(f"Couldn’t confirm {pet.name} at Grumpy Gobblers.")
+    if budget.cost != offer.cost or offer.cost != 2*(AGES[pet.age]+1):
+        raise Unreadable("The displayed skip cost doesn’t match the training plan.")
+    return budget.remaining(completed, offer.energy, offer.cap, time.time())
+
+
+def preview_batch(game, pet, budget):
+    """Reconcile the Guide allowance with the actual post-switch energy cap."""
+    offer = skip_offer(game.frame())
+    count = check_offer(offer, pet, budget)
+    unit = "run" if count == 1 else "runs"
+    return f"{count} {unit} available · {offer.energy}/{offer.cap} energy · {offer.cost} per skip."
+
+
+def skip_once(game, pet, budget, report, charged):
+    """Exactly one paid click. No retries, feeding, or further game input."""
+    report("Checking the skip price and garden reserve…")
+    offer = skip_offer(game.frame())
+    if not check_offer(offer, pet, budget):
+        raise Unreadable("No skip available after reserving energy for the garden.")
+    target = tuple(a+b for a, b in zip(game.area, offer.point))
+    game.move(target, seconds=.12)
+    game.wait(.12)
+    live = skip_offer(game.frame())
+    if live != offer or not check_offer(live, pet, budget):
+        raise Unreadable("The skip offer or energy changed. No skip clicked.")
+    report(f"Skipping once for {pet.name} · {live.cost} energy")
+    game._click_at_cursor(target)
+    # Account for a possible charge even if a later check or the worker fails.
+    charged(live.energy, live.cost)
+    game._confirm_release("Skip Game")
 
 
 def prepare_training(game, target, report, trace):
@@ -123,7 +206,6 @@ def prepare_training(game, target, report, trace):
             break
     else:
         raise Unreadable("The Grumpy Gobblers prompt disappeared. Move closer and try again.")
-    # Read-only from here on. This preview has no Play, Skip or snack actions.
     report(f"Checking {pet.name}’s stats at level selection…")
     reason = "Couldn’t verify Grumpy Gobblers level selection."
     for _ in range(12):
@@ -137,6 +219,6 @@ def prepare_training(game, target, report, trace):
             continue
         if stats != tuple(zip(pet.trained, pet.caps)):
             raise Unreadable(f"The Grumpy Gobblers stats don’t match {pet.name}. Check the equipped pet.")
-        report(f"Verified {pet.name} · No energy or snacks used.")
-        return
+        report(f"Verified {pet.name} at Grumpy Gobblers.")
+        return pet
     raise Unreadable(reason)
