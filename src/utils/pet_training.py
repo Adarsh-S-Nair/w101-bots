@@ -133,6 +133,14 @@ class SkipOffer:
     stats: tuple
 
 
+def _skip_text(button):
+    # Hover turns both the label and price white and lights up a yellow frame.
+    # Use the dominant lettering color for both fields, excluding the frame.
+    yellow = cv2.inRange(button, (0, 180, 205), (160, 255, 255))
+    white = cv2.inRange(button, (205,)*3, (255,)*3)
+    return max((yellow, white), key=lambda mask: cv2.countNonZero(mask[5:-5, 14:221]))
+
+
 def skip_offer(frame):
     result = _gobblers_panel(frame)
     if not result:
@@ -144,9 +152,7 @@ def skip_offer(frame):
                               (width, height), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
 
     reading = cv2.inRange(crop(-437, 258, 299, 47), (0,)*3, (75,)*3)
-    button = crop(-164, 938, 283, 47)
-    text = (cv2.inRange(button, (0, 180, 205), (160, 255, 255))
-            | cv2.inRange(button, (205,)*3, (255,)*3))
+    text = _skip_text(crop(-164, 938, 283, 47))
     cost, balance, label, price = _lines([reading[:, :60], reading[:, 129:], text[:, :221], text[:, 228:]])
     pair = re.fullmatch(r"(\d{1,3})/(\d{1,3})", balance.replace(" ", ""))
     if (not pair or label.upper().replace(" ", "") != "SKIPGAME" or cost != price

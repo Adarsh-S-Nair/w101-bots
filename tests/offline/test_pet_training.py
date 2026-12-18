@@ -14,7 +14,7 @@ from src.navigation import MapReference, Pose, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS, dance_prompt, gobblers_prompt
 from src.pet_collection import merge_collection
 from src.utils.pet_menu import Menu, Unreadable, read_key, training_icons
-from src.utils.pet_training import (SkipOffer, TrainingGame, check_offer, equip_target, gobblers_stats,
+from src.utils.pet_training import (SkipOffer, TrainingGame, _skip_text, check_offer, equip_target, gobblers_stats,
                                     prepare_training, preview_batch, saved_target, skip_offer, skip_once, verify_pet)
 from tests.offline.test_pavilion import SimulatedGame, stamp
 from tests.offline.test_pet_strategy import EPIC_LEXIE, LUCKY
@@ -38,6 +38,21 @@ def prompt():
 
 
 class TrainingTests(unittest.TestCase):
+    def test_skip_hover_ignores_yellow_glow_and_requires_white_price(self):
+        yellow = (0, 255, 255)
+        white = (255, 255, 255)
+        normal = np.full((47, 283, 3), (40, 20, 140), np.uint8)
+        hover = np.full_like(normal, (100, 140, 235))
+        cv.rectangle(hover, (9, 0), (282, 46), yellow, 2)
+        for button, color in ((normal, yellow), (hover, white)):
+            cv.putText(button, "SKIP GAME", (16, 37), cv.FONT_HERSHEY_SIMPLEX, 1, color, 3)
+            cv.putText(button, "10", (237, 37), cv.FONT_HERSHEY_SIMPLEX, 1, color, 3)
+        expected = _skip_text(normal)
+        self.assertTrue(expected[:, :221].any() and expected[:, 228:].any())
+        np.testing.assert_array_equal(_skip_text(hover), expected)
+        hover[:, 228:] = normal[:, 228:]
+        self.assertFalse(_skip_text(hover)[:, 228:].any())
+
     def test_offer_requires_skip_and_matching_prices(self):
         scene = np.full((1200, 1600, 3), 220, np.uint8)
         panel = scene[:685, :533]
