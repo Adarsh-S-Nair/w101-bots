@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, Q
                                QMenu, QPushButton, QVBoxLayout, QWidget)
 
 PATHS = {
+    "helmet": '<path d="M4 12a8 8 0 0 1 16 0v7l-5 3v-8l4-2H5l4 2v8l-5-3ZM12 4Q12 0 5 2l2 3"/>',
     "openSlot": '<circle cx="12" cy="12" r="5"/>',
     "menu": '<path d="M3 5h18M3 12h18M3 19h18"/>',
     "quiz": '<circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2c-1.3 1-2 1.2-2 2.5M12 17h.01"/>',
@@ -182,7 +183,8 @@ class Sidebar(QWidget):
     WIDTH = 184
     INSET = 16
     GUTTER = 12
-    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Farming": "wand", "Pets": "familiar"}
+    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Farming": "wand",
+             "Pets": "familiar", "Gear": "helmet"}
 
     def __init__(self, sections, parent):
         super().__init__(parent)

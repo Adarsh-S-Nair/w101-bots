@@ -175,6 +175,8 @@ class Bridge(QObject):
                     status=w.current_status, revision=self.revision)
         if w.bot == "home":
             data["home"] = home_state(w)
+        elif w.bot == "gear":
+            data["gear"] = w.gear.snapshot()
         elif w.bot == "pets":
             data["pets"] = pets_state(w.pets)
             guide = data["pets"].get("guide")
@@ -252,7 +254,8 @@ class Bridge(QObject):
     @Slot(str, str)
     def command(self, action, raw):
         w = self.w
-        if (not self.ready or self.view.isHidden() or self.dispatching or len(raw) > 2048 or
+        limit = 12000 if action == "gearSave" and w.bot == "gear" else 2048
+        if (not self.ready or self.view.isHidden() or self.dispatching or len(raw) > limit or
                 w.process or w.closing or w.reloading or not w.account.isHidden() or not w.debug.isHidden()):
             return
         self.dispatching = True
@@ -265,9 +268,19 @@ class Bridge(QObject):
                 w.reload_launcher()
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
-            elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets"):
+            elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets", "Gear"):
                 self.history = None
                 w.select(arg)
+            elif w.bot == "gear" and action == "gearScan":
+                w.gear.start()
+                if w.gear.enabled:
+                    w.overlay.leave()
+            elif w.bot == "gear" and action == "gearStop":
+                w.gear.cancel()
+            elif w.bot == "gear" and action == "gearSave":
+                w.gear.save(arg)
+            elif w.bot == "gear" and action == "gearDiscard":
+                w.gear.discard()
             elif action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "farming"):
                 self.history = None
                 w.toggle_run()

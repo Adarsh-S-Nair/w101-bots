@@ -28,6 +28,7 @@ from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_tim
 from src.launcher_energy import EnergyMonitor
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
+from src.launcher_gear import GearPanel
 from src.launcher_overlay import GameOverlay
 from src.garden_status import readings
 from src.launcher_progress import RunTimer, TriviaProgress, format_run_time
@@ -41,7 +42,7 @@ BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
         "Farming": "Repeat battles until stopped.",
         "Pets": "Plan a pet goal."}
-SECTIONS = ("Home", *BOTS)
+SECTIONS = ("Home", *BOTS, "Gear")
 HELP = {
     "Full workflow": "Open the game, sign in and run the bot.",
     "Already in game": "Keep the game window in front.",
@@ -170,6 +171,8 @@ class Launcher(QWidget):
         self.pets.library.busy.connect(self.pet_scan_busy)
         self.pets.library.progress.connect(self.pet_scan_step)
         content.addWidget(self.pets)
+        self.gear = GearPanel(self.pets.library.path.with_name("gear-sets.json"))
+        content.addWidget(self.gear)
         self.debug = GardenDebug()
         self.widget_position = WidgetPosition(self.pets.library.path.with_name("game-widget.json"))
         self.debug.monitor.placement = self.widget_position
@@ -177,6 +180,8 @@ class Launcher(QWidget):
         self.widget_preview.error.connect(self.account.position_error)
         self.widget_preview.finished.connect(lambda: self.account.move_widget.setText("Move widget"))
         self.observer = GameObserver(self)
+        self.observer.subscribe(self.gear, lambda: not (self.pets.library.worker or self.process
+                                                       or self.debug.worker or self.widget_preview.isVisible()))
         self.widget_preview.finished.connect(self.observer.wake)
         self.observer.window_changed.connect(self.refresh_game)
         self.debug.dismissed.connect(self.close_debug)
@@ -190,6 +195,8 @@ class Launcher(QWidget):
         self.progress = TriviaProgress()
         self.game_monitor = GameMonitor(self.progress, placement=self.widget_position)
         self.pet_notice = PetNotice(self)
+        self.gear.notice.connect(self.pet_notice.notify)
+        self.gear.cleared.connect(self.pet_notice.dismiss)
         self.overlay = GameOverlay(self)
         content.addWidget(self.progress)
         self.run_timer = RunTimer()
@@ -547,13 +554,20 @@ class Launcher(QWidget):
         self.status.setVisible(self.bot != "home")
         self.context.setVisible(self.bot == "home")
         self.description.setText(BOTS.get(name, ""))
-        bot_page = self.bot not in ("pets", "home")
+        bot_page = self.bot not in ("pets", "home", "gear")
         self.description.setVisible(bot_page)
         self.bot_panel.setVisible(bot_page)
         self.pets.setVisible(self.bot == "pets")
         self.pets.open.setVisible(self.bot == "pets")
+        self.gear.setVisible(self.bot == "gear")
+        if self.bot != "gear":
+            self.gear.cancel()
         self.game_timer.stop()
         self.reset_timer.stop()
+        if self.bot == "gear":
+            self.status_text("Read only")
+            self.fit_window()
+            return
         if self.bot == "home":
             self.status_text("Ready")
             self.refresh_overview()
@@ -860,7 +874,7 @@ class Launcher(QWidget):
                 self.game_monitor.show()
 
     def toggle_run(self, *, automatic=False):
-        if self.bot in ("home", "pets") or not self.debug.isHidden() or not self.history.isHidden():
+        if self.bot in ("home", "pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
             return
         if self.process:
             if not automatic:

@@ -15,12 +15,32 @@ import {
 } from 'lucide-react'
 import { send } from './bridge'
 
+export function Helmet({ size = 17, ...props }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.65"
+      {...props}
+    >
+      <path className="plume" d="M12 4Q12 0 5 2l2 3" />
+      <path d="M4 12a8 8 0 0 1 16 0v7l-5 3v-8l4-2H5l4 2v8l-5-3Z" />
+    </svg>
+  )
+}
+
 const routes = {
   Home: House,
   Trivia: BookOpen,
   Gardening: Sprout,
   Farming: WandSparkles,
   Pets: PawPrint,
+  Gear: Helmet,
 }
 const pages = Object.keys(routes)
 const fmt = (seconds, hours = false) => {

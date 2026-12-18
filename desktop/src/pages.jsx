@@ -33,9 +33,11 @@ function Home({ home }) {
         <h1>Overview</h1>
       </div>
       <div className="overview">
-        {pages.slice(1).map((name, i) => (
-          <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
-        ))}
+        {pages
+          .filter((name) => home[name])
+          .map((name, i) => (
+            <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
+          ))}
       </div>
     </div>
   )

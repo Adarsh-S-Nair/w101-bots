@@ -50,6 +50,45 @@ class DesktopTests(unittest.TestCase):
     def command(self, name, value=None):
         self.bridge.command(name, json.dumps(value))
 
+    def test_gear_scan_preserves_order_and_waits_for_local_review(self):
+        from src.launcher_gear import GearPanel
+        from src.utils.gear_reader import EquipmentPage
+        self.command("gearScan")
+        w = self.window
+        self.assertFalse(w.gear.enabled)
+        self.command("select", "Gear")
+        self.assertTrue(w.bot_panel.isHidden())
+        with patch("launcher.start_process") as launch:
+            w.toggle_run()
+            launch.assert_not_called()
+        self.command("gearScan")
+        self.assertTrue(w.gear.enabled)
+        names = ("FIRST SET", "SECOND SET", "THIRD SET")
+        w.gear.receive(EquipmentPage(names, 3), 123)
+        for i in (2, 1, 3):
+            w.gear.receive(EquipmentPage(names, 3, i, (f"ITEM {i}",)*9), 123+i)
+        result = self.bridge.snapshot()["gear"]
+        self.assertTrue(result["review"])
+        self.assertFalse(result["scanning"])
+        self.assertEqual(result["equipped"], 3)
+        self.assertEqual([row["items"][0] for row in result["sets"]], ["Item 1", "Item 2", "Item 3"])
+        self.command("gearSave", result["sets"][:1])
+        self.assertFalse(w.gear.path.exists())
+        rows = json.loads(json.dumps(result["sets"]))
+        rows[2]["items"][0] = "Corrected Hat"
+        self.command("gearSave", rows)
+        self.assertFalse(w.gear.snapshot()["review"])
+        self.assertEqual(GearPanel(w.gear.path).snapshot()["sets"], rows)
+        self.command("gearScan")
+        w.gear.receive(EquipmentPage(names, 3, 1, ("BOOT",)*9), 456)
+        w.gear.receive(EquipmentPage(names, 2), 457)
+        self.assertFalse(w.gear.enabled)
+        self.assertEqual(w.gear.snapshot()["sets"], rows)
+        self.command("gearScan")
+        self.command("select", "Pets")
+        self.assertFalse(w.gear.enabled)
+        self.assertEqual(GearPanel(w.gear.path).snapshot()["sets"], rows)
+
     def wait_for(self, condition):
         until = time.monotonic() + 3
         while not condition():

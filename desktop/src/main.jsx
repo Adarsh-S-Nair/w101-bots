@@ -3,10 +3,11 @@ import { createRoot } from 'react-dom/client'
 import { routes, pages, nav } from './ui'
 import { Home, Trivia, Garden, Farm } from './pages'
 import { Pets } from './pets'
+import { Gear } from './gear'
 import { backend, connect } from './bridge'
 import './styles.css'
 
-const screens = { home: Home, trivia: Trivia, gardening: Garden, farming: Farm, pets: Pets }
+const screens = { home: Home, trivia: Trivia, gardening: Garden, farming: Farm, pets: Pets, gear: Gear }
 
 function Navigation({ current, disabled }) {
   const [hovered, setHovered] = useState(null)

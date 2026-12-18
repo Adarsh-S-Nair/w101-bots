@@ -1,0 +1,104 @@
+.plume {
+  transform-origin: 12px 4px;
+  transition: transform 0.25s var(--spring);
+}
+nav button:hover .plume {
+  transform: rotate(25deg);
+}
+.gearEmpty {
+  max-width: 350px;
+  margin: 0 auto 40px;
+  line-height: 1.6;
+}
+.gearEmpty h2 {
+  color: var(--ink);
+  font-size: 19px;
+}
+.gearEmblem {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 94px;
+  height: 94px;
+  color: var(--text);
+  background: radial-gradient(circle, var(--wash), transparent 72%);
+}
+.gearEmblem svg:last-child {
+  position: absolute;
+  top: 13px;
+  right: 12px;
+  color: var(--accent);
+  animation: glint 2.8s ease-in-out infinite alternate;
+}
+@keyframes glint {
+  from {
+    opacity: 0.4;
+    transform: scale(0.72);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.1);
+  }
+}
+.gearLayout {
+  display: grid;
+  grid-template-columns: 158px 1fr;
+  gap: 18px;
+  flex: 1;
+  min-height: 0;
+  padding-top: 5px;
+}
+.gearList,
+.gearDetails {
+  overflow: auto;
+  min-width: 0;
+}
+.gearList button {
+  align-items: start;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  width: 100%;
+  padding: 11px 12px;
+  margin-bottom: 4px;
+  border-radius: 9px;
+  overflow-wrap: anywhere;
+}
+.gearList button:hover {
+  background: var(--soft);
+}
+.gearList button[aria-pressed='true'] {
+  background: var(--hover);
+}
+.gearDetails h3 {
+  margin-bottom: 6px;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.gearItem {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  min-height: 35px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.gearItem div {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.gearDetails input {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.gearDetails input:hover {
+  background: var(--hover);
+}
