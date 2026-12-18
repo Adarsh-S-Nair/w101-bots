@@ -74,6 +74,17 @@ class AimTests(unittest.TestCase):
                 self.assertAlmostEqual(bed.width, 475*scale, delta=6)
         self.assertFalse(self.bed.estimated)
 
+    def test_obscured_strip_above_left_rim_keeps_the_outer_couches(self):
+        plot = self.covered_plot()
+        for flip in (False, True):
+            noisy = plot.copy()
+            noisy[74:213, 320:382] = (30, 30, 30)
+            if flip:
+                noisy = cv2.flip(noisy, 1)
+            bed = find_bed(noisy)
+            self.assertIsNotNone(bed)
+            self.assertAlmostEqual(bed.width, find_bed(plot).width, delta=3)
+
     def projected_rim(self, spread, offset):
         # Known center behind an occluding wizard and a skewed initial estimate.
         radius, depth = round(.51*spread), round(.16*spread)

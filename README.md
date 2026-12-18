@@ -578,6 +578,19 @@ run if the game loses focus during the skip. After 30 seconds it only
 taps on a recognized title screen. The bot log records the time from
 launcher Play to character selection and how many taps it sent.
 
+### Preview an Elder harvest from a screenshot
+
+From the rampart, take a full game screenshot with the plot visible. Run
+`python -m tools.preview_harvest --image "garden.png" --output "preview.png"`
+with a new output filename. Add `--plot-crop` for a saved garden diagnostic
+that omits the game controls.
+
+Gold outlines the estimated soil. Green boxes mark groups of cyan pixels
+that could be Elder plants. A pink circle marks the harvest icon if visible.
+Check the groups against plant tooltips. A missing icon or box cannot confirm
+that the garden is empty. This experiment uses saved images only and leaves
+the live harvest routine, garden history and schedule alone.
+
 ### Check Couch Potatoes
 
 When starting at Red Barn Farm, the bot uses the outside starting point to

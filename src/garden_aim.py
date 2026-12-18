@@ -139,6 +139,10 @@ def _covered_bed(hsv, soil, size, diagnostics=None):
     if diagnostics is not None:
         diagnostics["hud_banners"] = banners
     canopy = (cv2.blur(colors, (span, span)) > 36).astype('uint8')
+    # TVs and bright effects can split the outer couches from the main group.
+    # Bridge horizontal gaps only. Validate the original colors and both soil
+    # edges below, without filling the gap between the plants and the HUD.
+    canopy = cv2.morphologyEx(canopy, cv2.MORPH_CLOSE, np.ones((1, 4*size+1), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(canopy)
     groups = [i for i in range(1, len(stats)) if stats[i, 4] > .035*w*h]
     if len(groups) != 1:
