@@ -1,0 +1,119 @@
+"""User-initiated Save & exit. The worker owns input and Qt owns the saved state."""
+from dataclasses import replace
+import time
+
+from PySide6.QtCore import QThread, Qt, Signal, Slot
+
+from src.utils.character_stats import BOOK, hud_energy, read_balances
+from src.utils.focused_game import FocusedGame
+from src.utils.garden_exit import exit_client
+from src.utils.local_ocr import OcrUnavailable
+
+
+def _press(game, key, *, ctrl=False):
+    import win32api
+    import win32con
+
+    keys = (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
+            win32con.VK_LWIN, win32con.VK_RWIN, ord("3"), ord("C"))
+    if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in keys):
+        raise RuntimeError("Release the keyboard and try again.")
+    held = []
+    try:
+        for vk in ([win32con.VK_CONTROL, ord(key)] if ctrl else [ord(key)]):
+            game.wait(0)
+            scan = win32api.MapVirtualKey(vk, 0)
+            win32api.keybd_event(vk, scan, 0, 0)
+            held.append((vk, scan))
+            game.wait(.06)
+    finally:
+        for vk, scan in reversed(held):
+            win32api.keybd_event(vk, scan, win32con.KEYEVENTF_KEYUP, 0)
+
+
+def _close_book(game):
+    _press(game, "C")
+    for _ in range(5):
+        game.wait(.22)
+        frame = game.frame()
+        if not BOOK.locate(frame) and hud_energy(frame) is not None:
+            return
+    raise RuntimeError("Couldn’t confirm the character book closed.")
+
+
+def _confirmed_balances(game):
+    previous = None
+    for _ in range(6):
+        game.wait(.2)
+        frame = game.frame()
+        reading = read_balances(frame, int(time.time()))
+        if reading and previous:
+            balances, seconds = reading
+            before, old_seconds = previous
+            if replace(before, seen=balances.seen) == balances:
+                # A ticking clock can differ across frames. Ignore an uncertain timer.
+                if not old_seconds or not seconds or abs(old_seconds - seconds - (balances.seen - before.seen)) > 2:
+                    seconds = None
+                return balances, seconds
+        previous = reading
+    raise RuntimeError("Couldn’t verify energy, gold and Crowns. Check the character page.")
+
+
+def save_and_exit(game, save, report):
+    frame = game.frame()
+    if hud_energy(frame) is None:
+        raise RuntimeError("Enter the world with the energy orb and spellbook visible.")
+    if BOOK.locate(frame):
+        _close_book(game)
+    report("Equipping energy gear with Ctrl+3…")
+    _press(game, "3", ctrl=True)
+    game.wait(.65)
+    _press(game, "C")
+    report("Checking energy, gold and Crowns…")
+    reading = _confirmed_balances(game)
+    game.wait(0)
+    save(*reading)
+    report("Saved. Closing Wizard101…")
+    game.wait(0)
+    _close_book(game)
+    exit_client(game.session, game, (None, game.move, game.wait))
+
+
+class ExitWorker(QThread):
+    step = Signal(str)
+    reading = Signal(object, object)
+
+    def __init__(self, energy):
+        super().__init__()
+        self.energy = energy
+        self.saved = False
+        self.error = ""
+        # The main thread must finish writing the snapshot before any quit input.
+        self.reading.connect(self._record, Qt.BlockingQueuedConnection)
+
+    @Slot(object, object)
+    def _record(self, balances, seconds):
+        try:
+            self.energy.record_exit(balances, seconds)
+        except ValueError as exc:
+            self.error = str(exc)
+        except OSError:
+            self.error = "Couldn’t save the readings locally. Check file permissions."
+        else:
+            self.saved = True
+
+    def _save(self, balances, seconds):
+        self.reading.emit(balances, seconds)
+        if not self.saved:
+            raise RuntimeError(self.error or "Couldn’t save the readings.")
+
+    def run(self):
+        try:
+            game = FocusedGame(self.isInterruptionRequested, report=self.step.emit)
+            save_and_exit(game, self._save, self.step.emit)
+        except OcrUnavailable:
+            self.error = "Check your Tesseract installation and retry."
+        except RuntimeError as exc:
+            self.error = str(exc) or "Couldn’t verify the game window."
+        except Exception:
+            self.error = "Couldn’t complete the exit. Check Wizard101."

@@ -26,6 +26,7 @@ from src.widget_position import WidgetPosition
 from src.launcher_pets import PetPanel
 from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_time, next_visit
 from src.launcher_energy import EnergyMonitor
+from src.launcher_exit import ExitWorker
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
 from src.launcher_gear import GearPanel
@@ -457,6 +458,36 @@ class Launcher(QWidget):
                                    or not self.account.isHidden())
             self.status.setVisible(bool(self.pets.status[0]))
             self.status_text(*self.pets.status)
+
+    def save_exit(self):
+        if (self.bot != "home" or self.process or self.pets.library.worker or self.debug.worker
+                or self.closing or self.reloading or not self.energy.path or detect_game().kind != "client"):
+            self.refresh_game()
+            return
+        self.process = ExitWorker(self.energy)
+        self.process.step.connect(self.game_monitor.set_step)
+        self.process.finished.connect(self.exit_finished)
+        self.lock(True)
+        self.observer.wake()
+        self.game_monitor.present("Save & exit", self.colors, self.screen())
+        self.hide()
+        self.process.start()
+
+    def exit_finished(self):
+        worker, self.process = self.process, None
+        worker.deleteLater()
+        self.lock(False)
+        self.observer.wake()
+        if self.closing:
+            self.close()
+            return
+        self.refresh_game()
+        self.reveal()
+        if worker.error:
+            title = "Saved · Exit stopped" if worker.saved else "Save & exit stopped"
+            self.game_monitor.show_result(title, worker.error, "error")
+        else:
+            self.game_monitor.show_result("Wizard101 closed", "Balances saved on Home.", "success")
 
     def pet_scan_busy(self, busy):
         self.lock(busy)
@@ -1130,6 +1161,9 @@ class Launcher(QWidget):
             self.stop()
 
     def stop(self):
+        if isinstance(self.process, ExitWorker):
+            self.process.requestInterruption()
+            return
         if self.pets.library.worker:
             self.pets.library.cancel()
             return

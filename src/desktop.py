@@ -134,7 +134,8 @@ def pets_state(p):
 
 
 def home_state(w):
-    result = {"energy": w.energy.snapshot()}
+    result = {"energy": w.energy.snapshot(),
+              "lastExit": asdict(w.energy.last_exit) if w.energy.last_exit else None}
     for name, row in w.dashboard.rows.items():
         data = dict(status=row.status.text(), value=row.value.text())
         if name == "Pets":
@@ -268,6 +269,8 @@ class Bridge(QObject):
                 w.reload_launcher()
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
+            elif w.bot == "home" and action == "saveExit":
+                w.save_exit()
             elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets", "Gear"):
                 self.history = None
                 w.select(arg)

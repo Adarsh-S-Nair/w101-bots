@@ -5,6 +5,7 @@ import time
 from PySide6.QtCore import QObject, Signal
 
 from src.energy import Energy, Gear
+from src.utils.character_stats import Balances
 
 
 class EnergyMonitor(QObject):
@@ -16,6 +17,7 @@ class EnergyMonitor(QObject):
         self.pet = self.xp = self.due = self.target = self.route = None
         self.garden_action = self.reading = None
         self.state = Energy()
+        self.last_exit = None
         self.gear = Gear()
         self.gear_warning = ""
         self.saved_at = 0
@@ -25,6 +27,7 @@ class EnergyMonitor(QObject):
 
     def start(self, folder):
         self.path = folder / "energy.json"
+        self.last_exit = Balances.load(folder)
         self.state = Energy.load(self.path)
         try:
             self.gear = Gear.load(folder, self.state.cap)
@@ -73,6 +76,24 @@ class EnergyMonitor(QObject):
             projected["live"] = False
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
+
+    def record_exit(self, balances, seconds):
+        if self.gear.energy and balances.cap != self.gear.energy:
+            raise ValueError("Check Ctrl+3 and the Energy gear maximum on Home.")
+        gear = replace(self.gear, active="energy", energy=balances.cap)
+        state = self.state.observe(balances.energy, balances.seen)
+        if seconds and 0 < seconds <= state.rate:
+            state = replace(state, anchor=balances.seen - state.rate + seconds)
+        gear.save(self.path.parent)
+        self.gear = gear
+        self.gear_warning = ""
+        self.pending = None
+        self.skip_pending = False
+        self.store(state)
+        if self.warning:
+            raise OSError(self.warning)
+        balances.save(self.path.parent)
+        self.last_exit = balances
 
     def account_for_skip(self, before, cost):
         # Use the observed pre-click balance, never decrement the estimated HUD

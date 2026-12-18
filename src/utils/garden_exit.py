@@ -1,4 +1,4 @@
-"""Leave the game through its own menus after a successful live garden visit."""
+"""Leave Wizard101 through its own menus, verifying each transition."""
 from functools import lru_cache
 import logging
 from pathlib import Path
@@ -86,11 +86,15 @@ def _click(view, cursor, action, timeout):
 
 def exit_after_gardening(session):
     """Pin the original client and stop on any uncertain transition. Never force exit."""
-    import pyautogui
-
     view = View(session)
     cursor = guarded_cursor(view)
     set_gardening(view, False)
+    exit_client(session, view, cursor)
+
+
+def exit_client(session, view, cursor):
+    import pyautogui
+
     _, _, wait = cursor
     wait(0)
     pyautogui.press("esc")

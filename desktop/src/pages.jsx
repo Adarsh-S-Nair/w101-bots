@@ -1,5 +1,15 @@
 import React, { useState, useEffect } from 'react'
-import { ChevronLeft, ChevronRight, WandSparkles, Settings2, CircleAlert } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  WandSparkles,
+  Settings2,
+  CircleAlert,
+  Coins,
+  Crown,
+  LogOut,
+  Zap,
+} from 'lucide-react'
 import {
   pages,
   fmt,
@@ -18,6 +28,54 @@ import {
 import { send } from './bridge'
 import { Energy, EnergyDial, gardenBalance, gardenCost } from './energy'
 import { MoonTrail, OverviewRow } from './overview'
+
+function ExitBar({ saved, session }) {
+  const ready = session === 'client'
+  const hint = ready
+    ? 'Equip Ctrl+3, save energy, gold and Crowns, then close Wizard101'
+    : 'Enter the world in one Wizard101 window to save and exit'
+  return (
+    <div className="exitBar">
+      <div className="grow">
+        {saved ? (
+          <>
+            <small>
+              Saved{' '}
+              {date(saved.seen * 1000, {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+              })}
+            </small>
+            <div className="balances digits">
+              <span title="Energy at save">
+                <Zap size={14} className="accent" />
+                {saved.energy}/{saved.cap}
+              </span>
+              <span title={`Gold · Maximum ${saved.gold_max.toLocaleString()}`}>
+                <Coins size={14} className="warning" />
+                {saved.gold.toLocaleString()} gold
+              </span>
+              <span>
+                <Crown size={14} className="success" />
+                {saved.crowns.toLocaleString()} Crowns
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <strong>Character balances</strong>
+            <small>Save energy, gold and Crowns before quitting.</small>
+          </>
+        )}
+      </div>
+      <button disabled={!ready} title={hint} onClick={() => send('saveExit')}>
+        <LogOut size={15} /> Save &amp; exit
+      </button>
+    </div>
+  )
+}
 
 function Home({ home }) {
   const [energy, showEnergy] = useState(false)
@@ -39,6 +97,7 @@ function Home({ home }) {
             <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
           ))}
       </div>
+      <ExitBar saved={home.lastExit} session={home.Farming.session} />
     </div>
   )
 }

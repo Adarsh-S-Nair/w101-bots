@@ -49,7 +49,8 @@ class GameObserver(QObject):
         self.pool = self.probe = self.identity = None
         self.readers = []
         lib = window.pets.library
-        self.subscribe(window.energy)
+        # Save & exit owns the final reading until the client has closed.
+        self.subscribe(window.energy, lambda: not (window.process and window.bot == "home"))
         self.subscribe(lib.watch, lambda: not (lib.worker or lib.error or window.process or window.debug.worker
                                                or window.widget_preview.isVisible()))
         lib.busy.connect(self.wake)

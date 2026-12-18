@@ -367,6 +367,38 @@ small {
   grid-template-rows: repeat(4, minmax(68px, 1fr));
   padding-bottom: 10px;
 }
+.exitBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--track);
+  padding: 11px 4px 15px;
+  font-size: 12px;
+}
+.balances,
+.balances span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.balances {
+  flex-wrap: wrap;
+  column-gap: 16px;
+  font-weight: 600;
+  margin-top: 3px;
+}
+.exitBar button {
+  flex: none;
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--wash);
+  padding: 10px 14px;
+  font-weight: 600;
+}
+.exitBar button:enabled:hover {
+  color: var(--base);
+  background: var(--accent);
+}
 .energy {
   padding-bottom: 12px;
   gap: 2px;

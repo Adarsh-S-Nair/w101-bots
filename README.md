@@ -37,6 +37,22 @@ the launcher opens normally. A regular launch still opens on Home.
 Reload leaves running bots and debug sessions alone. Save or
 clear account edits first. The shortcut does not pull changes from GitHub.
 
+## Save & exit
+
+With one wizard in the world, close chat and other menus, then click
+**Save & exit** on **Home**. Leave the mouse still. The launcher equips
+the Gardening set with **Ctrl+3**, releases Ctrl and opens character stats
+with **C**. It checks two readings of energy, gold and Crowns against each
+other, checks energy against the orb and verifies your Energy gear maximum
+if configured. The first verified reading sets an unknown maximum.
+
+Home shows the latest saved balances and time separately from the current
+energy estimate. The launcher uses the refill countdown when readable.
+It writes the numbers to `character.json` alongside the energy settings,
+closes the book, then uses **Esc → Quit → Exit**. If verification or saving
+fails, it stops before quitting. Press **F8** to stop. If quitting fails
+after the save, the snapshot remains on Home.
+
 ## Background observation
 
 Energy and Pets share a single observer in the React launcher. Each has its
@@ -58,7 +74,7 @@ Click the energy orb in the upper-right corner of **Home** to pause monitoring
 or set your energy maximum, regeneration rate, garden budget and next snack.
 Hover over the orb for its status. Choose **Regular gear** or **Energy gear**
 next to **Maximum energy** and enter the corresponding total from your character
-menu. Switch the preset when you change gear. The launcher never opens that menu.
+menu. Switch the preset when you change gear. **Save & exit** selects Energy gear automatically.
 The liquid represents the fraction of the selected maximum. If the maximum is
 unknown or lower than the reading, only the number is shown.
 The React launcher checks about every five seconds

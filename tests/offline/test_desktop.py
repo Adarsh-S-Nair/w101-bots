@@ -294,6 +294,35 @@ class DesktopTests(unittest.TestCase):
         self.command("petAuto", True)
         self.assertFalse(watch.disabled.exists())
 
+    def test_save_exit_persists_before_quit_and_blocks_duplicate_launch(self):
+        from src.utils.character_stats import Balances
+        from src.utils.game_session import GameSession
+        w = self.window
+        folder = w.pets.library.path.parent
+        w.energy.start(folder)
+        reading = Balances(150, 255, 12345, 500000, 6150, 5000)
+        saved = []
+
+        def simulate(game, save, report):
+            save(reading, 243)
+            saved.append(Balances.load(folder))
+            raise RuntimeError("Quit unavailable")
+
+        with patch("src.launcher_exit.FocusedGame") as game, patch(
+                "src.launcher_exit.save_and_exit", side_effect=simulate), patch.object(
+                w.game_monitor, "present"), patch.object(w.game_monitor, "show_result") as result, patch.object(
+                w, "reveal"):
+            self.command("saveExit")
+            self.assertIsNone(w.process)
+            with patch("launcher.detect_game", return_value=GameSession("client", 42)):
+                self.command("saveExit")
+                self.command("saveExit")
+                self.wait_for(lambda: w.process is None)
+            game.assert_called_once()
+            self.assertEqual(saved, [reading])
+            self.assertEqual(self.bridge.snapshot()["home"]["lastExit"]["gold"], reading.gold)
+            result.assert_called_once_with("Saved · Exit stopped", "Quit unavailable", "error")
+
     def test_passive_result_refreshes_home(self):
         from dataclasses import replace
         from unittest.mock import Mock
