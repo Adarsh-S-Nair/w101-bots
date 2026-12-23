@@ -16,6 +16,95 @@ def control(role, name="", parent=None, classes=""):
     return item
 
 
+class AdblockRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.window = control("Window")
+        strip = control("Tab", parent=self.window, classes="TabStrip")
+        container = control("Tab", parent=strip, classes="TabContainer")
+        self.trivia = control("TabItem", "Check Out FREE Trivia Games Online", container, "Tab")
+        self.ad = control("TabItem", "What’s new in Adblock Plus", container, "Tab")
+        self.trivia.element_info.runtime_id = (1, 11)
+        self.ad.element_info.runtime_id = (1, 22)
+        self.trivia.iface_selection_item.CurrentIsSelected = False
+        self.ad.iface_selection_item.CurrentIsSelected = True
+        self.close = control("Button", "Close", self.ad)
+        self.ad.children.return_value = [self.close]
+        self.doc = control("Document", parent=self.window)
+        self.doc.iface_value.CurrentValue = "https://adblockplus.org/whats-new?s=ipmnt&campaign=example"
+        self.tabs = [self.trivia, self.ad]
+        self.window.descendants.side_effect = lambda control_type, **kw: (
+            [self.doc] if control_type == "Document" else self.tabs)
+        self.invoke = self.close.iface_invoke.Invoke
+        self.invoke.side_effect = self.restore
+        self.recovery = results.AdblockRecovery()
+        self.recovery.tab_id = (1, 11)
+        for name, value in (("_window", self.window), ("chrome_handle", 777)):
+            mock = patch.object(results, name, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def restore(self):
+        self.tabs.remove(self.ad)
+        self.trivia.iface_selection_item.CurrentIsSelected = True
+        self.doc.iface_value.CurrentValue = TRIVIA_URL
+
+    def recover(self):
+        return self.recovery.recover(777, sleep=lambda _: None)
+
+    def test_close_only_verified_ad_once_then_check_trivia(self):
+        self.assertTrue(self.recover())
+        self.assertFalse(self.recover())
+        self.invoke.assert_called_once_with()
+        self.trivia.children.assert_not_called()
+
+    def test_early_update_requires_a_unique_trivia_tab(self):
+        self.recovery.tab_id = None
+        self.trivia.element_info.name = "Unrelated tab"
+        self.assertFalse(self.recover())
+        self.invoke.assert_not_called()
+        self.trivia.element_info.name = "Check Out FREE Trivia Games Online"
+        self.assertTrue(self.recover())
+        self.assertEqual(self.recovery.tab_id, (1, 11))
+
+    def test_reject_lookalikes_and_embedded_pages(self):
+        for url in ("https://adblockplus.org/", "https://adblockplus.org/whats-new-other",
+                    "http://adblockplus.org/whats-new", "https://adblockplus.org.example/whats-new",
+                    "https://adblockplus.org@elsewhere.example/whats-new", TRIVIA_URL):
+            self.doc.iface_value.CurrentValue = url
+            self.assertFalse(self.recover())
+        self.doc.iface_value.CurrentValue = "https://adblockplus.org/whats-new"
+        self.doc.parent.return_value = control("Document", parent=self.window)
+        self.assertFalse(self.recover())
+        self.invoke.assert_not_called()
+
+    def test_wrong_original_ambiguous_controls_and_focus_race_do_not_close(self):
+        self.recovery.tab_id = (1, 22)
+        self.assertFalse(self.recover())
+        self.recovery.tab_id = (1, 11)
+        self.ad.children.return_value = [self.close, self.close]
+        self.assertFalse(self.recover())
+        self.ad.children.return_value = [self.close]
+        results.chrome_handle.side_effect = [777, 888]
+        self.assertFalse(self.recover())
+        self.invoke.assert_not_called()
+
+    def test_no_retry_after_uncertain_close_or_wrong_return_tab(self):
+        self.invoke.side_effect = RuntimeError("private data")
+        with self.assertLogs("w101_bot", level="WARNING") as logs:
+            self.assertFalse(self.recover())
+        self.assertNotIn("private", str(logs.output))
+        self.assertFalse(self.recover())
+        self.invoke.assert_called_once_with()
+
+    def test_same_url_different_return_tab_does_not_resume(self):
+        def switch():
+            self.restore()
+            self.trivia.element_info.runtime_id = (1, 33)
+        self.invoke.side_effect = switch
+        self.assertFalse(self.recover())
+        self.invoke.assert_called_once_with()
+
+
 class RewardTabTests(unittest.TestCase):
     def setUp(self):
         self.quiz = {"url_path": "pirate101-explorer-trivia"}

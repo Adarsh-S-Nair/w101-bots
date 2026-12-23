@@ -486,6 +486,13 @@ If you want to recover them, choose **Restore** before starting Trivia.
 An unrecognized prompt gets no clicks. If Chrome loses focus during the
 username check, return to the original trivia window within two minutes.
 
+During automatic startup, Trivia can close one **Adblock Plus** update tab
+at `https://adblockplus.org/whats-new` using that tab's native Close button.
+It checks the original Trivia tab and address before resuming. If the update
+interrupted typing, the bot checks the original fields again before starting
+entry over. If both fields were complete, it rechecks the Login button.
+After submission it only verifies the session. Other tabs stay open.
+
 If Chrome doesn't focus the username field, the bot checks the form and
 both fields again in the original window and document. If needed, it clicks
 the verified username field once and waits for keyboard focus. This recovery

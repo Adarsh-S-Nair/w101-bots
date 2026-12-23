@@ -401,6 +401,34 @@ class ImageLoginTests(unittest.TestCase):
         with self.assertRaises(UnsafeLoginState): self.login.run('dummy', 'dummy')
         self.gui.click.assert_not_called()
 
+    def test_adblock_before_submit_revalidates_button_without_retyping(self):
+        self.mock_login_form()
+        self.login.unique.side_effect = [self.box, UnsafeLoginState(), SimpleNamespace(left=135, top=231)]
+        recovery = Mock(recover=Mock(return_value=True))
+        self.assertEqual(self.login.run("user", "dummy", recovery)["reason"], "image_login_submitted")
+        recovery.recover.assert_called_once_with(812)
+        self.assertEqual(self.login.field.call_count, 2)
+        self.gui.click.assert_called_once_with(209, 242)
+
+    def test_adblock_during_entry_rechecks_targets_and_starts_fields_over(self):
+        self.mock_login_form()
+        self.login.field.side_effect = [None, UnsafeLoginState(), None, None]
+        self.login.click_username = Mock()
+        recovery = Mock(recover=Mock(return_value=True))
+        self.assertEqual(self.login.run("user", "dummy", recovery)["reason"], "image_login_submitted")
+        self.login.click_username.assert_called_once()
+        self.assertEqual(self.login.field.call_count, 4)
+        self.gui.click.assert_called_once_with(209, 242)
+
+    def test_uncertain_login_click_never_retried(self):
+        self.mock_login_form()
+        self.gui.click.side_effect = RuntimeError("click status unknown")
+        recovery = Mock()
+        with self.assertRaises(RuntimeError):
+            self.login.run("user", "dummy", recovery)
+        self.gui.click.assert_called_once()
+        recovery.recover.assert_not_called()
+
     def test_untrusted_field_document_never_types(self):
         self.login.auth.document.side_effect = UnsafeLoginState()
         with self.assertRaises(UnsafeLoginState):

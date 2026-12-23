@@ -182,7 +182,7 @@ class ImageLogin:
         self.wait_for_field(lambda: self.check_focus(user, False), attempts=9)
 
     def prepare_fields(self, template):
-        """All recovery ends before Ctrl+A or any credential input."""
+        """Resolve ordinary username focus problems before sending any keys."""
         for attempt in range(2):
             if attempt:
                 # Never reactivate a window or reset the original document ID.
@@ -248,7 +248,7 @@ class ImageLogin:
         else:
             focused()
 
-    def run(self, username, password):
+    def run(self, username, password, recovery=None):
         if not username or not password:
             return {'authenticated': False, 'reason': 'missing_local_credentials'}
         if not (username + password).isprintable():
@@ -260,10 +260,33 @@ class ImageLogin:
         # The calibrated field regions depend on this image size.
         if template.size != (223, 182):
             raise UnsafeLoginState()
-        box, user_control, password_control = self.prepare_fields(template)
-        self.field(user_control, username, False)
-        self.field(password_control, password, True)
+        box = None
+        try:
+            box, user_control, password_control = self.prepare_fields(template)
+            self.field(user_control, username, False)
+            self.field(password_control, password, True)
+            self.submit(template, box)
+        except Exception as error:
+            # Never repeat a possible submission. An ordinary focus loss or
+            # changed document is still terminal, even at the same URL.
+            if (self.stage == 'image_submit_click' or recovery is None or isinstance(error, FormChanged)
+                    or type(error).__name__ == 'FailSafeException'
+                    or not recovery.recover(self.auth.window.handle)):
+                raise
+            if self.stage != 'image_submit_validation':
+                if box is None:
+                    box, user_control, password_control = self.prepare_fields(template)
+                else:
+                    # Partly filled fields no longer match the blank template.
+                    # Require the original form and both exact targets again.
+                    self.click_username(box, user_control, password_control)
+                    self.wait_for_field(lambda: self.check_focus(user_control, False))
+                self.field(user_control, username, False)
+                self.field(password_control, password, True)
+            self.submit(template, box)
+        return {'authenticated': False, 'reason': 'image_login_submitted'}
 
+    def submit(self, template, box):
         # Confirm the button image is still in the matched form.
         self.stage = 'image_submit_validation'
         x, y, width, height = self.BUTTON
@@ -283,12 +306,15 @@ class ImageLogin:
                 raise UnsafeLoginState()
             self.guard()
 
+        def before_click():
+            verify_submit()
+            self.stage = 'image_submit_click'
+
         verify_submit()
-        mouse.click(*point, gui=self.gui, guard=verify_submit)
-        return {'authenticated': False, 'reason': 'image_login_submitted'}
+        mouse.click(*point, gui=self.gui, guard=before_click)
 
 
-def try_image_login(username, password, template, handle):
+def try_image_login(username, password, template, handle, *, recovery=None):
     stage = 'image_accessibility_setup'
     login = None
     try:
@@ -302,7 +328,7 @@ def try_image_login(username, password, template, handle):
         login = ImageLogin(pyautogui, desktop, window,
                            lambda: chrome_handle() == handle,
                            Path(template))
-        return login.run(username, password)
+        return login.run(username, password, recovery)
     except Exception as error:
         # Report the failed stage without exposing credentials or UI text.
         return {'authenticated': False, 'reason': 'image_login_stopped',

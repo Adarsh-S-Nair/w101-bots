@@ -18,7 +18,7 @@ from src.utils.bot_execution_tracker import TriviaBotTracker
 from config import config
 from src.constants import AssetPaths, AutomationConstants
 from src.utils.trivia_reader import ChromeQuiz, ReadError, quiz_url, wait_for_question
-from src.utils.trivia_results import finish_reward_tab, remember_tab
+from src.utils.trivia_results import AdblockRecovery, finish_reward_tab, remember_tab
 from src.utils.trivia_session import chrome_handle, wait_for_login_window, wait_for_session
 from src.account import credentials, AccountError
 from src.trivia_history import DAILY_LIMIT, HistoryError, QuizHistory
@@ -81,6 +81,7 @@ class TriviaAutomation(AutomationBase):
     manual_login = False
     trivia_window = None
     trivia_tab_id = None
+    startup = None
     retry_completed = False
     QUIZ_MOUSE_SPEED = 2.0
 
@@ -208,9 +209,8 @@ class TriviaAutomation(AutomationBase):
         try:
             total = min(DAILY_LIMIT, len(self.trivia_database))
             logger.info("Loaded %d trivia quizzes", total)
-            for step in (self._open_chrome,
-                         lambda: self._interact_with_element("W101_LOGO", action="wait"),
-                         self._handle_login_if_needed):
+            self.startup = AdblockRecovery()
+            for step in (self._open_chrome, self._wait_for_w101_logo, self._handle_login_if_needed):
                 outcome = step()
                 if not outcome.success:
                     return outcome
@@ -386,16 +386,10 @@ class TriviaAutomation(AutomationBase):
             return ActionResult.failure_result(f"Failed to navigate to trivia page: {e}", error=e)
     
     def _wait_for_w101_logo(self) -> ActionResult:
-        """Wait for W101 logo to confirm we're on the site"""
-        try:
-            return self._wait_for_trivia_button(
-                "W101 Logo",
-                AssetPaths.TriviaTemplates.W101_LOGO,
-                timeout=20.0
-            )
-        except Exception as e:
-            logger.error(f"Error waiting for W101 logo: {e}")
-            return ActionResult.failure_result(f"Failed to wait for W101 logo: {e}", error=e)
+        result = self._interact_with_element("W101_LOGO", action="wait")
+        if not result.success and not self.manual_login and self.startup.recover(chrome_handle()):
+            return self._interact_with_element("W101_LOGO", action="wait")
+        return result
     
     def notify_captcha(self):
         print("Complete the CAPTCHA in Chrome. Keep the trivia tab in front. "
@@ -431,6 +425,11 @@ class TriviaAutomation(AutomationBase):
                 logger.warning("Sign-in verification stopped (chrome_not_foreground)")
                 return ActionResult.failure_result("Original trivia window unavailable",
                                                    data={"authenticated": False})
+            recovery = self.startup or AdblockRecovery()
+            tab_id = remember_tab(handle)
+            if recovery.restored and recovery.tab_id != tab_id:
+                return ActionResult.failure_result("Original Trivia tab unavailable")
+            recovery.tab_id = tab_id
             try:
                 username, password = credentials(config)
             except AccountError as error:
@@ -438,33 +437,46 @@ class TriviaAutomation(AutomationBase):
                 return ActionResult.failure_result(str(error))
             try:
                 template = config.get_trivia_template_path("login_field.png")
-                auth = try_image_login(username, password, template, handle)
+                auth = try_image_login(username, password, template, handle, recovery=recovery)
                 # Only this preflight result guarantees no input was sent.
-                # A focus loss during typing must never restart sign-in.
+                # Generic focus loss during typing must never restart sign-in.
                 if auth["reason"] == "chrome_not_foreground" and wait_for_login_window(handle):
-                    auth = try_image_login(username, password, template, handle)
+                    auth = try_image_login(username, password, template, handle, recovery=recovery)
             finally:
                 del password
             source = auth["reason"]
             if "failure_stage" in auth:
                 logger.warning("Automatic sign-in stopped: stage=%s category=%s",
                                auth["failure_stage"], auth["error_category"])
+
+            def check_session(**options):
+                if recovery.attempted and not recovery.restored:
+                    return "wrong_page"
+                state = wait_for_session(handle, username, **options)
+                if state == "wrong_page" and recovery.recover(handle):
+                    # A login click may have reached the site. Verify only.
+                    return wait_for_session(handle, username)
+                return state
+
             if source == "image_login_submitted":
                 logger.info("Clicked first Login")
-                state = wait_for_session(handle, username)
+                state = check_session()
                 if state == "captcha":
                     logger.info("Waiting for manual sign-in (captcha)")
                     self.notify_captcha()
-                    state = wait_for_session(handle, username, allow_submit=True)
+                    state = check_session(allow_submit=True)
             elif source == "image_login_stopped" and auth.get("failure_stage") == "image_form_discovery":
                 # The form can be absent when this account is already signed in.
-                state = wait_for_session(handle, username)
+                state = check_session()
             else:
                 state = source
 
         if state == "verified":
+            tab_id = remember_tab(handle)
+            if not self.manual_login and recovery.restored and tab_id != recovery.tab_id:
+                return ActionResult.failure_result("Original Trivia tab unavailable")
             self.trivia_window = handle
-            self.trivia_tab_id = remember_tab(handle)
+            self.trivia_tab_id = tab_id
             self.quiz_history = None if self.manual_login else QuizHistory(username, self.trivia_database)
             logger.info("Trivia sign-in verified")
             return ActionResult.success_result(

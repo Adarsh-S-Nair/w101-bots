@@ -25,7 +25,9 @@ namespace = dict(credentials=Mock(return_value=('tester','dummy')), AccountError
                  finish_reward_tab=Mock(return_value=False),
                  normalize_text=normalize_text, find_answer=find_answer, ReadError=ReadError, quiz_url=quiz_url,
                  logger=Mock(), time=Mock(monotonic=Mock(return_value=100)), os=Mock(environ={}), pyautogui=Mock(), mouse=Mock())
-namespace.update(DAILY_LIMIT=DAILY_LIMIT, HistoryError=HistoryError, QuizHistory=Mock(
+namespace.update(AdblockRecovery=Mock(side_effect=lambda: Mock(recover=Mock(return_value=False),
+                                                              restored=False, attempted=False)),
+                 DAILY_LIMIT=DAILY_LIMIT, HistoryError=HistoryError, QuizHistory=Mock(
     return_value=Mock(recent=Mock(return_value=Recent()))))
 exec(compile(module, str(SOURCE), 'exec'), namespace)
 TriviaAutomation = namespace['TriviaAutomation']
@@ -504,6 +506,35 @@ class ManualContinuationTests(unittest.TestCase):
                 self.assertEqual(quiz.call_count, int(result.success))
                 self.bot.notify_captcha.assert_not_called()
                 self.session.assert_called_once_with(777, "tester")
+
+    def test_adblock_before_logo_restarts_landing_check_once(self):
+        recovery = Mock(recover=Mock(return_value=True), tab_id=(42,), restored=True, attempted=True)
+        self.bot._interact_with_element.side_effect = [
+            ActionResult.failure_result("missing"), ActionResult.success_result("logo")]
+        with patch.dict(namespace, AdblockRecovery=Mock(return_value=recovery)):
+            result, quiz = self.run_login(["verified"])
+        self.assertTrue(result.success)
+        recovery.recover.assert_called_once_with(777)
+        self.assertEqual(self.bot._interact_with_element.call_count, 2)
+        quiz.assert_called_once()
+
+    def test_adblock_after_submit_rechecks_session_without_repeating_login(self):
+        recovery = Mock(recover=Mock(return_value=True), restored=False, attempted=False)
+        with patch.dict(namespace, AdblockRecovery=Mock(return_value=recovery)):
+            result, quiz = self.run_login(["wrong_page", "verified"])
+        self.assertTrue(result.success)
+        self.assertEqual(recovery.tab_id, (42,))
+        recovery.recover.assert_called_once_with(777)
+        self.assertEqual(self.session.call_args_list, [call(777, "tester")]*2)
+        quiz.assert_called_once()
+
+    def test_tab_change_after_recovery_blocks_quiz_navigation(self):
+        recovery = Mock(tab_id=(42,), restored=True, attempted=True)
+        with patch.dict(namespace, AdblockRecovery=Mock(return_value=recovery),
+                        remember_tab=Mock(side_effect=[(42,), (43,)])):
+            result, quiz = self.run_login(["verified"])
+        self.assertFalse(result.success)
+        quiz.assert_not_called()
 
     def test_password_or_form_failure_is_not_a_captcha(self):
         result, quiz = self.run_login([], reason="image_login_stopped")
