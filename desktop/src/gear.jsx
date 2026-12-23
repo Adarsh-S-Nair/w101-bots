@@ -34,7 +34,7 @@ function Sets({ gear }) {
   const current = rows[index]
   const valid = rows.every(({ name, items }) => name.trim() && items.every((item) => item.trim()))
   function field(label, value, position) {
-    if (!gear.review) return <span title={value}>{value}</span>
+    if (!gear.review) return <span aria-description={value}>{value}</span>
     return (
       <input
         aria-label={label}

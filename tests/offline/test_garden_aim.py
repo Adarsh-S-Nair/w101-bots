@@ -74,6 +74,24 @@ class AimTests(unittest.TestCase):
                 self.assertAlmostEqual(bed.width, 475*scale, delta=6)
         self.assertFalse(self.bed.estimated)
 
+    def test_glow_hides_most_heads_on_one_side_but_both_rims_are_visible(self):
+        plot = self.covered_plot()
+        expected = find_bed(plot)
+        obscured = plot.copy()
+        obscured[74:138, 230:475] = (20, 245, 255)
+        obscured[90:130, 345:395] = plot[90:130, 345:395]
+        for flip in (False, True):
+            frame = cv2.flip(obscured, 1) if flip else obscured
+            bed = find_bed(frame)
+            self.assertTrue(bed.estimated)
+            self.assertAlmostEqual(bed.center[1], expected.center[1], delta=3)
+            self.assertAlmostEqual(bed.width, expected.width, delta=3)
+        obscured[90:130, 345:395] = (20, 245, 255)
+        self.assertIsNone(find_bed(obscured))
+        # Scattered sparks with similar coverage cannot stand in for a head.
+        obscured[74:138:3, 230:475:3] = plot[100, 470]
+        self.assertIsNone(find_bed(obscured))
+
     def test_obscured_strip_above_left_rim_keeps_the_outer_couches(self):
         plot = self.covered_plot()
         for flip in (False, True):
@@ -84,6 +102,56 @@ class AimTests(unittest.TestCase):
             bed = find_bed(noisy)
             self.assertIsNotNone(bed)
             self.assertAlmostEqual(bed.width, find_bed(plot).width, delta=3)
+
+    def test_tv_gap_cannot_hide_a_missing_rim(self):
+        frame = self.covered_plot()
+        original = find_bed(frame)
+        frame[74:213, 350:432] = (30, 30, 30)
+        bed = find_bed(frame)
+        self.assertEqual(bed.center, original.center)
+        self.assertEqual(bed.width, original.width)
+        frame[220:276, 230:385] = 0
+        self.assertIsNone(find_bed(frame))
+
+    def test_short_canopy_requires_two_supported_front_curves(self):
+        frame = self.covered_plot()
+        frame[74:128] = frame[0]
+        info = {}
+        self.assertIsNone(find_bed(frame, diagnostics=info))
+        self.assertGreaterEqual(info["canopy_aspect"], 3.1)
+        self.assertLess(info["canopy_aspect"], 3.35)
+        self.assertIsNone(info["front_rim_shift"])
+
+    def test_sparse_heads_after_turn_require_supported_front_rim(self):
+        frame = self.covered_plot()
+        color = frame[100, 340].copy()
+        frame[74:138, 230:475] = (20, 245, 255)
+        frame[90:130, 345:371] = color
+        for direction in (1, -1):
+            view = frame[:, ::direction].copy()
+            with patch("src.garden_aim._fit_front_rim", return_value=None) as fit:
+                self.assertIsNone(find_bed(view))
+                fit.assert_called_once()
+            with patch("src.garden_aim._fit_front_rim", return_value=(0, 0)):
+                self.assertIsNotNone(find_bed(view))
+
+    def test_obscured_front_window_requires_an_independent_soil_fit(self):
+        hsv = np.full((480, 960, 3), (15, 195, 140), np.uint8)
+        cv2.ellipse(hsv, (475, 193), (235, 76), 0, 0, 360, (18, 130, 104), -1)
+        hsv[74:138, 230:721] = (5, 208, 150)
+        hsv[138:213, 230:721] = (110, 140, 120)
+        hsv[210:256, 390:561] = (110, 140, 120)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        reference = find_bed(frame)
+        frame[215:283, 330:412] = 0
+        info = {}
+        bed = find_bed(frame, diagnostics=info)
+        self.assertEqual(info["front_windows"], 1)
+        self.assertEqual(bed.center[0], reference.center[0])
+        self.assertAlmostEqual(bed.center[1], reference.center[1], delta=2)
+        frame[215:283, 316:424] = 0
+        self.assertIsNone(find_bed(frame, diagnostics=info))
+        self.assertIsNone(info["front_rim_shift"])
 
     def projected_rim(self, spread, offset):
         # Known center behind an occluding wizard and a skewed initial estimate.
@@ -184,6 +252,19 @@ class AimTests(unittest.TestCase):
             expected, measured = find_bed(clean), find_bed(noisy)
             self.assertEqual(measured.center, expected.center)
             self.assertEqual(measured.width, expected.width)
+
+    def test_turn_raises_one_end_of_a_continuous_soil_patch(self):
+        # The failed turn left 19 rows of soil visible at the outer edge
+        # below the old cutoff, with the rest just above it.
+        rim = np.zeros((182, 280), dtype=bool)
+        rim[:23+19, 45:120] = True
+        rim[23:120, 90:150] = True
+        rim[:23, :36] = True
+        self.assertIsNone(_rim_edge(rim[23:], -1, 23))
+        self.assertEqual(_rim_edge(rim, -1, 23, top_margin=23), 45)
+        self.assertEqual(_rim_edge(np.fliplr(rim), 1, 23, top_margin=23), 234)
+        rim[23:] = False
+        self.assertIsNone(_rim_edge(rim, -1, 23, top_margin=23))
 
     def test_one_pixel_outside_the_rim_cannot_move_the_edge(self):
         rim = np.zeros((181, 280), dtype=bool)
@@ -378,6 +459,20 @@ class AimTests(unittest.TestCase):
                                                 stable, fast=fast, elapsed=3.14)
                 self.assertEqual(result["speed"], "Fast" if fast else "Original")
                 self.assertIn("3.1 s", result["metrics"])
+
+    @patch("src.utils.garden_targeting.sample")
+    def test_small_offset_only_needs_correction_if_coverage_is_tight(self, sample_ring):
+        view = Mock(bounds=(0, 0, 2294, 960))
+        view.capture.return_value = self.before
+        bed = Mock(center=(1157, 417), width=1148)
+        for margin, outside, moves in ((11, False, 1), (1, False, 2), (11, True, 2)):
+            ring = Mock(offset=-15, outside=outside, left=margin, right=41)
+            sample_ring.return_value = self.before, ring, True
+            move = Mock()
+            aim_ring(view, self.before, bed, ((0, 0), move, Mock()), fast=True, send=Mock())
+            self.assertEqual(move.call_count, moves)
+            if moves == 2:
+                move.assert_called_with((1172, 417), .28, targeting=True)
 
     @patch("tools.garden_aim.send")
     def test_fast_correction_waits_for_ring_to_leave_original_position(self, send):

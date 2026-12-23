@@ -6,8 +6,8 @@ CLIENT_NAMES = ("wizardgraphicalclient", "wizard101graphicalclient")
 LAUNCHER_NAMES = ("wizard101", "wizardlauncher")
 
 
-def guard_scheduled_input(launcher_path):
-    """Only installed in the isolated auto-run worker. Always allow key releases."""
+def guard_scheduled_input(launcher_path, *, check_cancel=None):
+    """For isolated workers only. Always allow key releases."""
     from functools import wraps
     import pyautogui
     import win32gui
@@ -47,6 +47,8 @@ def guard_scheduled_input(launcher_path):
         def guarded(*args, **kwargs):
             nonlocal blocked
             try:
+                if check_cancel is not None:
+                    check_cancel()
                 if not blocked and allowed(name, args, kwargs):
                     return action(*args, **kwargs)
             except Exception:
@@ -74,8 +76,8 @@ class GameSession:
         window = win32gui.GetForegroundWindow()
         return bool(window and win32process.GetWindowThreadProcessId(window)[1] == self.pid)
 
-    def activate(self):
-        """Restore an existing client, including a minimized or still-loading one."""
+    def request_foreground(self, requested):
+        """Ask once per visible window. The caller must still verify foreground ownership."""
         import win32con
         import win32gui
         import win32process
@@ -85,20 +87,27 @@ class GameSession:
                     and win32process.GetWindowThreadProcessId(window)[1] == self.pid):
                 windows.append(window)
 
-        requested = None
+        windows = []
+        win32gui.EnumWindows(collect, windows)
+        if len(windows) != 1 or windows[0] in requested:
+            return False
+        window = windows[0]
+        requested.add(window)
+        try:
+            if win32gui.IsIconic(window):
+                win32gui.ShowWindow(window, win32con.SW_RESTORE)
+            win32gui.SetForegroundWindow(window)
+        except win32gui.error:
+            pass  # Windows may require the user to bring the game forward.
+        return True
+
+    def activate(self):
+        """Restore an existing client, including a minimized or still-loading one."""
+        requested = set()
         for _ in range(40):
             if self.in_front():
                 return True
-            windows = []
-            win32gui.EnumWindows(collect, windows)
-            if len(windows) == 1 and windows[0] != requested:
-                requested = windows[0]
-                if win32gui.IsIconic(requested):
-                    win32gui.ShowWindow(requested, win32con.SW_RESTORE)
-                try:
-                    win32gui.SetForegroundWindow(requested)
-                except win32gui.error:
-                    pass  # Windows may require the user to bring the game forward.
+            self.request_foreground(requested)
             time.sleep(0.25)
         return False
 

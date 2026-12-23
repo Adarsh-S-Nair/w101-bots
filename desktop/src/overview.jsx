@@ -1,7 +1,9 @@
 import React from 'react'
-import { ChevronRight, Zap } from 'lucide-react'
+import { Emblem } from './emblems'
+import { ChevronRight, Clock3, Play, Zap } from 'lucide-react'
+import { send } from './bridge'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
-import { Countdown, Spark, nav } from './ui'
+import { Countdown, Spark, date, nav, pageLabel, prettyTime } from './ui'
 
 // A small arc of stars in the space between the date and the energy dial.
 export function MoonTrail() {
@@ -43,58 +45,6 @@ export function MoonTrail() {
       ].map(([x, y]) => (
         <circle key={x} cx={x} cy={y} r="1.1" opacity=".68" />
       ))}
-    </svg>
-  )
-}
-
-function Emblem({ name }) {
-  return (
-    <svg
-      className="emblem"
-      viewBox="0 0 32 32"
-      aria-hidden="true"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {name === 'Trivia' && (
-        <>
-          <path d="M16 14Q11 10 4 10v15q7 0 12 3 5-3 12-3V10q-7 0-12 4v14" />
-          <Spark x={16} y={6} size={0.76} />
-        </>
-      )}
-      {name === 'Gardening' && (
-        <>
-          <g className="sprout">
-            <path d="M16 26v-7q0-6 4-9M16 22l-4-4" />
-            <path d="M17 14Q15 5 27 4q0 11-10 10ZM14 20Q5 22 4 12q10-1 10 8Z" />
-          </g>
-          <path d="M8 27q8-2 16 0" />
-          <Spark x={9} y={6} size={0.53} delay={-1.4} />
-        </>
-      )}
-      {name === 'Farming' && (
-        <>
-          <path d="m5 24 14-14 3 3L8 27Z M15 14l3 3" />
-          <Spark x={24} y={7} size={0.87} delay={-2.5} />
-          <Spark x={12} y={7} size={0.46} />
-          <Spark x={25} y={19} size={0.52} delay={-1.7} />
-        </>
-      )}
-      {name === 'Pets' && (
-        <>
-          <path d="M16 14c-3 0-4 3-7 6-4 5-1 9 4 7q3-1 6 0c5 2 8-2 4-7-3-3-4-6-7-6Z" />
-          <g fill="currentColor" stroke="none">
-            <ellipse cx="11.5" cy="8" rx="2.4" ry="3.5" transform="rotate(-12 11.5 8)" />
-            <ellipse cx="20.5" cy="8" rx="2.4" ry="3.5" transform="rotate(12 20.5 8)" />
-            <ellipse cx="5.5" cy="14" rx="2" ry="3" transform="rotate(-26 5.5 14)" />
-            <ellipse cx="26.5" cy="14" rx="2" ry="3" transform="rotate(26 26.5 14)" />
-          </g>
-          <Spark x={16} y={21} size={0.61} delay={-3.6} />
-        </>
-      )}
     </svg>
   )
 }
@@ -144,20 +94,27 @@ function Schedule({ name, row, energy }) {
   const quiz = name === 'Trivia'
   const e = !quiz && energy.gardenAction && energy
   const energyHint = e && [gardenCost(e), gardenBalance(e)].join(' · ')
+  const label =
+    !quiz && row.action
+      ? row.caption || row.primary
+      : [row.caption, row.primary].filter(Boolean).join(' · ')
   return (
-    <div className="readout" title={[row.when, row.note, energyHint].filter(Boolean).join(' · ')}>
+    <div
+      className="readout"
+      aria-description={[row.when, row.note, !quiz && row.status, energyHint]
+        .filter(Boolean)
+        .join(' · ')}
+    >
       {quiz ? <QuizGems row={row} /> : <Growth fraction={row.fraction} />}
       <small className={row.tone}>
         {row.deadline ? (
           <>
             {quiz ? 'Reset' : 'Check'} in <Countdown compact end={row.deadline} />
           </>
-        ) : e ? (
-          row.primary
         ) : (
-          [row.caption, row.primary].filter(Boolean).join(' · ')
+          label
         )}
-        {e && (
+        {e && !e.youngCheck && (
           <span className={e.short ? 'warning' : ''} aria-label={energyHint}>
             {' · '}
             <Zap size={12} aria-hidden="true" />
@@ -187,63 +144,125 @@ function PetProgress({ row, pet }) {
       </div>
     )
   const percent = (100 * pet.xp) / pet.total
+  const projected = Math.min(pet.total, pet.xp + (pet.gainNow || 0))
+  const estimate = (100 * projected) / pet.total
+  const preview = projected > pet.xp
+  const hint = preview
+    ? `Est. +${pet.gainNow.toLocaleString()} XP in ${pet.runsNow} ${pet.runsNow === 1 ? 'run' : 'runs'} · ${projected === pet.total ? 'Reaches ' + pet.nextStage : projected.toLocaleString() + ' / ' + pet.total.toLocaleString() + ' XP'}`
+    : `${pet.total - pet.xp} XP to ${pet.nextStage}`
   return (
-    <div className="readout" title={`${pet.total - pet.xp} XP to ${pet.nextStage}`}>
+    <div className="readout xpReadout" aria-description={hint}>
       <div
         className="xpTrack"
         role="progressbar"
         aria-label={`XP to ${pet.nextStage}`}
         aria-valuenow={pet.xp}
+        aria-valuetext={`${pet.xp} of ${pet.total} XP. ${hint}`}
         aria-valuemin={0}
         aria-valuemax={pet.total}
       >
+        {preview && <span className="xpEstimate" style={{ width: estimate + '%' }} />}
         <div style={{ width: percent + '%' }} />
       </div>
       <small className="digits">
         {pet.xp.toLocaleString()} / {pet.total.toLocaleString()} XP · {Math.floor(percent)}%
+        {preview && <b className="xpTarget"> → {Math.floor(estimate)}%</b>}
       </small>
     </div>
+  )
+}
+
+function TrainingReminder({ energy }) {
+  const pet = energy.pet
+  const { by, fullAt, excess, soon } = pet.reminder
+  const cap = pet.cap ?? energy.cap
+  const when = (time) => date(time * 1000, prettyTime)
+  const limit = pet.cap ? `${cap} energy with ${pet.name}` : `${cap} energy`
+  const hint = excess
+    ? `Switching to ${pet.name} would drop energy from ${energy.current} to ${cap}. Use ${excess} energy elsewhere first to avoid losing it.`
+    : fullAt
+      ? `${by ? 'Train by ' + when(by) : 'Train now'} · Est. ${limit} at ${when(fullAt)}`
+      : `Already at ${limit}. Train now to make room for refills.`
+  return (
+    <span className={'trainHint ' + (soon ? 'warning' : 'muted')} aria-description={hint}>
+      <Clock3 size={12} aria-hidden="true" />
+      {excess ? (
+        `Swap loses ${excess}`
+      ) : by ? (
+        <span>
+          Train within <Countdown compact end={by} />
+        </span>
+      ) : (
+        'Train now'
+      )}
+    </span>
   )
 }
 
 export function OverviewRow({ name, row, energy, index }) {
   const pet = energy.pet
   const allowance = name === 'Pets' && trainingAllowance(energy)
+  let actionLabel = row.action
+  if (name === 'Gardening') actionLabel = 'Check garden now'
+  if (name === 'Trivia' && row.action === 'Resume') actionLabel = 'Resume Trivia'
+  if (name === 'Pets' && pet) actionLabel = `Choose training runs for ${pet.name}`
   let subtitle = [row.value, row.status].filter(Boolean).join(' · ')
-  if (name === 'Farming') subtitle = row.value
-  if (name === 'Pets' && pet) subtitle = `Train ${pet.name} to ${pet.nextStage}`
+  if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = row.value
+  if (name === 'Pets' && pet) {
+    const eta = pet.milestones?.[pet.nextStage]
+    subtitle = `Train ${pet.name} to ${pet.nextStage}`
+    if (eta && eta.at > Date.now() / 1000) {
+      const time = date(eta.at * 1000, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+      subtitle = `${pet.name} · ${eta.stage} ~${time}`
+    }
+  }
   return (
-    <button
-      className="summary enter"
-      data-session={row.session}
-      style={{ '--i': index }}
-      onClick={() => nav(name)}
-    >
-      <Emblem name={name} />
-      <div className="grow">
-        <strong>{name}</strong>
-        {allowance && (
-          <span
-            className={'runsNow ' + allowance.tone}
-            title={allowance.spend + ' · ' + allowance.balance}
-          >
-            <Zap size={12} />
-            {allowance.label}
-          </span>
-        )}
-        <small title={subtitle}>{subtitle}</small>
-      </div>
-      {name === 'Pets' ? (
-        <PetProgress row={row} pet={pet} />
-      ) : name === 'Farming' ? (
-        <div className="readout">
-          <b className="sessionLight">{row.status}</b>
-          <small>{row.note}</small>
+    <div className="overviewRow enter" style={{ '--i': index }}>
+      <button className="summary" data-session={row.session} onClick={() => nav(name)}>
+        <Emblem name={name} />
+        <div className="grow">
+          <strong>{pageLabel(name)}</strong>
+          {allowance && (
+            <span
+              className={'runsNow ' + allowance.tone}
+              aria-description={[
+                pet.reminder && allowance.label,
+                allowance.equipped,
+                allowance.spend,
+                allowance.balance,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            >
+              <Zap size={12} />
+              {pet.reminder ? allowance.compact : allowance.label}
+            </span>
+          )}
+          {allowance && pet.reminder && <TrainingReminder energy={energy} />}
+          <small aria-description={subtitle}>{subtitle}</small>
         </div>
-      ) : (
-        <Schedule name={name} row={row} energy={energy} />
+        {name === 'Pets' ? (
+          <PetProgress row={row} pet={pet} />
+        ) : name === 'Farming' ? (
+          <div className="readout">
+            <b className="sessionLight">{row.status}</b>
+            <small>{row.note}</small>
+          </div>
+        ) : (
+          <Schedule name={name} row={row} energy={energy} />
+        )}
+        {!row.action && <ChevronRight className="chev" size={15} />}
+      </button>
+      {row.action && (
+        <button
+          className="primary quickRun"
+          aria-label={actionLabel}
+          data-tip={actionLabel}
+          onClick={() => send('quickRun', name)}
+        >
+          <Play size={14} fill="currentColor" aria-hidden="true" />
+        </button>
       )}
-      <ChevronRight className="chev" size={15} />
-    </button>
+    </div>
   )
 }

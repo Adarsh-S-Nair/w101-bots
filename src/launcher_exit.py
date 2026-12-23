@@ -1,12 +1,15 @@
-"""User-initiated Save & exit. The worker owns input and Qt owns the saved state."""
+"""The only Wizard101 shutdown sequence. Qt confirms persistence before Quit."""
 from dataclasses import replace
 import time
+import psutil
 
 from PySide6.QtCore import QThread, Qt, Signal, Slot
 
 from src.utils.character_stats import BOOK, hud_energy, read_balances
 from src.utils.focused_game import FocusedGame
-from src.utils.garden_exit import exit_client
+from src.utils.game_session import detect_game
+from src.utils.garden_exit import locate_control
+from src.utils.garden_scan import garden_menu_open
 from src.utils.local_ocr import OcrUnavailable
 
 
@@ -59,7 +62,37 @@ def _confirmed_balances(game):
     raise RuntimeError("Couldn’t verify energy, gold and Crowns. Check the character page.")
 
 
+def _click_control(game, action, timeout):
+    import pyautogui
+    import win32gui
+
+    deadline = time.monotonic() + timeout
+    previous = None
+    while time.monotonic() < deadline:
+        game.wait(.12)
+        point = locate_control(game, action)
+        if point and point == previous:
+            break
+        previous = point
+    else:
+        raise RuntimeError(f"Could not verify {action}")
+
+    game.move(point)
+    game.wait(.06)
+    if locate_control(game, action) != point:
+        raise RuntimeError(f"{action} changed before the click")
+    game.wait(0)
+    window = win32gui.WindowFromPoint(point)
+    if not window or win32gui.GetAncestor(window, 2) != win32gui.GetForegroundWindow():
+        raise RuntimeError("Button obscured")
+    pyautogui.click(button="left", _pause=False)
+
+
 def save_and_exit(game, save, report):
+    if garden_menu_open(game.session, game.area):
+        raise RuntimeError("Gardening is still open.")
+    if locate_control(game, "exit"):
+        raise RuntimeError("Unexpected character selection screen.")
     frame = game.frame()
     if hud_energy(frame) is None:
         raise RuntimeError("Enter the world with the energy orb and spellbook visible.")
@@ -76,16 +109,28 @@ def save_and_exit(game, save, report):
     report("Saved. Closing Wizard101…")
     game.wait(0)
     _close_book(game)
-    exit_client(game.session, game, (None, game.move, game.wait))
+    if detect_game() != game.session:
+        raise RuntimeError("Wizard101 session changed. Skipped exit.")
+    import pyautogui
+    game.wait(0)
+    pyautogui.press("esc")
+    _click_control(game, "quit", 8)
+    _click_control(game, "exit", 45)
+    deadline = time.monotonic() + 12
+    while psutil.pid_exists(game.session.pid):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Client still open after Exit")
+        time.sleep(.25)
 
 
 class ExitWorker(QThread):
     step = Signal(str)
     reading = Signal(object, object)
 
-    def __init__(self, energy):
+    def __init__(self, energy, *, expected_session=None):
         super().__init__()
         self.energy = energy
+        self.expected_session = expected_session
         self.saved = False
         self.error = ""
         # The main thread must finish writing the snapshot before any quit input.
@@ -109,7 +154,10 @@ class ExitWorker(QThread):
 
     def run(self):
         try:
-            game = FocusedGame(self.isInterruptionRequested, report=self.step.emit)
+            if not self.energy.path:
+                raise RuntimeError("Energy storage unavailable. Wizard101 left open.")
+            game = FocusedGame(self.isInterruptionRequested, report=self.step.emit,
+                               expected_session=self.expected_session)
             save_and_exit(game, self._save, self.step.emit)
         except OcrUnavailable:
             self.error = "Check your Tesseract installation and retry."

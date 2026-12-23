@@ -1,9 +1,49 @@
-"""Offline Couch Potato inspection. A missing icon or cluster never proves empty soil."""
+"""Couch Potato prompt matching and offline plot inspection."""
+from functools import lru_cache
+
 import cv2
 import numpy as np
 
 from src.garden_aim import find_bed
+from src.utils.garden_reader import TEMPLATES
 from src.utils.garden_scan import _match_icon
+
+
+@lru_cache(maxsize=3)
+def _prompt_template(name):
+    template = cv2.imread(str(TEMPLATES / (name + ".png")))
+    if template is None:
+        raise RuntimeError("Missing Couch Potatoes harvest reference.")
+    return template
+
+
+def mature_prompt(hud):
+    """Classify the bottom third of the calibrated game view before sending X."""
+    return _prompt(hud, "mature_couch_potatoes", "mature")
+
+
+def elder_prompt(hud):
+    return _prompt(hud, "elder_couch_potatoes_ready", "elder")
+
+
+def _prompt(hud, portrait, stage):
+    if hud.shape != (480, 3440, 3):
+        raise ValueError("Expected the 3440x1440 farm view.")
+    # Both stages share the title and action. The portrait distinguishes them.
+    title = _prompt_template("couch_potatoes_title")
+    search = hud[80:308, 1100:2020]
+    _, score, _, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(search, title, cv2.TM_CCOEFF_NORMED))
+    if score < .90:
+        return "absent"
+    x, y = x+1100, y+80
+    for name, dx, dy in (("harvest_prompt", 70, 64), (portrait, -80, 58)):
+        sample = _prompt_template(name)
+        h, w = sample.shape[:2]
+        region = hud[y+dy-4:y+dy+h+4, x+dx-4:x+dx+w+4]
+        _, score, _, (u, v) = cv2.minMaxLoc(cv2.matchTemplate(region, sample, cv2.TM_CCOEFF_NORMED))
+        if score < .90 or np.mean(cv2.absdiff(region[v:v+h, u:u+w], sample)) > 20:
+            return "other"
+    return stage
 
 
 def _bed_in_frame(frame, cropped):

@@ -8,9 +8,11 @@ import numpy as np
 
 from src.navigation import NavigationGame, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS
+from src.navigation.pavilion_travel import reach_pavilion
 from src.navigation.vision import _candidates, _ink, _near
 from src.pet_builds import ATTRIBUTES
 from src.pet_collection import AGES, Pet, _conflict, load_collection
+from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import (Unreadable, _lines, _number_mask, _read_number, find_panel,
                                 read_key, training_icons)
 from src.utils.pet_scan import GameBook
@@ -21,19 +23,50 @@ class PavilionGame(GameBook, NavigationGame):
     """Shared book, movement and interaction guards for pet destinations."""
 
     def interact(self):
+        self._tap("x")
+
+    def _tap(self, key):
         import pyautogui
         import win32api
         import win32con
         if any(win32api.GetAsyncKeyState(key) & 0x8000 for key in
                (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
-                win32con.VK_LWIN, win32con.VK_RWIN, *map(ord, "XMWASD"))):
+                win32con.VK_LWIN, win32con.VK_RWIN, win32con.VK_HOME, *map(ord, "HXMWASD"))):
             raise RuntimeError("Release the keyboard and try again.")
         self.wait(0)
-        pyautogui.press("x", _pause=False)
+        pyautogui.press(key, _pause=False)
 
 
 class TrainingGame(PavilionGame):
     stopped_message = "Training stopped."
+    allowed_keys = NavigationGame.allowed_keys + ("s", "h")
+
+    def home(self):
+        self._tap("home")
+
+    def open_talents(self, report):
+        menu = super().open_talents(report)
+
+        def fresh_page():
+            live = find_panel(self.frame())
+            if (live is None or live.tab != "talents" or
+                    live.origin != menu.origin or live.scale != menu.scale):
+                raise Unreadable("The Pets panel changed. Leave Talents visible and try again.")
+            return live
+
+        # Clear tooltips before reading the first pet. Only retry the move
+        # after the same book is visible again, never the Pets shortcut.
+        x, y = menu.origin
+        target = (self.area[0] + x + round(575 * menu.scale),
+                  self.area[1] + y + round(612 * menu.scale))
+        while True:
+            try:
+                self.move(target, seconds=.12)
+                self.wait(.15)
+                return fresh_page()
+            except PointerInterrupted as exc:
+                self._recover_cursor(exc, "while clearing the first pet’s tooltips")
+                fresh_page()
 
 
 def saved_target(path, data):
@@ -70,10 +103,20 @@ def equip_target(game, target, report):
         report(f"Equipping {target.name}…")
         game.click(menu, "equip", quick=True)
         deadline = game.clock() + 4
+        waiting = False
         while game.clock() < deadline:
             menu, current = game.read(interval=.03)
             verify_pet(pet, current)
-            if menu.equipped():
+            # The badge and footer can change on different frames. Re-read
+            # both without ever clicking the newly exposed Unequip button.
+            try:
+                equipped = menu.equipped()
+            except Unreadable:
+                if not waiting:
+                    report(f"Waiting for {target.name}’s equipment icons to agree…")
+                    waiting = True
+                continue
+            if equipped:
                 pet = current
                 break
         else:
@@ -201,14 +244,25 @@ def skip_once(game, pet, budget, report, charged, *, completed=0):
     return live
 
 
-def _wait_for(game, read, message):
-    """Poll during screen transitions. Never retry an input."""
-    for _ in range(15):
-        value = read(game.frame())
+def _wait_for(game, read, message, *, retry_report=None, attempts=15):
+    """Poll fresh frames. Only feeding transitions opt into retrying unreadable data."""
+    failures = 0
+    reason = message
+    for _ in range(attempts):
+        frame = game.frame()
+        try:
+            value = read(frame)
+        except Unreadable as exc:
+            failures += 1
+            if retry_report is None or failures >= 5:
+                raise
+            reason = str(exc)
+            retry_report(f"Rechecking the feeding screen · {reason}")
+            value = None
         if value is not None:
             return value
         game.wait(.12)
-    raise Unreadable(message)
+    raise Unreadable(reason)
 
 
 def _click(game, point, action):
@@ -224,15 +278,33 @@ def _panel_stats(panel):
     return _stats(panel.image[43:728, 558:1091])
 
 
-def feed_once(game, pet, report):
-    panel = _wait_for(game, lambda f: locate(f, FEED), "Couldn’t find Feed Your Pet.")
-    if panel.xp() != (pet.xp, pet.xp_max) or _panel_stats(panel) != tuple(zip(pet.trained, pet.caps)):
-        raise Unreadable(f"Couldn’t match the feeding screen to {pet.name}.")
-    tray = panel.snacks()
-    best = choose(tray)
+def feed_once(game, pet, report, *, inventory=None):
+    def ready_tray(frame):
+        # XP counts up from zero on every skip. The stats and tray identify
+        # the ready screen even while that unrelated animation is running.
+        panel = locate(frame, FEED)
+        if panel is None:
+            return None
+        stats = _panel_stats(panel)
+        if len(stats) != len(ATTRIBUTES):
+            raise Unreadable(f"Couldn’t read all five stats for {pet.name}.")
+        for label, actual, expected in zip(ATTRIBUTES, stats, zip(pet.trained, pet.caps)):
+            if actual != expected:
+                raise Unreadable(f"{pet.name} {label} shows {actual[0]}/{actual[1]}, "
+                                 f"expected {expected[0]}/{expected[1]}.")
+        tray = panel.snacks()
+        best = choose(tray)
+        if inventory:
+            for card in tray:
+                expected = inventory[card.name]
+                if card.count != expected:
+                    raise Unreadable(f"{card.name} shows {card.count}, expected {expected} after the last feed.")
+        return panel, tray, best
+
+    panel, tray, best = _wait_for(game, ready_tray, "Couldn’t find Feed Your Pet.", retry_report=report)
     if panel.button("feed_pet") or any(s.selected for s in tray):
         raise Unreadable("A snack was already selected. Check the tray.")
-    counts = " / ".join(str(s.count) for s in tray)
+    counts = " / ".join(f"{s.name} {s.count}" for s in tray)
     report(f"Mega snacks {counts} · Selecting {best.name}")
     _click(game, panel.point(best.x, 800), best.name)
     expected = tuple(replace(s, selected=s == best) for s in tray)
@@ -245,39 +317,66 @@ def feed_once(game, pet, report):
         # A hover enlarges the card. Only the selected card has a white outline.
         return button if current.snacks() == expected else None
 
-    feed = _wait_for(game, selection, f"Couldn’t confirm {best.name} was selected.")
+    feed = _wait_for(game, selection, f"Couldn’t confirm {best.name} was selected.", retry_report=report)
     report(f"Feeding {best.name} to {pet.name}…")
     _click(game, feed, "Feed Pet")
 
-    def settled_reward(frame):
-        reward = locate(frame, REWARD)
-        if reward is None:
-            return None
-        xp, cap = reward.xp()
-        if xp == pet.xp and cap == pet.xp_max:
-            return None
-        return reward, xp, cap
-
-    reward, xp, cap = _wait_for(game, settled_reward,
-                                "Feed Pet clicked. Check the reward or new talent before continuing.")
-    if cap != pet.xp_max or xp == cap:
-        raise Unreadable("Pet may have aged up. Check the new talent and rescan.")
-    trained, caps = zip(*_panel_stats(reward))
     # Accept liked/loved bonuses and double XP only when visible on the reward.
     gains = {factor * (SNACKS[best.name] + bonus) for factor in (1, 2) for bonus in range(3)}
-    if (xp - pet.xp not in gains or caps != pet.caps
-            or any(not 0 <= new-old <= 20 for old, new in zip(pet.trained, trained))):
-        raise Unreadable("Feed Pet clicked. Couldn’t verify the XP or stats. Check the reward.")
-    return replace(pet, xp=xp, trained=trained), best, reward
+    previous = None
+
+    def settled_reward(frame):
+        nonlocal previous
+        last, previous = previous, None
+        reward = locate(frame, REWARD)
+        if reward is None or not reward.button("finish"):
+            return None
+        gain = reward.snack_gain()
+        if gain not in gains:
+            # Some UI scales obscure the green bonus. A moving total is a
+            # pending reward, never a reason to click Feed Pet or Skip again.
+            try:
+                xp, cap = reward.xp()
+            except Unreadable:
+                return None
+            if cap != pet.xp_max or xp == cap:
+                return reward, None
+            gain = xp - pet.xp
+            if gain not in gains:
+                return None
+        if pet.xp + gain >= pet.xp_max:
+            return reward, None
+        trained, caps = zip(*_panel_stats(reward))
+        if (caps != pet.caps
+                or any(not 0 <= new-old <= 20 for old, new in zip(pet.trained, trained))):
+            raise Unreadable("Feed Pet clicked. Couldn’t verify the reward stats.")
+        # A +40 can be a frame on the way to +41. Save only stable readings.
+        previous = (gain, trained)
+        if previous != last:
+            return None
+        return reward, replace(pet, xp=pet.xp + gain, trained=trained)
+
+    reward, updated = _wait_for(game, settled_reward,
+                                "Feed Pet clicked. Check the reward or new talent before continuing.",
+                                retry_report=report, attempts=30)
+    if updated is None:
+        raise Unreadable("Pet may have aged up. Check the new talent and rescan.")
+    # Only a confirmed reward consumes a snack. Track names because the
+    # tray can change order, and start fresh after each training batch.
+    if inventory is not None:
+        inventory.update({s.name: s.count for s in tray})
+        inventory[best.name] -= 1
+    return updated, best, reward
 
 
 def train_batch(game, pet, budget, report, charged, verified):
     """Follow one verified pet until the requested limit, reserve or a new talent."""
     start = pet.xp
+    inventory = {}
     for completed in range(budget.runs):
         report(f"{pet.name} · Run {completed+1} of up to {budget.runs}")
         offer = skip_once(game, pet, budget, report, charged, completed=completed)
-        pet, snack, reward = feed_once(game, pet, report)
+        pet, snack, reward = feed_once(game, pet, report, inventory=inventory)
         verified(pet, snack.name)
         report(f"{snack.name} · {pet.experience_label}")
         count = completed + 1
@@ -290,7 +389,19 @@ def train_batch(game, pet, budget, report, charged, verified):
 
 
 def prepare_training(game, target, report, trace):
+    # A stopped equipment check can leave Pets covering the game prompt.
+    if find_panel(game.frame()) is not None:
+        report("Closing Pets to check your location…")
+        game.press_pets()
+        for _ in range(15):
+            game.wait(.12)
+            if find_panel(game.frame()) is None:
+                game.wait(.3)
+                break
+        else:
+            raise Unreadable("Pets didn’t close. Close it and retry training.")
     # Travel first so an unreachable destination never changes the equipped pet.
+    reach_pavilion(game, report)
     navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
     pet = equip_target(game, target, report)
     report("Checking the Grumpy Gobblers prompt…")

@@ -144,13 +144,24 @@ def bonuses(caps, slots):
                  for rule in (RULES.get(name) for name in slots))
 
 
+def body_energy(body):
+    return 8 if body == "Dapper Corgi" else 0
+
+
+def pet_energy(pet):
+    """Only manifested talents and the actual jewel contribute to this cap."""
+    slots = (*pet.talents, pet.socket)
+    return body_energy(pet.body) + sum(RULES[t].rate for t in slots
+                                       if t in RULES and RULES[t].effect == "Energy")
+
+
 def summary(results, body):
     """Group displayed bonuses without adding different schools together."""
     parts = []
     for effect in ("Damage", "Resist", "Pierce", "Energy"):
         matches = [b for b in results if b and b.rule.effect == effect]
         schools = {b.rule.school for b in matches if b.rule.school}
-        base = 8 if effect == "Energy" and body == "Dapper Corgi" else 0
+        base = body_energy(body) if effect == "Energy" else 0
         if (not matches and not base) or len(schools) > 1:
             continue
         school = next(iter(schools), "")

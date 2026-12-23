@@ -1,6 +1,6 @@
 """Window controls, navigation and menus for the frameless launcher."""
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal, QVariantAnimation
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel,
                                QMenu, QPushButton, QVBoxLayout, QWidget)
@@ -21,8 +21,8 @@ PATHS = {
                  '<path d="M13.5 5.5Q14 9 17 10q-3 .6-3.5 4.5Q13 11 10 10q3-.8 3.5-4.5Z" fill="currentColor" stroke="none"/>'),
     "sprout": ('<path d="M12 20v-7Q10 4 21 3q0 10-9 10Zm0 4Q3 17 3 8q9 0 9 9ZM6 21h12"/>'
                '<path d="M6 1v4M4 3h4" stroke-width="1.4"/>'),
-    "wand": ('<path d="m13 11-10 9 1 1 10-9M16 2q.5 5 6 6-5.5 1-6 6-.5-5-6-6 5.5-1 6-6Z"/>'
-             '<path d="M6 5v5M3.5 7.5h5M18 16v5M15.5 18.5h5" stroke-width="1.4"/>'),
+    "swords": ('<path d="M16 18 4 6 3 3l3 1 12 12m-4 4 6-6m-3 3 4 4"/>'
+               '<path d="M14 9l5-5 3-1-1 3-5 5M4 14l6 6m-3-3-4 4m3-5 3-3m-1 5 3-3"/>'),
     "familiar": ('<ellipse cx="8.5" cy="5" rx="1.9" ry="2.8"/><ellipse cx="15.5" cy="5" rx="1.9" ry="2.8"/>'
                  '<ellipse cx="3.7" cy="10.8" rx="1.65" ry="2.3"/><ellipse cx="20.3" cy="10.8" rx="1.65" ry="2.3"/>'
                  '<path d="M12 10c-3 0-7 5-7 8s3 4 7 2c4 2 7 1 7-2s-4-8-7-8Z"/>'
@@ -56,6 +56,7 @@ PATHS = {
     "down": '<path d="m6 9 6 6 6-6"/>',
     "up": '<path d="m6 15 6-6 6 6"/>',
     "check": '<path d="m5 12 5 5L20 7"/>',
+    "plus": '<path d="M5 12h14M12 5v14"/>',
 }
 
 
@@ -63,6 +64,10 @@ def pixmap(name, color, size=18):
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
            f'fill="none" stroke="{color}" stroke-width="1.75" stroke-linejoin="round" '
            f'stroke-linecap="round">{PATHS[name]}</svg>').replace("currentColor", color)
+    return render_svg(svg, size)
+
+
+def render_svg(svg, size):
     image = QPixmap(size * 2, size * 2)
     image.fill(Qt.transparent)
     painter = QPainter(image)
@@ -72,8 +77,31 @@ def pixmap(name, color, size=18):
     return image
 
 
+def title_pixmap(name):
+    top, bottom = ("#df5045", "#750f1a") if name == "close" else ("#51483e", "#1a1716")
+    weight = {"settings": 2, "minimize": 3.4, "close": 3, "back": 2.8}[name]
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <defs>
+        <linearGradient id="rim" x1="0" y1="0" x2="0.25" y2="1">
+          <stop stop-color="#fff2aa"/><stop offset=".34" stop-color="#ffca57"/>
+          <stop offset=".58" stop-color="#ad6219"/><stop offset=".86" stop-color="#ffe481"/>
+          <stop offset="1" stop-color="#b47329"/>
+        </linearGradient>
+        <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+          <stop stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/>
+        </linearGradient>
+      </defs>
+      <circle cx="16" cy="16" r="15" fill="url(#rim)" stroke="#542b0c"/>
+      <circle cx="16" cy="16" r="12.6" fill="url(#face)" stroke="#291504"/>
+      <g transform="translate(7 7) scale(.75)" fill="none" stroke="#fff3cc"
+         stroke-linecap="round" stroke-linejoin="round" stroke-width="{weight}">{PATHS[name]}</g>
+    </svg>"""
+    return render_svg(svg, 28)
+
+
 def button(name, label, callback):
-    widget = QPushButton(label, objectName=name)
+    kind = SweepButton if name in ("launch", "confirm") else QPushButton
+    widget = kind(label, objectName=name)
     widget.setCursor(Qt.PointingHandCursor)
     widget.clicked.connect(callback)
     return widget
@@ -103,11 +131,90 @@ class AutoSwitch(QPushButton):
         painter.end()
 
 
+class SweepButton(QPushButton):
+    """Trace the gold edge clockwise from twelve o'clock without moving the hit area."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sweep = QVariantAnimation(self)
+        self.sweep.setStartValue(0.)
+        self.sweep.setEndValue(1.)
+        self.sweep.valueChanged.connect(self.update_sweep)
+
+    def update_sweep(self, _):
+        self.update()
+
+    def highlight(self, active):
+        start = self.sweep.currentValue()
+        self.sweep.stop()
+        self.sweep.setStartValue(start)
+        self.sweep.setEndValue(float(active))
+        self.sweep.setDuration(round((580 if active else 170) * abs(active - start)))
+        self.sweep.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.highlight(True)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.highlight(False)
+
+    def progress(self):
+        if not self.isEnabled():
+            return 0
+        if self.hasFocus() and not self.underMouse():
+            return 1
+        return self.sweep.currentValue()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        progress = self.progress()
+        if not progress or self.property("busy"):
+            return
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            bounds = QRectF(self.rect())
+            sector = QPainterPath()
+            sector.moveTo(bounds.center())
+            radius = self.width()
+            sector.arcTo(bounds.adjusted(-radius, -radius, radius, radius), 90, -360 * progress)
+            painter.setClipPath(sector)
+            painter.setPen(QPen(QColor("#fff59a"), 2))
+            painter.drawRoundedRect(bounds.adjusted(1, 1, -1, -1), 10, 10)
+
+
+class RingButton(SweepButton):
+    def __init__(self, name, callback, label):
+        super().__init__(objectName=name)
+        self.clicked.connect(callback)
+        self.face = title_pixmap(name)
+        self.setIcon(QIcon(self.face))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(label)
+        self.setToolTip(label)
+        self.setFixedSize(QSize(32, 32) if name == "back" else QSize(42, 41))
+
+    def paintEvent(self, event):
+        progress = self.progress()
+        scale = .95 if self.isDown() else 1 + .11 * min(1, progress * 3)
+        with QPainter(self) as painter:
+            painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            painter.translate(self.width() // 2, self.height() // 2)
+            painter.scale(scale, scale)
+            painter.setOpacity(1 if self.isEnabled() else .45)
+            painter.drawPixmap(-14, -14, self.face)
+            if progress:
+                for color, width in (("#60ffbb33", 3.5), ("#fff59a", 1.6)):
+                    painter.setPen(QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap))
+                    painter.drawArc(QRectF(-12.2, -12.2, 24.4, 24.4), 90 * 16, round(-5760 * progress))
+
+
 class TitleBar(QWidget):
     def __init__(self, window):
         super().__init__(objectName="bar")
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 0, 0, 0)
+        layout.setContentsMargins(6, 0, 3, 0)
         layout.setSpacing(0)
         self.setFixedHeight(42)
         self.menu = button("menu", "", window.toggle_sidebar)
@@ -127,13 +234,8 @@ class TitleBar(QWidget):
         layout.addStretch()
         self.controls = {}
         for name, callback in (("settings", window.toggle_settings),
-                               ("minimize", window.showMinimized), ("close", window.dismiss)):
-            control = button(name, "", callback)
-            control.setFocusPolicy(Qt.TabFocus)
-            control.setAccessibleName(name.title())
-            control.setToolTip(name.title())
-            control.setIconSize(QSize(18, 18))
-            control.setFixedSize(42, 41)
+                               ("minimize", window.showMinimized), ("close", window.close)):
+            control = RingButton(name, callback, "Close launcher" if name == "close" else name.title())
             layout.addWidget(control)
             self.controls[name] = control
         self.settings = self.controls["settings"]
@@ -141,15 +243,10 @@ class TitleBar(QWidget):
     def editing(self, opened):
         self.settings.setVisible(not opened)
         self.menu.setEnabled(not opened)
-        label = "Close settings" if opened else "Close launcher"
-        self.controls["close"].setAccessibleName(label)
-        self.controls["close"].setToolTip(label)
 
     def recolor(self, colors):
         self.menu.setIcon(QIcon(pixmap("menu", colors["text"])))
         self.mark.setPixmap(pixmap("brand", colors["text"], 19))
-        for name, control in self.controls.items():
-            control.setIcon(QIcon(pixmap(name, colors["secondary"])))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -177,13 +274,17 @@ class TitleBar(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
+def section_label(name):
+    return "PvE" if name == "Farming" else name
+
+
 class Sidebar(QWidget):
     """Clip the fixed-width navigation as it slides out from the main panel."""
     selected = Signal(str)
     WIDTH = 184
     INSET = 16
     GUTTER = 12
-    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Farming": "wand",
+    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Farming": "swords",
              "Pets": "familiar", "Gear": "helmet"}
 
     def __init__(self, sections, parent):
@@ -208,8 +309,8 @@ class Sidebar(QWidget):
         layout.addSpacing(4)
         self.items = {}
         for name in sections:
-            item = button("navItem", "  " + name, lambda checked, key=name: self.selected.emit(key))
-            item.setAccessibleName(name)
+            item = button("navItem", "  " + section_label(name), lambda checked, key=name: self.selected.emit(key))
+            item.setAccessibleName(section_label(name))
             item.setCheckable(True)
             item.setFixedHeight(34)
             item.setIconSize(QSize(18, 18))

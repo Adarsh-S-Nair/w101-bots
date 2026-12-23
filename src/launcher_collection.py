@@ -22,6 +22,8 @@ from src.pet_collection import (AGES, RARITIES, Pet, assess, load_collection, me
                                 portrait_path, rank, rank_collection, save_portrait)
 from src.pet_strategy import recommend, search_body
 from src.pet_family import Family
+from src.training_forecast import recent_gains, save_gains
+from src.utils.game_session import GameSession, detect_game
 
 
 @lru_cache(maxsize=4)
@@ -168,8 +170,10 @@ class PetLibrary(QWidget):
         super().__init__()
         self.path = path
         self.report = path.with_name("pet-scan-latest.jsonl")
+        self.pending = []
         self.result = None
         self.training = False
+        self.exit_session = None
         self.train_result = None
         self.searching = False
         self.search_result = self.partners = self.search_id = None
@@ -223,7 +227,7 @@ class PetLibrary(QWidget):
         self.train = button("launch", "Train", lambda: self.cancel() if self.worker else
                             self.start(training_id=self.step["trainingId"]))
         self.train.setFixedHeight(36)
-        self.train.setToolTip("Equip the Guide pet and stop at Grumpy Gobblers level selection. F8 stops setup.")
+        self.train.setToolTip("Travel to Pet Pavilion and equip the Guide pet. Preview stops at level selection. F8 stops setup.")
         self.train.hide()
         self.partner = button("launch", "Find Partner", lambda: self.cancel() if self.worker else
                               self.start(partner_id=self.step["partnerId"]))
@@ -564,7 +568,8 @@ class PetLibrary(QWidget):
         self.record("step", message=message)
         self.progress.emit(message)
 
-    def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False, batch=False):
+    def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False, batch=False,
+              requested_runs=None):
         if self.worker or self.error:
             return
         train = training_id is not None
@@ -590,9 +595,13 @@ class PetLibrary(QWidget):
                 self.render()
                 return
             self.trainee = plan.parent.pet
+            self.xp_gains = list(recent_gains(self.path.parent, self.trainee, import_legacy=True))
             self.training_summary = ""
             self.skip_cost = budget.cost if skip_once or batch else None
             self.batch_limit = budget.runs if batch else 0
+            self.quit_after_batch = bool(batch and requested_runs == budget.runs and detect_game().kind == "closed")
+            self.training_saved = False
+            self.exit_session = None
             self.skips = self.feeds = 0
             self.updated_pet = None
             self.train.setText("Stop   F8")
@@ -630,11 +639,13 @@ class PetLibrary(QWidget):
         self.report_progress("Looking for Wizard101…")
         args = ["-u", "-m", "tools.pet_collection", "--launcher", "--live"]
         if train:
-            args.extend(("--train", json.dumps(asdict(self.trainee))))
+            args.extend(("--train", json.dumps(asdict(self.trainee)), "--start-game"))
             if budget:
                 args.extend(("--budget", json.dumps(asdict(budget))))
             if skip_once or batch:
                 args.append("--batch" if batch else "--skip-once")
+                if self.quit_after_batch:
+                    args.append("--quit-after-batch")
                 self.record("batch_requested" if batch else "skip_requested", **asdict(budget))
         elif search:
             args.extend(("--partner", json.dumps(request)))
@@ -647,6 +658,18 @@ class PetLibrary(QWidget):
             self.report_progress("Stopping…")
             if not self.training:
                 self.primary.setEnabled(False)
+
+    def _save_training(self):
+        if not self.updated_pet or self.training_saved:
+            return
+        try:
+            self.pets = merge_collection(self.path, [self.updated_pet])
+            if self.selected == self.trainee:
+                self.selected = self.updated_pet
+            self.training_saved = True
+            save_gains(self.path.parent, self.updated_pet, self.xp_gains)
+        except (OSError, ValueError):
+            self.problem = "Couldn’t save training progress. Rescan your pets."
 
     def read_output(self):
         while self.worker and self.worker.canReadLine():
@@ -675,6 +698,7 @@ class PetLibrary(QWidget):
                     if (self.skips != self.feeds + 1 or current.xp <= (previous.xp or 0)
                             or not isinstance(reward.get("snack"), str)):
                         raise ValueError("Unexpected training reward.")
+                    self.xp_gains.append(current.xp - (previous.xp or 0))
                     self.updated_pet = current
                     self.feeds += 1
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=reward["snack"])
@@ -693,8 +717,11 @@ class PetLibrary(QWidget):
                     self.problem = line["error"]
                     self.stop_reason = line.get("reason", "")
                     self.record("error", message=self.problem, reason=self.stop_reason)
-                if line.get("complete"):
+                if line.get("complete") is True:
                     self.complete = True
+                    pid = line.get("saveExitPid")
+                    if self.training and self.quit_after_batch and type(pid) is int and 0 < pid < 2**32:
+                        self.exit_session = GameSession("client", pid)
             except (ValueError, TypeError, AttributeError):
                 self.problem = "Couldn’t verify the worker output."
 
@@ -740,14 +767,9 @@ class PetLibrary(QWidget):
         if self.training:
             self.train.setText(f"Train {self.trainee.name}")
             self.primary.setEnabled(True)
-            if self.updated_pet:
-                try:
-                    self.pets = merge_collection(self.path, [self.updated_pet])
-                    if self.selected == self.trainee:
-                        self.selected = self.updated_pet
-                    self.render()
-                except (OSError, ValueError):
-                    self.problem = "Couldn’t save training progress. Rescan your pets."
+            self._save_training()
+            if self.training_saved:
+                self.render()
             if self.canceling or self.problem == "Training stopped.":
                 level, title = "warning", "Training stopped"
                 detail = self.stop_reason or ("Launcher requested a stop." if self.canceling
@@ -771,6 +793,8 @@ class PetLibrary(QWidget):
                 if self.skips > self.feeds:
                     detail += " Skip was clicked. Check the game before trying again."
             self.train_result = dict(level=level, title=title, detail=detail)
+            if not (level == "success" and self.training_saved and self.feeds == self.batch_limit > 0):
+                self.exit_session = None
             self.record("finish", exit_code=code, **self.train_result)
             self.busy.emit(False)
             self.training = False

@@ -16,7 +16,6 @@ from src.launcher_widgets import AutoSwitch, button
 
 
 class GardenDebug(QWidget):
-    dismissed = Signal()
     worker_changed = Signal()
 
     def __init__(self):
@@ -77,14 +76,12 @@ class GardenDebug(QWidget):
         for widget in (self.hint, self.instructions, self.canvas, self.log, self.caption):
             layout.addWidget(widget)
         actions = QHBoxLayout()
-        self.back = button("activity", "‹   Gardening", self.dismissed.emit)
         self.activity = button("activity", "Mock log", self.toggle_activity)
         self.review = button("copy", "Last result", self.last_result)
         self.toggle = button("copy", "Show plot", self.flip)
         self.next_spell = button("copy", "Next spell  ›", self.advance)
         self.start = button("launch", "Start aim test", self.run)
         self.start.setFixedHeight(36)
-        actions.addWidget(self.back)
         actions.addWidget(self.activity)
         actions.addStretch()
         for widget in (self.review, self.toggle, self.next_spell, self.start):

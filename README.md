@@ -4,7 +4,7 @@ On Windows, double-click **Launch W101.bat**. The launcher uses the project's
 `venv` or `.venv` and opens on **Home**. Selecting a dashboard row opens its
 section without starting a bot. Gardening Auto-run keeps its existing schedule.
 Use the left navigation to switch between **Home**, **Trivia**, **Gardening**,
-**Farming** and **Pets**. Drag the top bar to move the window. The main screens
+**PvE** and **Pets**. Drag the top bar to move the window. The main screens
 use React inside Qt WebEngine. Everything loads from the local build without a
 web server. Windows account settings, garden debug tools, compact monitors
 and interactive sign-in prompts stay in Qt. Credentials never enter React.
@@ -22,7 +22,7 @@ Another program using the same shortcut or exclusive fullscreen can prevent it
 from opening.
 
 Hold **Ctrl** in Wizard101 and drag a live widget. Release the mouse to save.
-Pet notices, scans, Gardening and Farming share the position relative to the
+Pet notices, scans, Gardening and PvE share the position relative to the
 game window. Release Ctrl to resume click-through. Trivia keeps its separate
 top-right position. When no widget is showing, **Settings → In-game widget →
 Move widget** opens a preview. Right-click the preview to cancel or use
@@ -39,15 +39,18 @@ clear account edits first. The shortcut does not pull changes from GitHub.
 
 ## Save & exit
 
-With one wizard in the world, close chat and other menus, then click
-**Save & exit** on **Home**. Leave the mouse still. The launcher equips
-the Gardening set with **Ctrl+3**, releases Ctrl and opens character stats
+Every game exit uses the same sequence, including scheduled Gardening and
+completed training batches. For a manual exit, close chat and other menus
+with one wizard in the world, then click **Save & exit** on **Home**.
+Leave the mouse still. The launcher equips the Gardening set and its saved
+pet with **Ctrl+3**, releases Ctrl and opens character stats
 with **C**. It checks two readings of energy, gold and Crowns against each
 other, checks energy against the orb and verifies your Energy gear maximum
 if configured. The first verified reading sets an unknown maximum.
 
-Home shows the latest saved balances and time separately from the current
-energy estimate. The launcher uses the refill countdown when readable.
+Home shows energy at the top and the last saved Gold and Crowns at the bottom.
+Hover over either balance for the save time or over Gold for its cap.
+The launcher uses the refill countdown when readable.
 It writes the numbers to `character.json` alongside the energy settings,
 closes the book, then uses **Esc → Quit → Exit**. If verification or saving
 fails, it stops before quitting. Press **F8** to stop. If quitting fails
@@ -88,30 +91,50 @@ gear. The rate starts at 7m 30s per point. Switch to 10m when membership ends.
 
 Forecasts assume no spending after the last reading. The lightning bolt next to
 the Gardening timer shows the planned energy cost. Gardening and the energy
-orb show the projected balance or shortfall. A healthy Mature plot approaching
-Elder or an Elder harvest reserves 2 energy per seed (138 for 69 Couch Potatoes).
+orb show the projected balance or shortfall. Daily Mature checks use the care
+budget (40 by default). When the next visit is the Elder check or harvest,
+the planner reserves 2 energy per seed (138 for 69 Couch Potatoes).
 For a care alert with complete needs and pest information, the planner estimates
 one area cast per observed need (15 each for water and music, 10 for pests).
-A single plant may not represent the entire plot. Future or incomplete care
+A single plant may not represent the entire plot. For a healthy Seedling,
+the launcher still checks for needs at Young and reserves the care budget
+for the estimated Mature visit. The Young scan updates that estimate.
+Any detected needs take priority immediately. Future or incomplete care
 checks use the editable care budget, initially 40. Change the plant count or
 care budget in the orb.
 
 **Runs now** on Home and in the Guide counts complete training rounds you
-can pay for now while leaving enough energy at the next planned garden check.
+can pay for now while leaving enough energy for planned care or replanting.
 Open the energy orb to see the cost of those runs and the predicted balance at
 the visit. The forecast counts whole refill ticks after spending, respects the
 selected gear maximum and stops at the recommended age. A shortfall means
 zero runs. Missing energy, maximum or visit information hides the estimate.
 Check your gear preset after changing pets and refresh the HUD after spending.
-The training estimate follows the
-Guide's trainee to the recommended age, cycling 40, 45 and 50 XP snacks with Skip
-Game and no bonuses. Enter updated XP for the session or scan the collection
-again. The planner leaves the collection, Auto-run and game controls alone.
+
+The small clock on the Pets row recommends starting training one refill
+interval before the training pet's energy cap. Hover for the local deadline.
+It turns gold in the last hour. If switching pets would already cost energy,
+the clock shows the amount at risk instead. The reminder stays hidden when
+the garden check comes first, no runs fit the budget, or monitoring is off.
+It never starts training.
+
+When the Guide recommends training, Home and the Guide show when you could
+have enough energy for the next age. Expand the Guide estimate for the first
+run, XP per snack and projected gardening costs. The energy orb shows the full
+Guide target if it spans several ages. These are estimates for manual batches.
+They assume you train as energy becomes available, have snacks and spend no
+other energy. Travel and feeding time are extra.
+
+The estimate uses up to 20 recent verified normal snack gains for each pet
+name and body, stored locally in `pet-training-xp.json`. A matching successful
+training report can supply the initial sample. Without samples it uses the
+40, 45 and 50 XP rotation in Energy settings. The paid run limit and XP preview
+still use the configured rotation. Edit XP for the session or rescan the collection.
 
 ## Home and Trivia history
 
 Each gem on Home represents one trivia quiz. Gardening fills a vine as the
-last scan's estimated progress toward Elder advances. Farming shows the game
+last scan's estimated progress toward Elder advances. PvE shows the game
 session and selected run mode. When the Guide recommends training, Pets shows
 the current XP bar for the next age. Other steps show the recommended action.
 
@@ -119,8 +142,9 @@ The energy orb shows the time until full at the selected regeneration rate,
 assuming no spending. Click it to see the Guide's training cost and finish estimate.
 When the cost exceeds the orb maximum, the countdown estimates the earliest
 finish across refills. Train before the orb fills to keep regeneration going.
-The estimate includes the next garden budget when it affects the finish time.
-If the garden itself is short, the countdown covers training only.
+The forecast assumes current plant likes and growth rates continue, budgets
+each Mature visit and replant, and recalculates after new readings. If a
+garden deadline cannot be covered, the Guide withholds the estimate.
 
 Open **Trivia** and select **History**. The top arrows
 move through seven-day periods. Scroll through the runs in that week.
@@ -161,8 +185,9 @@ another goal. Guide picks a next step for the newly selected goal.
 
 ### Train a pet
 
-Stand in the Pet Pavilion with chat closed and either the normal HUD or the
-Pavilion map visible. Open **Pets → Guide** and check the goal and pet.
+Open **Pets → Guide** and check the goal and pet. Train can open Wizard101
+and sign in with your saved account. If you're already in the world, close
+chat and menus or leave the Pet Pavilion map open.
 **Train [pet name]** appears only for a training recommendation. Leave the
 keyboard and mouse free. **F8** stops training. The widget shows progress.
 
@@ -172,6 +197,23 @@ keyboard and mouse free. **F8** stops training. The widget shows progress.
 * **Train up to N** repeats with Play Again. The displayed count and energy
   cost are upper limits. Each skip requires enough live energy to preserve
   the planned garden visit. A skip counts against energy even if feeding fails.
+
+Train once and Train up to N quit only if Train opened Wizard101 from a closed
+state, verified all requested rewards, returned to the world and saved progress.
+Existing games and patchers, Preview, Skip only, early stops and failures stay open.
+
+All training modes check for Grumpy Gobblers and the Pet Pavilion map first.
+Outside housing, Train looks for a Pet Pavilion location in **Social → Friendly
+Players**. It checks the selected row again before clicking **Go to Player**
+once, then waits for the loading screen. If it can't identify Wizard City
+in the first two pages, it tries Home once. At a house it uses the World Gate
+prompt or returns to **House Start → Outside** and checks for the gate behind
+the starting point. Train can resume from **Teleport Where?** or the **Spiral Map**.
+It pages back to Wizard City, checks for the green tick on its tree icon,
+then clicks **Go to World**. It leaves the equipped house unchanged.
+The route needs a reachable gate, an available Wizard City destination
+and a friendly player in the Pavilion. It stops if it can't verify the route.
+Try **Preview only** first. You can also enter the Pavilion manually and retry.
 
 Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
 and watches the player arrow while holding **W**. It steers as it walks.
@@ -183,13 +225,24 @@ At the **Grumpy Gobblers** prompt, it opens Pets, checks the recommended pet
 against the collection and uses Equip once if needed. It verifies the equipped
 badge and the Unequip control, closes Pets and checks the prompt again before
 pressing **X**. It compares all five displayed stat pairs with the pet it just read.
+If the pointer shifts briefly as Pets opens or the trainer moves it away
+from tooltips, the trainer waits for it to settle inside Wizard101 and
+checks the page again. It never repeats the shortcut or a click to recover.
+Repeated shifts on the same page, mouse buttons, F8 and focus loss still stop training.
 
 Automatic feeding reads the visible quantities of Fancy Yogurt, Captain
 Canteloupe and Golden Wheat Bread. It selects the largest stack, breaking
-ties from left to right. It stops if it cannot verify all three stacks, the
+ties from left to right. After each verified reward it expects only the
+chosen stack to drop by one. It rechecks unexpected counts before selecting
+another snack. Each batch starts with a fresh reading so gardening drops
+are included. The animated XP total on **Feed Your Pet** is ignored.
+After feeding, the trainer checks the green snack bonus and stats twice
+before saving progress. If it cannot read the bonus, it checks for a stable
+XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, the
 selection, or the reward. Check the game before restarting an interrupted
 run. Verified XP and stats update the collection. Rescan after a new talent.
-Switch back to your energy pet manually if needed.
+When Train leaves the game open, use **Save & exit** on Home to restore the
+energy set and its pet before closing Wizard101.
 
 The route uses the paths drawn on the English Pavilion map. Obstacles or
 an obscured marker can interrupt it. If it stops, try starting on the open
@@ -511,7 +564,7 @@ Manual sign-in does not establish which saved account to update.
 
 ## Manage the shared Wizard101 account
 
-Trivia, Gardening and Farming share one username and password for automatic
+Trivia, Gardening and PvE share one username and password for automatic
 sign-in, including runs started from the command line. The launcher keeps
 the original Windows Credential Manager entry `W101 Bot Launcher/Trivia`
 so an account you already saved works for all three bots. To replace
@@ -543,12 +596,47 @@ has more detail and may contain local paths. Review it before sharing.
 to start the game, reuse the sign-in window or continue in the current game.
 At character selection it uses the selected wizard. In an open game it
 waits for the spellbook before navigating to the garden. If multiple game
-clients are running, leave only the one you want open. Gardening checks,
-tends, harvests or replants crops.
+clients are running, leave only the one you want open.
 
-During Gardening and Farming, a compact in-game panel shows the current
+Manual **Launch Gardening** currently resumes a plot with one Couch Potato
+already planted (`manual_elder_mode: plant_all` in `config/garden_config.yaml`).
+With the 69-plant target it checks for 156/250 house items, exactly 68 seeds
+and at least 136 energy. It finds the sprout, checks its Couch Potatoes
+tooltip and targets it with **Utility Spells → Plant All** once. It clicks
+Yes only on a verified planting question for the expected quantity. It
+waits for two readings of 224/250 house items, then hovers over newly
+planted sprouts to update the launcher and growth timer. A verified empty
+growth bar counts as 0%. If only the Seedling stage is readable, the
+launcher saves it without a countdown. A missed scan leaves the previous
+reading intact. The run stops with Wizard101 open before any care spells.
+Check the game before retrying if the prompt or result was unclear.
+
+### Quick Sell
+
+Open **Settings → Quick Sell → Edit keep list**. Check the seeds you want
+to keep in your Backpack, then choose **Save list**. Search by name or
+choose **Kept only** to review your choices. Back discards edits. **Restore
+defaults** selects Evil Magma Peas, Pink Dandelion and Couch Potatoes again.
+Save to apply the reset.
+
+Quick Sell only handles seeds. Couch Potatoes and unrecognized items stay
+protected. The preview and manual Elder sale use the same list, saved under
+`%LOCALAPPDATA%\W101 Bot Launcher\gardening\quick-sell.json`. If it cannot
+be read, review and save the list before retrying. Editing this list does
+not enable sales or change Auto-run.
+
+### Manual planting checks
+
+Use `inspect` to check the empty bed and seed stack, or `plant_one` to
+place just the first seed and verify both counters. Check `empty_house_items`
+with the bed empty if you change decorations. These three manual modes
+skip selling and harvesting and leave scheduled visits unchanged.
+
+During Gardening and PvE, a compact in-game panel shows the current
 step and elapsed time. Clicks pass through to the application behind it.
-Use **F8** to stop. The full launcher returns when the run ends. On Windows
+Use **F8** to stop. The full launcher returns when the run ends. The widget
+shows the result for six seconds, or ten seconds for warnings and failures.
+Activity keeps the result and any available explanation. On Windows
 the panel requests exclusion from screen captures and stays hidden if
 Windows cannot confirm it. Exclusive fullscreen games may cover the panel.
 The bot leaves the game's display mode and resolution alone.
@@ -560,7 +648,7 @@ stays exact. Keep the target window in front and the mouse still while a
 bot is moving. A change of focus or unexpected pointer movement interrupts
 the approach before the click.
 
-When Wizard101 is closed, Gardening and Farming use the official launcher.
+When Wizard101 is closed, Gardening and PvE use the official launcher.
 If `Wizard101.exe` starts `WizardLauncher.exe`, the bot verifies that the
 new executable is in the same installation under `PatchClient\BankA` or
 `PatchClient\BankB` and has a valid KingsIsle signature before sending
@@ -580,7 +668,7 @@ launcher Play to character selection and how many taps it sent.
 
 ### Preview an Elder harvest from a screenshot
 
-From the rampart, take a full game screenshot with the plot visible. Run
+From the garden stopping point, take a full game screenshot with the plot visible. Run
 `python -m tools.preview_harvest --image "garden.png" --output "preview.png"`
 with a new output filename. Add `--plot-crop` for a saved garden diagnostic
 that omits the game controls.
@@ -595,8 +683,21 @@ the live harvest routine, garden history and schedule alone.
 
 When starting at Red Barn Farm, the bot uses the outside starting point to
 line up its route to the garden. It clicks House Start and Outside as soon
-as each button is detected. Once the spellbook appears it allows another
-1.5 seconds for the teleport animation before beginning the timed walk.
+as each button is detected. On the 3440×1440 primary display it searches
+the right side of the game for these prompts. Once the spellbook appears it allows another
+1.5 seconds for the teleport animation. Both manual and scheduled visits
+then follow `go_to_garden` in [garden_config.yaml](config/garden_config.yaml).
+With the default `garden_navigation: timed`, the bot follows the listed keys
+and waits in seconds without looking for a portal. The last forward hold
+ends before the stationary wait so the wizard stops moving while the farm
+loads. Adjust the walk for your mount and plot layout.
+If `align_to_saved_deck` is enabled and a local stop calibration exists,
+the bot then checks both sides of the deck and makes small corrections.
+It stops if it can't verify the landing. Without a calibration it uses
+only the timed route. Set `align_to_saved_deck: false` to ignore a saved stop.
+For a farm with a blue portal and a calibrated deck, the
+[optional visual route](tools/garden_probe.md) is available with
+`garden_navigation: visual`.
 It checks plant status right at the plot without another trip to the house.
 Keep Wizard101 in front and leave the mouse still during the run.
 
@@ -632,27 +733,48 @@ bot looks for a single group of blue couches and orange heads, then checks
 for exposed soil against the wooden deck on both sides and at the front.
 The gold outline in this case estimates the bed under the plants.
 Raised soil can hide the rear of the circle.
-After a cast the bot stays at the plot and waits for the circle to disappear
-and the game view to update steadily for at least two seconds. This estimates
-responsiveness from visible motion. A frozen or completely static scene
-cannot pass the check. After 65 seconds without confirmation, the bot stops.
+After each live cast the bot stays still for eight seconds, then requires
+at least two seconds of steady game updates with the targeting circle gone.
+After Downpour, visible rain streaks restart that two-second check. F8 stays
+active throughout. A frozen scene cannot pass. The bot stops if it cannot
+confirm recovery within 65 seconds of the cast. Mock previews skip this wait.
 Between spells it keeps Gardening open and rechecks the bed. If the game
 closed the toolbar, the bot opens it again. An uncertain aim stops care
 without a fixed-coordinate retry. Press **G**
 if targeting remains active and check the garden before retrying.
+
+Normal visits also check for a regular **Mature** Couch Potatoes harvest
+after successful care. On the calibrated 3440×1440 farm, the bot closes
+Gardening and checks the front of the plot. It presses **X** only after
+two matches of the plant name, brown portrait and Harvest prompt. A healthy
+Mature tooltip, a ready Mature tooltip or a confirmed front harvest starts
+an eight-stop clockwise loop around the center items. This lets a retry
+reach the back even when the front plants are on cooldown. The mounted
+route uses turn and forward times in `garden_actions.mature_perimeter` in
+`config/garden_config.yaml`. After each forward move the bot checks for a
+change in the view on either side and stops if it appears stuck. This check
+cannot verify exact position. The bot returns via House Start for
+the final scan. Activity counts X presses, which cannot confirm the number
+of plants collected. The sweep stops at 80 presses or 90 seconds. Regular
+harvesting never replants. Set `garden_actions.mature_harvest` to `false`
+to skip it. Mock cycles never perform this sweep.
 
 For the status scan the bot looks for a visible seedling, tries the planting and legacy spell positions
 from `config/garden_config.yaml`, then searches nearby. It checks each hover
 twice and looks for the tooltip anywhere in the game window. Only the
 recognized plant details can update the dashboard.
 
-After a successful live Gardening run and saved scan, the bot closes the
-Gardening menu, presses Escape, clicks **Quit**, then waits for character
-selection and clicks **Exit**. This applies to manual and scheduled visits,
-including when Wizard101 was already open. Keep the game in front until
-the run finishes. If the bot cannot verify either button, it stops without
-forcing the game closed. The saved visit still counts for scheduling.
-Debug tools, failed runs and missed scans leave the game open.
+At the end of a gardening visit or review, the bot presses **G** if the
+Gardening menu is open and checks that it closed before proceeding.
+If a dialog blocks it or the game loses focus, the bot skips quitting.
+Manual visits leave Wizard101 open. With **Auto-run** enabled, you can
+turn on **Quit after auto-run**. It defaults to off. Only a scheduled visit
+that opened Wizard101 from a closed state can quit that same client.
+It requires a successful visit and a fresh, healthy scan saved with the next
+check available. Failures, pauses, missed scans and existing games or patchers
+leave Wizard101 open. Keep the game in front until
+the run finishes. The bot verifies **Quit** and **Exit** and never forces
+the game closed.
 
 The launcher shows one observed plant per run. The stage beside Couch Potatoes
 comes from the last game scan. The large timer estimates time left until Elder.
@@ -667,8 +789,10 @@ ordered by potential time savings while active. Expand the list for any
 dislikes you can remove. Only observed effects count toward the timers.
 
 **Next check** gives the suggested return time in your local time zone.
-If you cleared all needs and pests and left the garden, you can usually
-wait until the next stage. The suggestion includes a 30-minute cushion
+After a healthy Mature scan, the next visit is in 24 hours or at the
+buffered Elder check, whichever comes first. Each daily visit checks needs,
+pests and regular harvests. A fresh reading updates both the Elder estimate
+and the next visit. Only stage checks include a 30-minute cushion
 to reduce the chance of arriving early. For example, with 8h 48m left
 until Mature, the suggested visit is in 9h 18m. Return then, check for
 new needs and pests, and clear them before leaving. The launcher flags
@@ -717,7 +841,7 @@ Each visit is consumed before startup. A successful run with a new, healthy
 game scan and a readable growth bar schedules the next visit. A failed or
 stopped run, unresolved care, or missing scan pauses the schedule. Check
 **Activity**, resolve the issue, and use **Launch Gardening** once to resume.
-Auto-run leaves the game open. A disconnected client or a sign-in prompt
+Auto-run leaves the game open by default. A disconnected client or a sign-in prompt
 that needs your input can prevent the next run.
 
 Daily diagnostic reports live under
@@ -738,9 +862,9 @@ wizards on this PC. The scanner stores no screenshots or raw OCR text.
 To test an image offline without saving it, run
 `python -m tools.scan_garden --image "path-to-screenshot.png"`.
 
-### Farming
+### PvE
 
-**Farming** runs battles continuously until stopped. Its run modes are listed below.
+**PvE** (formerly Farming) runs battles continuously until stopped. Its run modes are listed below.
 
 | Run mode | What it does |
 | --- | --- |
@@ -757,9 +881,9 @@ or saves the crop. While waiting for Play, switching away pauses input
 until the same launcher window returns to the foreground. The 15-minute
 timeout still applies. Game login supports printable ASCII characters. If the
 form cannot be verified, sign in yourself and launch Gardening again.
-For Farming, choose **Already in game** after signing in yourself.
+For PvE, choose **Already in game** after signing in yourself.
 
-The launcher saves the theme and Farming mode in `data/launcher.json`.
+The launcher saves the theme and PvE mode in `data/launcher.json` using the existing `farming` key.
 Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line

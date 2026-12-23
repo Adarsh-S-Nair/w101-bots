@@ -10,6 +10,7 @@ from src.utils.garden_reentry import _icon
 from src.utils.garden_cursor import InputStop, PointerInterrupted
 from src.utils.pet_menu import Unreadable, find_panel, locate, read_menu
 from src.utils.pet_scan import GameBook
+from src.utils.pet_training import TrainingGame
 
 
 def panel(tab):
@@ -122,6 +123,56 @@ class PetStartupTests(TestCase):
         self.assertIn("5 px while reading", self.report.call_args_list[0].args[0])
         self.assertEqual(book.recoveries, 1)
         self.assertFalse(book.recovered_on_page)
+
+    def test_recenter_after_pets_shortcut_rechecks_without_retoggling(self):
+        book = GameBook(report=self.report)
+        world = np.zeros((720, 1280, 3), np.uint8)
+        book.frame = Mock(side_effect=[world, world, world, panel("talents")])
+        book.press_pets = Mock(side_effect=lambda: setattr(self.gui.GetCursorPos, "return_value", (800, 450)))
+        with patch("src.utils.pet_scan.spellbook_scale", return_value=1):
+            self.assertEqual(book.open_talents(self.report).tab, "talents")
+        book.press_pets.assert_called_once_with()
+        self.assertEqual(book.recoveries, 1)
+        self.assertIn("while opening Pets", str(self.report.call_args_list))
+
+    def test_shift_after_tab_click_does_not_repeat_click(self):
+        book = GameBook(report=self.report)
+        book.click = Mock()
+        book.press_pets = Mock()
+        derby = panel("derby")
+        book.frame = Mock(side_effect=[derby, PointerInterrupted("shift"), derby, panel("talents")])
+        self.assertEqual(book.open_talents(self.report).tab, "talents")
+        book.click.assert_called_once()
+        book.press_pets.assert_not_called()
+
+    def test_training_recovers_first_tooltip_move_only_on_same_talents_page(self):
+        talents = panel("talents")
+        for retry_page in (talents, panel("derby"), np.zeros_like(talents)):
+            book = TrainingGame(report=self.report)
+            book.frame = Mock(side_effect=[talents, retry_page, talents])
+            book.press_pets = Mock()
+            book.move = Mock(side_effect=PointerInterrupted("recenter", delta=(50, 20)))
+            resumed = Mock()
+            with patch("src.utils.pet_scan.guarded_cursor", return_value=((150, 220), resumed, Mock())):
+                if retry_page is talents:
+                    self.assertEqual(book.open_talents(self.report).tab, "talents")
+                    resumed.assert_called_once_with((675, 642), seconds=.12)
+                else:
+                    with self.assertRaisesRegex(Unreadable, "Pets panel changed"):
+                        book.open_talents(self.report)
+                    resumed.assert_not_called()
+            book.press_pets.assert_not_called()
+            self.assertEqual(book.recoveries, 1)
+
+    def test_second_shift_during_first_page_stops_training(self):
+        book = TrainingGame(report=self.report)
+        book.frame = Mock(side_effect=[panel("talents"), panel("talents")])
+        book.move = Mock(side_effect=PointerInterrupted("shift"))
+        resumed = Mock(side_effect=PointerInterrupted("shift again"))
+        with patch("src.utils.pet_scan.guarded_cursor", return_value=((100, 200), resumed, Mock())), \
+                self.assertRaisesRegex(RuntimeError, "Repeated movement"):
+            book.open_talents(self.report)
+        resumed.assert_called_once()
 
     def test_recovery_rechecks_before_click_and_never_replays_after_click(self):
         menu = Mock(origin=(0, 0), scale=1)

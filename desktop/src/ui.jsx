@@ -1,18 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import {
-  BookOpen,
-  Sprout,
-  WandSparkles,
-  PawPrint,
-  House,
-  ChevronDown,
-  Check,
-  Play,
-  Activity,
-  ArrowLeft,
-  Copy,
-  Plus,
-} from 'lucide-react'
+import { ChevronDown, Check, Play, Activity, ArrowLeft, Copy, Plus } from 'lucide-react'
 import { send } from './bridge'
 
 export function Helmet({ size = 17, ...props }) {
@@ -28,21 +15,15 @@ export function Helmet({ size = 17, ...props }) {
       strokeWidth="1.65"
       {...props}
     >
-      <path className="plume" d="M12 4Q12 0 5 2l2 3" />
+      <path d="M12 4Q12 0 5 2l2 3" />
       <path d="M4 12a8 8 0 0 1 16 0v7l-5 3v-8l4-2H5l4 2v8l-5-3Z" />
     </svg>
   )
 }
 
-const routes = {
-  Home: House,
-  Trivia: BookOpen,
-  Gardening: Sprout,
-  Farming: WandSparkles,
-  Pets: PawPrint,
-  Gear: Helmet,
-}
-const pages = Object.keys(routes)
+const pages = ['Home', 'Trivia', 'Gardening', 'Farming', 'Pets', 'Gear']
+// Keep the worker and saved settings key stable.
+export const pageLabel = (name) => (name === 'Farming' ? 'PvE' : name)
 const fmt = (seconds, hours = false) => {
   const t = Math.max(0, Math.ceil(seconds || 0))
   const values = [Math.floor(t / 60) % 60, t % 60]
@@ -256,11 +237,13 @@ function Dial({ small = false }) {
 function Section({ name, back, children }) {
   return (
     <div className="section">
-      {back && (
-        <button className="icon" aria-label="Back" onClick={back}>
-          <ArrowLeft />
-        </button>
-      )}
+      <button
+        className="backButton"
+        aria-label={back ? 'Back' : 'Back to Home'}
+        onClick={back ?? (() => nav('Home'))}
+      >
+        <ArrowLeft size={16} />
+      </button>
       <h1>{name}</h1>
       <svg className="headingStars" aria-hidden="true" viewBox="0 0 21 22">
         <Spark x={6} y={13} size={0.88} />
@@ -272,12 +255,12 @@ function Section({ name, back, children }) {
   )
 }
 
-function Tabs({ items, value, change, children }) {
+function Tabs({ items, value, change, children, label = (item) => item }) {
   return (
     <div className="tabs">
       {items.map((item) => (
         <button aria-pressed={item === value} key={item} onClick={() => change(item)}>
-          {item}
+          {label(item)}
         </button>
       ))}
       {children}
@@ -304,7 +287,7 @@ function Fold({ title, summary, children, icon, initial = false }) {
         <small>{summary}</small>
         <ChevronDown size={16} />
       </button>
-      <div className="foldBody">
+      <div className="foldBody" inert={!open}>
         <div>{children}</div>
       </div>
     </div>
@@ -361,14 +344,14 @@ function Log({ data }) {
   )
 }
 
-function Launch({ data }) {
+function Launch({ data, hint }) {
   return (
     <div className="footer">
       <span className="status">
         <i className={'dot ' + data.status[1]} />
         {data.status[0]}
       </span>
-      <button className="primary" onClick={() => send('run', data.page)}>
+      <button className="primary" aria-description={hint} onClick={() => send('run', data.page)}>
         <Play size={14} fill="currentColor" />
         {data.action}
       </button>
@@ -377,7 +360,6 @@ function Launch({ data }) {
 }
 
 export {
-  routes,
   pages,
   fmt,
   date,

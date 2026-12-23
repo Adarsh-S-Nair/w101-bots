@@ -85,6 +85,7 @@ class LoginAutomation(AutomationBase):
             report_at = 60
             waiting = False
             while time.monotonic() - started < timeout:
+                self.check_cancel()
                 try:
                     play = form.locate(AssetPaths.LauncherTemplates.LAUNCHER_PLAY_BUTTON, 0.8, ElementType.BUTTON)
                     if play:

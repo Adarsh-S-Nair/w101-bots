@@ -1,5 +1,67 @@
 # Testing garden aim
 
+## Test the optional visual route without gardening
+
+By default the launcher follows the timed `go_to_garden` steps in
+`config/garden_config.yaml`. That route needs no portal detection or calibration.
+With `align_to_saved_deck: true`, an existing local calibration is used
+only for the final alignment after the timed walk and stationary wait.
+
+With other bots idle, start mounted at the Red Barn Farm World Gate facing
+the barn with Gardening closed. Use the calibrated 3440×1440 view, the same
+mount speed and the same blue portal placement. Run
+`venv\Scripts\python.exe -m tools.garden_stop --ride` from the project root,
+switch to Wizard101 and tap Left Shift within 90 seconds. Leave the mouse
+still. F8 stops the ride. This test ends at the plot before any garden action.
+
+The launcher uses this route when `garden_navigation: visual` is set in
+`config/garden_config.yaml`. **Launch Gardening continues into the normal
+garden workflow after arrival.** After checking the barn and gate, the
+wizard waits in place for up to three seconds for two consecutive views
+of the blue portal in the entrance lane. If the portal stays hidden, the
+mock cycle stops before moving. Once confirmed, the bot holds W while
+tracking the blue arch in a cropped game view. Its position
+and apparent width determine when to turn. The bot can correct the turn
+once while moving. On reaching the portal it releases W and waits up to
+five seconds for two stable matches on both sides of the wooden deck.
+When a small camera tilt shifts both rows of deck landmarks, the ride
+uses their left-to-right spacing to check distance. Both sides must
+still agree before it accepts the stop.
+Only the final alignment uses short forward or backward taps.
+The map, plants and rampart are unused. The ride stops on lost tracking,
+blocked movement or a turn that leaves the arch too far off center.
+Timing limits cap each movement and the number of attempts. This route
+still expects the usual House Start view and portal location.
+Switch back to the configured walk with `garden_navigation: timed`.
+
+## Check the final stop without moving the wizard
+
+Run `venv\Scripts\python.exe -m tools.garden_stop --calibrate stop.png`
+from the project root with a full 3440×1440 screenshot at the intended
+stop. Keep Gardening closed and use the same mount, heading and camera
+zoom for the trial. Calibration replaces only the two side strips stored
+in `%LOCALAPPDATA%\W101 Bot Launcher\gardening\probes\garden-stop.png`.
+Use `venv\Scripts\python.exe -m tools.garden_stop approach.png` to check
+another screenshot offline.
+
+For a manual ride, leave other bots idle. Run
+`venv\Scripts\python.exe -m tools.garden_stop --watch`, return to the
+game and tap Left Shift. Ride forward yourself, pause just short of the
+plot, then ride up to it and stop. The tool observes for ten seconds
+and saves only a timestamped text log in the probes folder. F8 or loss
+of focus ends sampling. It sends no inputs.
+
+Each line compares upper and lower points on both sides of the deck with
+the saved view. `short` means the boards shifted up and inward, `past`
+means down and outward. An `aligned` view allows up to 16 pixels short
+or 10 pixels past the target, 18 pixels of sideways drift and 36 pixels
+of horizontal displacement after subtracting that drift. Vertical readings
+on opposite sides must agree within 8 pixels. The ride requires two stable
+measurements before each decision. It uses brief W or S taps and stops if
+a step fails to close the gap. `misaligned` indicates an unexpected angle
+or offset. `unverified` is expected farther up the path where the deck is
+too small to track.
+
 ## Guided launcher test
 
 Open **Gardening → Debug tools**.
@@ -29,6 +91,10 @@ view remains unclear, it stops in place without another home teleport.
 
 The tool uses the bottom toolbar to select
 Downpour, Flute Ensemble and Gusty Winds in the configured care order.
+It checks each control twice before moving to it. If Downpour and the
+next-page arrow are visible, it goes straight to the next page for Flute
+Ensemble. Quick tab and page changes leave the spell's 450 ms arming
+pause, aiming motion and ring checks unchanged.
 It finds the bed again for each preview and right-clicks over it to cancel.
 When mature couches hide the soil, the detector starts with the side rims
 and fits the front curve where soil meets the deck. It keeps the original

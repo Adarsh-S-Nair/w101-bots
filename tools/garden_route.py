@@ -55,7 +55,11 @@ def travel(framework, housing, movement, progress):
     require(housing.execute(), "Couldn’t reach the farm entrance. Check that home travel is available.")
     view.check()
     send(step="Walking to the garden", detail="Following the configured route from the entrance.")
-    require(movement.navigate_to_garden(), "The walk to the garden was interrupted.")
+    from src.navigation.garden import GardenRouteError
+    walk = movement.navigate_to_garden()
+    # Only surface known route messages. Other exceptions may contain private details.
+    require(walk, str(walk.error) if isinstance(walk.error, GardenRouteError)
+            else "The walk to the garden was interrupted.")
     # Go Home can switch to the dorm from an equipped house. A missing bed
     # is a vision failure, never a reason to restart the housing workflow.
     set_gardening(view, True)

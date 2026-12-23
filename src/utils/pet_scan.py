@@ -143,9 +143,21 @@ class GameBook(FocusedGame):
         deadline = time.monotonic() + 5
         opened = selected = False
         hud_frames = 0
+        delay = 0
         reason = "Enter the world and leave the spellbook visible, then scan again."
         while time.monotonic() < deadline:
-            frame = self.frame()
+            try:
+                if delay:
+                    self.wait(delay)
+                frame = self.frame()
+            except PointerInterrupted as exc:
+                # The game can reposition the pointer as the book appears.
+                # Keep both input flags so recovery only repeats observation.
+                if not opened:
+                    raise
+                self._recover_cursor(exc, "while opening Pets")
+                continue
+            delay = .12
             menu = find_panel(frame)
             if menu is not None:
                 if menu.tab == "talents":
@@ -166,7 +178,6 @@ class GameBook(FocusedGame):
                     self.press_pets()
                     opened = True
                     reason = "Pets didn’t open. Close chat or other menus and try again."
-            self.wait(.12)
         raise Unreadable(reason)
 
     def press_pets(self):

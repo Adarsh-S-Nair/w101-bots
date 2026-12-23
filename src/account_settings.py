@@ -1,17 +1,41 @@
 """Account editor. Stored passwords are never loaded into a widget."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
 from src import account
 from src.launcher import OPTIONS
-from src.launcher_widgets import Selector, button
+from src.launcher_quick_sell import KeepEditor
+from src.launcher_widgets import RingButton, Selector, button
+from src.quick_sell_settings import load_keep
 
 
 class AccountSettings(QWidget):
-    def __init__(self, theme, change_theme):
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 18, 24, 20)
+    def __init__(self, theme, change_theme, garden_folder=None):
+        super().__init__(objectName="nativePage")
+        self.setAttribute(Qt.WA_StyledBackground)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(24, 12, 16, 12)
+        outer.setSpacing(12)
+        header = QHBoxLayout()
+        header.setSpacing(10)
+        self.back = RingButton("back", self.go_back, "Back")
+        header.addWidget(self.back)
+        self.heading = QLabel("Settings", objectName="heading")
+        header.addWidget(self.heading)
+        header.addStretch()
+        outer.addLayout(header)
+        self.scroll = QScrollArea()
+        self.scroll.setFrameShape(QScrollArea.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        form = QWidget()
+        self.scroll.setWidget(form)
+        outer.addWidget(self.scroll)
+        self.editor = KeepEditor(garden_folder)
+        self.editor.done.connect(self.show_settings)
+        self.editor.hide()
+        outer.addWidget(self.editor)
+        layout = QVBoxLayout(form)
+        layout.setContentsMargins(0, 0, 10, 6)
         layout.setSpacing(8)
         appearance = QHBoxLayout()
         appearance.addWidget(QLabel("Theme", objectName="caption"))
@@ -34,12 +58,22 @@ class AccountSettings(QWidget):
         placement.addWidget(self.move_widget)
         layout.addLayout(placement)
         layout.addSpacing(9)
+        section = QHBoxLayout()
+        section.addWidget(QLabel("Quick Sell", objectName="settingsTitle"))
+        section.addStretch()
+        self.edit_keep = button("field", "Edit keep list", self.edit_seeds)
+        self.edit_keep.setFixedSize(110, 32)
+        section.addWidget(self.edit_keep)
+        layout.addLayout(section)
+        self.keep_summary = QLabel(wordWrap=True, objectName="muted")
+        layout.addWidget(self.keep_summary)
+        layout.addSpacing(9)
         line = QWidget(objectName="divider")
         line.setFixedHeight(1)
         layout.addWidget(line)
         layout.addSpacing(9)
         layout.addWidget(QLabel("Wizard101 account", objectName="settingsTitle"))
-        layout.addWidget(QLabel("Shared by Trivia, Gardening and Farming.", objectName="muted"))
+        layout.addWidget(QLabel("Shared by Trivia, Gardening and PvE.", objectName="muted"))
         layout.addSpacing(6)
         self.username = QLineEdit(placeholderText="Wizard101 username")
         self.password = QLineEdit(placeholderText="Password")
@@ -55,6 +89,7 @@ class AccountSettings(QWidget):
         self.notice = QLabel(wordWrap=True, textFormat=Qt.PlainText, objectName="notice")
         self.notice.setFixedHeight(44)
         layout.addWidget(self.notice)
+        layout.addStretch()
         actions = QHBoxLayout()
         self.remove = button("removeAccount", "Remove", self.delete)
         self.save = button("confirm", "Save account", self.store)
@@ -64,6 +99,30 @@ class AccountSettings(QWidget):
         actions.addWidget(self.save)
         layout.addLayout(actions)
         self.confirming = False
+
+    def go_back(self):
+        if self.editor.isHidden():
+            self.window().toggle_settings()
+        else:
+            self.show_settings()
+
+    def show_settings(self):
+        self.editor.hide()
+        self.scroll.show()
+        self.heading.setText("Settings")
+        try:
+            names = sorted(load_keep(self.editor.folder))
+        except (OSError, ValueError):
+            self.keep_summary.setText("Quick Sell paused. Review the saved keep list.")
+        else:
+            more = f" and {len(names)-3} more" if len(names) > 3 else ""
+            self.keep_summary.setText("Keep " + ", ".join(names[:3]) + more)
+
+    def edit_seeds(self):
+        self.heading.setText("Quick Sell")
+        self.scroll.hide()
+        self.editor.show()
+        self.editor.load()
 
     def preview_position(self):
         window = self.window()
@@ -94,6 +153,8 @@ class AccountSettings(QWidget):
 
     def refresh(self):
         self.reset()
+        self.show_settings()
+        self.scroll.verticalScrollBar().setValue(0)
         try:
             name = account.account_name()
         except account.AccountError as error:

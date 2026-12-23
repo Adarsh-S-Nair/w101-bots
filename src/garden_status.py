@@ -14,10 +14,19 @@ ITEMS = ("This house", "King Parsley", "Ultra King Parsley", "Litter", "Sandwich
 NEEDS = ("Water", "Music", "Sun", "Pollination", "Magic", "None currently")
 LIMIT = 12
 CHECK_BUFFER_MINUTES = 30
+MATURE_INTERVAL_HOURS = 24
 
 
-def stage_check_at(observed_at, hours):
-    """Allow for growth bar rounding without drifting when the launcher reopens."""
+def daily_mature_check(stage, hours):
+    """Prefer an earlier Elder visit when its buffered estimate is within a day."""
+    return (stage in ("Mature", "mature") and hours is not None
+            and hours + CHECK_BUFFER_MINUTES / 60 > MATURE_INTERVAL_HOURS)
+
+
+def stage_check_at(observed_at, hours, stage=None):
+    """Anchor visits to the scan. Only stage transitions need a rounding buffer."""
+    if daily_mature_check(stage, hours):
+        return observed_at + MATURE_INTERVAL_HOURS * 3600
     if hours <= 0:
         return observed_at
     return observed_at + hours * 3600 + CHECK_BUFFER_MINUTES * 60

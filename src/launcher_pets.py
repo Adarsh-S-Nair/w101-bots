@@ -113,9 +113,9 @@ class PetPanel(QWidget):
         nav = QHBoxLayout()
         nav.setSpacing(22)
         self.tabs = {}
-        self.page = "Goal"
-        for name in ("Goal", "Collection", "Guide", "Family tree"):
-            tab = button("petTab", name, lambda checked, key=name: self.switch(key))
+        self.page = "Guide"
+        for name in ("Guide", "Collection", "Family tree", "Goal"):
+            tab = button("petTab", "Goals" if name == "Goal" else name, lambda checked, key=name: self.switch(key))
             tab.setCheckable(True)
             tab.setChecked(name == self.page)
             self.tabs[name] = tab
@@ -229,6 +229,7 @@ class PetPanel(QWidget):
         actions.addWidget(self.save)
         layout.addLayout(actions)
         self.show_build(self.builds[0] if self.builds else EXAMPLE)
+        self.switch(self.page)
 
     def switch(self, name):
         if self.library.worker:
@@ -269,7 +270,8 @@ class PetPanel(QWidget):
             tab.setDisabled(busy)
         self.open.setDisabled(busy)
         activity = "Finding partner" if self.library.searching else "Training" if self.library.training else "Scanning"
-        self.status = (activity, "active") if busy else ("", "secondary")
+        idle = ("File error", "error") if self.read_error else ("", "secondary")
+        self.status = (activity, "active") if busy else idle
         self.status_changed.emit()
 
     def recolor(self, colors):

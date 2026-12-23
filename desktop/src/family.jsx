@@ -213,7 +213,7 @@ export function FamilyTree({ p, photos, Portrait }) {
             : 'Scan your collection to find parents.')}
         {!error && (
           <button className="primary" onClick={() => send('tab', canRecord ? 'Collection' : 'Goal')}>
-            {canRecord ? 'Collection' : 'Goal'}
+            {canRecord ? 'Collection' : 'Goals'}
           </button>
         )}
       </div>
@@ -256,7 +256,7 @@ export function FamilyTree({ p, photos, Portrait }) {
         className="pet familyNode"
         aria-pressed={picked.ref === pet.ref}
         aria-label={pet.name + (pet.kiosk ? ' · Kiosk' : '')}
-        title={pet.name}
+        data-tip={pet.name}
         onClick={() => setSelection(record ? { pet, record } : null)}
       >
         <Portrait src={photos[pet.photo]} />

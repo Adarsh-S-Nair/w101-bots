@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from src.launcher_theme import DARK
-from src.launcher_widgets import Sidebar, pixmap
+from src.launcher_widgets import Sidebar, pixmap, section_label
 from src.pet_builds import ATTRIBUTES
 
 
@@ -80,7 +80,7 @@ class BotTile(QPushButton):
         head.setSpacing(8)
         self.symbol = QLabel()
         self.symbol.setFixedSize(20, 20)
-        self.title = label("botTitle", name)
+        self.title = label("botTitle", section_label(name))
         self.arrow = QLabel()
         self.status = label("tileStatus")
         head.addWidget(self.symbol)
@@ -158,7 +158,7 @@ class BotTile(QPushButton):
         if self.name != "Pets":
             self.note.setText(note)
         self.status.setText(status)
-        fields = [self.name, status]
+        fields = [self.title.text(), status]
         if self.meter:
             fields.extend([self.caption.text(), self.when.text() if self.deadline else self.primary.text()])
             if not self.deadline:

@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from src.energy import Energy, Gear, TrainingBudget, garden_action, training
+from src.garden_auto import next_visit
 from src.garden_status import PlantReading
 
 
@@ -16,6 +17,42 @@ LUCKY = SimpleNamespace(name="Princess Lucky", age="Epic", xp=239, xp_max=2125)
 
 
 class PlannerTests(unittest.TestCase):
+    def test_seedling_visit_stays_on_time_but_paid_training_reserves_for_mature(self):
+        seedling = PlantReading(1000, stage="Seedling", progress=0, needs=("None currently",),
+                                pests="None currently", likes=("Garden Gnomes", "This house"))
+        check = next_visit(seedling)
+        now = int(check) - 39*450
+        state = Energy(cap=218).observe(10, now)
+        plan = state.forecast(check, LUCKY, now=now, action="care", reading=seedling)
+        young = replace(seedling, observed_at=check, stage="Young")
+        self.assertEqual(plan["youngCheck"], next_visit(seedling))
+        self.assertEqual(plan["due"], next_visit(young))
+        self.assertEqual((plan["reserve"], plan["pet"]["runsNow"]), (40, 1))
+        budget = TrainingBudget.from_plan(plan, LUCKY, 1)
+        self.assertEqual(budget.remaining(0, 10, 218, now), 1)
+        self.assertEqual(budget.remaining(0, 10, 218, int(plan["due"]) - 39*450), 0)
+
+        # The visit replaces the projection with actual progress or an immediate care alert.
+        young = replace(young, progress=8, likes=(*young.likes, "Pixie"))
+        updated = state.forecast(next_visit(young), LUCKY, now=int(check), action="care", reading=young)
+        self.assertNotIn("youngCheck", updated)
+        self.assertLess(updated["due"], plan["due"])
+        self.assertEqual(updated["reserve"], 40)
+        alert = replace(young, needs=("Water",), pests="Present")
+        urgent = state.forecast(check, LUCKY, now=int(check), action="care", reading=alert)
+        self.assertEqual((urgent["due"], urgent["reserve"], urgent["pet"]["runsNow"]), (check, 25, 2))
+
+    def test_seedling_alerts_incomplete_and_overdue_checks_keep_original_deadline(self):
+        scan = PlantReading(1000, "Seedling", progress=0, needs=("None currently",), pests="None currently")
+        state = Energy(cap=218, reserve=45).observe(10, 1000)
+        for reading, due, reserve in (
+                (scan, 1000, 45), (scan, None, 45), (replace(scan, source="image"), 2000, 45),
+                (replace(scan, needs=("Music",)), 2000, 15), (replace(scan, pests="Present"), 2000, 10),
+                (replace(scan, progress=None), 2000, 45), (replace(scan, pests=None), 2000, 45)):
+            plan = state.forecast(due, LUCKY, now=1000, action="care", reading=reading)
+            self.assertNotIn("youngCheck", plan)
+            self.assertEqual((plan["due"], plan["reserve"]), (due, reserve))
+
     def test_training_batch_checks_live_post_equip_energy_and_remaining_ticks(self):
         now = 1000
         due = now + 50 * 450
@@ -75,6 +112,16 @@ class PlannerTests(unittest.TestCase):
         near = state.forecast(90000, LUCKY, xp=2124, now=1000, action="care")["pet"]
         self.assertEqual((near["runsNow"], near["atVisit"]), (1, 200))
 
+    def test_xp_preview_uses_only_budgeted_snacks_in_rotation(self):
+        self.assertNotIn("gainNow", training(LUCKY))
+        self.assertEqual(training(LUCKY, budget=9)["gainNow"], 0)
+        self.assertEqual(training(LUCKY, first=45, budget=20)["gainNow"], 95)
+        self.assertEqual(training(LUCKY, first=50, budget=47)["gainNow"], 185)
+        self.assertEqual(training(LUCKY, xp=2124, budget=60)["gainNow"], 40)
+        baby = SimpleNamespace(name="Scout", age="Baby", xp=80, xp_max=125)
+        across = training(baby, target="Adult", budget=12)
+        self.assertEqual((across["runsNow"], across["gainNow"]), (4, 175))
+
     def test_shortfalls_and_unknowns_do_not_recommend_spending(self):
         state = Energy(cap=120).observe(90, 1000)
         for due, action in ((90000, "replant"), (1000, "replant")):
@@ -88,7 +135,8 @@ class PlannerTests(unittest.TestCase):
     def test_garden_budget_follows_next_visit_instead_of_last_spend(self):
         clear = PlantReading(1000, stage="Mature", needs=("None currently",),
                              pests="None currently", progress=1)
-        self.assertEqual(garden_action(clear), "replant")
+        self.assertEqual(garden_action(clear), "care")
+        self.assertEqual(garden_action(replace(clear, progress=95)), "replant")
         self.assertEqual(garden_action(PlantReading(1000, stage="Elder")), "replant")
         self.assertEqual(garden_action(replace(clear, stage="Young")), "care")
         self.assertEqual(garden_action(replace(clear, needs=("Music",))), "care")
@@ -97,6 +145,18 @@ class PlannerTests(unittest.TestCase):
         self.assertIsNone(garden_action(None))
         self.assertIsNone(garden_action(replace(clear, progress=None)))
         self.assertIsNone(garden_action(replace(clear, pests=None)))
+
+    def test_daily_mature_care_protects_40_by_visit_including_regeneration(self):
+        clear = PlantReading(1000, "Mature", progress=2, needs=("None currently",),
+                             pests="None currently")
+        due = next_visit(clear)
+        now = due - 3 * 600
+        state = Energy(cap=261, rate=600).observe(57, now)
+        plan = state.forecast(due, LUCKY, now=now, action=garden_action(clear), reading=clear)
+        self.assertEqual((plan["due"], plan["reserve"], plan["spendable"]), (87400, 40, 20))
+        self.assertEqual((plan["pet"]["runsNow"], plan["pet"]["atVisit"]), (2, 40))
+        budget = TrainingBudget.from_plan(plan, LUCKY, 2)
+        self.assertEqual(budget.remaining(0, 57, 261, now + 1), 1)
 
     def test_replant_reserve_protects_training_and_reports_shortfall(self):
         s = Energy(cap=261, reserve=45).observe(200, 1000)
@@ -218,6 +278,85 @@ class PlannerTests(unittest.TestCase):
 
 @unittest.skipUnless(find_spec("PySide6"), "Requires Qt")
 class MonitorTests(unittest.TestCase):
+    @patch("src.launcher_energy.time.time", return_value=1000)
+    def test_train_by_tracks_refill_and_leaves_one_tick_to_start(self, clock):
+        from src.launcher_energy import EnergyMonitor
+        monitor = EnergyMonitor()
+        monitor.gear = Gear(regular=218)
+        monitor.pet, monitor.due, monitor.garden_action = LUCKY, 20000, "replant"
+        for rate in (450, 600):
+            monitor.state = Energy(rate=rate).observe(208, 1000)
+            full = 1000 + 10 * rate
+            for now in (1000, full - 3600, full - rate, full):
+                clock.return_value = now
+                hint = monitor.snapshot()["pet"]["reminder"]
+                self.assertEqual(hint["by"], full - rate if now < full - rate else None)
+                self.assertEqual(hint["soon"], now >= full - 3600)
+                self.assertEqual(hint["fullAt"], full if now < full else None)
+                self.assertEqual(hint["excess"], 0)
+
+    @patch("src.launcher_energy.time.time", return_value=1000)
+    def test_no_training_prompt_for_unknown_or_reserved_energy_or_earlier_garden(self, clock):
+        from src.launcher_energy import EnergyMonitor
+        monitor = EnergyMonitor()
+        monitor.gear = Gear(regular=218)
+        monitor.pet, monitor.due, monitor.garden_action = LUCKY, 10000, "replant"
+        self.assertIsNone(monitor.snapshot()["pet"].get("reminder"))
+        monitor.state = Energy().observe(208, 1000)
+        self.assertIsNotNone(monitor.snapshot()["pet"]["reminder"])
+        for key, value in (("due", 5500), ("due", None), ("warning", "Check gear"),
+                           ("skip_pending", True), ("gear", Gear()), ("garden_action", None),
+                           ("state", Energy(enabled=False).observe(208, 1000)),
+                           ("state", Energy(plants=110).observe(218, 1000))):
+            with self.subTest(key=key, value=value), patch.object(monitor, key, value):
+                self.assertIsNone(monitor.snapshot()["pet"].get("reminder"))
+        monitor.due = 1000 + 9 * 450
+        monitor.state = Energy(plants=109).observe(218, 1000)
+        self.assertEqual(monitor.snapshot()["pet"]["runsNow"], 0)
+        self.assertIsNone(monitor.snapshot()["pet"].get("reminder"))
+
+    @patch("src.launcher_energy.time.time", return_value=1000)
+    def test_switch_caps_the_guide_and_batch_without_changing_home_balance(self, clock):
+        from src.launcher_energy import EnergyMonitor
+        from tests.offline.test_pet_strategy import LUCKY as lucky
+        corgi = replace(lucky, name="Crusty Lorenzo", body="Dapper Corgi", pool=(),
+                        talents=("Tenacious", "Calculating", "Huge Energy", "Ultra Energy"), socket="Empty")
+        sets = [{}, {}, {"items": [""] * 7 + [corgi.name, "Deck"]}]
+        plan = SimpleNamespace(route="train", target="Mega", parent=SimpleNamespace(pet=lucky))
+        library = SimpleNamespace(pets=[corgi, lucky], breeding_plan=lambda project: plan)
+        panel = SimpleNamespace(library=library, builds=["goal"], original="goal", read_error=False)
+        monitor = EnergyMonitor()
+        monitor.gear = Gear(active="energy", energy=261, regular=218)
+        monitor.update_plan(panel, 1000, "replant", sets=sets)
+        for value, available, runs in ((261, 218, 8), (218, 218, 8), (208, 208, 7), (137, 137, 0)):
+            monitor.state = Energy().observe(value, 1000)
+            forecast = monitor.snapshot()
+            self.assertEqual((forecast["current"], forecast["cap"]), (value, 261))
+            self.assertEqual(forecast, monitor.for_pet(lucky, "Mega"))
+            pet = forecast["pet"]
+            self.assertEqual((pet["cap"], pet["available"], pet["runsNow"]), (218, available, runs))
+            self.assertEqual(pet["atVisit"], available - runs * 10)
+            with self.assertRaises(ValueError):
+                TrainingBudget.from_plan(forecast, lucky, runs + 1)
+            if runs:
+                budget = TrainingBudget.from_plan(forecast, lucky, runs)
+                self.assertEqual(budget.available, available)
+                self.assertEqual(budget.remaining(0, available - 10, 218, 1000), runs - 1)
+
+        monitor.due = 30000
+        monitor.state = Energy().observe(208, 1000)
+        reminder = monitor.snapshot()["pet"]["reminder"]
+        self.assertEqual((reminder["by"], reminder["fullAt"]), (5050, 5500))
+        monitor.state = Energy().observe(261, 1000)
+        self.assertEqual(monitor.snapshot()["pet"]["reminder"]["excess"], 43)
+        monitor.due = 1000
+        self.assertEqual(monitor.for_pet(corgi, "Mega")["pet"]["runsNow"], 12)
+        with_jewel = replace(lucky, socket="Big Energy")
+        self.assertEqual(monitor.for_pet(with_jewel, "Mega")["pet"]["runsNow"], 9)
+        monitor.state = Energy().observe(218, 1000)
+        monitor.configure({"gear": "regular"})
+        self.assertEqual(monitor.snapshot()["pet"]["runsNow"], 8)
+
     def test_gear_presets_survive_readings_switches_and_restart(self):
         from src.launcher_energy import EnergyMonitor
         with TemporaryDirectory() as folder:

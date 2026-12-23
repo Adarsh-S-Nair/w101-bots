@@ -12,7 +12,7 @@ class FocusedGame:
     """Activate one client and stop on changes of window, focus or input."""
     stopped_message = "Stopped."
 
-    def __init__(self, canceled=lambda: False, *, report=lambda message: None):
+    def __init__(self, canceled=lambda: False, *, report=lambda message: None, expected_session=None):
         import ctypes
         import win32gui
         try:
@@ -22,7 +22,12 @@ class FocusedGame:
         self.canceled = canceled
         self.report = report
         self.session = detect_game()
-        if self.session.kind != "client" or not self.session.activate():
+        if expected_session is not None:
+            # An automatic handoff must never activate a different or background client.
+            if (self.session != expected_session or self.session.kind != "client"
+                    or not self.session.in_front()):
+                raise RuntimeError("Wizard101 session changed or lost focus. Skipped Save & Exit.")
+        elif self.session.kind != "client" or not self.session.activate():
             raise RuntimeError("Enter the world with one Wizard101 character and try again.")
         self.window = win32gui.GetForegroundWindow()
         self.area = game_area(self.session)

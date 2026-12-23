@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 from src.garden_aim import find_bed, measure_ring, partial_preview
+from src.utils.garden_cursor import InputStop
 from src.utils.garden_targeting import cleared
 from src.utils.garden_spell_menu import NEXT, SpellMenu, control, icon
 from tools.garden_cycle import care_steps, rehearse
@@ -300,8 +301,26 @@ class CycleTests(unittest.TestCase):
             menu.open_page(category, spell)
             self.assertNotIn(spell, selected)
             menu.select(spell)
-        self.assertEqual(selected, ["downpour", "growing_spells", NEXT,
+        self.assertEqual(selected, ["downpour", NEXT,
                                     "flute_ensemble", "pest_spells", "gusty_winds"])
+
+    def test_slow_redraw_after_page_turn_does_not_repeat_click(self):
+        menu = SpellMenu(self.view, self.cursor)
+        menu.select = Mock()
+        # Missing Flute, visible Downpour and arrow, then two loading frames.
+        menu.find = Mock(side_effect=[None, (580, 1281), (1246, 1391), None, None, (105, 1282)])
+        menu.open_page("growing_spells", "flute_ensemble")
+        menu.select.assert_called_once_with(NEXT)
+        self.assertFalse(menu.targeting)
+
+    def test_obscured_toolbar_stops_before_moving(self):
+        menu = SpellMenu(self.view, self.cursor)
+        with patch.dict("sys.modules", win32gui=Mock(), win32api=Mock(), win32con=Mock()), \
+                patch("src.utils.garden_spell_menu.GameFrame") as observer:
+            observer.return_value.capture.return_value = None
+            with self.assertRaisesRegex(RuntimeError, "obscured"):
+                menu.select("downpour")
+        self.cursor[1].assert_not_called()
 
     def test_hover_can_hide_the_icon_but_never_bypasses_two_menu_checks(self):
         pointer = [(50, 555)]
@@ -314,7 +333,8 @@ class CycleTests(unittest.TestCase):
         self.view.area = (0, 0, 1500, 1440)
         self.view.bounds = (250, 120, 1250, 1080)
         target = (885+w//2, 960+270+h//2)
-        def capture(**kwargs):
+        def capture(rect):
+            self.assertEqual(rect, (0, 960, 1500, 480))
             return cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
         def move(point, seconds):
             pointer[0] = point
@@ -325,13 +345,32 @@ class CycleTests(unittest.TestCase):
         gui.GetCursorPos.side_effect = lambda: pointer[0]
         gui.GetAncestor.return_value = gui.GetForegroundWindow.return_value = 4
         with patch.dict("sys.modules", win32api=api, win32gui=gui, win32con=Mock()), \
-                patch("PIL.ImageGrab.grab", side_effect=capture) as grab:
+                patch("src.utils.garden_spell_menu.GameFrame") as observer:
+            observer.return_value.capture.side_effect = capture
             menu.select("downpour")
             self.assertEqual(pointer[0], target)
             self.assertIsNone(control(frame, "downpour"))
-            self.assertEqual(grab.call_count, 2)
+            self.assertEqual(observer.call_count, 2)
+            self.assertEqual(observer.return_value.capture.call_count, 2)
             self.assertEqual(api.mouse_event.call_count, 2)
             self.assertTrue(menu.targeting)
+            menu.wait.assert_called_with(.45)
+
+    @patch("src.utils.garden_spell_menu.time.sleep")
+    def test_only_our_just_released_button_gets_one_recheck(self, sleep):
+        wait = Mock(side_effect=[InputStop(InputStop.LEFT), None])
+        menu = SpellMenu(self.view, ((50, 555), Mock(), wait))
+        menu._check_release(InputStop.LEFT)
+        self.assertEqual(wait.call_args_list, [call(0), call(0)])
+        sleep.assert_called_once()
+        for control in ("F8", InputStop.RIGHT, "Middle mouse button"):
+            wait.side_effect = [InputStop(control)]
+            with self.assertRaises(InputStop):
+                menu._check_release(InputStop.LEFT)
+        wait.side_effect = [InputStop(InputStop.LEFT), InputStop(InputStop.LEFT)]
+        with self.assertRaises(InputStop):
+            menu._check_release(InputStop.LEFT)
+        menu.move.assert_not_called()
 
     def test_only_menu_left_and_bed_right_are_allowed(self):
         pointer = [(50, 555)]

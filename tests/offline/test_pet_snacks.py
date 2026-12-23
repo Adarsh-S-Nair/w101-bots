@@ -8,7 +8,7 @@ import numpy as np
 
 from src.energy import TrainingBudget
 from src.utils.pet_menu import Unreadable
-from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, choose
+from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, _count, choose
 from src.utils.pet_training import SkipOffer, feed_once, train_batch
 from tests.offline.test_pet_strategy import LUCKY
 
@@ -19,6 +19,67 @@ def tray(counts, selected=None):
 
 
 class SnackTests(unittest.TestCase):
+    @patch("src.utils.pet_training._panel_stats")
+    @patch("src.utils.pet_training.locate")
+    def test_one_paid_skip_ignores_animated_xp_while_stats_and_tray_settle(self, locate, stats):
+        pet = replace(LUCKY, xp=556, trained=(320, 1, 260, 260, 250))
+        expected = tuple(zip(pet.trained, pet.caps))
+        offer = SkipOffer((558, 1005), 218, 218, 10, expected)
+        before, selected, reward = Mock(), Mock(), Mock()
+        before.xp.side_effect = [(n, 2125) for n in (102, 208, 310, 412, 514)]
+        before.snacks.side_effect = [Unreadable("Unreadable badge"), tray((81, 81, 82))]
+        before.point.return_value = (556, 800)
+        before.button.return_value = None
+        selected.snacks.side_effect = [Unreadable("Tray moving"), tray((81, 81, 82), 2)]
+        selected.button.return_value = (979, 1005)
+        reward.button.return_value = (145, 1005)
+        reward.snack_gain.side_effect = [40, 41, 41]
+        stats.side_effect = [((297, 320), *expected[1:])] + [expected]*5
+        locate.side_effect = [None] + [before]*3 + [selected]*2 + [reward]*3
+        game = Mock(area=(0, 0, 3440, 1440))
+        report, charged, verified = Mock(), Mock(), Mock()
+        with patch("src.utils.pet_training.skip_offer", return_value=offer):
+            train_batch(game, pet, TrainingBudget(1, 10, 138, 1000, 450, 218), report, charged, verified)
+        charged.assert_called_once_with(218, 10)
+        verified.assert_called_once_with(replace(pet, xp=597), "Golden Wheat Bread")
+        before.xp.assert_not_called()
+        reward.xp.assert_not_called()
+        self.assertIn("Strength", str(report.call_args_list))
+        self.assertEqual(game._click_at_cursor.call_args_list, [
+            call((558, 1005)), call((556, 800)), call((979, 1005)), call((145, 1005))])
+
+    @patch("src.utils.pet_training.locate")
+    def test_persistent_wrong_stats_never_selects_food(self, locate):
+        game = Mock()
+        with patch("src.utils.pet_training._panel_stats", return_value=((22, 320),)*5), \
+                self.assertRaisesRegex(Unreadable, "Strength"):
+            feed_once(game, LUCKY, Mock())
+        self.assertEqual(game.frame.call_count, 5)
+        locate.return_value.snacks.assert_not_called()
+        game._click_at_cursor.assert_not_called()
+
+    @patch("src.utils.pet_snacks._lines")
+    def test_only_read_green_snack_bonus_on_right(self, ocr):
+        image = np.zeros((1040, 1120, 3), np.uint8)
+        panel = Panel(image, 10, 30, .75)
+        image[678:705, 198:246] = (0, 255, 0)
+        self.assertIsNone(panel.snack_gain())
+        ocr.assert_not_called()
+        image[678:705, 313:383] = (0, 255, 0)
+        for text, expected in (("+45", 45), ("+ 102", 102), ("45", None), ("+0", None)):
+            ocr.return_value = [text]
+            self.assertEqual(panel.snack_gain(), expected)
+        ocr.side_effect = Unreadable("Moving bonus")
+        self.assertIsNone(panel.snack_gain())
+
+    def test_focus_loss_interrupts_recheck_without_input(self):
+        game = Mock()
+        game.frame.side_effect = [object(), RuntimeError("Focus lost")]
+        with patch("src.utils.pet_training.locate", side_effect=Unreadable("Unreadable XP")), \
+                self.assertRaisesRegex(RuntimeError, "Focus lost"):
+            feed_once(game, LUCKY, Mock())
+        game._click_at_cursor.assert_not_called()
+
     def test_balance_largest_stack_then_leftmost(self):
         counts = [50, 51, 51]
         for expected in (1, 2, 0):
@@ -32,6 +93,57 @@ class SnackTests(unittest.TestCase):
                         (*cards[:2], replace(cards[2], name="Other"))):
             with self.assertRaises(Unreadable):
                 choose(invalid)
+
+    def test_post_gardening_stacks_converge_then_rotate(self):
+        counts = [94, 111, 104]
+        for index in [1]*7 + [1, 2]*10 + [0, 1, 2]*2:
+            cards = tray(counts)
+            self.assertEqual(choose(cards), cards[index])
+            counts[index] -= 1
+        self.assertEqual(counts, [92, 92, 92])
+
+    def test_repeated_ones_require_distinct_matching_digits(self):
+        for digits in ("1", "11", "111", "101"):
+            field = np.zeros((34, 46), np.uint8)
+            for i, char in enumerate(digits):
+                x = 16 + (2*i - len(digits) + 1)*7
+                cv.putText(field, char, (x, 24), cv.FONT_HERSHEY_SIMPLEX, .65, 255, 2)
+            field = cv.resize(field, None, fx=2, fy=2)
+            if digits == "101":
+                with self.assertRaises(Unreadable):
+                    _count("11", field)
+            else:
+                self.assertEqual(_count(digits[:2], field), int(digits))
+
+    @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
+    @patch("src.utils.pet_training.locate")
+    def test_batch_rechecks_a_dropped_digit_before_picking_bread(self, locate, stats):
+        before, selected, reward = Mock(), Mock(), Mock()
+        before.button.return_value = None
+        before.point.side_effect = lambda x, y: (x, y)
+        before.snacks.side_effect = [tray((94, 112, 105)), tray((94, 11, 105)), tray((94, 111, 105))]
+        selected.button.return_value = (979, 1005)
+        selected.snacks.side_effect = [tray((94, n, 105), 1) for n in (112, 111)]
+        reward.snack_gain.return_value = 45
+        reward.button.side_effect = {"again": (563, 1005), "finish": (145, 1005)}.get
+        locate.side_effect = [before, selected, reward, reward, before, before, selected, reward, reward]
+        game = Mock(area=(0, 0, 3440, 1440))
+        verified = Mock()
+        with patch("src.utils.pet_training.skip_once", return_value=Mock(energy=130, cost=10, cap=218)):
+            train_batch(game, LUCKY, TrainingBudget(2, 10, 40, 1000, 450, 130), Mock(), Mock(), verified)
+        self.assertEqual([c.args[1] for c in verified.call_args_list], ["Captain Canteloupe"]*2)
+        self.assertEqual(game._click_at_cursor.call_args_list.count(call((341, 800))), 2)
+        self.assertNotIn(call((556, 800)), game._click_at_cursor.call_args_list)
+
+    @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
+    @patch("src.utils.pet_training.locate")
+    def test_inconsistent_inventory_stops_without_selecting_another_stack(self, locate, stats):
+        game = Mock()
+        inventory = dict(zip(SNACKS, (94, 111, 105)))
+        locate.return_value.snacks.return_value = tray((94, 11, 105))
+        with self.assertRaisesRegex(Unreadable, "expected 111"):
+            feed_once(game, LUCKY, Mock(), inventory=inventory)
+        game._click_at_cursor.assert_not_called()
 
     @patch("src.utils.pet_snacks._lines", return_value=["83", "84", "84"])
     def test_hover_and_selection_are_distinct(self, ocr):
@@ -68,7 +180,8 @@ class SnackTests(unittest.TestCase):
             after.snacks.return_value = tray((83, 84, 84), selected)
             after.button.return_value = (979, 1005)
             after.xp.return_value = panel.xp.return_value
-            locate.side_effect = [panel] + [after]*16
+            after.snack_gain.return_value = None
+            locate.side_effect = [panel] + [after]*32
             game = Mock(area=(0, 0, 1600, 1080))
             with self.assertRaises(Unreadable):
                 feed_once(game, LUCKY, Mock())
@@ -85,11 +198,13 @@ class SnackTests(unittest.TestCase):
         selected.button.return_value = (979, 1005)
         selected.snacks.return_value = tray((83, 84, 84), 1)
         original = tuple(zip(LUCKY.trained, LUCKY.caps))
+        reward.snack_gain.return_value = None
         for xp in (LUCKY.xp+45, LUCKY.xp_max):
             game = Mock(area=(0, 0, 1600, 1080))
-            locate.side_effect = [before, selected, reward, reward]
-            reward.xp.side_effect = [before.xp.return_value, (xp, LUCKY.xp_max)]
-            stats.side_effect = [original, ((13, 320), *original[1:])]
+            locate.side_effect = [before, selected] + [reward]*10
+            reward.xp.side_effect = [Unreadable("Loading")] + [
+                (value, LUCKY.xp_max) for value in (0, 50, 110, 150, 180, 239, 275, xp, xp)]
+            stats.side_effect = [original] + [((13, 320), *original[1:])]*2
             if xp == LUCKY.xp_max:
                 with self.assertRaisesRegex(Unreadable, "aged up"):
                     feed_once(game, LUCKY, Mock())
@@ -97,6 +212,12 @@ class SnackTests(unittest.TestCase):
                 pet, snack, _ = feed_once(game, LUCKY, Mock())
                 self.assertEqual((pet.xp, pet.trained[0], snack.name), (284, 13, "Captain Canteloupe"))
             self.assertEqual(game._click_at_cursor.call_args_list, [call((341, 800)), call((979, 1005))])
+
+        reward.snack_gain.return_value = 45
+        locate.side_effect = [before, selected, reward]
+        stats.side_effect = [original]
+        with self.assertRaisesRegex(Unreadable, "aged up"):
+            feed_once(game, replace(LUCKY, xp=LUCKY.xp_max-43), Mock())
 
     @patch("src.utils.pet_training.time.time", return_value=1000)
     @patch("src.utils.pet_training.skip_offer")

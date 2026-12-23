@@ -3,6 +3,7 @@ from dataclasses import asdict, replace
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -13,11 +14,76 @@ from src.energy import TrainingBudget
 from src.navigation import MapReference, Pose, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS, dance_prompt, gobblers_prompt
 from src.pet_collection import merge_collection
+from src.utils.game_session import GameSession
 from src.utils.pet_menu import Menu, Unreadable, read_key, training_icons
 from src.utils.pet_training import (SkipOffer, TrainingGame, _skip_text, check_offer, equip_target, gobblers_stats,
                                     prepare_training, preview_batch, saved_target, skip_offer, skip_once, verify_pet)
 from tests.offline.test_pavilion import SimulatedGame, stamp
 from tests.offline.test_pet_strategy import EPIC_LEXIE, LUCKY
+from tools import pet_collection as worker
+
+
+class TrainingSessionTests(unittest.TestCase):
+    def test_worker_only_requests_exit_for_finished_paid_batch(self):
+        client = GameSession("client", 42)
+        args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(LUCKY)),
+                "--budget", json.dumps(asdict(TrainingBudget(1, 10, 40, 2000000000, 600, 120)))]
+        def batch(game, pet, budget, report, charged, verified):
+            charged(120, 10)
+            verified(pet, "Fancy Yogurt")
+            return "1 run"
+        for flags, status in [([], 0), (["--skip-once"], 0), (["--batch"], 0),
+                              (["--batch", "--quit-after-batch"], 1),
+                              (["--batch", "--quit-after-batch"], 0)]:
+            with self.subTest(flags=flags, status=status), patch("sys.argv", args + flags), patch.object(
+                    worker, "Thread"), patch.object(worker, "emit"), patch.object(
+                    worker, "start_training_game", return_value=client), patch.object(
+                    worker, "finish_training") as finish, patch("cv2.setNumThreads"), patch(
+                    "src.utils.pet_training.saved_target", return_value=LUCKY), patch(
+                    "src.utils.pet_training.TrainingGame", return_value=Mock(session=client)), patch(
+                    "src.utils.pet_training.prepare_training", return_value=LUCKY), patch(
+                    "src.utils.pet_training.preview_batch"), patch("src.utils.pet_training.skip_once"), patch(
+                    "src.utils.pet_training.train_batch", side_effect=RuntimeError("failed") if status else batch):
+                self.assertEqual(worker.main(), status)
+                if "--quit-after-batch" in flags and not status:
+                    self.assertEqual(finish.call_args.args[1:4], (client, 1, 1))
+                else:
+                    finish.assert_not_called()
+
+    def test_existing_client_is_never_owned_and_ambiguous_start_stops(self):
+        with patch.object(worker, "detect_game", side_effect=[GameSession("client", 42), GameSession("multiple")]):
+            self.assertIsNone(worker.start_training_game(Event(), Mock()))
+            with self.assertRaisesRegex(RuntimeError, "single Wizard101"):
+                worker.start_training_game(Event(), Mock())
+
+    def test_handoff_requires_ownership_complete_rewards_finish_and_same_session(self):
+        client, other = GameSession("client", 42), GameSession("client", 43)
+        for owned, count, hud, current, expected in [
+                (None, 2, 10, client, None),
+                (other, 2, 10, client, None),
+                (client, 1, 10, client, None),
+                (client, 2, None, client, "Finish"),
+                (client, 2, 10, other, "changed"),
+                (client, 2, 0, client, 42)]:
+            game = Mock(session=client)
+            with self.subTest(expected=expected, owned=owned, count=count), patch.object(
+                    worker, "detect_game", return_value=current), patch(
+                    "src.utils.character_stats.hud_energy", return_value=hud), patch(
+                    "src.utils.pet_snacks.locate", return_value=None):
+                if isinstance(expected, str):
+                    with self.assertRaisesRegex(RuntimeError, expected):
+                        worker.finish_training(game, owned, count, 2, Mock())
+                else:
+                    self.assertEqual(worker.finish_training(game, owned, count, 2, Mock()), expected)
+                if expected is None:
+                    game.frame.assert_not_called()
+
+    def test_stop_after_finish_prevents_exit(self):
+        client = GameSession("client", 42)
+        game = Mock(session=client)
+        game.wait.side_effect = RuntimeError("Training stopped.")
+        with self.assertRaisesRegex(RuntimeError, "stopped"):
+            worker.finish_training(game, client, 1, 1, Mock())
 
 
 def menu(equipped):
@@ -38,6 +104,27 @@ def prompt():
 
 
 class TrainingTests(unittest.TestCase):
+    def test_missing_grouped_ocr_line_retries_crops_in_order(self):
+        from src.utils.pet_menu import _lines
+        fields = [np.full((28, 50), n, np.uint8) for n in (1, 2, 3)]
+        with patch("src.utils.pet_menu._text", side_effect=["EPIC\n4/5", "EPIC", "284/2125", "4/5"]):
+            self.assertEqual(_lines(fields, retry=True), ["EPIC", "284/2125", "4/5"])
+        for bad in ("", "284/2125\n4/5"):
+            with patch("src.utils.pet_menu._text", side_effect=["EPIC\n4/5", "EPIC", bad]):
+                with self.assertRaisesRegex(Unreadable, "row 2"):
+                    _lines(fields, retry=True)
+
+    def test_training_clears_hover_and_reads_fresh_first_page(self):
+        game = TrainingGame.__new__(TrainingGame)
+        game.area = (100, 200, 3440, 1440)
+        game.move, game.wait, game.frame = Mock(), Mock(), Mock()
+        first, fresh = menu(True), menu(True)
+        with patch("src.utils.pet_scan.GameBook.open_talents", return_value=first), \
+                patch("src.utils.pet_training.find_panel", return_value=fresh) as find:
+            self.assertIs(game.open_talents(Mock()), fresh)
+        game.move.assert_called_once_with((586, 693), seconds=.12)
+        find.assert_called_once_with(game.frame.return_value)
+
     def test_skip_hover_ignores_yellow_glow_and_requires_white_price(self):
         yellow = (0, 255, 255)
         white = (255, 255, 255)
@@ -207,6 +294,51 @@ class TrainingTests(unittest.TestCase):
         game.interact.assert_called_once_with()
         self.assertEqual([op[0] for op in game.method_calls][-3:], ["interact", "wait", "frame"])
 
+    def test_equip_waits_for_badge_and_footer_without_clicking_again(self):
+        game = Mock()
+        before, changing, after = menu(False), menu(True), menu(True)
+        changing.image[158:206, 1144:1192] = 0
+        game.read.side_effect = [(before, LUCKY.key), (before, LUCKY),
+                                 (changing, LUCKY), (after, LUCKY)]
+        game.clock.side_effect = [0, 1, 2]
+        self.assertEqual(equip_target(game, LUCKY, Mock()), LUCKY)
+        game.click.assert_called_once_with(before, "equip", quick=True)
+        game.press_pets.assert_called_once_with()
+
+    def test_unconfirmed_switch_times_out_or_stops_on_pet_change(self):
+        for current, reason in ((LUCKY, "confirm the switch"), (EPIC_LEXIE, "verify")):
+            game = Mock()
+            before, changing = menu(False), menu(True)
+            changing.image[1009:1057, 880:928] = training_icons()["equip"]
+            game.read.side_effect = [(before, LUCKY.key), (before, LUCKY),
+                                     (changing, LUCKY), (changing, current)]
+            game.clock.side_effect = [0, 1, 2, 5]
+            with self.assertRaisesRegex(Unreadable, reason):
+                equip_target(game, LUCKY, Mock())
+            game.click.assert_called_once_with(before, "equip", quick=True)
+            game.press_pets.assert_not_called()
+
+    def test_retry_with_pets_open_checks_location_and_skips_existing_equip(self):
+        game = Mock()
+        page = menu(True)
+        game.frame.return_value = prompt()
+        game.read.side_effect = [(page, LUCKY.key), (page, LUCKY)]
+        with patch("src.utils.pet_training.find_panel", side_effect=[page, page, None, None]), \
+                patch("src.utils.pet_training.gobblers_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps))):
+            self.assertEqual(prepare_training(game, LUCKY, Mock(), Mock()), LUCKY)
+        self.assertEqual(game.press_pets.call_count, 2)
+        game.click.assert_not_called()
+        game.interact.assert_called_once_with()
+
+    def test_stuck_pets_book_blocks_travel(self):
+        game = Mock()
+        with patch("src.utils.pet_training.find_panel", return_value=menu(True)), \
+                patch("src.utils.pet_training.reach_pavilion") as travel, \
+                self.assertRaisesRegex(Unreadable, "close"):
+            prepare_training(game, LUCKY, Mock(), Mock())
+        game.press_pets.assert_called_once_with()
+        travel.assert_not_called()
+
     def test_missing_target_or_ignored_switch_never_opens_game(self):
         for missing in (True, False):
             game = Mock()
@@ -258,8 +390,9 @@ class TrainingTests(unittest.TestCase):
     def test_worker_reports_specific_stop_reason(self):
         from src.utils.garden_cursor import InputStop
         from tools import pet_collection
-        args = ["worker", "--live", "--launcher", "--train", json.dumps(asdict(LUCKY))]
+        args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(LUCKY))]
         with patch("sys.argv", args), patch.object(pet_collection, "Thread") as listener, \
+                patch.object(pet_collection, "start_training_game", return_value=None), \
                 patch.object(pet_collection, "emit") as emit, patch("cv2.setNumThreads"), \
                 patch("src.utils.pet_training.saved_target", return_value=LUCKY), \
                 patch("src.utils.pet_training.TrainingGame") as controls:
@@ -280,9 +413,11 @@ class TrainingTests(unittest.TestCase):
             path = Path(tmp, "pet-collection.json")
             merge_collection(path, [LUCKY])
             self.assertEqual(saved_target(path, asdict(LUCKY)), LUCKY)
-            args = ["worker", "--live", "--launcher", "--train", json.dumps(asdict(replace(LUCKY, xp=111)))]
+            args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(replace(LUCKY, xp=111)))]
             with patch("sys.argv", args), patch.object(pet_collection, "builds_path", return_value=path), \
+                    patch.object(pet_collection, "start_training_game") as startup, \
                     patch.object(pet_collection, "Thread"), patch.object(pet_collection, "emit"), \
                     patch("src.utils.pet_training.TrainingGame") as controls, patch("cv2.setNumThreads"):
                 self.assertEqual(pet_collection.main(), 1)
+                startup.assert_not_called()
                 controls.assert_not_called()

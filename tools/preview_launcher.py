@@ -81,6 +81,7 @@ def render(app, directory, bot, theme):
                 capture("trivia-history")
                 return
             if bot == "Pets":
+                window.pets.switch("Goal")
                 window.pets.caps[0].setValue(220)
                 capture("below-max")
                 window.pets.show_build(window.pets.original)
@@ -120,7 +121,7 @@ def render(app, directory, bot, theme):
                 capture("mixed")
             window.toggle_settings()
             capture("settings")
-            window.dismiss()
+            window.account.back.click()
             if bot == "Trivia":
                 window.lock(True)
                 if hasattr(window, "hotkey"):

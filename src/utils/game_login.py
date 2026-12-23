@@ -63,19 +63,24 @@ def trusted_launcher(executable, configured):
         return False
 
 
-def launcher_window(path):
+def trusted_launcher_pid(pid, path):
     import psutil
+
+    try:
+        return trusted_launcher(psutil.Process(pid).exe(), path)
+    except (psutil.Error, OSError):
+        return False
+
+
+def launcher_window(path):
     import win32gui
     import win32process
 
     window = win32gui.GetForegroundWindow()
     if window:
         _, pid = win32process.GetWindowThreadProcessId(window)
-        try:
-            if trusted_launcher(psutil.Process(pid).exe(), path) and win32gui.GetForegroundWindow() == window:
-                return window, pid
-        except (psutil.Error, OSError):
-            return None
+        if trusted_launcher_pid(pid, path) and win32gui.GetForegroundWindow() == window:
+            return window, pid
     return None
 
 

@@ -22,6 +22,7 @@ class HousingTests(unittest.TestCase):
         import src.automation.housing_navigation as housing
         import src.core.automation_base as base
         self.gui = self.stub(patch.object(housing, "pyautogui"))
+        self.observe = self.stub(patch.object(housing, "observe_window", return_value=("focused", None)))
         self.gui.position.return_value = (200, 200)
         self.click = self.stub(patch.object(base.mouse, "click"))
         self.move = self.stub(patch.object(housing.mouse, "move_to"))
@@ -56,32 +57,41 @@ class HousingTests(unittest.TestCase):
         self.assertEqual(self.scans, ["house_start", "outside_button", "spellbook"])
         self.assertEqual(self.gui.press.call_args_list, [call("h"), call("h")])
         self.assertEqual(self.click.call_args_list,
-                         [call(105, 15, delay=.06), call(305, 15, delay=.06)])
+                         [call(105, 15, delay=.025, speed=3), call(305, 15, delay=.025, speed=3)])
         self.assertEqual(self.now, 1.5)
+
+    def test_housing_buttons_use_right_hud_only_on_calibrated_desktop(self):
+        frame = SimpleNamespace(area=(0, 0, 3440, 1440))
+        self.observe.return_value = ("focused", frame)
+        self.assertTrue(self.nav.execute().success)
+        for scan in self.detector.find_element.call_args_list[:2]:
+            self.assertEqual(scan.args[0].region, BoundingBox(2580, 360, 860, 1080))
+        frame.area = (-3440, 0, 3440, 1440)
+        self.assertIsNone(self.nav._button("outside_button", "outside.png").region)
 
     def test_delayed_prompt_and_hud_are_polled_without_click_replay(self):
         self.misses = {"house_start": 1, "outside_button": 6, "spellbook": 5}
         self.assertTrue(self.nav.execute().success)
-        self.assertAlmostEqual(self.now, 12 * .12 + 1.5)
+        self.assertAlmostEqual(self.now, 7 * .06 + 5 * .12 + 1.5)
         self.assertEqual(self.click.call_count, 2)
 
     def test_late_prompt_wins_over_start_retry(self):
-        self.misses = {"outside_button": 100}
+        self.misses = {"outside_button": 120}
         self.move.side_effect = lambda *_: self.misses.clear()
         self.assertTrue(self.nav.execute().success)
         self.move.assert_called_once()
         self.assertEqual(self.click.call_count, 2)
 
     def test_cooldown_retries_start_only_when_it_is_still_visible(self):
-        self.misses = {"outside_button": 100}
-        def on_click(x, y, delay):
+        self.misses = {"outside_button": 120}
+        def on_click(x, y, delay, speed):
             if self.click.call_count == 2:
                 self.misses.clear()
         self.click.side_effect = on_click
         self.assertTrue(self.nav.execute().success)
         self.assertEqual(self.click.call_args_list,
-                         [call(105, 15, delay=.06), call(105, 15, delay=.06),
-                          call(305, 15, delay=.06)])
+                         [call(105, 15, delay=.025, speed=3), call(105, 15, delay=.025, speed=3),
+                          call(305, 15, delay=.025, speed=3)])
         self.assertGreaterEqual(self.now, 6.)
 
     def test_missing_hud_stops_navigation(self):

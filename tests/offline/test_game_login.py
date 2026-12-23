@@ -303,6 +303,112 @@ class GameLoginTests(unittest.TestCase):
         self.gui.press.assert_not_called()
         garden.execute.assert_called_once()
 
+    def garden_workflow(self, *, spawned=True):
+        framework = self.framework("gardening")
+        framework.quit_after_gardening = True
+        framework.custom_modules = [Mock(name="housing"), Mock(name="garden")]
+        launcher, login, enter = framework.core_modules
+        ok = ActionResult.success_result("ok")
+        for module in framework.core_modules + framework.custom_modules:
+            module.execute = Mock(return_value=ok)
+        def spawn():
+            launcher.launcher_process = object()
+            return ok
+        if spawned:
+            launcher.execute.side_effect = spawn
+        enter.startup_session = GameSession("client", 42)
+        framework._resume_game = Mock(return_value=ok)
+        framework.custom_modules[-1].execute.return_value = ActionResult.success_result(
+            "saved", data={"garden_complete": True})
+        return framework
+
+    def test_training_uses_only_shared_startup_and_keeps_existing_patcher_open(self):
+        from threading import Event
+        from tools.pet_collection import start_training_game
+        for initial, spawned, failed in [("closed", True, False), ("launcher", False, False),
+                                         ("closed", False, False), ("closed", True, True)]:
+            framework = self.garden_workflow(spawned=spawned)
+            framework.bot_type = "training"
+            if failed:
+                framework.core_modules[2].execute.return_value = ActionResult.failure_result("entry")
+            with self.subTest(initial=initial, spawned=spawned, failed=failed), patch(
+                    "src.core.bot_framework.BotFramework", return_value=framework) as factory, patch(
+                    "src.utils.game_session.guard_scheduled_input") as guard, patch(
+                    "tools.pet_collection.Thread"), patch("tools.pet_collection.detect_game",
+                    return_value=GameSession(initial)), patch("src.core.bot_framework.detect_game",
+                    return_value=GameSession(initial)):
+                if failed:
+                    with self.assertRaisesRegex(RuntimeError, "startup failed"):
+                        start_training_game(Event(), Mock())
+                else:
+                    owned = start_training_game(Event(), Mock())
+                    self.assertEqual(owned, GameSession("client", 42) if spawned else None)
+                guard.assert_called_once()
+                factory.assert_called_once_with("training")
+                for module in framework.custom_modules:
+                    module.execute.assert_not_called()
+
+    def test_fresh_entry_with_unconfirmed_shop_never_grants_exit_permission(self):
+        framework = self.garden_workflow()
+        enter = framework.core_modules[-1]
+        enter.wait_and_click_play_button = Mock(return_value=ActionResult.success_result(
+            "entered", data={"book_visible": True}))
+        enter._check_and_close_crown_shop = Mock(return_value=ActionResult.failure_result("shop"))
+        enter.execute.side_effect = enter._handle_fresh_startup
+        with patch("src.core.bot_framework.detect_game", return_value=GameSession("closed")):
+            result = framework.run_complete_workflow()
+            self.assertTrue(result.success)
+            self.assertIsNone(framework.started_client)
+            self.assertIsNone(result.data)
+
+    def test_only_newly_launched_garden_client_gets_auto_exit_permission(self):
+        for opt_in, initial, spawned, expected in [
+                (False, "closed", True, 0), (True, "closed", True, 1),
+                (True, "client", False, 0), (True, "launcher", False, 0),
+                (True, "closed", False, 0)]:
+            framework = self.garden_workflow(spawned=spawned)
+            with self.subTest(initial=initial, opt_in=opt_in, spawned=spawned), patch(
+                    "src.core.bot_framework.detect_game",
+                    side_effect=[GameSession(initial), GameSession("client", 42)]):
+                framework.quit_after_gardening = opt_in
+                result = framework.run_complete_workflow()
+                self.assertTrue(result.success)
+                self.assertEqual(result.data, {"save_exit_pid": 42} if expected else None)
+
+    def test_no_auto_exit_after_entry_housing_garden_failure_or_missed_scan(self):
+        for stage in ("entry", "housing", "garden", "missed", "exception"):
+            framework = self.garden_workflow()
+            enter = framework.core_modules[-1]
+            housing, garden = framework.custom_modules
+            if stage == "missed":
+                garden.execute.return_value = ActionResult.success_result("No new reading")
+            elif stage == "exception":
+                garden.execute.side_effect = RuntimeError("navigation interrupted")
+            else:
+                module = {"entry": enter, "housing": housing, "garden": garden}[stage]
+                module.execute.return_value = ActionResult.failure_result("timed out")
+            with self.subTest(stage=stage), patch("src.core.bot_framework.detect_game",
+                    side_effect=[GameSession("closed"), enter.startup_session]):
+                result = framework.run_complete_workflow()
+                self.assertEqual(result.success, stage == "missed")
+                self.assertNotIn("save_exit_pid", result.data or {})
+                if stage in ("entry", "housing"):
+                    garden.execute.assert_not_called()
+                else:
+                    garden.execute.assert_called_once()
+
+    def test_auto_run_never_quits_replaced_ambiguous_or_unsafe_client(self):
+        for current, blocked in [(GameSession("client", 43), False), (GameSession("multiple"), False),
+                                 (GameSession("closed"), False), (GameSession("client", 42), True)]:
+            framework = self.garden_workflow()
+            framework.custom_modules[0].execute.return_value = ActionResult.success_result(
+                "housing", data={"stop_input": blocked})
+            with self.subTest(current=current), patch("src.core.bot_framework.detect_game",
+                    side_effect=[GameSession("closed"), current]):
+                result = framework.run_complete_workflow()
+                self.assertTrue(result.success)
+                self.assertIsNone(result.data)
+
     def test_title_character_and_loading_lead_to_spellbook(self):
         self.processes("WizardGraphicalClient.exe")
         framework = self.framework("gardening")
@@ -339,6 +445,68 @@ class GameLoginTests(unittest.TestCase):
         self.gui.press.assert_not_called()
         self.gui.click.assert_not_called()
         self.vault.CredRead.assert_not_called()
+
+    def wait_for_fresh_launcher(self, *, blocker=""):
+        import src.garden_auto as schedule
+
+        launcher = self.framework("gardening").core_modules[0]
+        launcher.launcher_process = SimpleNamespace(pid=5)  # bootstrapper handed off to PID 10
+        with patch.object(schedule, "desktop_blocker", return_value=blocker), \
+                patch("time.monotonic", side_effect=range(6)):
+            return launcher.wait_for_launcher(timeout=4)
+
+    def background_patcher(self):
+        self.processes("WizardLauncher.exe")
+        self.win.GetForegroundWindow.return_value = 55
+        sys.modules["win32process"].GetWindowThreadProcessId.side_effect = (
+            lambda handle: (5, 10 if handle == 42 else 99))
+        self.system.Process.side_effect = lambda pid: SimpleNamespace(
+            exe=lambda: self.config.LAUNCHER_PATH if pid == 10 else "other.exe")
+        self.win.GetWindow.return_value = 0
+        self.win.IsIconic.return_value = False
+        self.win.EnumWindows.side_effect = lambda callback, windows: callback(42, windows)
+
+    def test_fresh_idle_launch_activates_late_patcher_and_rechecks_form(self):
+        self.background_patcher()
+        self.win.IsWindowVisible.side_effect = [False, True]
+        self.win.SetForegroundWindow.side_effect = lambda handle: setattr(
+            self.win.GetForegroundWindow, "return_value", handle)
+        self.assertTrue(self.wait_for_fresh_launcher().success)
+        self.win.SetForegroundWindow.assert_called_once_with(42)
+        self.assertTrue(self.detector.find_element.called)
+        self.gui.click.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+
+    def test_denied_focus_never_scans_other_app_or_repeats_request(self):
+        self.background_patcher()
+        self.win.error = OSError
+        self.win.SetForegroundWindow.side_effect = OSError()
+        result = self.wait_for_fresh_launcher()
+        self.assertEqual(parse_event(result.message).code, "game.focus")
+        self.win.SetForegroundWindow.assert_called_once_with(42)
+        self.detector.find_element.assert_not_called()
+        self.gui.click.assert_not_called()
+        self.gui.write.assert_not_called()
+        self.vault.CredRead.assert_not_called()
+
+    def test_no_startup_activation_for_active_desktop_or_uncertain_target(self):
+        self.background_patcher()
+        for blocker in ("active", "locked"):
+            self.assertFalse(self.wait_for_fresh_launcher(blocker=blocker).success)
+        self.processes("WizardLauncher.exe", "WizardLauncher.exe")
+        self.assertEqual(parse_event(self.wait_for_fresh_launcher().message).code, "game.multiple")
+        self.processes("WizardLauncher.exe")
+        self.system.Process.side_effect = lambda pid: SimpleNamespace(exe=lambda: "other.exe")
+        self.assertEqual(parse_event(self.wait_for_fresh_launcher().message).code, "game.identity")
+        self.win.SetForegroundWindow.assert_not_called()
+        self.detector.find_element.assert_not_called()
+
+    def test_focused_launcher_missing_form_reports_field_not_focus(self):
+        self.detector.find_element.side_effect = lambda criteria, silent: None
+        result = self.wait_for_fresh_launcher()
+        self.assertEqual(parse_event(result.message).code, "game.password_missing")
+        self.win.SetForegroundWindow.assert_not_called()
+        self.gui.write.assert_not_called()
 
     def test_existing_launcher_reuses_login_or_signed_in_play(self):
         self.processes("Wizard101.exe")
@@ -465,6 +633,7 @@ class GameLoginTests(unittest.TestCase):
             result = enter.execute()
         self.assertTrue(result.success, result.error)
         self.assertEqual(detect.call_count, 3)
+        self.assertEqual(enter.startup_session, GameSession("client", 10))
         self.assertEqual(self.capture.call_count, 3)
         self.capture.assert_called_with(bbox=(100, 50, 900, 650), all_screens=True)
         self.assertEqual([tap.args for tap in self.gui.press.call_args_list], [("space",)] * 2)

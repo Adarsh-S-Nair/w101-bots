@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from src.core.action_result import ActionResult
+from src.garden_auto import next_visit
 from src.garden_status import LIMIT, growth_estimate, readings, save_reading
 from src.utils.garden_reader import (LIKE_IMAGES, OcrUnavailable, ScanStats, TEMPLATES,
                                      _growth_percent, parse_tooltip, read_plant)
@@ -92,6 +93,14 @@ class ReaderTests(unittest.TestCase):
         for state in ("Dead", "Wilting", "Ready to harvest"):
             self.assertEqual(parse_tooltip(f"Couch Potatoes\n{state}").condition, state)
 
+    def test_fused_progress_heading_is_a_destination(self):
+        for line, expected in (("PROGRESS TOELDER: $=", "Mature"),
+                               ("PROGRESSTOMATURE", "Young"),
+                               ("PROGRESSTO YOUNG", "Seedling"),
+                               ("PROGRESS ... ELDER", None)):
+            reading = parse_tooltip(f"Couch Potatoes\n{line}\nNeeds: Water")
+            self.assertEqual(reading.stage, expected)
+
     def test_partial_results_dislikes_and_no_invented_fields(self):
         sample = "Couch Potatoes\nDislikes: Stinkweed\nLikes: Pixie\nNeeds: Water Music\nPests: Rank 2"
         r = parse_tooltip(sample, ("Stinkweed",))
@@ -126,6 +135,26 @@ class ReaderTests(unittest.TestCase):
         cv2.rectangle(panel, (113, 24), (229, 44), (50, 138, 32), -1)
         self.assertAlmostEqual(_growth_percent(panel), 50, delta=2)
         self.assertIsNone(_growth_percent(np.vstack((panel, panel))))
+
+    def test_empty_tan_track_can_start_timer_only_after_care(self):
+        hsv = np.zeros((110, 410, 3), dtype=np.uint8)
+        hsv[20:47, 120:355] = (29, 221, 202)
+        hsv[24:43, 124:351] = (19, 112, 136)
+        def measure():
+            return _growth_percent(cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR))
+        self.assertIsNone(measure())  # flat patch
+        hsv[33:43, 124:351, 2] = 164
+        self.assertEqual(measure(), 0)
+        text = SAMPLE.replace("TO MATURE", "TOELDER") + "\nLIKES: PIXIE"
+        healthy = replace(parse_tooltip(text), progress=measure())
+        self.assertEqual(healthy.stage, "Mature")
+        self.assertEqual(len(healthy.likes), 6)
+        self.assertAlmostEqual(growth_estimate(healthy).hours, 71.38368)
+        self.assertEqual(next_visit(healthy), healthy.observed_at + 24*3600)
+        self.assertIsNone(next_visit(replace(healthy, needs=("Music", "Water"), pests="Present")))
+        self.assertIsNone(next_visit(replace(healthy, progress=None)))
+        hsv[24:43, 164:190] = 0
+        self.assertIsNone(measure())  # occluded track
 
     @unittest.skipUnless(shutil.which("tesseract") or Path(
         r"C:\Program Files\Tesseract-OCR\tesseract.exe").exists(), "Tesseract not installed")
@@ -191,6 +220,22 @@ class ReaderTests(unittest.TestCase):
                 h, w = icon.shape[:2]
                 frame[30:30+h, 44:44+w] = cv2.cvtColor(icon, cv2.COLOR_BGR2RGB)
                 self.assertTrue(garden_menu_open(None, area), (name, scale))
+
+    def test_ultrawide_menu_scan_uses_client_relative_toolbar(self):
+        area = (-3440, 20, 3440, 1440)
+        frame = np.zeros((480, 1720, 3), dtype=np.uint8)
+        tile = cv2.imread(str(TEMPLATES / "seeds_gardening_menu.png"))
+        h, w = tile.shape[:2]
+        frame[125:125+h, 160:160+w] = cv2.cvtColor(tile, cv2.COLOR_BGR2RGB)
+        with patch("src.utils.garden_scan.game_area", return_value=area), \
+                patch("PIL.ImageGrab.grab", return_value=frame) as grab:
+            self.assertTrue(garden_menu_open(None, area))
+            grab.assert_called_once_with(bbox=(-3440, 980, -1720, 1460), all_screens=True)
+            self.assertTrue(garden_menu_open(None, area, require_active=True))
+            frame[:] = frame * .65
+            self.assertTrue(garden_menu_open(None, area))
+            with self.assertRaisesRegex(RuntimeError, "dimmed"):
+                garden_menu_open(None, area, require_active=True)
 
     def test_capture_stays_in_client_and_discards_result_after_focus_change(self):
         win = Mock()
@@ -262,20 +307,25 @@ class GardenRunTests(unittest.TestCase):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
         cls.body = [f for f in cls.body if isinstance(f, ast.FunctionDef) and f.name in
-                    ("execute", "handle_plant_needs", "update_plant_status", "_tracker_data")]
+                    ("execute", "handle_plant_needs", "update_plant_status", "_save_scan", "_tracker_data")]
         import yaml
         self.env = dict(AutomationBase=object, ActionResult=ActionResult, logger=Mock(), yaml=yaml,
-                        time=Mock(), pyautogui=Mock(), mouse=Mock(), detect_game=Mock(), exit_after_gardening=Mock(),
+                        time=Mock(), pyautogui=Mock(), mouse=Mock(), detect_game=Mock(),
+                        close_gardening_menu=Mock(),
                         OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
                         save_reading=Mock(), garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
                         ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
         self.bot = self.env["GardeningAutomation"]()
+        self.bot.manual_gardening = False
+        self.env["detect_game"].return_value = Mock(kind="client", pid=101)
         self.bot.garden_config = {}
         self.bot._navigate_house_front_and_back_to_garden = Mock(return_value=ActionResult.success_result("ok"))
 
-    def test_run_updates_without_manual_input_after_check_tending_or_replanting(self):
+    @patch("src.automation.garden_backpack.elder_space", return_value=True)
+    def test_run_updates_without_manual_input_after_check_tending_or_replanting(self, space):
+        self.bot.garden_config = {"garden_actions": {"elder_harvest": True}}
         tracker = self.bot.execution_tracker = Mock()
         tracker.start_execution.return_value = {"execution_id": "test"}
         ok = ActionResult.success_result("ok")
@@ -297,15 +347,336 @@ class GardenRunTests(unittest.TestCase):
                 self.assertEqual(len(readings(path)), i)
                 self.assertEqual(readings(path)[0], record)
                 self.assertEqual(tracker.update_plant_status.call_count, i)
-                self.assertEqual(self.env["exit_after_gardening"].call_count, i)
+                self.assertEqual(self.env["close_gardening_menu"].call_count, i)
             self.assertEqual(self.bot.handle_plant_needs.call_count, 2)
             self.assertEqual([c.kwargs["indicator"] for c in self.bot.handle_plant_needs.call_args_list],
                              [False, True])
             self.bot.replant_couch_potatoes.assert_called_once()
+            space.assert_called_once_with(self.env["detect_game"].return_value, sell=False)
             self.assertEqual(self.bot.navigate_to_garden.call_count, 3)
             self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
 
-    def test_missing_scan_skips_exit_and_exit_error_preserves_completion(self):
+    @patch("src.automation.garden_backpack.elder_space")
+    def test_elder_preview_ends_before_harvest_replant_scan_or_exit(self, space):
+        from src.automation.seed_preview import Review, ReviewPending
+        from src.launcher_activity import parse_event
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        current = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+            "ok", data={"couch_potatoes_ready": True}))
+        self.bot.harvest_couch_potatoes = Mock()
+        self.bot.replant_couch_potatoes = Mock()
+        self.bot.update_plant_status = Mock()
+        space.return_value = True
+        for settings, low in ((current, True), (current, False), ({}, False),
+                              ({"garden_actions": {"elder_harvest": "true"}}, False)):
+            with self.subTest(low=low, actions=settings.get("garden_actions", {}).get("elder_harvest")):
+                self.bot.garden_config = settings
+                space.reset_mock()
+                space.side_effect = ReviewPending(Review((("Angel Oak",),), 1), 69) if low else None
+                result = self.bot.execute()
+                space.assert_called_once_with(self.env["detect_game"].return_value, sell=False)
+                self.assertEqual(result.message, "Paused for seed review" if low else "Paused before Elder harvest")
+                reason = "seed_review" if low else "elder_review"
+                recorded = self.bot.execution_tracker.complete_execution.call_args.kwargs
+                self.assertTrue(recorded["success"])
+                self.assertEqual(recorded["execution_summary"], {"paused": reason})
+                level = "warning" if low else "info"
+                msg, *args = getattr(self.env["logger"], level).call_args.args
+                event = parse_event(f"[W101:{level.upper()}:gardening_automation:77] " + msg % tuple(args))
+                self.assertEqual(event.code, "garden." + reason)
+                self.assertEqual(event.level, "warning" if low else "success")
+        self.bot.harvest_couch_potatoes.assert_not_called()
+        self.bot.replant_couch_potatoes.assert_not_called()
+        self.bot.update_plant_status.assert_not_called()
+
+    @patch("src.automation.garden_backpack.elder_space")
+    @patch("src.automation.garden_elder.preview_route", return_value=(7, 8))
+    def test_manual_route_never_falls_through_to_sale_care_harvest_or_exit(self, preview, space):
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        actions = self.bot.garden_config["garden_actions"]
+        actions["manual_elder_mode"] = "preview"
+        self.assertFalse(actions["elder_harvest"])
+        actions["elder_harvest"] = True  # Preview still wins if both flags are set.
+        self.bot.manual_gardening = True
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.harvest_couch_potatoes = Mock()
+        self.bot.replant_couch_potatoes = Mock()
+        self.bot.check_plant_needs = Mock()
+        for ready, enough in ((False, True), (True, False), (True, True)):
+            space.reset_mock()
+            space.return_value = enough
+            self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+                "ok", data={"couch_potatoes_ready": ready}))
+            result = self.bot.execute()
+            self.assertTrue(result.success)
+            if ready:
+                space.assert_called_once_with(self.env["detect_game"].return_value, check_only=True)
+            else:
+                space.assert_not_called()
+            if not (ready and enough):
+                preview.assert_not_called()
+        preview.assert_called_once_with(self.env["detect_game"].return_value, actions["mature_perimeter"])
+        self.bot.check_plant_needs.assert_not_called()
+        self.bot.harvest_couch_potatoes.assert_not_called()
+        self.bot.replant_couch_potatoes.assert_not_called()
+        self.env["save_reading"].assert_not_called()
+
+    @patch("src.automation.garden_inspection.inspect_plot")
+    def test_manual_inspection_ends_before_any_plant_actions(self, inspect):
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        actions = self.bot.garden_config["garden_actions"]
+        actions["manual_elder_mode"] = "inspect"
+        self.assertFalse(actions["elder_harvest"])
+        self.bot.manual_gardening = True
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock()
+        self.assertTrue(self.bot.execute().success)
+        inspect.assert_called_once_with(self.env["detect_game"].return_value, 155)
+        self.bot.check_couch_potatoes_ready.assert_not_called()
+        self.env["save_reading"].assert_not_called()
+        recorded = self.bot.execution_tracker.complete_execution.call_args.kwargs
+        self.assertEqual(recorded["execution_summary"], {"paused": "inspection"})
+        self.assertEqual(recorded["actions_performed"], [])
+
+    @patch("src.automation.garden_inspection.inspect_plot")
+    def test_manual_first_seed_always_stops_before_plant_all_or_care(self, inspect):
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        self.bot.garden_config["garden_actions"]["manual_elder_mode"] = "plant_one"
+        self.bot.manual_gardening = True
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock()
+        self.bot.plant_all_seeds = Mock()
+        self.bot.replant_couch_potatoes = Mock()
+        for planted in (True, False):
+            inspect.reset_mock()
+            inspect.return_value = planted
+            self.assertTrue(self.bot.execute().success)
+            inspect.assert_called_once_with(self.env["detect_game"].return_value, 155, plant_one=True)
+            recorded = self.bot.execution_tracker.complete_execution.call_args.kwargs
+            self.assertEqual(recorded["execution_summary"], {"paused": "plant_one"})
+            self.assertEqual(recorded["actions_performed"], ["plant_one"] if planted else [])
+        self.assertEqual(self.env["close_gardening_menu"].call_count, 2)
+        self.bot.check_couch_potatoes_ready.assert_not_called()
+        self.bot.replant_couch_potatoes.assert_not_called()
+        self.bot.plant_all_seeds.assert_not_called()
+        self.env["save_reading"].assert_not_called()
+
+    @patch("src.automation.garden_inspection.inspect_plot")
+    @patch("src.automation.garden_plant_all.plant_remaining")
+    def test_manual_plant_all_never_repeats_first_seed_or_continues_to_care(self, plant, inspect):
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        self.bot.garden_config["garden_actions"]["manual_elder_mode"] = "plant_all"
+        self.bot.manual_gardening = True
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock()
+        bed = Mock(attempts=1)
+        seedling = replace(parse_tooltip(SAMPLE), stage="Seedling", progress=0)
+        for planted, sample in ((False, None), (True, seedling), (True, None),
+                                (True, replace(seedling, progress=None))):
+            plant.reset_mock()
+            bed.reset_mock()
+            self.env["save_reading"].reset_mock()
+            self.bot.execution_tracker.update_plant_status.reset_mock()
+            plant.return_value = bed if planted else False
+            bed.read_seedling.return_value = sample
+            self.env["close_gardening_menu"].reset_mock()
+            self.assertTrue(self.bot.execute().success)
+            self.env["close_gardening_menu"].assert_called_once_with(self.env["detect_game"].return_value)
+            plant.assert_called_once_with(self.env["detect_game"].return_value, 155)
+            recorded = self.bot.execution_tracker.complete_execution.call_args.kwargs
+            self.assertEqual(recorded["actions_performed"], ["plant_all"] if planted else [])
+            if not planted:
+                self.assertEqual(recorded["execution_summary"], {"paused": "plant_all"})
+                bed.read_seedling.assert_not_called()
+            else:
+                bed.read_seedling.assert_called_once()
+                self.assertEqual(recorded["execution_summary"]["plant_scan"], "saved" if sample else "missed")
+                self.assertNotIn("paused", recorded["execution_summary"])
+            if sample:
+                self.env["save_reading"].assert_called_once_with(sample)
+                data = recorded["plant_data"]
+                self.bot.execution_tracker.update_plant_status.assert_called_once_with(data)
+                self.assertEqual((data["current_stage"], data["next_stage"]), ("seedling", "young"))
+                self.assertAlmostEqual(data["time_to_next_hours"], growth_estimate(sample).hours)
+                self.env["logger"].info.assert_any_call("Garden scan saved")
+                if sample.progress is None:
+                    self.env["logger"].warning.assert_any_call("Plant All seedling timer unavailable")
+                else:
+                    self.env["logger"].info.assert_any_call("Plant All seedling timer updated")
+            else:
+                self.env["save_reading"].assert_not_called()
+                self.bot.execution_tracker.update_plant_status.assert_not_called()
+        inspect.assert_not_called()
+        self.bot.check_couch_potatoes_ready.assert_not_called()
+        self.env["pyautogui"].press.assert_not_called()
+
+    @patch("src.automation.garden_backpack.elder_space")
+    @patch("src.automation.garden_elder.harvest_route", return_value=69)
+    def test_manual_elder_pass_requires_verified_space_and_never_replants(self, harvest, space):
+        from src.launcher_activity import parse_event
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        actions = self.bot.garden_config["garden_actions"]
+        actions["manual_elder_mode"] = "harvest_only"
+        self.assertFalse(actions["elder_harvest"])
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.harvest_couch_potatoes = Mock()
+        self.bot.replant_couch_potatoes = Mock()
+        self.bot.check_plant_needs = Mock()
+        for manual, ready, enough in ((False, True, True), (True, False, True),
+                                      (True, True, False), (True, True, True)):
+            self.bot.manual_gardening = manual
+            space.reset_mock()
+            space.return_value = enough
+            self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+                "ok", data={"couch_potatoes_ready": ready}))
+            self.assertTrue(self.bot.execute().success)
+            if manual and ready:
+                space.assert_called_once_with(self.env["detect_game"].return_value, check_only=True)
+            if not (manual and ready and enough):
+                harvest.assert_not_called()
+        harvest.assert_called_once_with(self.env["detect_game"].return_value, actions["mature_perimeter"])
+        msg, *args = self.env["logger"].info.call_args.args
+        event = parse_event(msg % tuple(args))
+        self.assertEqual(event.code, "garden.elder_pass")
+        self.assertIn("69 X presses", event.title)
+        self.assertIn("before replanting", event.detail)
+        self.bot.check_plant_needs.assert_not_called()
+        self.bot.harvest_couch_potatoes.assert_not_called()
+        self.bot.replant_couch_potatoes.assert_not_called()
+        self.env["save_reading"].assert_not_called()
+
+    @patch("src.automation.garden_backpack.elder_space")
+    def test_manual_sale_ends_before_harvesting_even_with_enough_space(self, space):
+        from src.automation.seed_sale import SaleResult
+        from src.utils.backpack import Backpack
+        from src.launcher_activity import parse_event
+        self.bot.manual_gardening = True
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        self.bot.garden_config["garden_actions"].pop("manual_elder_mode", None)
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ActionResult.success_result(
+            "ok", data={"couch_potatoes_ready": True}))
+        for used in (114, 111):
+            space.reset_mock()
+            space.return_value = SaleResult(Backpack(187, 180), Backpack(used, 180), 69)
+            result = self.bot.execute()
+            self.assertEqual(result.message, "Backpack verified after seed sale")
+            space.assert_called_once_with(self.env["detect_game"].return_value, sell=True)
+            msg, *args = self.env["logger"].warning.call_args.args
+            event = parse_event(msg % tuple(args))
+            self.assertEqual(event.code, "garden.seed_sale")
+            self.assertIn(f"187/180 → {used}/180", event.title)
+            self.assertIn(f"{180-used} free", event.title)
+            self.assertEqual("3 more" in event.detail, used == 114)
+            record = self.bot.execution_tracker.complete_execution.call_args.kwargs
+            self.assertEqual(record["actions_performed"], ["seed_sale"])
+            self.assertTrue(record["success"])
+            self.assertEqual(record["execution_summary"], {"paused": "seed_sale"})
+        self.env["save_reading"].assert_not_called()
+
+    @patch("src.automation.garden_backpack.elder_space")
+    def test_blocked_backpack_or_lost_elder_prompt_prevents_harvest_and_replant(self, space):
+        self.bot.garden_config = {"garden_actions": {"elder_harvest": True}}
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.success_result("ok"))
+        ready = ActionResult.success_result("ok", data={"couch_potatoes_ready": True})
+        self.bot.harvest_couch_potatoes = Mock()
+        self.bot.replant_couch_potatoes = Mock()
+        for available in (False, True):
+            space.return_value = available
+            self.bot.check_couch_potatoes_ready = Mock(side_effect=[ready, ActionResult.success_result("gone")])
+            self.assertFalse(self.bot.execute().success)
+            self.assertEqual(self.bot.check_couch_potatoes_ready.call_count, 1 + available)
+        self.bot.harvest_couch_potatoes.assert_not_called()
+        self.bot.replant_couch_potatoes.assert_not_called()
+
+    @patch("src.automation.garden_plant_all.plant_remaining")
+    @patch("src.automation.garden_mature.harvest_mature", return_value=(0, False))
+    def test_default_manual_visit_checks_needs_and_saves_a_fresh_scan(self, harvest, plant):
+        config = TEMPLATES.parents[2] / "config/garden_config.yaml"
+        self.bot.garden_config = self.env["yaml"].safe_load(config.read_text(encoding="utf-8"))
+        self.bot.manual_gardening = True
+        self.bot.execution_tracker = Mock()
+        self.bot.execution_tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        sample = replace(parse_tooltip(SAMPLE), stage="Young", progress=0)
+        self.env["hovered_plant"].return_value = sample
+        self.assertTrue(self.bot.execute().success)
+        plant.assert_not_called()
+        self.bot.handle_plant_needs.assert_called_once()
+        self.env["save_reading"].assert_called_once_with(sample)
+        self.env["close_gardening_menu"].assert_called_once()
+
+    @patch("src.automation.garden_mature.harvest_mature", return_value=(7, True))
+    def test_regular_harvest_after_care_returns_for_scan_without_replant(self, harvest):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok", data={"casts": 1})
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.update_plant_status = Mock(return_value=ok)
+        self.bot.replant_couch_potatoes = Mock()
+        self.assertTrue(self.bot.execute().success)
+        harvest.assert_called_once()
+        self.bot._navigate_house_front_and_back_to_garden.assert_called_once()
+        self.bot.update_plant_status.assert_called_once()
+        self.bot.replant_couch_potatoes.assert_not_called()
+        self.assertEqual(tracker.complete_execution.call_args.kwargs["actions_performed"],
+                         ["needs_handling", "mature_harvest"])
+
+    def test_only_a_saved_fresh_healthy_scan_allows_quit(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        tracker.update_plant_status.return_value = True
+        self.env["time"].time.return_value = 100
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        healthy = replace(parse_tooltip(SAMPLE), observed_at=101, progress=20)
+        for reading, saved, allowed in [
+                (healthy, True, True), (healthy, False, False),
+                (replace(healthy, observed_at=99), True, False),
+                (replace(healthy, needs=()), True, False),
+                (replace(healthy, progress=None), True, False)]:
+            with self.subTest(reading=reading, saved=saved):
+                tracker.complete_execution.return_value = {"saved": saved}
+                self.bot.update_plant_status = lambda: self.bot._save_scan(reading)
+                result = self.bot.execute()
+                self.assertTrue(result.success)
+                self.assertEqual((result.data or {}).get("garden_complete", False), allowed)
+
+    def test_saved_and_missed_scans_allow_workflow_cleanup(self):
         tracker = self.bot.execution_tracker = Mock()
         tracker.start_execution.return_value = {"execution_id": "test"}
         ok = ActionResult.success_result("ok")
@@ -314,16 +685,54 @@ class GardenRunTests(unittest.TestCase):
         self.bot.check_plant_needs = Mock(return_value=ok)
         self.bot.handle_plant_needs = Mock(return_value=ok)
         self.bot.update_plant_status = Mock(side_effect=[ActionResult.failure_result("missed"), ok])
-        leave = self.env["exit_after_gardening"]
-        self.assertTrue(self.bot.execute().success)
-        leave.assert_not_called()
-        tracker.complete_execution.reset_mock()
-        leave.side_effect = RuntimeError("Could not verify exit")
-        self.assertTrue(self.bot.execute().success)
-        leave.assert_called_once_with(self.env["detect_game"].return_value)
-        tracker.complete_execution.assert_called_once()
-        self.assertTrue(tracker.complete_execution.call_args.kwargs["success"])
+        order = Mock()
+        order.attach_mock(self.env["close_gardening_menu"], "close_menu")
+        order.attach_mock(tracker.complete_execution, "save")
+        for scan in ("missed", "saved"):
+            order.reset_mock()
+            result = self.bot.execute()
+            self.assertTrue(result.success)
+            self.assertFalse((result.data or {}).get("stop_input"))
+            self.assertFalse((result.data or {}).get("garden_complete"))
+            self.assertEqual([c[0] for c in order.mock_calls], ["close_menu", "save"])
+            record = tracker.complete_execution.call_args.kwargs
+            self.assertTrue(record["success"])
+            self.assertEqual(record["execution_summary"]["plant_scan"], scan)
+
+    def test_unconfirmed_close_keeps_visit_and_blocks_auto_quit(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock(return_value=ok)
+        self.bot.handle_plant_needs = Mock(return_value=ok)
+        self.bot.update_plant_status = Mock(return_value=ok)
+        self.env["close_gardening_menu"].side_effect = RuntimeError("menu still open")
+        result = self.bot.execute()
+        self.assertTrue(result.success)
+        self.assertTrue(result.data["stop_input"])
         self.assertEqual(tracker.complete_execution.call_args.kwargs["execution_summary"]["plant_scan"], "saved")
+        self.env["close_gardening_menu"].reset_mock()
+        self.bot.update_plant_status.return_value = ActionResult.failure_result("stopped", data={"stop_input": True})
+        result = self.bot.execute()
+        self.assertTrue(result.success)
+        self.assertTrue(result.data["stop_input"])
+        self.env["close_gardening_menu"].assert_not_called()
+
+    def test_navigation_failure_closes_menu_before_recording_failure(self):
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "test"}
+        self.bot.navigate_to_garden = Mock(return_value=ActionResult.failure_result("timed out"))
+        order = Mock()
+        order.attach_mock(self.env["close_gardening_menu"], "close_menu")
+        order.attach_mock(tracker.complete_execution, "save")
+        result = self.bot.execute()
+        self.assertFalse(result.success)
+        self.assertFalse((result.data or {}).get("stop_input"))
+        self.assertEqual([c[0] for c in order.mock_calls], ["close_menu", "save"])
+        self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
+        self.env["save_reading"].assert_not_called()
 
     def test_failed_care_keeps_scan_but_fails_run(self):
         tracker = self.bot.execution_tracker = Mock()
@@ -337,7 +746,6 @@ class GardenRunTests(unittest.TestCase):
         self.assertFalse(self.bot.execute().success)
         self.env["save_reading"].assert_called_once()
         self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
-        self.env["exit_after_gardening"].assert_not_called()
 
     @patch("src.automation.garden_care.tend")
     def test_visual_care_uses_configured_plan_and_stops_input_on_unsafe_aim(self, tend):
@@ -355,8 +763,20 @@ class GardenRunTests(unittest.TestCase):
                          ["DOWNPOUR", "FLUTE_ENSEMBLE", "GUSTY_WINDS"])
         self.bot.update_plant_status.assert_called_once()
         self.bot.update_plant_status.reset_mock()
+        self.env["close_gardening_menu"].reset_mock()
+        from src.utils.garden_targeting import GardenObservationError
+        tend.side_effect = GardenObservationError("Could not confirm a bed")
+        result = self.bot.execute()
+        self.assertFalse(result.success)
+        self.assertFalse((result.data or {}).get("stop_input"))
+        self.env["close_gardening_menu"].assert_called_once()
+        self.bot.update_plant_status.assert_not_called()
+        self.env["close_gardening_menu"].reset_mock()
         tend.side_effect = RuntimeError("Garden aim unverified")
-        self.assertFalse(self.bot.execute().success)
+        result = self.bot.execute()
+        self.assertFalse(result.success)
+        self.assertTrue(result.data["stop_input"])
+        self.env["close_gardening_menu"].assert_not_called()
         self.assertFalse(tracker.complete_execution.call_args.kwargs["success"])
         self.bot.update_plant_status.assert_not_called()
         self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
@@ -388,6 +808,18 @@ class GardenRunTests(unittest.TestCase):
         self.assertEqual(self.env["mouse"].move_to.call_count, 2)
         self.env["save_reading"].assert_called_once_with(record)
 
+    def test_settled_mature_scan_supersedes_partial_tooltip(self):
+        partial = parse_tooltip("COUCH POTATOES\nLIKES: PIXIE")
+        full = replace(parse_tooltip(SAMPLE.replace("TO MATURE", "TOELDER")), progress=0)
+        self.env["hovered_plant"].side_effect = [partial, full]
+        result = self.bot.update_plant_status()
+        self.assertTrue(result.success)
+        self.env["save_reading"].assert_called_once_with(full)
+        self.assertEqual(result.data["current_stage"], "mature")
+        self.assertEqual(result.data["next_stage"], "elder")
+        self.assertEqual(result.data["progress"], 0)
+        self.assertAlmostEqual(result.data["time_to_next_hours"], 89.2296)
+
     def test_tracker_uses_same_estimate_and_keeps_elder_schedule(self):
         reading = replace(parse_tooltip(SAMPLE), progress=40)
         self.assertEqual(self.bot._tracker_data(reading)["time_to_next_hours"], growth_estimate(reading).hours)
@@ -395,7 +827,7 @@ class GardenRunTests(unittest.TestCase):
 
     def test_in_place_retry_moves_to_next_plant_after_two_missed_frames(self):
         record = parse_tooltip(SAMPLE)
-        self.env["hovered_plant"].side_effect = [None, None, record]
+        self.env["hovered_plant"].side_effect = [None, None, record, None]
         self.assertTrue(self.bot.update_plant_status().success)
         self.assertEqual(self.env["mouse"].move_to.call_count, 4)
         self.bot._navigate_house_front_and_back_to_garden.assert_not_called()

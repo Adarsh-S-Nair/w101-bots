@@ -65,11 +65,20 @@ class SaveExitTests(unittest.TestCase):
         self.actions = Mock()
         for name, value in [("BOOK", Mock(locate=Mock(return_value=None))),
                             ("hud_energy", Mock(return_value=150)),
-                            ("_press", self.actions.press), ("exit_client", self.actions.quit),
+                            ("_press", self.actions.press), ("_click_control", self.actions.quit),
+                            ("garden_menu_open", Mock(return_value=False)),
+                            ("locate_control", Mock(return_value=None)),
+                            ("detect_game", Mock(return_value=self.game.session)),
                             ("read_balances", Mock(return_value=(SAMPLE, 243)))]:
             item = patch.object(leave, name, value)
             item.start()
             self.addCleanup(item.stop)
+        self.modules = patch.dict(sys.modules, pyautogui=Mock(press=self.actions.key))
+        self.modules.start()
+        self.addCleanup(self.modules.stop)
+        pid = patch.object(leave.psutil, "pid_exists", return_value=False)
+        pid.start()
+        self.addCleanup(pid.stop)
 
     def run_exit(self):
         leave.save_and_exit(self.game, self.actions.save, Mock())
@@ -80,7 +89,16 @@ class SaveExitTests(unittest.TestCase):
         g = self.game
         self.assertEqual(self.actions.mock_calls, [
             call.press(g, "C"), call.press(g, "3", ctrl=True), call.press(g, "C"),
-            call.save(SAMPLE, 243), call.press(g, "C"), call.quit(g.session, g, (None, g.move, g.wait))])
+            call.save(SAMPLE, 243), call.press(g, "C"), call.key("esc"),
+            call.quit(g, "quit", 8), call.quit(g, "exit", 45)])
+
+    def test_changed_session_after_save_cannot_receive_quit(self):
+        leave.detect_game.return_value = Mock()
+        with self.assertRaisesRegex(RuntimeError, "session changed"):
+            self.run_exit()
+        self.actions.save.assert_called_once()
+        self.actions.key.assert_not_called()
+        self.actions.quit.assert_not_called()
 
     def test_inconsistent_or_missing_readings_do_not_exit(self):
         leave.read_balances.side_effect = [(SAMPLE, 243), (replace(SAMPLE, gold=9), 243), None]*2

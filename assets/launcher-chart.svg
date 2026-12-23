@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="636" height="514" viewBox="0 0 636 514">
+  <defs>
+    <radialGradient id="amber" cx=".92" cy=".12" r=".6">
+      <stop stop-color="#ce7913" stop-opacity=".15" />
+      <stop offset="1" stop-color="#ce7913" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="ember" cx=".04" cy=".98" r=".65">
+      <stop stop-color="#ac4c31" stop-opacity=".18" />
+      <stop offset="1" stop-color="#ac4c31" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="shade" x2="0" y2=".14">
+      <stop stop-color="#111111" />
+      <stop offset="1" stop-color="#111111" stop-opacity="0" />
+    </linearGradient>
+    <g id="astrolabe" fill="none" stroke="#ffcf78" stroke-width=".8">
+      <circle r="172" />
+      <circle r="182" stroke-width="5" stroke-dasharray=".8 8.73" />
+      <circle r="190" />
+      <circle r="245" stroke-dasharray="1 6" />
+      <path d="M-218 0H218M0 -218V218M-144 -144L144 144M-144 144L144 -144" />
+      <path d="M-190 0L0 -190L190 0L0 190Z" />
+      <path d="M0 -190L22 -23L190 0L22 23L0 190L-22 23L-190 0L-22 -23Z" />
+    </g>
+    <path id="star" fill="#ffcf78" d="M0 -6Q.5 -.5 4 0Q.5 .5 0 6Q-.5 .5 -4 0Q-.5 -.5 0 -6Z" />
+  </defs>
+  <rect width="636" height="514" fill="url(#amber)" />
+  <rect width="636" height="514" fill="url(#ember)" />
+  <use xlink:href="#astrolabe" transform="translate(610 5) rotate(18)" opacity=".1" />
+  <use xlink:href="#astrolabe" transform="translate(16 512) rotate(28) scale(.87)" opacity=".09" />
+  <g opacity=".48">
+    <use xlink:href="#star" x="443" y="43" />
+    <use xlink:href="#star" x="606" y="195" />
+    <use xlink:href="#star" x="162" y="478" />
+    <use xlink:href="#star" x="81" y="361" />
+  </g>
+  <rect width="636" height="514" fill="url(#shade)" />
+</svg>

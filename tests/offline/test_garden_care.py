@@ -76,6 +76,9 @@ class LiveCareTests(unittest.TestCase):
             yield frame
 
     def test_three_casts_relocate_after_each_turn_and_wait_for_lag(self):
+        clicks, selections = [], []
+        self.input.click.side_effect = lambda **kwargs: clicks.append(self.now)
+        self.menu.select.side_effect = lambda spell: selections.append(self.now)
         positions = [np.roll(self.plot, x, axis=1) for x in (0, -120, 90)]
         frames = [self.plot]*3
         for i, plot in enumerate(positions):
@@ -88,7 +91,8 @@ class LiveCareTests(unittest.TestCase):
                          [call("downpour"), call("flute_ensemble"), call("gusty_winds")])
         self.assertEqual(self.menu.check_bed_pointer.call_count, 3)
         self.assertEqual(self.set_gardening.call_args_list, [call(self.view, True)]*3)
-        self.assertFalse(any(c.args[0] >= 5 for c in self.menu.wait.call_args_list))
+        for click, following in zip(clicks, selections[1:] + [self.now]):
+            self.assertGreaterEqual(following - click, 10)
         self.assertEqual([c.args[0] for c in self.cursor[1].call_args_list if c.args[1] is None],
                          [(240+find_bed(p).center[0], 60+find_bed(p).center[1]) for p in positions])
         self.menu.cancel.assert_not_called()
@@ -193,22 +197,50 @@ class LiveCareTests(unittest.TestCase):
 
     def test_delayed_recovery_requires_sustained_new_frames(self):
         self.view.capture.side_effect = [self.glow]*10 + [self.plot]*200 + list(self.animation(self.plot))
-        care.wait_for_recovery(self.view, self.menu, self.plot, self.glow)
-        self.assertTrue(33 < self.now < 35)
+        care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, spell="flute_ensemble")
+        self.assertTrue(41 < self.now < 43)
         self.input.click.assert_not_called()
         self.menu.move.assert_not_called()
+
+    def test_downpour_motion_and_a_brief_gap_cannot_pass_as_recovery(self):
+        rain = self.plot.copy()
+        rain[120:270, 300:640:20] = 230
+        self.assertTrue(care.rain_visible(rain))
+        self.assertFalse(care.rain_visible(self.plot))
+        self.assertFalse(care.rain_visible(self.glow))
+        # The circle has disappeared and frames are fresh throughout.
+        dry = list(self.animation(self.plot))
+        wet = list(self.animation(rain))
+        self.view.capture.side_effect = wet + dry[:10] + wet[:4] + dry
+        care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, spell="downpour")
+        self.assertEqual(self.view.capture.call_count, 46)
+        self.assertGreater(self.now, 14)
+        self.input.click.assert_not_called()
+        self.menu.move.assert_not_called()
+
+    def test_interrupt_during_animation_never_selects_next_spell(self):
+        self.view.capture.side_effect = [self.plot]*6 + [self.glow]*3
+        def stop_after_cast(seconds):
+            if self.input.click.called:
+                raise RuntimeError("F8")
+            self.advance(seconds)
+        self.menu.wait.side_effect = stop_after_cast
+        with self.assertRaisesRegex(RuntimeError, "F8"):
+            care.tend(self.steps)
+        self.input.click.assert_called_once()
+        self.menu.select.assert_called_once_with("downpour")
 
     def test_frozen_scene_and_low_frame_rate_timeout(self):
         self.view.capture.return_value = self.plot
         with self.assertRaisesRegex(RuntimeError, "recovery"):
-            care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, timeout=4)
+            care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, spell="gusty_winds", timeout=12)
         frames = self.animation(self.plot)
         def slow_capture():
             self.advance(.5)
             return next(frames)
         self.view.capture.side_effect = slow_capture
         with self.assertRaisesRegex(RuntimeError, "recovery"):
-            care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, timeout=4)
+            care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, spell="gusty_winds", timeout=12)
         self.input.click.assert_not_called()
 
     def test_lost_bed_or_invalid_plan_never_clicks(self):
@@ -257,6 +289,7 @@ class LiveCareTests(unittest.TestCase):
         self.assertEqual(event.code, "garden.aim_unverified")
         self.assertIn("No cast issued", event.title)
         self.assertIn("2.4s", parse_event("Garden responsive after 2.4s (15 fresh samples)").title)
+        self.assertEqual(parse_event("Waiting for garden spell animation").code, "garden.animation")
         self.assertIn("Flute Ensemble", parse_event("Garden care plan: flute_ensemble").title)
         self.assertIn("fly swarm", parse_event("Visible garden signals: flute_ensemble,gusty_winds").title)
         event = parse_event("Visual garden care stopped: private details")

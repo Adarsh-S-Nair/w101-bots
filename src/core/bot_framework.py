@@ -20,6 +20,8 @@ class BotFramework:
     
     def __init__(self, bot_type: str = "gardening"):
         self.bot_type = bot_type
+        self.quit_after_gardening = False
+        self.started_client = None
         self.ui_detector = UIDetector()
         self.core_modules: List[AutomationBase] = []
         self.custom_modules: List[AutomationBase] = []
@@ -54,7 +56,7 @@ class BotFramework:
         for module in modules:
             self.add_custom_module(module)
     
-    def _resume_gardening(self, session) -> ActionResult:
+    def _resume_game(self, session) -> ActionResult:
         launcher, login, enter = self.core_modules
         if session.kind == "multiple":
             return ActionResult.failure_result("Multiple Wizard101 sessions detected")
@@ -91,16 +93,19 @@ class BotFramework:
             logger.info("=" * 50)
             
             # An existing game session and browser-only runs need no game launcher.
-            if self.bot_type == "gardening":
+            self.started_client = None
+            track_startup = self.bot_type in ("gardening", "training")
+            if track_startup:
                 # Recheck at launch. The game may have changed since the UI preview.
                 session = detect_game()
                 if session.kind != "closed":
                     config.setup_directories()
-                    result = self._resume_gardening(session)
+                    result = self._resume_game(session)
                     if not result.success:
-                        logger.error("Gardening startup failed: %s", result.message)
+                        logger.error("%s startup failed: %s", self.bot_type.capitalize(), result.message)
                     return result
                 game_already_running = False
+                previous_launcher = self.core_modules[0].launcher_process
             else:
                 game_already_running = bool(self.core_modules) and ProcessUtils.is_wizard101_running()
             if self.core_modules and not game_already_running:
@@ -114,6 +119,7 @@ class BotFramework:
             
             # Execute core modules in sequence based on initial state
             for i, module in enumerate(self.core_modules):
+                module.check_cancel()
                 logger.info(f"Executing core module {i + 1}/{len(self.core_modules)}: {module.name}")
                 
                 # Pass the initial state to the module
@@ -138,6 +144,12 @@ class BotFramework:
                 else:
                     logger.info(f"Core module {module.name} completed successfully")
             
+            # Reusing a patcher (including one opened during startup) grants no exit permission.
+            if track_startup:
+                launched = self.core_modules[0].launcher_process
+                if (launched is not None and launched is not previous_launcher
+                        and not (result.data or {}).get("shop_unconfirmed")):
+                    self.started_client = self.core_modules[-1].startup_session
             logger.info("Core workflow completed successfully!")
             return ActionResult.success_result("Core workflow completed successfully")
             
@@ -156,10 +168,13 @@ class BotFramework:
             logger.info("Starting Custom Modules...")
             logger.info("=" * 50)
             
+            allow_exit = True
             for i, module in enumerate(self.custom_modules):
                 logger.info(f"Executing custom module {i + 1}/{len(self.custom_modules)}: {module.name}")
                 
                 result = module.execute()
+                if (result.data or {}).get("stop_input"):
+                    allow_exit = False
                 
                 if not result.success:
                     logger.error(f"Custom module {module.name} failed: {result.message}")
@@ -174,7 +189,10 @@ class BotFramework:
                 logger.info(f"Custom module {module.name} completed successfully")
             
             logger.info("All custom modules completed successfully!")
-            return ActionResult.success_result("All custom modules completed successfully")
+            # The final garden module can also return success for a review pause or missed scan.
+            complete = allow_exit and (result.data or {}).get("garden_complete") is True
+            return ActionResult.success_result("All custom modules completed successfully",
+                                               data={"garden_complete": True} if complete else None)
             
         except Exception as e:
             logger.error(f"Unexpected error during custom module execution: {e}")
@@ -193,9 +211,16 @@ class BotFramework:
             if not custom_result.success:
                 return custom_result
             
+            client = self.started_client
+            data = None
+            if (self.bot_type == "gardening" and self.quit_after_gardening and client is not None
+                    and (custom_result.data or {}).get("garden_complete") is True
+                    and client.kind == "client" and detect_game() == client):
+                # Only the desktop launcher can persist balances and perform Save & Exit.
+                data = {"save_exit_pid": client.pid}
             logger.info("Complete workflow finished successfully!")
-            return ActionResult.success_result("Complete workflow finished successfully")
-            
+            return ActionResult.success_result("Complete workflow finished successfully", data=data)
+
         except Exception as e:
             logger.error(f"Unexpected error during complete workflow: {e}")
             return ActionResult.failure_result("Unexpected error during complete workflow", error=e)

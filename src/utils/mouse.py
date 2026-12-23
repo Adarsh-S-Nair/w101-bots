@@ -107,6 +107,17 @@ def move_to(x, y, *, gui=None, speed=1.0):
         nonlocal expected
         check()
         gui.moveTo(*point, _pause=False)
+        # House Start can still report the previous pixel after a move.
+        # Only wait for that exact stale sample. Never resend or click off target.
+        actual = tuple(gui.position())
+        for _ in range(3):
+            if actual != expected:
+                break
+            time.sleep(.01)
+            check_window()
+            actual = tuple(gui.position())
+        if actual != point:
+            raise RuntimeError("Pointer moved unexpectedly.")
         expected = point
 
     if not math.isfinite(speed) or speed <= 0:

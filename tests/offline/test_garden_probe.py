@@ -13,6 +13,7 @@ import numpy as np
 
 from tools.garden_probe import displacement, new_lines, trials, watch
 from src.utils.garden_cursor import guarded_cursor, stroke_duration
+from src.utils.garden_targeting import parked_cursor
 
 
 class StrokeTests(unittest.TestCase):
@@ -87,6 +88,11 @@ class StrokeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Mouse moved"):
             move((1000, 750))
 
+    def test_fine_aim_moves_exactly_once_on_the_same_row(self):
+        self.move((65, 200), .28, targeting=True)
+        self.assertEqual(self.points, [(50, 200), (65, 200)])
+        self.api.mouse_event.assert_not_called()
+
     def test_one_stale_position_read_does_not_repeat_the_move(self):
         def delayed_read():
             if len(self.points) == 2:
@@ -97,6 +103,57 @@ class StrokeTests(unittest.TestCase):
         self.move((700, 500))
         self.assertEqual(self.points[-1], (700, 500))
         self.assertEqual(self.points.count(self.points[1]), 1)
+
+    def test_stale_sample_after_successful_cursor_read(self):
+        reads = 0
+
+        def delayed_read():
+            nonlocal reads
+            if len(self.points) == 9:
+                reads += 1
+                if reads == 2:
+                    return self.points[-2]
+            return self.points[-1]
+
+        self.gui.GetCursorPos.side_effect = delayed_read
+        self.move((1700, 400))
+        self.assertGreaterEqual(reads, 3)
+        self.assertEqual(self.points[-1], (1700, 400))
+
+    def test_park_recovers_only_once_from_a_dropped_move(self):
+        def drop(point):
+            if len(self.points) == 7:
+                self.api.SetCursorPos.side_effect = self.points.append
+            else:
+                self.points.append(point)
+
+        self.api.SetCursorPos.side_effect = drop
+        park, _, _ = parked_cursor(self.plot)
+        self.assertEqual(self.points[-1], park)
+        self.api.SetCursorPos.side_effect = lambda point: None
+        self.points.append((80, 180))
+        self.api.SetCursorPos.reset_mock()
+        with self.assertRaisesRegex(RuntimeError, "Mouse moved"):
+            parked_cursor(self.plot)
+        self.assertEqual(self.api.SetCursorPos.call_count, 2)
+        self.api.mouse_event.assert_not_called()
+
+    def test_transient_toolbar_offset_requires_exact_recovery(self):
+        def delayed_read():
+            x, y = self.points[-1]
+            if len(self.points) == 2:
+                self.gui.GetCursorPos.side_effect = lambda: self.points[-1]
+                return x, y+2
+            return x, y
+
+        self.gui.GetCursorPos.side_effect = delayed_read
+        self.move((490, 960))
+        self.assertEqual(self.points[-1], (490, 960))
+        self.points.append((490, 962))
+        with self.assertRaisesRegex(RuntimeError, "Mouse moved"):
+            self.move((475, 1139))
+        self.assertEqual(self.points[-1], (490, 962))
+        self.api.mouse_event.assert_not_called()
 
     def test_stuck_or_displaced_cursor_stops_after_first_move(self):
         for actual in [(50, 200), (812, 470)]:

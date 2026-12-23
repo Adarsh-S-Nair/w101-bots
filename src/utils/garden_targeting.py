@@ -9,11 +9,15 @@ import numpy as np
 from src.garden_aim import (find_bed, measure_ring, partial_preview, preview_side,
                             ring_pixels, same_view, stranded_arc)
 from src.utils.garden_reentry import reenter_farm
-from src.utils.garden_cursor import guarded_cursor
+from src.utils.garden_cursor import PointerInterrupted, guarded_cursor
 from src.utils.garden_scan import game_area, garden_menu_open
 from src.utils.garden_spell_menu import SPELLS, TABS
 
 log = logging.getLogger("w101_bot")
+
+
+class GardenObservationError(RuntimeError):
+    """A bed or needs check failed before a spell was selected."""
 
 
 def care_plan(steps):
@@ -47,19 +51,25 @@ class View:
         return cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
 
 
-def set_gardening(view, opened):
+def set_gardening(view, opened, *, wait=None):
     import pyautogui
     view.check()
-    if garden_menu_open(view.session, view.area) == opened:
-        return
+    current = garden_menu_open(view.session, view.area, require_active=not opened)
     view.check()
+    if current == opened:
+        return
+    if wait:
+        wait(0)
     pyautogui.press("g")
-    time.sleep(.75)
-    for _ in range(3):
+    for delay in (.2, .2, .35, .35, .35):
+        (wait or time.sleep)(delay)
         view.check()
-        if garden_menu_open(view.session, view.area) == opened:
+        current = garden_menu_open(view.session, view.area)
+        view.check()
+        if current == opened:
+            if not opened:
+                log.info("Gardening menu closed with G")
             return
-        time.sleep(.35)
     raise RuntimeError("Couldn’t confirm the Gardening menu " + ("opened." if opened else "closed."))
 
 
@@ -69,7 +79,19 @@ def parked_cursor(view):
     x, y, w, h = view.area
     park = x+w//7, y+2*h//3
     log.info("Moving pointer clear of garden bed")
-    cursor[1](park, None)
+    try:
+        cursor[1](park, None)
+    except PointerInterrupted as error:
+        # Only resume a dropped stroke at its exact last known point, before
+        # selecting anything. Any additional movement or button aborts.
+        if error.previous_point is None:
+            raise
+        cursor = guarded_cursor(view)
+        if cursor[0] != error.previous_point:
+            raise
+        cursor[2](.25)
+        log.info("Pointer stayed on the previous stroke point. Retrying initial park once.")
+        cursor[1](park, None)
     log.info("Garden pointer parked, waiting for tooltips to clear")
     cursor[2](.45)
     return park, cursor[1], cursor[2]
@@ -154,11 +176,12 @@ def aim_ring(view, before, bed, cursor, *, fast, restore=False, send, folder=Non
             if stuck:
                 save_crop(folder, "stuck-preview.png", after)
                 raise StuckPreview(stuck)
-    # Only adjust a clearly off-center, stable ring once. Perspective and the
-    # raised soil make screen-space vertical corrections unreliable.
-    if stable and bed.width*.012 < abs(last.offset) < bed.width*.12:
+    # A small offset is harmless when both margins already have room.
+    # Avoid nudging a stable covering ring just to center it cosmetically.
+    if (stable and bed.width*.012 < abs(last.offset) < bed.width*.12
+            and (last.outside or min(last.left, last.right) < bed.width*.006)):
         send(step="Adjusting aim", detail="Checking a small horizontal correction. Do not click.")
-        move((dest[0] - last.offset, dest[1]), .28 if fast else 1.2, targeting=fast)
+        move((dest[0] - last.offset, dest[1]), .28 if fast else 1.2, targeting=True)
         after, last, stable = sample(view, before, bed, wait, fast=fast, previous=last)
     # During a cycle, keep the pointer still until cancellation is verified.
     if restore:
@@ -241,9 +264,9 @@ def locate_bed(view, wait, spell, *, send, folder=None, optional=False):
             send(step="Checking the plot", detail="Waiting for a clear view. Staying in place.")
     save_crop(folder, "missed-bed.png", before)
     if spell is None:
-        raise RuntimeError("Couldn’t confirm one bed before checking plant needs. Stopped in place.")
+        raise GardenObservationError("Couldn’t confirm one bed before checking plant needs. Stopped in place.")
     label = spell.replace("_", " ").title()
-    raise RuntimeError(f"Couldn’t confirm one bed after five checks. Stopped in place before selecting {label}.")
+    raise GardenObservationError(f"Couldn’t confirm one bed after five checks. Stopped in place before selecting {label}.")
 
 
 def settled_bed(view, wait, label, before, bed, folder, *, send):

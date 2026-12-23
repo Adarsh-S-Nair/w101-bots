@@ -6,7 +6,8 @@ import time
 import pyautogui
 from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
-from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
+from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
+from src.utils.game_capture import observe_window
 from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths
@@ -14,6 +15,8 @@ from config import config
 
 class HousingNavigationAutomation(AutomationBase):
     """Handles generic navigation to housing/castles in Wizard101"""
+
+    click_speed = 3.0
     
     def __init__(self, ui_detector, house_type="red_barn_farm"):
         super().__init__(ui_detector)
@@ -492,7 +495,7 @@ class HousingNavigationAutomation(AutomationBase):
                 return result
             
             # The prompt that confirmed House Start is already ready to click.
-            result = self.click_element(result.data["element"], delay=.06)
+            result = self.click_element(result.data["element"], delay=.025)
             if not result.success:
                 return result
             
@@ -545,10 +548,16 @@ class HousingNavigationAutomation(AutomationBase):
     
     @staticmethod
     def _button(name, image):
+        # Both prompts live in the right HUD on the calibrated farm view.
+        # Retain the full desktop search for other layouts.
+        _, frame = observe_window()
+        region = None
+        if frame is not None and frame.area == (0, 0, 3440, 1440):
+            region = BoundingBox(2580, 360, 860, 1080)
         return ElementSearchCriteria(
             name=name, element_type=ElementType.BUTTON,
             template_path=config.get_game_template_path(image),
-            confidence_threshold=.8, detection_methods=[DetectionMethod.TEMPLATE])
+            confidence_threshold=.8, detection_methods=[DetectionMethod.TEMPLATE], region=region)
 
     def toggle_housing_menu_and_find_house_start(self) -> ActionResult:
         """Open housing and return the Outside prompt from the successful click."""
@@ -557,7 +566,7 @@ class HousingNavigationAutomation(AutomationBase):
         for attempt in range(1, 6):
             logger.info("Opening housing menu (attempt %d)", attempt)
             pyautogui.press("h")
-            result = self.wait_for_element(start, timeout=2, check_interval=.12)
+            result = self.wait_for_element(start, timeout=2, check_interval=.06)
             if result.success:
                 return self._click_house_start_with_retry(result.data["element"], start, outside)
         return ActionResult.failure_result("House start button not found after five tries")
@@ -566,12 +575,12 @@ class HousingNavigationAutomation(AutomationBase):
         """Poll for the prompt during cooldown. Never replay an interrupted click."""
         for attempt in range(1, 4):
             logger.info("Clicking house start button (attempt %d)", attempt)
-            clicked = self.click_element(button, delay=.06)
+            clicked = self.click_element(button, delay=.025)
             if not clicked.success:
                 return clicked
             # House Start may still be disabled after recent travel. Allow the
             # original cooldown, but take the first positive match immediately.
-            result = self.wait_for_element(outside, timeout=6, check_interval=.12)
+            result = self.wait_for_element(outside, timeout=6, check_interval=.06)
             if result.success or attempt == 3:
                 return result
             # A tooltip can cover the button. Move off it only on a slow path.

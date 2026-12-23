@@ -346,6 +346,15 @@ class GardeningBotTracker(BotExecutionTracker):
             logger.error(f"Execution ID {execution_id} not found in tracking data or doesn't match last execution")
             return {}
 
+        # A review can succeed without completing a visit. Restore the last
+        # saved reading and schedule instead of calculating a new visit time.
+        if success and summary.get("paused"):
+            logger.info("Gardening paused for %s. Visit history unchanged.", summary["paused"])
+            self.reload_tracking_data()
+            return {"execution_id": execution_id, "end_time": datetime.now(),
+                    "next_run_time": self.get_next_run_time(), "success": True,
+                    "status": "paused", "execution_summary": summary}
+
         # Compute end and next run times
         end_time = datetime.now()
         start_time = current_exec.get("start_time")
@@ -365,7 +374,7 @@ class GardeningBotTracker(BotExecutionTracker):
             next_run_time = end_time + timedelta(hours=1)
         else:
             observed_at = plant_info.get("observed_at") or end_time.timestamp()
-            next_run_time = datetime.fromtimestamp(stage_check_at(observed_at, time_to_next_hours))
+            next_run_time = datetime.fromtimestamp(stage_check_at(observed_at, time_to_next_hours, current_stage))
         modifiers = plant_info.get("modifiers", {})
         likes_seen = list(plant_info.get("likes", modifiers.keys()))
 
@@ -422,6 +431,7 @@ class GardeningBotTracker(BotExecutionTracker):
         last_execution["execution_summary"] = summary
 
         # Only write to disk on success, and overwrite the file with only last_execution
+        saved = False
         if success:
             self.tracking_data = {
                 "last_execution": last_execution
@@ -434,6 +444,7 @@ class GardeningBotTracker(BotExecutionTracker):
 
         return {
             "execution_id": execution_id,
+            "saved": saved,
             "end_time": end_time,
             "next_run_time": next_run_time,
             "success": success,

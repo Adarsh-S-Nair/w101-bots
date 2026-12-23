@@ -1,10 +1,12 @@
 """Shared spellbook input. Primary clicks here are restricted to verified toolbar icons."""
 from functools import lru_cache
 import logging
+import time
 import cv2
-import numpy as np
 
 from src.constants import AssetPaths
+from src.utils.game_capture import GameFrame
+from src.utils.garden_cursor import InputStop
 from src.utils.garden_reader import TEMPLATES
 
 
@@ -13,6 +15,9 @@ TABS = ("growing_spells", "pest_spells")
 SPELLS = {key.lower(): filename for key, filename in vars(AssetPaths.CareSpellTemplates).items()
           if key.isupper()}
 NEXT = "gardening_menu_right_arrow"
+SEEDS_TAB = "seeds_gardening_menu"
+UTILITY_TAB = "utility_gardening_menu"
+PLANT_ALL = "plant_all"
 log = logging.getLogger("w101_bot")
 
 
@@ -43,17 +48,32 @@ def unique_match(frame, sample):
     return x+w//2, y+h//2
 
 
-def control(frame, name):
+def control(frame, name, *, planting=False):
     """Require the tab row plus a unique item at the same scale in the lower HUD."""
-    if name not in (*TABS, *SPELLS, NEXT):
+    if name not in (*TABS, *SPELLS, NEXT, SEEDS_TAB) and not (planting and name in (UTILITY_TAB, PLANT_ALL)):
         raise ValueError("Not a care spell or toolbar control")
     for scale in (1, .75, .5, 1.25, .625, .875):
-        utility = locate(frame, "utility_gardening_menu", scale)
+        utility = locate(frame, UTILITY_TAB, scale)
         if not utility:
             continue
-        seeds = locate(frame, "seeds_gardening_menu", scale)
+        seeds = locate(frame, SEEDS_TAB, scale)
         if not seeds or seeds[0] >= utility[0] or abs(seeds[1]-utility[1]) > 18*scale:
             continue
+        if name == SEEDS_TAB:
+            # Only the tab, never a seed in the row underneath it.
+            if scale == 1 and abs(seeds[0]-219) <= 5 and abs(seeds[1]-182) <= 5:
+                return seeds
+            return None
+        if name in (UTILITY_TAB, PLANT_ALL):
+            if scale != 1 or abs(utility[0]-733) > 5 or abs(utility[1]-182) > 5:
+                return None
+            if name == UTILITY_TAB:
+                return utility
+            # Only the spell row below the tabs, never the plot or a popup.
+            spell = locate(frame[255:387, :1240], PLANT_ALL, 1)
+            if spell and abs(spell[1]-65) <= 8:
+                return spell[0], spell[1]+255
+            return None
         point = locate(frame, name, scale)
         if not point:
             return None
@@ -68,8 +88,9 @@ def control(frame, name):
 
 
 class SpellMenu:
-    def __init__(self, view, cursor):
+    def __init__(self, view, cursor, *, planting=False):
         self.view = view
+        self.planting = planting
         self.park, self.move, self.wait = cursor
         self.targeting = False
         self.reentered = False
@@ -77,10 +98,15 @@ class SpellMenu:
         self.bounds = (x, y+2*h//3, x+w, y+h)
 
     def find(self, name):
-        from PIL import ImageGrab
+        import win32gui
         self.wait(0)
-        crop = ImageGrab.grab(bbox=self.bounds, all_screens=True)
-        point = control(cv2.cvtColor(np.asarray(crop), cv2.COLOR_RGB2GRAY), name)
+        # Use a new frame on every check so the second match is independent.
+        _, _, w, h = self.view.area
+        frame = GameFrame(self.view.session, win32gui.GetForegroundWindow(), self.view.area)
+        crop = frame.capture((0, 2*h//3, w, h-2*h//3))
+        if crop is None:
+            raise RuntimeError("Gardening toolbar obscured or game window changed.")
+        point = control(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), name, planting=self.planting)
         self.wait(0)
         if point:
             return self.bounds[0]+point[0], self.bounds[1]+point[1]
@@ -96,6 +122,17 @@ class SpellMenu:
                 or win32gui.GetCursorPos() != point or win32api.GetSystemMetrics(win32con.SM_SWAPBUTTON)):
             raise RuntimeError("Mouse position, game focus or button mapping changed.")
 
+    def _check_release(self, button):
+        # The asynchronous button state can still be down on the first
+        # poll after our own UP. Never replay the click or move while held.
+        try:
+            self.wait(0)
+        except InputStop as error:
+            if error.control != button:
+                raise
+            time.sleep(.015)
+            self.wait(0)
+
     def select(self, name):
         import win32api
         import win32con
@@ -107,37 +144,50 @@ class SpellMenu:
             raise RuntimeError(f"Couldn’t verify {name.replace('_', ' ')} in the lower toolbar.")
         # The hover highlight and tooltip can hide the artwork. Verify two
         # fresh, unhovered frames at rest, then make one guarded approach.
-        self.wait(.12)
+        self.wait(.025)
         verified = self.find(name)
         log.info("Garden toolbar check name=%s first=%s second=%s", name, point, verified)
         if (not verified or verified[1] < self.view.bounds[3]
                 or max(abs(a-b) for a, b in zip(point, verified)) > 4):
             raise RuntimeError(f"Couldn’t confirm {name.replace('_', ' ')} twice. Stopped before clicking it.")
         point = verified
-        self.move(point, None)
-        self.wait(.06)
+        self.move(point, .13)
+        self.wait(.025)
         self.check_pointer(point)
-        self.targeting = name in SPELLS
+        self.targeting = name in SPELLS or name == PLANT_ALL
         try:
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
         finally:
             win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+        self._check_release(InputStop.LEFT)
         log.info("Garden toolbar click name=%s point=%s", name, point)
-        self.wait(.45)
-        if not self.targeting:
-            # Clear tab/page tooltips before reading the next control.
-            self.move(self.park, None)
-            self.wait(.35)
+        if self.targeting:
+            # Preserve the full arming delay and the separate aiming stroke.
+            self.wait(.45)
+        else:
+            # Move off the icon while the page redraws.
+            self.wait(.04)
+            self.move(self.park, .12)
+            self.wait(.04)
 
     def open_page(self, category, spell):
         """Navigate without arming a spell. The caller checks the plot before selection."""
         if self.find(spell):
             return
         # Reopening a tab returns to its first page. Search for the artwork on each page.
-        self.select(category)
+        # Downpour confirms page one of Growing Spells. Go straight to
+        # the next page for Flute when the game has kept that page open.
+        if (category == "growing_spells" and spell == "flute_ensemble"
+                and self.find("downpour") and self.find(NEXT)):
+            self.select(NEXT)
+        else:
+            self.select(category)
         for page in range(4):
-            if self.find(spell):
-                return
+            # A slow redraw should never immediately trigger a second click.
+            for delay in (0, .08, .15):
+                self.wait(delay)
+                if self.find(spell):
+                    return
             if page == 3 or not self.find(NEXT):
                 break
             self.select(NEXT)
@@ -162,3 +212,4 @@ class SpellMenu:
             win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
         finally:
             win32api.mouse_event(win32con.MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
+        self._check_release(InputStop.RIGHT)

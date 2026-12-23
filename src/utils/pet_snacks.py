@@ -34,6 +34,30 @@ def choose(snacks):
     return max(snacks, key=lambda s: (s.count, -s.x))
 
 
+def _count(text, field):
+    if not re.fullmatch("[1-9][0-9]{0,2}", text):
+        raise Unreadable("Couldn’t read the mega snack quantities.")
+    # OCR can collapse a row of narrow 1s. Count the actual matching glyphs
+    # on the badge, including on the first feed of a new session.
+    if text in ("1", "11", "111"):
+        height, width = field.shape
+        glyphs = []
+        for x, y, w, h, _ in cv.connectedComponentsWithStats(field)[2][1:]:
+            if h < height * .32 or abs(y + h/2 - height/2) > height * .18:
+                continue
+            if x == 0 or x+w == width or y == 0 or y+h == height:
+                continue  # Fragments of the badge outline.
+            glyphs.append((x, y, w, h))
+        if len(glyphs) > len(text):
+            shapes = [cv.resize(field[y:y+h, x:x+w], (16, 32), interpolation=cv.INTER_AREA)
+                      for x, y, w, h in glyphs]
+            if (len(glyphs) > 3 or any(w > .65*h for x, y, w, h in glyphs)
+                    or any(cv.absdiff(shapes[0], other).mean() > 45 for other in shapes[1:])):
+                raise Unreadable("The mega snack digits don’t match the count.")
+            return int("1" * len(glyphs))
+    return int(text)
+
+
 @dataclass
 class Panel:
     image: np.ndarray
@@ -56,6 +80,18 @@ class Panel:
         field = cv.inRange(self.image[630:668, 250:498], (0,)*3, (75,)*3)
         return _read_number("XP", _lines([field])[0], field)
 
+    def snack_gain(self):
+        # The right green +N is the snack. The left +0 is the skipped game.
+        field = cv.inRange(self.image[670:712, 280:420], (0, 175, 0), (100, 255, 100))
+        if not cv.countNonZero(field):
+            return None
+        try:
+            text = _lines([field])[0]
+        except Unreadable:
+            return None
+        match = re.fullmatch(r"\+\s*([1-9]\d{1,2})", text)
+        return int(match[1]) if match else None
+
     def snacks(self):
         white = cv.inRange(self.image, (185,)*3, (255,)*3)
         cards, fields = [], []
@@ -76,10 +112,8 @@ class Panel:
             digits = cv.inRange(badge, (0,)*3, (75,)*3)
             fields.append(cv.resize(digits, None, fx=2, fy=2))
         counts = _lines(fields)
-        if not all(re.fullmatch("[1-9][0-9]{0,2}", n) for n in counts):
-            raise Unreadable("Couldn’t read the mega snack quantities.")
-        return tuple(Snack(name, x, int(n), selected)
-                     for (name, x, selected), n in zip(cards, counts))
+        return tuple(Snack(name, x, _count(n, field), selected)
+                     for (name, x, selected), n, field in zip(cards, counts, fields))
 
 
 def locate(frame, reference):

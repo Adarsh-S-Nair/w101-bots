@@ -10,10 +10,11 @@ from src.garden_aim import measure_ring, preview_side, same_view
 from src.garden_auto import local_folder
 from src.utils.game_session import detect_game
 from src.utils.garden_cursor import PointerInterrupted
+from src.utils.garden_recovery import wait_for_responsive_frames
 from src.utils.garden_scan import hovered_plant
 from src.utils.garden_signals import confirmed_spells, observe
 from src.utils.garden_spell_menu import SpellMenu
-from src.utils.garden_targeting import (View, care_plan, locate_bed, parked_cursor, ring_clear_check,
+from src.utils.garden_targeting import (GardenObservationError, View, care_plan, locate_bed, parked_cursor, ring_clear_check,
                                         save_crop, set_gardening, target_spell)
 
 log = logging.getLogger("w101_bot")
@@ -39,7 +40,7 @@ def needed_spells(plan, readings, visual=()):
         if reading.needs and reading.pests:
             complete = True
     if not wanted and not complete:
-        raise RuntimeError("Could not read plant needs. No spell selected.")
+        raise GardenObservationError("Could not read plant needs. No spell selected.")
     # Preserve configured order and never repeat a spell in a visit.
     selected = []
     for category, spell in plan:
@@ -62,7 +63,7 @@ def check_needs(view, menu, plan, folder, indicator):
         menu.wait(.2)
         frame = view.capture()
         if not same_view(before, frame):
-            raise RuntimeError("Garden moved during needs check. No spell selected.")
+            raise GardenObservationError("Garden moved during needs check. No spell selected.")
         samples.append(observe(frame, bed))
     visual = confirmed_spells(samples)
     log.info("Garden signal counts notes=%s flies=%s",
@@ -124,49 +125,34 @@ def cast_once(view, menu, before, bed, ring, stable, *, folder=None):
     return frame, final
 
 
-def wait_for_recovery(view, menu, before, preview, *, timeout=65):
-    """Wait for ring clearance and sustained fresh game frames, without sending input."""
+def rain_visible(frame):
+    """Look for clusters of thin white vertical streaks across the plants."""
+    h, w = frame.shape[:2]
+    plot = frame[h//5:2*h//3, w//5:4*w//5]
+    b, g, r = cv2.split(plot)
+    bright = cv2.min(cv2.min(b, g), r)
+    # Remove broad highlights, then discard short glints from flies and icons.
+    narrow = cv2.morphologyEx(bright, cv2.MORPH_TOPHAT, np.ones((1, max(5, h//90)), np.uint8))
+    lines = cv2.morphologyEx((narrow >= 36).astype(np.uint8), cv2.MORPH_OPEN,
+                             np.ones((max(12, h//27), 1), np.uint8))
+    return cv2.countNonZero(lines) >= .001 * lines.size
+
+
+def wait_for_recovery(view, menu, before, preview, *, spell, timeout=65):
+    """Exclude the live cast animation before testing for sustained fresh frames."""
+    start = time.monotonic()
     disappeared = ring_clear_check(before, preview)
-    start = last = next_sample = time.monotonic()
-    previous = None
-    fresh = 0
-    samples = 0
-    next_report = start + 5
-    steady_since = None
+    # Downpour was still visible 5.6s after the click. The toolbar and
+    # moving frames can both appear while the game ignores the next spell.
+    # The guarded wait checks F8, focus and pointer ownership throughout.
+    log.info("Waiting for garden spell animation")
+    menu.wait(min(8, timeout))
+
+    def clear(frame):
+        return not (spell == "downpour" and rain_visible(frame)) and disappeared(frame)
+
     log.info("Checking garden responsiveness")
-    while time.monotonic() - start < timeout:
-        # Capture time counts toward the sampling interval on large displays.
-        menu.wait(max(.025, next_sample - time.monotonic()))
-        next_sample = time.monotonic() + .15
-        frame = view.capture()
-        now = time.monotonic()
-        if now - start >= timeout:
-            break
-        # Compare the new view with itself, since casting may turn the wizard.
-        # Duplicate frames cannot prove recovery, and camera cuts reset the check.
-        current = frame[::4, ::4]
-        change = (np.mean(cv2.absdiff(previous, current).max(axis=2) > 10)
-                  if previous is not None else 0)
-        clear = disappeared(frame)
-        samples += 1
-        if clear and now - last <= .45 and .0008 <= change <= .36:
-            if steady_since is None:
-                steady_since = now
-            fresh += 1
-            elapsed = now - steady_since
-            if elapsed >= 2 and fresh >= 8 and (fresh-1)/elapsed >= 3.5:
-                log.info("Garden responsive after %.1fs (%d fresh samples)", now-start, fresh)
-                return
-        else:
-            fresh = 0
-            steady_since = None
-        if now >= next_report:
-            log.info("Garden recovery elapsed=%.1fs samples=%d clear=%s consecutive=%d "
-                     "interval=%.3fs changed=%.4f", now-start, samples, clear, fresh, now-last, change)
-            next_report = now + 5
-        previous = current if clear else None
-        last = now
-    raise RuntimeError("Garden recovery not confirmed. No further clicks.")
+    wait_for_responsive_frames(view.capture, menu.wait, clear, start=start, timeout=timeout, clock=time.monotonic)
 
 
 def tend(steps, *, indicator=True):
@@ -199,7 +185,7 @@ def tend(steps, *, indicator=True):
             if side and ring is None:
                 raise RuntimeError(f"Garden aim unverified. Circle on the {side}. No cast issued.")
         frame, _ = cast_once(view, menu, before, bed, ring, stable, folder=diagnostics)
-        wait_for_recovery(view, menu, before, frame)
+        wait_for_recovery(view, menu, before, frame, spell=spell)
         menu.targeting = False
         log.info("Garden targeting circle cleared for %s", spell)
         cursor[1](cursor[0], .45)

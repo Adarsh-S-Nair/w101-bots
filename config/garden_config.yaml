@@ -8,57 +8,55 @@ spell_casting:
   target_x: 1750
   target_y: 530
 
-# Planted potato click configuration (for Plant All spell)
+# Legacy hover hint for status scans. Plant All finds the live plant.
 planted_potato_click:
-  # Coordinates to click on a planted potato
+  # Fallback only when the seedling template isn't visible.
   x: 2043    # X coordinate
   y: 573    # Y coordinate
 
-# Movement pattern to get to your garden
+# Play the configured walk from House Start. Only opt into "visual" for
+# a blue portal and a calibrated deck (tools.garden_stop).
+garden_navigation: timed
+
+# Adjust the keys and hold durations in seconds to reach your own plot.
 go_to_garden:
   - key: "w"          # Move forward
-    duration: 1.53     # Hold for 4.6 seconds
+    duration: 1.53
   - key: "a"          # Turn left
-    duration: 0.07     # Hold for 0.47 seconds
-  - key: "w"          # Move forward
-    duration: 3.5     # Hold for 2.5 seconds
+    duration: 0.07
+  - key: "w"          # Release before the landing finishes loading
+    duration: 1.20
+  - wait: 2.30        # Stay still instead of riding into the bed
+
+# Use small final taps only on a locally calibrated deck. No portal search.
+align_to_saved_deck: true
 
 # Garden workflow - simple sequence of actions
 garden_actions:
   # Enable/disable garden actions
   enabled: true
-  
-  # Simple list of actions to perform
-  actions:
-    - key: "space"     # Remove barrier
-      duration: 0.1
-      wait_after: 1.0
-      harvest: false   # No harvesting after removing barrier
-    - key: "w"         # Move forward
-      duration: 0.23
-      wait_after: 0.5
-      harvest: true    # Harvest after moving to first section
-    - key: "d"         # Turn right
-      duration: 0.17 
-      wait_after: 0.5
-      harvest: false   # No harvesting after turning
-    - key: "w"         # Move forward
-      duration: 0.37
-      wait_after: 0.5
-      harvest: true    # Harvest after moving to second section
-    - key: "a"         # Turn left
-      duration: 0.35
-      wait_after: 0.5
-      harvest: false   # No harvesting after turning
-    - key: "w"         # Move forward
-      duration: 0.35
-      wait_after: 0.5
-      harvest: true    # Harvest after moving to third section
-    - key: "a"         # Turn left
-      duration: 0.6
-      wait_after: 0.5
-      harvest: false   # No harvesting after turning
-    - key: "w"         # Move forward
-      duration: 0.35
-      wait_after: 0.5
-      harvest: true    # Harvest after moving to fourth section
+  # On manual Launch Gardening only, sell verified surplus seeds if short
+  # of Elder space. Recheck the count and end the visit after a sale.
+  sell_seeds: true
+  # Leave the full Elder harvest-and-replant cycle disabled.
+  elder_harvest: false
+  # Keep null for normal checks and care. The modes below replace a manual visit.
+  # inspect reads the bed and seeds.
+  # plant_one checks the same conditions and places at most one center seed.
+  # preview walks without X. harvest_only presses X on verified Elder prompts.
+  # plant_all resumes from one center plant, verifies the fill and scans a new Seedling.
+  manual_elder_mode: null
+  # Gardening's house item count with the bed bare, including the soil.
+  empty_house_items: 155
+  # Shared mounted Mature and Elder perimeter, clockwise from the front.
+  # Turn in seconds (negative = left), then move forward in seconds.
+  mature_harvest: true
+  mature_perimeter:
+    - {turn: -0.40, forward: 0.38}  # front left
+    - {turn:  0.40, forward: 0.34}  # left
+    - {turn:  0.00, forward: 0.32}  # back left
+    - {turn:  0.40, forward: 0.34}  # back
+    - {turn:  0.40, forward: 0.34}  # back right
+    - {turn:  0.40, forward: 0.34}  # right
+    - {turn:  0.00, forward: 0.32}  # front right
+    - {turn:  0.40, forward: 0.38}  # front

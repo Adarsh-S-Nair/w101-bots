@@ -56,7 +56,7 @@ def next_visit(reading):
     except (ImportError, OSError, KeyError, AttributeError, ValueError, TypeError):
         return None
     if hours and hours > 0:
-        return stage_check_at(reading.observed_at, hours)
+        return stage_check_at(reading.observed_at, hours, reading.stage)
     return None
 
 
@@ -70,6 +70,7 @@ class GardenAuto:
         # Previews and embedded/test windows have no access to real schedules.
         self.folder = folder
         self.enabled = False
+        self.quit_after_auto = False
         self.due = self.observed = self.missed_at = None
         self.reason = "off"
         self.run = None
@@ -80,6 +81,7 @@ class GardenAuto:
             try:
                 data = json.loads((folder / "schedule.json").read_text(encoding="utf-8"))
                 self.enabled = data["enabled"] is True
+                self.quit_after_auto = data.get("quit_after_auto") is True
                 if self.enabled:
                     self.reason = "paused"
                     if data.get("state") == "expired":
@@ -119,17 +121,37 @@ class GardenAuto:
             self.due = None  # Enabling the toggle never fires an old visit.
         self.observed = reading.observed_at if self.due else None
         self.reason = "armed" if self.due else reason if enabled else "off"
+        self._save()
+        self.record("auto." + self.reason, due=local_time(self.due) if self.due else None)
+
+    def refresh_mature_visit(self, reading):
+        """Bring an older Elder-only plan forward without reviving a paused or missed run."""
+        if (self.reason != "armed" or not self.due or not reading or reading.stage != "Mature"
+                or reading.observed_at != self.observed):
+            return
+        due = next_visit(reading)
+        if due and time.time() < due < self.due:
+            self.set_plan(True, reading)
+
+    def set_quit_after_auto(self, enabled):
+        """Change the exit preference without rearming or moving a visit."""
+        if not self.enabled or self.run:
+            return
+        self.quit_after_auto = enabled is True
+        self._save()
+
+    def _save(self):
         if self.folder:
             try:
                 self.folder.mkdir(parents=True, exist_ok=True)
                 path = self.folder / "schedule.json"
                 temp = path.with_suffix(".tmp")
-                temp.write_text(json.dumps(dict(enabled=enabled, due=self.due, observed=self.observed,
+                temp.write_text(json.dumps(dict(enabled=self.enabled, quit_after_auto=self.quit_after_auto,
+                                                due=self.due, observed=self.observed,
                                                 state=self.reason, missed_at=self.missed_at)), encoding="utf-8")
                 temp.replace(path)
             except OSError:
                 self.due, self.enabled, self.reason = None, False, "storage"
-        self.record("auto." + self.reason, due=local_time(self.due) if self.due else None)
 
     def pending(self, now):
         """Confirm the launcher is still polling without writing a line every tick."""

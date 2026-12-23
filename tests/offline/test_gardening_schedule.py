@@ -45,6 +45,30 @@ class GardenScheduleTests(unittest.TestCase):
         self.assertEqual(status["execution_stats"]["successful_executions"], 1)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_mature_visit_is_daily_without_overwriting_elder_estimate(self):
+        observed = datetime.now()
+        run = self.tracker.start_execution()
+        plant = dict(current_stage="mature", next_stage="elder", progress=2,
+                     time_to_next_hours=69.95, observed_at=observed.timestamp())
+        self.tracker.complete_execution(run["execution_id"], plant_data=plant)
+        self.tracker.reload_tracking_data()
+        self.assertEqual(self.tracker.get_next_run_time(), datetime.fromtimestamp(observed.timestamp()+86400))
+        self.assertEqual(self.tracker.tracking_data["last_execution"]["time_to_next"]["hours"], 69.95)
+
+    def test_review_succeeds_without_overwriting_visit_or_schedule(self):
+        run = self.tracker.start_execution()
+        saved = self.tracker.complete_execution(run["execution_id"], plant_data={"time_to_next_hours": 8})
+        path = Path(self.tracker.tracking_file)
+        original = path.read_bytes()
+        for reason in ("elder_review", "seed_sale", "seed_review"):
+            run = self.tracker.start_execution()
+            result = self.tracker.complete_execution(run["execution_id"], success=True,
+                                                     execution_summary={"paused": reason})
+            self.assertTrue(result["success"])
+            self.assertEqual(result["status"], "paused")
+            self.assertEqual(self.tracker.get_next_run_time(), saved["next_run_time"])
+            self.assertEqual(path.read_bytes(), original)
+
     def test_due_time_and_legacy_records(self):
         past = datetime.now() - timedelta(hours=1)
         future = datetime.now() + timedelta(hours=1)

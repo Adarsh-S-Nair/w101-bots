@@ -9,6 +9,7 @@ class NavigationGame(FocusedGame):
     """Only the map, forward and turning keys are available to navigation."""
 
     stopped_message = "Navigation stopped."
+    allowed_keys = ("m", "w", "a", "d")
     clock = staticmethod(time.monotonic)
     _forward = False
 
@@ -23,7 +24,7 @@ class NavigationGame(FocusedGame):
         import win32api
         import win32con
 
-        if key not in ("m", "w", "a", "d"):
+        if key not in self.allowed_keys:
             raise ValueError("Invalid navigation input")
         keys = (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT, win32con.VK_LWIN,
                 win32con.VK_RWIN, *map(ord, "MWASD"))

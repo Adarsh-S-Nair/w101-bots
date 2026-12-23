@@ -72,10 +72,15 @@ def parse_tooltip(text, template_likes=()):
             pests = "None currently"
         elif re.search(r"^pests? (?:rank|fly swarm|aphids?|slugs?|weevils?|spider mites?|gnats?|present)\b", line):
             pests = "Present"
-        target = re.search(r"\b(?:to|until|next stage) (young|mature|elder)\b", line)
+        # OCR can join the whole heading, e.g. "PROGRESS TOELDER".
+        # The labelled stage is the destination even when the spaces vanish.
+        target = re.search(r"\b(?:progress *to *|to |until |next stage )(young|mature|elder)\b", line)
         if target:
             targets.add(NEXT[target[1]])
             line = line[:target.start()]
+        elif line.startswith("progress"):
+            # A damaged heading like "Progress ... Elder" isn't proof of Elder.
+            continue
         for stage in STAGES:
             if re.search(r"\b" + stage.lower() + r"\b", line):
                 stages.add(stage)
@@ -133,7 +138,15 @@ def _growth_percent(panel):
     inset = round(h * 0.15)
     bar = hsv[y+h//3:y+2*h//3, x+inset:x+w-inset]
     green = cv2.inRange(bar, (40, 65, 45), (95, 255, 255)).mean(axis=0) > 120
-    if not green.any() or np.argmax(green) > 2:
+    if not green.any():
+        # An unfilled track has a shaded tan interior. Do not turn a
+        # missing, black, obscured or solid gold bar into a fresh timer.
+        track = cv2.inRange(bar, (12, 65, 90), (26, 160, 195))
+        light = bar[:, :, 2].mean(axis=1)
+        if np.mean(track > 0) >= .95 and np.ptp(light) >= 8:
+            return 0
+        return None
+    if np.argmax(green) > 2:
         return None
     if np.count_nonzero(np.diff(green)) > 2:
         return None
@@ -200,7 +213,7 @@ def read_plant(frame, *, stats=None):
             if not 0.015 < np.mean(gray < 85) < 0.55 or np.mean(gray > 125) < 0.35:
                 continue
             stats.panels += 1
-        best, best_score, likes = None, 0, None
+        best, best_score, likes = None, (), None
         for text in _panel_text(gray, mode):
             if not re.search(r"cou[cg]h[^a-z]+potato", text.lower()):
                 continue
@@ -214,11 +227,13 @@ def read_plant(frame, *, stats=None):
             if reading.stage in STAGES[:-1] and "progress" in text.lower():
                 reading = replace(reading, progress=_growth_percent(panel))
             # Keep a single, independently verified pass. Don't merge contradictory text.
-            score = sum(map(bool, (reading.stage, reading.condition, reading.needs,
-                                   reading.pests, reading.likes, reading.dislikes)))
+            score = (sum(map(bool, (reading.stage, reading.condition, reading.needs,
+                                    reading.pests, reading.likes, reading.dislikes))),
+                     reading.progress is not None, len(reading.likes) + len(reading.dislikes))
             if score > best_score:
                 best, best_score = reading, score
-            if reading.stage and reading.needs and reading.pests:
+            if (reading.stage and reading.needs and reading.pests
+                    and (reading.progress is not None or reading.stage == "Elder" or reading.condition)):
                 break
         if best:
             return best

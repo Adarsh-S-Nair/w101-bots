@@ -49,14 +49,14 @@ def _exclude_banners(hsv, colors, size):
     return count
 
 
-def _rim_edge(rim, direction, size):
+def _rim_edge(rim, direction, size, *, top_margin=0):
     """Measure the outer edge of a supported patch of soil beside the planks."""
     # Slicing the search band can leave a single pixel of a distant object.
     # Apply the area and depth checks to each patch before choosing an edge.
     _, labels, stats, _ = cv2.connectedComponentsWithStats(rim.astype(np.uint8))
     edges = []
-    for i, (x, _, width, height, area) in enumerate(stats[1:], 1):
-        if area < size*size or height < size:
+    for i, (x, y, width, height, area) in enumerate(stats[1:], 1):
+        if area < size*size or height < size or y+height < top_margin+size:
             continue
         depth = min(width, size)
         start = x if direction < 0 else x + width - depth
@@ -142,9 +142,12 @@ def _covered_bed(hsv, soil, size, diagnostics=None):
     # TVs and bright effects can split the outer couches from the main group.
     # Bridge horizontal gaps only. Validate the original colors and both soil
     # edges below, without filling the gap between the plants and the HUD.
-    canopy = cv2.morphologyEx(canopy, cv2.MORPH_CLOSE, np.ones((1, 4*size+1), np.uint8))
+    # A moving TV can leave a 105 px gap in a 960 px tall crop.
+    canopy = cv2.morphologyEx(canopy, cv2.MORPH_CLOSE, np.ones((1, 6*size+1), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(canopy)
     groups = [i for i in range(1, len(stats)) if stats[i, 4] > .035*w*h]
+    if diagnostics is not None:
+        diagnostics["canopy_groups"] = len(groups)
     if len(groups) != 1:
         return None
     group = groups[0]
@@ -160,22 +163,43 @@ def _covered_bed(hsv, soil, size, diagnostics=None):
     trim = int(broad[0])
     y += trim
     height -= trim
+    aspect = width / height
     if diagnostics is not None:
-        diagnostics.update(canopy_top=y, trimmed_top=trim, edge_margin=span)
-    if (min(x, w-x-width, y, h-bottom) < span or not 1.9 < width/height < 3.1):
+        diagnostics.update(canopy_top=y, trimmed_top=trim, edge_margin=span,
+                           canopy_aspect=round(aspect, 2))
+    if min(x, w-x-width, y, h-bottom) < span or not 1.9 < aspect < 3.35:
         return None
-    # Require both halves to show blue upholstery below the orange heads.
+    # Effects and hats can hide more heads on one side. Keep the overall
+    # orange requirement and require a distinct patch on a sparse side.
+    heads = hair[y:y+height//2, x:x+width]
+    if np.mean(heads) < 24:
+        return None
+    needs_curve = False
     for start in (x, x + width//2):
         side = slice(start, start + width//2)
-        if (np.mean(blue[y+height//3:bottom, side]) < 32
-                or np.mean(hair[y:y+height//2, side]) < 24):
+        orange = hair[y:y+height//2, side]
+        density = np.mean(orange)
+        upholstery = np.mean(blue[y+height//3:bottom, side])
+        if upholstery < 32 or density < 9:
             return None
+        # Turning can put the HUD and glow over the outer heads. Accept a
+        # sparse side only with strong couch color and a fitted soil curve.
+        if density < 12:
+            if upholstery < 48:
+                return None
+            needs_curve = True
+        if density < 24:
+            areas = cv2.connectedComponentsWithStats(orange)[2][1:, cv2.CC_STAT_AREA]
+            if areas.max() < .02 * orange.size:
+                return None
 
     # Each outside rim must have exposed soil directly against the wooden deck.
     # Search locally so a foreground fence cannot define either side of the plot.
     wood = cv2.inRange(hsv, (9, 158, 45), (24, 255, 245))
     planks = cv2.blur(wood, (span, size)) > 160
-    band = slice(y + round(.62*height), bottom)
+    # A slight turn raises one side of the rim. Include one more kernel
+    # above the band, while still requiring support inside the original band.
+    band = slice(y + round(.62*height) - size, bottom)
     edges = []
     # From an angle the couches overhang the soil. Look farther under
     # them without extending the search outward onto the deck.
@@ -185,7 +209,7 @@ def _covered_bed(hsv, soil, size, diagnostics=None):
         lo, hi = max(span, outer-before), min(w-span, outer+after)
         offset = direction*span
         rim = soil[band, lo:hi] & planks[band, lo+offset:hi+offset]
-        end = _rim_edge(rim, direction, size)
+        end = _rim_edge(rim, direction, size, top_margin=size)
         if diagnostics is not None:
             side = "left" if direction < 0 else "right"
             diagnostics[f"{side}_rim"] = lo + end if end is not None else None
@@ -198,15 +222,24 @@ def _covered_bed(hsv, soil, size, diagnostics=None):
         return None
     # In the Gardening camera the exposed front rim is about 17% of a bed
     # width below the aim point. Check for soil on both sides of the wizard.
-    for start in (left + spread//5, right - spread//3):
-        if np.mean(soil[bottom-2*size:bottom+size, start:start+spread//7]) < .1:
-            return None
+    # A TV or pet label can cover one of these two small sampling windows
+    # even though the curved soil/deck boundary is visible on both sides.
+    visible = sum(np.mean(soil[bottom-2*size:bottom+size, start:start+spread//7]) >= .1
+                  for start in (left + spread//5, right - spread//3))
+    if diagnostics is not None:
+        diagnostics["front_windows"] = int(visible)
+    if not visible:
+        return None
     cx = (left + right)//2
     radius = round(.51*spread)
     depth = round(.16*spread)
     shift = _fit_front_rim(soil, planks, size, cx, bottom, spread, radius, depth)
     if diagnostics is not None:
         diagnostics["front_rim_shift"] = shift
+    # Glow can shorten the visible canopy. Require a curved soil boundary
+    # on both sides before accepting an unusually wide silhouette.
+    if (needs_curve or aspect >= 3.1 or visible < 2) and shift is None:
+        return None
     if shift is not None:
         cx += shift[0]
         bottom += shift[1]
@@ -239,11 +272,49 @@ def _separate_fence(patch, size):
     return None
 
 
+def _soil_pixels(hsv):
+    return cv2.inRange(hsv, (12, 78, 53), (32, 161, 165))
+
+
+def bare_soil(view, *, diagnostics=None):
+    """Require a visible bed and exposed soil across its interior at the farm stop."""
+    bed = find_bed(view, diagnostics=diagnostics)
+    if bed is None or bed.estimated:
+        return False
+    h, w = view.shape[:2]
+    if diagnostics is not None:
+        diagnostics.update(center=bed.center, bed_size=(bed.width, bed.height))
+    if (not .42*w < bed.width < .60*w or not .29*h < bed.height < .52*h
+            or abs(bed.center[0]-w/2) > .1*w):
+        return False
+    interior = np.zeros((h, w), np.uint8)
+    cv2.fillConvexPoly(interior, bed.outline, 255)
+    # Exclude plank gaps along the scalloped rim and the wizard's hat.
+    margin = round(.045*h) | 1
+    interior = cv2.erode(interior, np.ones((margin, margin), np.uint8))
+    interior[round(.51*h):, round(.455*w):round(.545*w)] = 0
+    soil = _soil_pixels(cv2.cvtColor(view, cv2.COLOR_BGR2HSV))
+    visible = interior != 0
+    coverage = visible.mean()
+    fraction = np.count_nonzero(soil[visible]) / max(1, visible.sum())
+    if diagnostics is not None:
+        diagnostics.update(visible=round(float(coverage), 4), soil=round(float(fraction), 4))
+    if coverage < .075 or fraction < .96:
+        return False
+    # A lone plant may be too small to affect the overall fraction.
+    gaps = cv2.connectedComponentsWithStats((visible & (soil == 0)).astype(np.uint8))[2]
+    largest = int(gaps[1:, 4].max(initial=0))
+    limit = .004*bed.width*bed.height
+    if diagnostics is not None:
+        diagnostics.update(largest_gap=largest, gap_limit=round(limit))
+    return largest <= limit
+
+
 def find_bed(view, *, diagnostics=None):
     """Find the broad, less saturated soil patch surrounded by orange planks (BGR)."""
     h, w = view.shape[:2]
     hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
-    soil = cv2.inRange(hsv, (12, 78, 53), (32, 161, 165))
+    soil = _soil_pixels(hsv)
     # An odd kernel keeps both the blur and the opening centered when mirrored.
     size = max(7, round(h * .024)) | 1
     mask = (cv2.blur(soil, (size, size)) > 86).astype('uint8')

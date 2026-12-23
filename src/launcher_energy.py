@@ -5,7 +5,22 @@ import time
 from PySide6.QtCore import QObject, Signal
 
 from src.energy import Energy, Gear
+from src.pet_builds import pet_energy
+from src.training_forecast import milestones, recent_gains
 from src.utils.character_stats import Balances
+
+
+def training_reminder(forecast, current, now):
+    """Allow one refill interval to start training before the trainee's cap."""
+    if not forecast["pet"].get("runsNow") or not forecast["enabled"]:
+        return None
+    full = forecast["fullAt"]
+    if forecast.get("youngCheck", forecast["due"]) <= (full or now):
+        return None  # Recalculate after the earlier garden visit.
+    deadline = full - forecast["rate"] if full else None
+    return dict(by=deadline if deadline and deadline > now else None,
+                fullAt=full, excess=max(0, current - forecast["cap"]),
+                soon=not full or full - now <= 3600)
 
 
 class EnergyMonitor(QObject):
@@ -19,6 +34,7 @@ class EnergyMonitor(QObject):
         self.state = Energy()
         self.last_exit = None
         self.gear = Gear()
+        self.energy_pet = None
         self.gear_warning = ""
         self.saved_at = 0
         self.warning = self.error = ""
@@ -44,10 +60,18 @@ class EnergyMonitor(QObject):
         if self.state.seen != self.saved_at:
             self.store(self.state)
 
-    def update_plan(self, panel, due, action=None, reading=None):
+    def update_plan(self, panel, due, action=None, reading=None, sets=()):
         self.due = due
         self.garden_action = action
         self.reading = reading
+        # The saved energy maximum is for Ctrl+3. Its eighth item is the pet,
+        # even if the player has already swapped to the training pet.
+        self.energy_pet = None
+        if len(sets) >= 3:
+            name = sets[2]["items"][7].casefold()
+            matches = [p for p in panel.library.pets if p.name.casefold() == name]
+            if len(matches) == 1:
+                self.energy_pet = matches[0]
         goal = panel.original if panel.original in panel.builds else next(iter(panel.builds), None)
         plan = panel.library.breeding_plan(project=goal) if goal and not panel.read_error else None
         pet = plan.parent.pet if plan and plan.route == "train" else None
@@ -70,10 +94,29 @@ class EnergyMonitor(QObject):
         if cap and self.state.value > cap:
             warning = warning or "Energy exceeds this maximum. Check your gear selection."
             cap = 0
-        projected = replace(self.state, cap=cap).forecast(due, pet, xp, target=target, action=action,
-                                                         reading=reading)
+        now = int(time.time())
+        state = replace(self.state, cap=cap)
+        projected = state.forecast(due, pet, xp, now, target=target, action=action, reading=reading)
+        forecast = projected
+        if cap and self.gear.active == "energy" and self.energy_pet and projected["pet"]:
+            # Losing capacity only discards the overflow. Never deduct the
+            # bonus again from a HUD reading already below the new ceiling.
+            limit = cap - pet_energy(self.energy_pet) + pet_energy(pet)
+            if 0 < limit < cap:
+                switched = replace(state, cap=limit, value=min(state.value, limit))
+                forecast = switched.forecast(due, pet, xp, now, target=target, action=action, reading=reading)
+                projected["pet"] = forecast["pet"]
+                projected["pet"].update(available=forecast["current"], cap=limit,
+                                        short=forecast.get("short", 0))
+                if "spendable" in forecast:
+                    projected["spendable"] = forecast["spendable"]
         if self.skip_pending:
             projected["live"] = False
+        elif projected["pet"] and not warning:
+            projected["pet"]["reminder"] = training_reminder(forecast, projected["current"], now)
+            if reading and "spendable" in forecast and self.enabled:
+                samples = recent_gains(self.path.parent, pet) if self.path else ()
+                projected["pet"]["milestones"] = milestones(forecast, reading, pet, now, samples)
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
 

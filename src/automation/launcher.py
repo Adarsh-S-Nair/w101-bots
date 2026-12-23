@@ -10,7 +10,8 @@ from src.core.action_result import ActionResult
 from src.core.element import ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils import mouse
 from src.utils.logger import logger
-from src.utils.game_login import GameLogin, UnverifiedForm, launcher_window
+from src.utils.game_login import GameLogin, UnverifiedForm, launcher_window, trusted_launcher_pid
+from src.utils.game_session import detect_game
 from src.constants import AssetPaths
 from config import config
 
@@ -68,15 +69,43 @@ class LauncherAutomation(AutomationBase):
     def wait_for_launcher(self, timeout: float = 30.0, *, signed_in=None) -> ActionResult:
         """Wait for the launcher to fully load"""
         logger.info(f"Waiting for launcher to load (timeout: {timeout}s)")
-        
+
         deadline = time.monotonic() + timeout
+        requested = set()
+        failure = "Game login form unverified"
         while time.monotonic() < deadline:
-            if signed_in and signed_in():
-                return ActionResult.success_result("Game launcher signed in", data={"signed_in": True})
-            if self.is_launcher_ready():
-                return ActionResult.success_result("Launcher loaded successfully")
+            self.check_cancel()
+            window = launcher_window(config.LAUNCHER_PATH)
+            if window:
+                if signed_in and signed_in():
+                    return ActionResult.success_result("Game launcher signed in", data={"signed_in": True})
+                if self.is_launcher_ready(window):
+                    return ActionResult.success_result("Launcher loaded successfully")
+                failure = "Game password field not found"
+            elif self.launcher_process is not None:
+                failure = self._recover_startup_focus(requested)
+            else:
+                failure = "Wizard101 window unavailable"
             time.sleep(0.5)
-        return ActionResult.failure_result("Game login form unverified")
+        return ActionResult.failure_result(failure)
+
+    @staticmethod
+    def _recover_startup_focus(requested):
+        """A background start can hand off to a different patcher PID without giving it focus."""
+        from src.garden_auto import desktop_blocker
+
+        session = detect_game()
+        if session.kind == "multiple":
+            return "Multiple Wizard101 sessions detected"
+        if session.kind != "launcher":
+            return "Wizard101 launcher not detected"
+        if not trusted_launcher_pid(session.pid, config.LAUNCHER_PATH):
+            return "Wizard101 launcher identity unverified"
+        # Never click through another application or interrupt a returning user.
+        # A request isn't proof of focus. Only the next poll can accept the form.
+        if not desktop_blocker() and session.request_foreground(requested):
+            logger.info("Requested Wizard101 launcher focus")
+        return "Wizard101 window unavailable"
 
     def click_play_button(self) -> ActionResult:
         """Click the play button to start the game"""
@@ -127,18 +156,9 @@ class LauncherAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Failed to unfocus fields", error=e)
     
-    def is_launcher_ready(self) -> bool:
+    def is_launcher_ready(self, window=None) -> bool:
         """Wait for a matching field in either initial focus state."""
         try:
-            return bool(GameLogin(config, self.ui_detector).password_field())
+            return bool(GameLogin(config, self.ui_detector, window).password_field())
         except UnverifiedForm:
             return False
-
-    def close(self):
-        """Clean up and close the launcher"""
-        if self.launcher_process:
-            try:
-                self.launcher_process.terminate()
-                logger.info("Launcher process terminated")
-            except Exception as e:
-                logger.error(f"Failed to terminate launcher: {e}")

@@ -258,6 +258,33 @@ class WindowTests(unittest.TestCase):
         controls["close"].click()
         self.assertFalse(w.isVisible())
 
+    def test_back_from_each_section_returns_home_without_starting_a_worker(self):
+        w = self.window
+        for section in ("Trivia", "Gardening", "Farming", "Pets", "Gear"):
+            w.select(section)
+            self.assertTrue(w.back.isVisible())
+            self.assertEqual(w.heading.text(), "PvE" if section == "Farming" else section)
+            w.back.click()
+            self.assertEqual(w.bot, "home")
+            self.assertTrue(w.back.isHidden())
+        self.start_process.assert_not_called()
+
+    def test_title_highlight_reverses_without_moving_the_button(self):
+        w = self.window
+        close = w.bar.controls["close"]
+        bounds = close.geometry()
+        normal = close.grab().toImage()
+        close.highlight(True)
+        close.sweep.setCurrentTime(close.sweep.duration() // 2)
+        self.assertAlmostEqual(close.progress(), .5, places=2)
+        self.assertNotEqual(close.grab().toImage(), normal)
+        self.assertEqual(close.geometry(), bounds)
+        close.highlight(False)
+        self.assertAlmostEqual(close.progress(), .5, places=2)
+        close.sweep.setCurrentTime(close.sweep.duration())
+        self.assertEqual(close.grab().toImage(), normal)
+        self.assertEqual(close.geometry(), bounds)
+
     def test_entry_point_acquires_and_releases_real_launcher_lock(self):
         import launcher
         from PySide6.QtCore import QLockFile
@@ -318,7 +345,8 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(lib.selected, pet)
         self.assertTrue(w.back.isVisible())
         w.back.click()
-        self.assertFalse(w.back.isVisible())
+        self.assertTrue(w.back.isVisible())
+        self.assertEqual(w.bot, "pets")
         self.assertIsNone(lib.selected)
         self.assertIsNone(lib.worker)
         self.start_process.assert_not_called()
@@ -336,7 +364,7 @@ class WindowTests(unittest.TestCase):
         bar = lib.view.verticalScrollBar()
         bar.setValue(360)
         for go_back in (w.back.click, w.escape_panel):
-            self.assertTrue(w.back.isHidden())
+            self.assertTrue(w.back.isVisible())
             lib.view.widget().findChildren(QPushButton, "petTile")[9].click()
             self.assertTrue(w.back.isVisible())
             self.assertTrue(w.escape.isEnabled())
@@ -345,7 +373,9 @@ class WindowTests(unittest.TestCase):
             self.app.processEvents()
             self.assertIsNone(lib.selected)
             self.assertEqual(bar.value(), 360)
-            self.assertFalse(w.escape.isEnabled())
+            self.assertTrue(w.escape.isEnabled())
+        w.escape_panel()
+        self.assertEqual(w.bot, "home")
 
     def test_pet_scan_saves_only_the_portrait_and_shows_talent_dots(self):
         from base64 import b64encode
@@ -517,6 +547,7 @@ class WindowTests(unittest.TestCase):
         w = self.window
         w.select("Pets")
         p = w.pets
+        p.switch("Goal")
         self.addCleanup(p.show_build, p.original)
         field = p.choices[0]
         self.assertIs(p.icons[0].parentWidget(), field)
@@ -548,6 +579,8 @@ class WindowTests(unittest.TestCase):
         w = self.window
         w.select("Pets")
         p = w.pets
+        self.assertEqual(p.page, "Guide")
+        p.switch("Goal")
         self.addCleanup(p.show_build, EXAMPLE)
         self.assertTrue(p.isVisible())
         self.assertFalse(w.action.isVisible())
@@ -568,6 +601,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(p.open.isVisible())
         self.assertTrue(w.action.isVisible())
         w.select("Pets")
+        self.assertEqual(p.page, "Goal")
         self.assertEqual(p.caps[0].value(), 220)
         p.fill_caps()
         self.assertEqual(p.build().caps, MAX_CAPS)
@@ -703,7 +737,13 @@ class WindowTests(unittest.TestCase):
             def sample(offset):
                 return image.pixelColor(round((shell.center().x()) * scale),
                                         round((shell.bottom() + offset) * scale))
-            self.assertEqual(sample(0).name(), w.colors["surface"])
+            rim = sample(-1)
+            self.assertEqual(rim.alpha(), 255)
+            self.assertGreater(rim.red(), rim.blue() + 50)
+            # The title bar is solid. The lower edge includes the star chart.
+            header = image.pixelColor(round(shell.center().x() * scale), round((shell.top() + 4) * scale))
+            self.assertEqual(header.name(), w.colors["surface"])
+            self.assertEqual(sample(-4).alpha(), 255)
             self.assertGreater(sample(2).alpha(), sample(9).alpha())
             self.assertLess(sample(2).alpha(), 255)
 
@@ -846,7 +886,7 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(w.isHidden())
                 self.assertFalse(w.isMinimized())
                 self.assertTrue(panel.timer.isActive())
-                self.assertEqual(panel.title.text(), bot)
+                self.assertEqual(panel.title.text(), "PvE" if bot == "Farming" else bot)
                 for flag in (Qt.WindowTransparentForInput, Qt.WindowStaysOnTopHint, Qt.WindowDoesNotAcceptFocus):
                     self.assertTrue(panel.windowFlags() & flag)
                 w.output.put("Waiting for original Wizard101 launcher focus")
@@ -878,6 +918,45 @@ class WindowTests(unittest.TestCase):
             w.output.put(None)
             w.poll()
             self.assertTrue(w.isVisible())
+            self.assertTrue(w.game_monitor.isHidden())
+            self.assertFalse(w.game_monitor.notice_timer.isActive())
+
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_failed_run_keeps_specific_reason_on_widget_and_activity(self, exclude):
+        w = self.window
+        w.select("Gardening")
+        w.action.click()
+        w.output.put("[W101:ERROR:movement_automation:93] Failed to navigate to garden: "
+                     "No stable match on both sides of the deck. Stopped in place.")
+        w.output.put("[W101:ERROR:bot_framework:180] Custom module failed with private data")
+        w.output.put(None)
+        self.process.poll.return_value = 1
+        w.poll()
+        panel = w.game_monitor
+        self.assertTrue(panel.isVisible())
+        self.assertTrue(panel.stop_hint.isHidden())
+        self.assertFalse(panel.timer.isActive())
+        self.assertTrue(panel.notice_timer.isActive())
+        self.assertEqual(panel.notice_timer.interval(), 10000)
+        self.assertEqual(panel.title.text(), "Gardening failed")
+        self.assertIn("verify the garden deck", panel.detail.text())
+        self.assertIn("Stopped before checking plants", panel.detail.text())
+        self.assertEqual(panel.detail.text(), w.description.text())
+        report = json.loads(w.log.history[-1])
+        self.assertEqual(report["level"], "error")
+        self.assertIn("exit 1", report["detail"])
+        self.assertIn(panel.detail.text(), report["detail"])
+        self.assertNotIn("private data", report["detail"])
+        self.process.poll.return_value = None
+        w.action.click()
+        self.assertFalse(panel.notice_timer.isActive())
+        self.assertTrue(panel.timer.isActive())
+        self.assertTrue(panel.stop_hint.isVisible())
+        w.output.put(None)
+        self.process.poll.return_value = 3
+        w.poll()
+        self.assertIn("code 3", panel.detail.text())
+        self.assertNotIn("deck", panel.detail.text())
 
     def test_gardening_status_replaces_mode_and_rechecks_on_launch(self):
         from src.utils.game_session import GameSession
@@ -920,15 +999,13 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(w.schedule.blocker, "busy")
             self.assertEqual(w.schedule.due, due)
             self.start_process.assert_not_called()
-            w.debug.back.click()
+            w.back.click()
             self.assertTrue(w.action.isVisible())
             self.assertTrue(w.game_timer.isActive())
+            w.auto_switch.click()
             w.debug_button.click()
             w.bar.controls["close"].click()
-            self.assertTrue(w.isVisible())
-            self.assertTrue(w.debug.isHidden())
-            self.assertEqual(w.bot, "gardening")
-            w.auto_switch.click()
+            self.assertFalse(w.isVisible())
 
     def test_mock_activity_survives_failure_before_first_preview(self):
         w = self.window
@@ -955,7 +1032,7 @@ class WindowTests(unittest.TestCase):
             entries = [json.loads(entry) for entry in d.log.history]
             self.assertEqual([e["title"] for e in entries], ["Starting mock cycle", "Bed found", "Icon changed"])
             self.assertEqual(entries[-1]["level"], "error")
-            d.back.click()
+            w.back.click()
             d.log.clear()
             d.cycle.setChecked(False)
             self.assertTrue(w.mock_log.isVisible())
@@ -995,6 +1072,149 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(d.next_spell.isHidden())
             self.assertEqual(d.start.text(), "Start aim test")
         self.start_process.assert_not_called()
+
+    def test_elder_check_shows_success_and_explains_why_harvest_stopped(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        w.action.click()
+        w.output.put("Garden backpack 100/180 required=69")
+        w.output.put("[W101:INFO:gardening_automation:87] Elder preview complete with sufficient backpack space")
+        w.output.put(None)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Elder check passed", "success"))
+        self.assertIn("Elder harvesting is disabled", w.description.text())
+        end = json.loads(w.log.history[-1])
+        self.assertEqual(end["level"], "success")
+        self.assertEqual(end["detail"], w.description.text())
+
+    def test_elder_route_reports_prompt_coverage_without_reporting_a_harvest(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        for hits, level in ((8, "success"), (7, "warning")):
+            self.process.poll.return_value = None
+            w.action.click()
+            w.output.put(f"[W101:INFO:gardening_automation:84] Elder walk complete prompts={hits} stops=8")
+            w.output.put(None)
+            self.process.poll.return_value = 0
+            w.poll()
+            self.assertEqual(w.current_status, (f"Elder prompt at {hits}/8 stops", level))
+            self.assertIn("No X presses", w.description.text())
+
+    def test_inspection_shows_verified_counts_and_planting_disabled(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        w.action.click()
+        w.output.put("Garden inspection empty=True seeds=69 target=69 energy=261 cost=138")
+        w.output.put(None)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Plot looks empty · 69/69 seeds", "success"))
+        self.assertIn("261 energy available, 138 needed", w.description.text())
+        self.assertIn("Planting is disabled", w.description.text())
+
+    @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
+    def test_single_planting_displays_confirmed_result_or_warning(self, exclude):
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        for result, level, detail in (("verified items=156/250 seeds=68", "success", "68 seeds left"),
+                                      ("placement unconfirmed items=155/250 seeds=69 expected=156/250 remaining=68",
+                                       "warning", "69 seeds, house items 155/250")):
+            self.process.poll.return_value = None
+            w.action.click()
+            w.output.put("First seed check empty=True seeds=69 target=69 energy=261 cost=138")
+            w.output.put("First seed placement clicked")
+            w.output.put("First seed " + result)
+            w.output.put(None)
+            self.process.poll.return_value = 0
+            w.poll()
+            self.assertEqual(w.current_status[1], level)
+            self.assertIn(detail, w.description.text())
+            panel = w.game_monitor
+            self.assertTrue(panel.isVisible())
+            self.assertTrue(panel.notice_timer.isActive())
+            self.assertEqual(panel.title.text(), "Gardening succeeded" if level == "success" else "Gardening warning")
+            self.assertIn(detail, panel.detail.text())
+            self.assertIn("Plant All" if level == "success" else "Check the soil", panel.detail.text())
+            self.assertEqual(panel.notice_timer.interval(), 6000 if level == "success" else 10000)
+            panel.notice_timer.timeout.emit()
+            self.assertTrue(panel.isHidden())
+            self.assertIn(detail, json.loads(w.log.history[-1])["detail"])
+
+    def test_plant_all_replaces_mature_timer_with_observed_seedling(self):
+        from src.garden_status import PlantReading, growth_estimate
+        from src.utils.game_session import GameSession
+        self.detect.return_value = GameSession("client", 44)
+        w = self.window
+        old = PlantReading(100, "Mature", progress=92)
+        self.plants.return_value = [old]
+        w.select("Gardening")
+        w.action.click()
+        fresh = PlantReading(125, "Seedling", progress=0, likes=("This house",))
+        self.plants.return_value = [fresh, old]
+        for line in ("Plant All verified items=224/250 planted=68", "Garden scan waiting",
+                     "Garden scan saved", "Plant All seedling timer updated", None):
+            w.output.put(line)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Plant All · Seedling", "success"))
+        self.assertEqual(w.garden.stage.text(), "Seedling")
+        self.assertEqual(w.garden.records, [fresh, old])
+        self.assertEqual(w.garden.deadline, 125 + growth_estimate(fresh).hours * 3600)
+        self.assertEqual(w.garden.elder_deadline, 125 + growth_estimate(fresh).elder_hours * 3600)
+        self.assertIn("Growth timer updated", w.description.text())
+
+    def test_closing_warning_survives_saved_plant_all_status(self):
+        from src.utils.game_session import GameSession
+        self.detect.return_value = GameSession("client", 44)
+        w = self.window
+        w.select("Gardening")
+        w.action.click()
+        for line in ("Plant All verified items=224/250 planted=68", "Garden scan saved",
+                     "Garden menu close unconfirmed (RuntimeError)", "Plant All seedling timer updated", None):
+            w.output.put(line)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Plant All · Seedling", "warning"))
+        self.assertIn("Growth timer updated", w.description.text())
+        self.assertIn("Wizard101 was left open", w.description.text())
+        self.assertFalse(w.garden.scan_missed)
+
+    def test_failed_seedling_scan_reports_verified_fill_and_warning(self):
+        from src.utils.game_session import GameSession
+        self.detect.return_value = GameSession("client", 44)
+        w = self.window
+        w.select("Gardening")
+        w.action.click()
+        for line in ("Plant All verified items=224/250 planted=68", "Garden scan seedling", None):
+            w.output.put(line)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Plant All · 68 more planted", "warning"))
+        self.assertIn("Previous reading kept", w.description.text())
+        self.assertTrue(w.garden.scan_missed)
+
+    def test_harvest_only_ends_with_attempt_count_and_replant_paused(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        w.action.click()
+        w.output.put("Elder harvest stop 0: 14 X presses")
+        w.output.put("Elder harvest pass ended presses=65")
+        w.output.put(None)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertEqual(w.current_status, ("Elder pass · 65 X presses", "info"))
+        self.assertIn("Stopped before replanting", w.description.text())
 
     def test_garden_auto_updates_preferences_and_history(self):
         from src.garden_status import PlantReading
@@ -1160,6 +1380,14 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(g.remaining.isHidden())
             self.assertEqual(g.growth.percent, 58.14)
             self.assertEqual(g.stage.text(), "Mature")
+            self.assertEqual(g.check_at, now.return_value + 86400)
+            now.return_value = g.check_at
+            g.tick()
+            self.assertEqual(g.next_check.text(), "Now · Check Mature plants")
+            self.assertEqual(g.elder_remaining.text(), "3d 12:00:00")
+            g.load([PlantReading(now.return_value, "Mature", progress=95,
+                                 needs=("None currently",), pests="None currently")])
+            self.assertAlmostEqual(g.check_at, now.return_value + 11.3 * 3600)
             now.return_value = g.check_at
             g.tick()
             self.assertEqual(g.note.text(), "Elder estimate elapsed")
@@ -1239,7 +1467,12 @@ class WindowTests(unittest.TestCase):
                                   needs=("None currently",), pests="None currently")
             self.plants.return_value = [sample]
             w.select("Gardening")
+            self.assertTrue(w.quit_row.isHidden())
             w.auto_switch.click()
+            self.assertFalse(w.quit_row.isHidden())
+            self.assertFalse(w.quit_switch.isChecked())
+            w.quit_switch.click()
+            self.assertTrue(GardenAuto(folder).quit_after_auto)
             due = next_visit(sample)
             self.assertEqual(GardenAuto(folder).due, due)
             self.assertTrue(w.auto_timer.isActive())
@@ -1261,20 +1494,31 @@ class WindowTests(unittest.TestCase):
             w.check_auto()
             w.check_auto()
             self.start_process.assert_called_once()
-            self.assertEqual(self.start_process.call_args.args[0][-3:], ["--type", "gardening", "--garden-auto"])
+            self.assertEqual(self.start_process.call_args.args[0][-4:],
+                             ["--type", "gardening", "--garden-auto", "--garden-quit"])
             self.assertIsNone(GardenAuto(folder).due)
             self.assertFalse(w.auto_timer.isActive())
             clock.return_value += 65
             fresh = replace(sample, observed_at=clock.return_value, stage="Mature", progress=1)
             self.plants.return_value = [fresh]
             w.output.put("Garden scan saved")
+            w.output.put("[W101:SAVE_EXIT] 42")
             w.output.put(None)
             self.process.poll.return_value = 0
-            w.poll()
+            with patch.object(w, "_start_save_exit") as start:
+                w.poll()
+                start.assert_called_once_with("gardening", GameSession("client", 42))
+                self.assertEqual(GardenAuto(folder).due, next_visit(fresh))
+                # An exit failure must not undo the visit or repeat any gardening.
+                w.exit_source = "gardening"
+                w.process = Mock(saved=False, error="Couldn’t verify energy")
+                w.exit_finished()
+                start.assert_called_once()
             self.assertEqual(GardenAuto(folder).due, next_visit(fresh))
             self.assertTrue(w.auto_timer.isActive())
             w.auto_switch.click()
             self.assertFalse(GardenAuto(folder).enabled)
+            self.assertTrue(w.quit_row.isHidden())
             self.assertFalse(w.auto_timer.isActive())
 
     def test_scheduled_check_does_not_interrupt_another_run_or_launch_hours_late(self):
@@ -1440,7 +1684,7 @@ class WindowTests(unittest.TestCase):
             send("Reward flow completed")
             self.assertEqual(p.completed, 3)
 
-    def test_theme_change_preserves_bot_and_closes_settings_with_x(self):
+    def test_settings_preserve_size_and_back_returns_to_previous_bot(self):
         w = self.window
         w.select("Farming")
         self.assertFalse(w.bar.settings.icon().isNull())
@@ -1448,9 +1692,12 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.colors["primary"], "#ffffff")
         self.assertEqual(w.colors["ink"], "#000000")
         with patch("src.account.account_name", return_value=None):
+            geometry = w.geometry()
             w.bar.settings.click()
+            self.app.processEvents()
+            self.assertEqual(w.geometry(), geometry)
             self.assertTrue(w.bar.settings.isHidden())
-            self.assertEqual(w.bar.controls["close"].accessibleName(), "Close settings")
+            self.assertEqual(w.bar.controls["close"].accessibleName(), "Close launcher")
             w.account.username.setText("private-user")
             w.account.password.setText("private-value")
             w.account.theme.set_value("Light")
@@ -1460,7 +1707,8 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(w.settings["theme"], "Light")
             self.assertEqual(w.colors["primary"], "#000000")
             self.assertEqual(w.colors["ink"], "#ffffff")
-            w.bar.controls["close"].click()
+            self.assertEqual(w.geometry(), geometry)
+            w.account.back.click()
             self.assertTrue(w.isVisible())
             self.assertTrue(w.bar.settings.isVisible())
             self.assertEqual(w.bot, "farming")
@@ -1469,6 +1717,64 @@ class WindowTests(unittest.TestCase):
             self.app.processEvents()
             QTest.keyClick(w, Qt.Key_Escape)
             self.assertTrue(w.home.isVisible())
+
+    @patch("src.account.account_name", return_value=None)
+    def test_quick_sell_settings_search_save_cancel_and_restore(self, account_name):
+        from src.quick_sell_settings import DEFAULT_KEEP, load_keep, seed_catalog
+        panel = self.window.account
+        editor = panel.editor
+        editor.folder = self.report.parent
+        self.window.bar.settings.click()
+        panel.edit_keep.click()
+        self.app.processEvents()
+        self.assertEqual(editor.choices.keys(), seed_catalog() | set(DEFAULT_KEEP))
+        self.assertEqual(editor.selected(), set(DEFAULT_KEEP))
+        self.assertFalse(editor.choices["Couch Potatoes"].isEnabled())
+        editor.search.setText("pEas")
+        self.assertEqual({n for n, b in editor.choices.items() if not b.isHidden()},
+                         {"Evil Snow Peas", "Evil Magma Peas"})
+        editor.choices["Evil Snow Peas"].click()
+        editor.choices["Evil Magma Peas"].click()
+        self.assertIn("Evil Magma Peas", editor.notice.text())
+        editor.kept.click()
+        self.assertTrue(editor.choices["Evil Magma Peas"].isHidden())
+        self.assertFalse(editor.choices["Evil Snow Peas"].isHidden())
+        editor.save.click()
+        expected = {"Couch Potatoes", "Evil Snow Peas", "Pink Dandelion"}
+        self.assertEqual(load_keep(editor.folder), expected)
+        self.assertIn("Evil Snow Peas", panel.keep_summary.text())
+        panel.edit_keep.click()
+        editor.defaults.click()
+        self.assertEqual(editor.selected(), set(DEFAULT_KEEP))
+        panel.back.click()
+        self.assertTrue(editor.isHidden())
+        panel.edit_keep.click()
+        self.assertEqual(editor.selected(), expected)
+        editor.defaults.click()
+        editor.save.click()
+        self.assertEqual(load_keep(editor.folder), set(DEFAULT_KEEP))
+
+    @patch("src.account.account_name", return_value=None)
+    def test_quick_sell_invalid_file_requires_explicit_repair(self, account_name):
+        from src.quick_sell_settings import FILENAME, load_keep
+        panel = self.window.account
+        editor = panel.editor
+        editor.folder = self.report.parent
+        path = editor.folder / FILENAME
+        for data in ("{", "[]", '{"keepSeeds":[]}', '{"keepSeeds":["Couch Potatoes","unknown"]}'):
+            path.write_text(data)
+            with self.assertRaises(ValueError):
+                load_keep(editor.folder)
+        self.window.bar.settings.click()
+        self.assertIn("paused", panel.keep_summary.text())
+        panel.edit_keep.click()
+        self.assertIn("unreadable", editor.notice.text())
+        with patch("src.launcher_quick_sell.save_keep", side_effect=OSError()):
+            editor.save.click()
+        self.assertTrue(editor.isVisible())
+        self.assertEqual(path.read_text(), data)
+        editor.save.click()
+        self.assertEqual(load_keep(editor.folder), editor.selected())
 
     def test_account_settings_never_show_saved_password(self):
         w = self.window
@@ -1492,6 +1798,7 @@ class WindowTests(unittest.TestCase):
             remove.assert_called_once()
             panel.password.setText("dummy")
             w.bar.controls["close"].click()
+            self.assertFalse(w.isVisible())
             self.assertFalse(panel.password.text())
             self.save_settings.assert_not_called()
 

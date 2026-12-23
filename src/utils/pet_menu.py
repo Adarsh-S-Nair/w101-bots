@@ -178,7 +178,7 @@ def locate(frame):
     return menu
 
 
-def _lines(fields):
+def _lines(fields, *, retry=False):
     # One OCR process per group. Preserve order and reject any missing rows.
     if not fields:
         return []
@@ -186,8 +186,18 @@ def _lines(fields):
     for i, field in enumerate(fields):
         sheet[i*75:i*75 + field.shape[0], :field.shape[1]] = field
     lines = [s.strip() for s in _text(sheet).splitlines() if s.strip()]
-    if len(lines) != len(fields):
+    if len(lines) == len(fields):
+        return lines
+    if not retry:
         raise Unreadable("Couldn’t separate all pet fields.")
+    # A merged or dropped OCR line would shift everything that follows it.
+    # Retry the original crops independently, keeping every field in its slot.
+    lines = []
+    for index, field in enumerate(fields, 1):
+        parts = [s.strip() for s in _text(field).splitlines() if s.strip()]
+        if len(parts) != 1:
+            raise Unreadable(f"Couldn’t read row {index} of {len(fields)}. Keep the pet fields visible.")
+        lines.append(parts[0])
     return lines
 
 
@@ -296,7 +306,7 @@ def _read(menu, threshold):
         name, body, age, xp, count, *values = _lines(fields)
     except Unreadable:
         # A missing XP line must not shift the stat labels or discard a pet.
-        name, body, age, count, *values = _lines(fields[:3] + fields[4:])
+        name, body, age, count, *values = _lines(fields[:3] + fields[4:], retry=True)
         xp = ""
     age = age.rstrip(".,").title()
     if age not in AGES:
@@ -324,7 +334,7 @@ def _read(menu, threshold):
         if active or expanded:
             rows.append(yellow if active else dark[y-19:y+19, 55:490])
             revealed.append(active)
-    names = tuple(map(_talent, _lines(rows)))
+    names = tuple(map(_talent, _lines(rows, retry=True)))
     if any((s in RARITIES) == active for s, active in zip(names, revealed)):
         raise Unreadable("Couldn’t verify the talent rarities.")
     return Pet(_name(name), _name(body), age, *experience,

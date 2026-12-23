@@ -81,12 +81,26 @@ def render(app, folder, theme, hover=False):
             assert evaluate(f"{target}.matches(':hover')"), selector
             assert json.loads(evaluate(bounds)) == box, f"Hover moved the hit target for {selector}"
             if name == "sidebar":
-                assert evaluate(f"getComputedStyle({target}.querySelector('span')).opacity") == "1"
+                for _ in range(15):
+                    if evaluate(f"getComputedStyle({target}.querySelector('span')).opacity") == "1":
+                        break
+                    QTest.qWait(40)
+                else:
+                    raise AssertionError("Sidebar label did not appear")
                 assert evaluate("document.querySelector('nav').style.getPropertyValue('--marker')") == "2"
+            if name in ("day", "pet"):
+                assert evaluate("""(() => {
+                    const tip = document.querySelector('.tooltip')
+                    const box = tip.getBoundingClientRect()
+                    return !tip.hidden && tip.textContent && box.left >= 0 && box.top >= 0 &&
+                           box.right <= innerWidth && box.bottom <= innerHeight
+                })()"""), "Tooltip missing or clipped"
             assert w.grab(w.shell.geometry()).save(str(folder / f"{theme}-hover-{name}.png"))
             move(QPointF(1, 1))
             QTest.qWait(280)
             assert not evaluate(f"{target}.matches(':hover')"), selector
+            if name in ("day", "pet"):
+                assert evaluate("document.querySelector('.tooltip').hidden")
             if name == "sidebar":
                 assert evaluate("document.querySelector('nav').style.getPropertyValue('--marker')") == "0"
 
@@ -95,27 +109,53 @@ def render(app, folder, theme, hover=False):
         preview_hover("overview", ".summary")
         assert web.bridge.mounted
         with patch("src.account.account_name",return_value=None):
+            geometry = w.geometry(), w.shell.geometry()
             w.toggle_settings()
             assert w.account.isVisible() and web.isHidden()
-            w.toggle_settings()
+            QTest.qWait(100)
+            assert (w.geometry(), w.shell.geometry()) == geometry
+            assert w.grab(w.shell.geometry()).save(str(folder / f"{theme}-settings.png"))
+            w.account.back.click()
             assert web.isVisible()
+            assert (w.geometry(), w.shell.geometry()) == geometry
         capture("trivia","nav button:nth-child(2)")
-        preview_hover("tab", ".tabs button:nth-child(2)")
+        combined = []
+        web.page().runJavaScript("""!!document.querySelector('.quizProgress') &&
+            !!document.querySelector('.quizHistory') && !document.querySelector('.tabs') &&
+            document.querySelector('.footer .primary').getBoundingClientRect().bottom <= innerHeight""",
+            combined.append)
+        QTest.qWait(150)
+        assert combined == [True], "Trivia must show progress and history above the run button"
+        preview_hover("day", ".bars > div:last-child")
         preview_hover("launch", ".primary")
-        capture("history",".tabs button:nth-child(2)")
-        preview_hover("history", "summary")
+        preview_hover("history", ".quizHistory summary")
+        capture("history",".quizHistory summary")
         capture("garden","nav button:nth-child(3)")
+        garden = []
+        web.page().runJavaScript("""(() => {
+            const page = document.querySelector('.gardenPage')
+            return !!page?.querySelector('.gardenArt') && !!page.querySelector('.gardenVisit') &&
+                page.scrollHeight <= page.clientHeight && page.scrollWidth <= page.clientWidth &&
+                !page.querySelector('.fold.open') &&
+                !!page.querySelector('.gardenSchedule > [role="switch"]') &&
+                document.querySelector('.footer .primary').getBoundingClientRect().bottom <= innerHeight
+        })()""", garden.append)
+        QTest.qWait(150)
+        assert garden == [True], "The Gardening summary and controls should fit without scrolling"
         preview_hover("fold", ".foldButton")
-        preview_hover("switch", ".switch")
+        preview_hover("switch", ".gardenSchedule > .switch")
         capture("preferences",".foldButton")
         capture("debug",".section button:last-child")
         assert w.debug.isVisible() and web.isHidden()
-        w.close_debug()
+        w.back.click()
         assert web.isVisible()
         capture("farm","nav button:nth-child(4)")
         capture("modes",".trigger")
         preview_hover("menu", ".menu button:nth-child(2)")
-        capture("goal","nav button:nth-child(5)")
+        capture("guide","nav button:nth-child(5)")
+        assert w.pets.page == "Guide"
+        capture("goal",".tabs button:nth-child(4)")
+        preview_hover("tab", ".tabs button:nth-child(2)")
         preview_hover("field", ".talents input")
         capture("choices",".talents input")
         choices = []
@@ -155,7 +195,11 @@ def render(app, folder, theme, hover=False):
             QTest.qWait(150)
             assert retry and "Retry scan" in retry[0]
             monitor.dismiss()
-        capture("guide",".tabs button:nth-child(3)")
+        capture("family",".tabs button:nth-child(3)")
+        assert w.pets.page == "Family tree"
+        capture("guide",".tabs button:first-child")
+        capture("home-back",".section .backButton")
+        assert w.bot == "home"
         assert not w.process and not w.pets.library.worker
         with patch.object(w, "reload_launcher") as reload_launcher:
             web.page().runJavaScript("window.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'r'}))")

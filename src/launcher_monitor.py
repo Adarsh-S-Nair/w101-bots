@@ -9,6 +9,8 @@ from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QRegi
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.launcher_progress import format_run_time
+from src.launcher_theme import GoldFrame, body_font
+from src.launcher_widgets import section_label
 from src.widget_position import client_rect
 
 
@@ -81,10 +83,10 @@ class TriviaMeters(QWidget):
         painter.end()
 
 
-class GameMonitor(QWidget):
+class GameMonitor(GoldFrame):
     """Keep the opaque native surface separate from the translucent launcher."""
 
-    RADIUS = 6
+    RADIUS = 10
     error = Signal()
 
     def __init__(self, progress=None, *, placement=None, preview=False):
@@ -106,7 +108,8 @@ class GameMonitor(QWidget):
         layout.setSpacing(6)
         header = QHBoxLayout()
         header.setSpacing(8)
-        self.dot = QLabel("●")
+        self.dot = QLabel()
+        self.dot.setFixedSize(8, 8)
         self.title = QLabel(objectName="title")
         self.elapsed = QLabel(objectName="elapsed")
         for label in (self.dot, self.title, self.elapsed):
@@ -214,9 +217,10 @@ class GameMonitor(QWidget):
     def _theme(self, colors):
         self.colors = colors
         self.setStyleSheet(
-            f"#monitor {{ background: {colors['surface']}; border: none; "
+            f"#monitor {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            f"stop:0 {colors['glow']}, stop:1 {colors['surface']}); border: {self.RIM}px solid transparent; "
             f"border-radius: {self.RADIUS}px; }}"
-            f"QLabel {{ color: {colors['muted']}; font: 13px 'Segoe UI'; }}"
+            f"QWidget {{ color: {colors['muted']}; font: 500 13px '{body_font()}'; }}"
             f"#title {{ color: {colors['text']}; font-size: 15px; font-weight: 600; }}"
             f"#elapsed {{ color: {colors['secondary']}; }}"
         )
@@ -225,7 +229,7 @@ class GameMonitor(QWidget):
         self.dismiss()
         self.stop_hint.show()
         self._theme(colors)
-        self.title.setText("Pet scan" if bot == "pets" else bot.title())
+        self.title.setText("Pet scan" if bot == "pets" else section_label(bot.title()))
         if self.meters is not None:
             self.meters.setVisible(bot == "trivia")
             if bot == "trivia":
@@ -234,7 +238,7 @@ class GameMonitor(QWidget):
         if run_timer is not None:
             self.started = run_timer.started - run_timer.base
         self.tick()
-        self.set_step("Opening Chrome…" if bot == "trivia" else "Starting " + bot + "…")
+        self.set_step("Opening Chrome…" if bot == "trivia" else "Starting " + self.title.text() + "…")
         area = screen.availableGeometry()
         if self.placement and bot != "trivia":
             self.bounds = area
@@ -248,7 +252,7 @@ class GameMonitor(QWidget):
         return True
 
     def set_step(self, text, level="info"):
-        self.dot.setStyleSheet("color: " + self.colors["success" if level == "info" else level])
+        self.dot.setStyleSheet(f"background-color: {self.colors[level]}; border-radius: 4px;")
         self.detail.setText(text)
         self.layout().activate()
         self.setFixedHeight(self.layout().heightForWidth(self.width()))
@@ -265,7 +269,17 @@ class GameMonitor(QWidget):
         self.bounds = None
         self.hide()
 
-    def show_result(self, title, detail, level):
+    def show_run_result(self, bot, summary, detail, level):
+        """Keep the outcome readable even when the final step and exit arrive together."""
+        if self.meters is not None:
+            self.meters.hide()
+        status = {"success": "succeeded", "error": "failed", "warning": "warning",
+                  "info": "paused"}[level]
+        body = detail if level == "error" and detail else "\n".join(filter(None, (summary, detail)))
+        self.show_result(f"{bot} {status}", body, level,
+                         timeout=10000 if level in ("error", "warning") else 6000)
+
+    def show_result(self, title, detail, level, *, timeout=None):
         """After scanning has ended, a brief result can safely appear over the game."""
         self.timer.stop()
         self.tick()
@@ -273,7 +287,7 @@ class GameMonitor(QWidget):
         self.title.setText(title)
         self.set_step(detail, level)
         self.show()
-        self.notice_timer.start(8000 if level == "error" else 4000)
+        self.notice_timer.start(timeout or (8000 if level == "error" else 4000))
 
 
 class WidgetPreview(GameMonitor):

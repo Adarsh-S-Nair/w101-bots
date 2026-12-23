@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, 
 from src.account_settings import AccountSettings
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
-from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT
+from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.launcher_feed import ActivityPanel
 from src.launcher_dashboard import Dashboard, RunList
@@ -33,10 +33,10 @@ from src.launcher_gear import GearPanel
 from src.launcher_overlay import GameOverlay
 from src.garden_status import readings
 from src.launcher_progress import RunTimer, TriviaProgress, format_run_time
-from src.launcher_theme import colors_for, stylesheet
-from src.launcher_widgets import AutoSwitch, Selector, Sidebar, TitleBar, button, pixmap
+from src.launcher_theme import GoldFrame, colors_for, stylesheet
+from src.launcher_widgets import AutoSwitch, RingButton, Selector, Sidebar, TitleBar, button, pixmap, section_label
 from src.trivia_history import Recent, launcher_recent
-from src.utils.game_session import detect_game
+from src.utils.game_session import GameSession, detect_game
 
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
@@ -85,6 +85,11 @@ class Launcher(QWidget):
         self.reload_key.setAutoRepeat(False)
         self.pinned = False
         self.scan_warning = ""
+        self.garden_menu_warning = ""
+        self.garden_exit_session = None
+        self.garden_exit_allowed = False
+        self.garden_review = None
+        self.run_problem = None
         self.schedule = schedule or GardenAuto()
         self.energy = EnergyMonitor()
         self.auto_timer = QTimer(self, interval=5000)
@@ -111,7 +116,7 @@ class Launcher(QWidget):
         self.shadow_surface.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.shadow = QGraphicsDropShadowEffect(self.shadow_surface)
         self.shadow_surface.setGraphicsEffect(self.shadow)
-        self.shell = QFrame(self, objectName="shell")
+        self.shell = GoldFrame(self, objectName="shell")
         self.sidebar = Sidebar(SECTIONS, self)
         self.sidebar.selected.connect(self.select)
         self.slide = QVariantAnimation(self, duration=170)
@@ -124,23 +129,21 @@ class Launcher(QWidget):
         layout.setSpacing(0)
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
-        self.account = AccountSettings(self.settings["theme"], self.change_theme)
+        self.account = AccountSettings(self.settings["theme"], self.change_theme, self.schedule.folder)
         self.escape = QShortcut("Escape", self, activated=self.escape_panel)
         self.escape.setEnabled(False)
         self.account.hide()
         layout.addWidget(self.account)
-        self.home = QWidget()
+        self.home = QWidget(objectName="nativePage")
         layout.addWidget(self.home)
         content = QVBoxLayout(self.home)
         content.setContentsMargins(24, 17, 24, 20)
         content.setSpacing(0)
 
         header = QHBoxLayout()
-        self.back = button("pageButton", "", self.go_back)
-        self.back.setAccessibleName("Back")
+        header.setSpacing(9)
+        self.back = RingButton("back", self.go_back, "Back")
         self.back.setToolTip("Back (Esc)")
-        self.back.setFixedSize(30, 32)
-        self.back.setIconSize(QSize(20, 20))
         header.addWidget(self.back)
         self.heading = QLabel(objectName="heading")
         self.heading.setFixedHeight(34)
@@ -186,7 +189,6 @@ class Launcher(QWidget):
                                                        or self.debug.worker or self.widget_preview.isVisible()))
         self.widget_preview.finished.connect(self.observer.wake)
         self.observer.window_changed.connect(self.refresh_game)
-        self.debug.dismissed.connect(self.close_debug)
         self.debug.hide()
         content.addWidget(self.debug)
         self.bot_panel = QWidget()
@@ -218,6 +220,18 @@ class Launcher(QWidget):
         self.auto_switch.clicked.connect(self.toggle_auto)
         auto_row.addWidget(self.auto_switch)
         content.addWidget(self.auto_row)
+        self.quit_row = QWidget()
+        quit_row = QHBoxLayout(self.quit_row)
+        quit_row.setContentsMargins(0, 0, 0, 6)
+        quit_row.addWidget(QLabel("Quit after auto-run", objectName="plantCaption"))
+        quit_row.addStretch()
+        quit_row.addWidget(QLabel("Only if it opened Wizard101", objectName="muted"))
+        self.quit_switch = AutoSwitch()
+        self.quit_switch.setAccessibleName("Quit after auto-run")
+        self.quit_switch.setToolTip("Use Save & Exit only if Auto-run opened Wizard101 and the visit and scan succeeded.")
+        self.quit_switch.clicked.connect(self.toggle_garden_quit)
+        quit_row.addWidget(self.quit_switch)
+        content.addWidget(self.quit_row)
         self.mode = Selector("Run mode", OPTIONS["farming"])
         self.mode.changed.connect(self.change)
         content.addWidget(self.mode)
@@ -266,16 +280,6 @@ class Launcher(QWidget):
                 return True, 0
         return super().nativeEvent(kind, message)
 
-    def dismiss(self):
-        if not self.debug.isHidden():
-            self.close_debug()
-        elif self.overlay.active and self.account.isHidden():
-            self.overlay.leave()
-        elif self.account.isHidden():
-            self.close()
-        else:
-            self.toggle_settings()
-
     def reload_launcher(self):
         """Reload application code from this checkout without stopping a worker."""
         if self.process or self.pets.library.worker or self.debug.worker or self.closing or self.reloading:
@@ -312,7 +316,7 @@ class Launcher(QWidget):
         if not self.debug.isHidden():
             self.close_debug()
         elif not self.account.isHidden():
-            self.toggle_settings()
+            self.account.go_back()
         elif self.bar.menu.isChecked():
             self.toggle_sidebar(False)
         elif not self.back.isHidden():
@@ -384,7 +388,6 @@ class Launcher(QWidget):
         self.pets.recolor(self.colors)
         self.dashboard.recolor(self.colors)
         self.history.recolor(self.colors)
-        self.back.setIcon(QIcon(pixmap("back", self.colors["text"], 20)))
         self.history_button.setIcon(QIcon(pixmap("history", self.colors["secondary"], 16)))
         for widget in (self.progress, self.run_timer):
             widget.colors = self.colors
@@ -415,7 +418,7 @@ class Launcher(QWidget):
             self.description.setText(BOTS["Trivia"])
             self.refresh_history()
         self.bar.editing(opening)
-        self.escape.setEnabled(opening or not self.back.isHidden())
+        self.escape.setEnabled(opening or (not self.desktop and not self.back.isHidden()))
         self.setFocus()
         self.fit_window()
 
@@ -432,9 +435,7 @@ class Launcher(QWidget):
         self.reset_sidebar()
         self.game_timer.stop()
         self.bar.editing(True)
-        close = self.bar.controls["close"]
-        close.setAccessibleName("Close debug tools")
-        close.setToolTip("Close debug tools")
+        self.back.show()
         self.escape.setEnabled(True)
         self.bot_panel.hide()
         self.heading.setText("Debug tools")
@@ -452,10 +453,6 @@ class Launcher(QWidget):
 
     def pet_status(self):
         if self.bot == "pets":
-            detail = self.pets.page == "Collection" and self.pets.library.selected is not None
-            self.back.setVisible(detail)
-            self.escape.setEnabled((detail and not self.desktop) or self.bar.menu.isChecked()
-                                   or not self.account.isHidden())
             self.status.setVisible(bool(self.pets.status[0]))
             self.status_text(*self.pets.status)
 
@@ -464,22 +461,55 @@ class Launcher(QWidget):
                 or self.closing or self.reloading or not self.energy.path or detect_game().kind != "client"):
             self.refresh_game()
             return
-        self.process = ExitWorker(self.energy)
-        self.process.step.connect(self.game_monitor.set_step)
+        self._start_save_exit("home")
+
+    def _start_save_exit(self, source, session=None):
+        if self.process or self.closing or self.reloading or (source != "home" and session is None):
+            return
+        self.process = ExitWorker(self.energy, expected_session=session)
+        self.exit_source = source
+        self.process.step.connect(self.exit_step)
         self.process.finished.connect(self.exit_finished)
         self.lock(True)
         self.observer.wake()
-        self.game_monitor.present("Save & exit", self.colors, self.screen())
-        self.hide()
+        if source == "home":
+            self.game_monitor.present("Save & exit", self.colors, self.screen())
+            self.hide()
+        else:
+            self.exit_step("Starting Save & Exit…")
         self.process.start()
+
+    def exit_step(self, message):
+        if self.game_monitor.timer.isActive():
+            self.game_monitor.set_step(message)
+        if self.exit_source == "pets":
+            self.pets.library.record("save_exit.step", message=message)
+        elif self.exit_source == "gardening":
+            self.schedule.record("save_exit.step", message=message)
 
     def exit_finished(self):
         worker, self.process = self.process, None
         worker.deleteLater()
         self.lock(False)
         self.observer.wake()
+        if self.exit_source != "home":
+            fields = dict(saved=worker.saved, closed=not worker.error)
+            if self.exit_source == "gardening":
+                self.schedule.record("save_exit.end", **fields)
+            else:
+                self.pets.library.record("save_exit.end", **fields)
         if self.closing:
             self.close()
+            return
+        if self.exit_source == "gardening":
+            detail = f"Save & Exit stopped. {worker.error}" if worker.error else "Balances saved. Wizard101 closed."
+            self.finish("Completed", "warning" if worker.error else "success", detail=detail)
+            return
+        if self.exit_source == "pets":
+            result = self.pets.library.train_result
+            if worker.error:
+                result.update(level="warning", detail=f"{result['detail']} · Save & Exit stopped. {worker.error}")
+            self._show_pet_result(result, minimize=not worker.error)
             return
         self.refresh_game()
         self.reveal()
@@ -490,8 +520,12 @@ class Launcher(QWidget):
             self.game_monitor.show_result("Wizard101 closed", "Balances saved on Home.", "success")
 
     def pet_scan_busy(self, busy):
-        self.lock(busy)
         library = self.pets.library
+        if not busy and library.training and library.exit_session and not self.closing:
+            session, library.exit_session = library.exit_session, None
+            self._start_save_exit("pets", session)
+            return
+        self.lock(busy)
         if busy:
             label = "Find Partner" if library.searching else library.trainee.name if library.training else "pets"
             visible = self.game_monitor.present(label, self.colors, self.screen())
@@ -503,14 +537,18 @@ class Launcher(QWidget):
         else:
             result = (library.search_result if library.searching else
                       library.train_result if library.training else library.result)
-            if (library.training and result["level"] == "success" or
-                    library.searching and library.partners and result["level"] != "error"):
-                self.showMinimized()
-            else:
-                self.reveal()
-            self.game_monitor.show_result(**result)
-            if result["level"] == "error":
-                QApplication.alert(self)
+            minimize = (library.training and result["level"] == "success" or
+                        library.searching and library.partners and result["level"] != "error")
+            self._show_pet_result(result, minimize=minimize)
+
+    def _show_pet_result(self, result, *, minimize):
+        if minimize:
+            self.showMinimized()
+        else:
+            self.reveal()
+        self.game_monitor.show_result(**result)
+        if result["level"] == "error":
+            QApplication.alert(self)
 
     def pet_scan_step(self, message):
         if self.game_monitor.timer.isActive():
@@ -540,7 +578,7 @@ class Launcher(QWidget):
         self.dashboard.refresh(self.recent, self.schedule, reading,
                                self.settings["farming"], self.pets, bool(self.scan_warning))
         self.energy.update_plan(self.pets, self.dashboard.garden_visit,
-                                garden_action(reading, self.scan_warning), reading)
+                                garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
 
     def open_history(self):
         if self.process or self.bot != "trivia":
@@ -564,10 +602,16 @@ class Launcher(QWidget):
         self.fit_window()
 
     def go_back(self):
-        if self.bot == "pets":
+        if self.process or self.pets.library.worker:
+            return
+        if not self.debug.isHidden():
+            self.close_debug()
+        elif not self.history.isHidden():
+            self.select("Trivia")
+        elif self.bot == "pets" and self.pets.page == "Collection" and self.pets.library.selected is not None:
             self.pets.library.list_pets()
         else:
-            self.select(self.bot.title())
+            self.select("Home")
 
     def select(self, name, *, preserve_run=False):
         if self.pets.library.worker:
@@ -576,10 +620,11 @@ class Launcher(QWidget):
             self.toggle_sidebar(False)
         self.overview_timer.stop()
         self.history.hide()
-        self.back.hide()
-        self.escape.setEnabled(False)
+        self.back.setVisible(name != "Home")
+        self.escape.setEnabled(name != "Home" and not self.desktop)
+        entering_pets = name == "Pets" and self.bot != "pets"
         self.bot = name.lower()
-        self.heading.setText(name)
+        self.heading.setText(section_label(name))
         self.sidebar.set_current(name)
         self.dashboard.setVisible(self.bot == "home")
         self.history_button.setVisible(self.bot == "trivia" and not self.process)
@@ -609,11 +654,16 @@ class Launcher(QWidget):
             self.fit_window()
             return
         if self.bot == "pets":
+            # Reopen the project guide unless the user left a goal in progress.
+            if (entering_pets and self.pets.build() == self.pets.original
+                    and (self.pets.page != "Guide" or self.pets.library.selected)):
+                self.pets.library.selected = None
+                self.pets.switch("Guide")
             # The Guide can open directly after a garden scan, bypassing Home.
             reading = next(iter(readings()), None)
             self.dashboard.refresh_garden(reading, self.schedule, bool(self.scan_warning), time.time())
             self.energy.update_plan(self.pets, self.dashboard.garden_visit,
-                                    garden_action(reading, self.scan_warning), reading)
+                                    garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
             self.pet_status()
             self.fit_window()
             return
@@ -625,6 +675,7 @@ class Launcher(QWidget):
         self.debug_button.setVisible(self.bot == "gardening")
         self.mock_log.setVisible(self.bot == "gardening")
         self.auto_row.setVisible(self.bot == "gardening")
+        self.quit_row.setVisible(self.bot == "gardening" and self.schedule.enabled)
         self.hint.setVisible(not trivia)
         if not trivia:
             self.run_timer.show_total(0)
@@ -635,7 +686,7 @@ class Launcher(QWidget):
             self.mode.set_value(self.settings[self.bot])
             self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
-        self.action.setText(f"Launch {name}")
+        self.action.setText(f"Launch {section_label(name)}")
         self.status_text("Ready")
         if self.bot == "gardening":
             self.show_missed_run()
@@ -687,6 +738,8 @@ class Launcher(QWidget):
     def show_auto(self):
         plan = self.schedule
         self.auto_switch.setChecked(plan.enabled)
+        self.quit_row.setVisible(self.bot == "gardening" and plan.enabled)
+        self.quit_switch.setChecked(plan.quit_after_auto)
         messages = {
             "off": "Off", "armed": "On · Keep launcher open", "running": "Running",
             "needs_scan": "Paused · Run once for a fresh scan",
@@ -710,6 +763,10 @@ class Launcher(QWidget):
     def toggle_auto(self, enabled):
         records = readings() if enabled and not self.garden.scan_missed else []
         self.schedule.set_plan(enabled, records[0] if records else None)
+        self.show_auto()
+
+    def toggle_garden_quit(self, enabled):
+        self.schedule.set_quit_after_auto(enabled)
         self.show_auto()
 
     def check_auto(self):
@@ -818,6 +875,7 @@ class Launcher(QWidget):
     def enable_desktop(self):
         from src.desktop import Desktop
         self.desktop = Desktop(self)
+        self.escape.setEnabled(False)
         self.shell.layout().addWidget(self.desktop)
         self.bar.menu.hide()
         self.pets.library.busy.connect(self.desktop.bridge.publish)
@@ -842,20 +900,24 @@ class Launcher(QWidget):
         self.shadow.setOffset(0, 3 * self.devicePixelRatioF())
 
     def fit_window(self):
+        # The scrollable settings form shares the current shell, including
+        # the compact native fallback when the desktop renderer is unavailable.
+        if not self.account.isHidden() and not self.desktop:
+            return
         if self.desktop and self.desktop.sync():
             area = self.screen().availableGeometry()
             space = 2 * self.SHADOW_MARGIN
+            previous_size = self.size()
             self._size_shell(min(640, area.width() - space), min(560, area.height() - space))
-            if self.isVisible() and not self.overlay.active:
+            if self.size() != previous_size and self.isVisible() and not self.overlay.active:
                 self.move(max(area.left(), min(self.x(), area.right() - self.width() + 1)),
                           max(area.top(), min(self.y(), area.bottom() - self.height() + 1)))
             return
-        panel = self.account if self.home.isHidden() else self.home
-        if panel == self.home and not self.bot_panel.isHidden():
+        if not self.bot_panel.isHidden():
             self.bot_panel.layout().activate()
             self.bot_panel.updateGeometry()
-        panel.layout().activate()
-        panel.updateGeometry()
+        self.home.layout().activate()
+        self.home.updateGeometry()
         self.shell.layout().activate()
         width = 466 if self.debug.isHidden() else min(820, self.screen().availableGeometry().width()-2*self.SHADOW_MARGIN)
         if self.pinned and self.log.isHidden() and self.confirm.isHidden():
@@ -925,6 +987,9 @@ class Launcher(QWidget):
             self.reset_timer.stop()
             self.last_reward.hide()
         self.scan_warning = ""
+        self.garden_menu_warning = ""
+        self.garden_review = None
+        self.run_problem = None
         if self.bot == "gardening":
             can_start = self.schedule.begin(automatic)
             self.show_auto()
@@ -932,13 +997,14 @@ class Launcher(QWidget):
                 self.schedule.end("Storage unavailable", None)
                 self.show_auto()
                 return
-            self.schedule.record("game.detect", state=detect_game().kind)
+            game_state = detect_game().kind
+            self.schedule.record("game.detect", state=game_state)
         self.lock(True)
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
         mode = self.settings["farming"] if self.bot == "farming" else None
-        self.log.add(Event("info", f"Starting {self.bot.title()}", "run.start",
+        self.log.add(Event("info", f"Starting {section_label(self.bot.title())}", "run.start",
                            detail="Scheduled check" if automatic else mode or "Manual launch"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
@@ -953,6 +1019,8 @@ class Launcher(QWidget):
         if not visible:
             self.log.add(Event("warning", "Status panel hidden to keep screenshots clear", "monitor.hidden"))
         self.output = Queue()
+        self.garden_exit_session = None
+        self.garden_exit_allowed = False
         self.exited_at = None
         self.eof = False
         try:
@@ -961,13 +1029,16 @@ class Launcher(QWidget):
                 command.append("--retry-completed")
             if automatic:
                 command.append("--garden-auto")
+                if self.bot == "gardening" and self.schedule.quit_after_auto and game_state == "closed":
+                    self.garden_exit_allowed = True
+                    command.append("--garden-quit")
             self.process = start_process(command, self.output,
                                          trivia_started=self.run_timer.started)
             self.observer.wake()
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
                                detail=f"System error {exc.errno}"))
-            self.finish("Launch failed", "error")
+            self.finish("Launch failed", "error", detail=f"Couldn’t start Python (system error {exc.errno}).")
             return
         self.status_text("Running")
         self.monitor.start()
@@ -980,7 +1051,7 @@ class Launcher(QWidget):
         self.mock_log.setVisible(not busy and self.bot == "gardening")
         if busy:
             self.reset_sidebar()
-        for widget in (self.bar.menu, self.mode, self.bar.settings, self.auto_switch):
+        for widget in (self.back, self.bar.menu, self.mode, self.bar.settings, self.auto_switch, self.quit_switch):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
         if sys.platform == "win32":
@@ -1041,6 +1112,12 @@ class Launcher(QWidget):
             if line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
                 if not self.stopping:
                     self.ask_login(captcha=line == CAPTCHA_PROMPT)
+            elif line.startswith(SAVE_EXIT_PROMPT + " "):
+                pid = line[len(SAVE_EXIT_PROMPT) + 1:]
+                if (self.garden_exit_allowed and self.bot == "gardening" and not self.stopping
+                        and pid.isascii() and pid.isdecimal() and len(pid) <= 10 and 0 < int(pid) < 2**32):
+                    self.garden_exit_session = GameSession("client", int(pid))
+                self.garden_exit_allowed = False
             elif line.startswith(REWARD_PROMPT + " "):
                 request = line[len(REWARD_PROMPT) + 1:]
                 if (self.bot == "trivia" and not self.stopping
@@ -1052,10 +1129,30 @@ class Launcher(QWidget):
                     self.schedule.step(event, line)
                 if event:
                     self.log.add(event)
+                    # Later framework errors often repeat a failure without its
+                    # cause. Keep the specific, sanitized Activity event.
+                    if event.level in ("error", "warning"):
+                        generic = event.code in ("bot.error", "garden.care_failed", "garden.harvest_failed")
+                        if (not self.run_problem or self.run_problem.code == "bot.error"
+                                or (not generic and (event.level == "error" or self.run_problem.level == "warning"))):
+                            self.run_problem = event
+                    elif event.level in ("info", "success"):
+                        self.run_problem = None
                     if self.game_monitor.timer.isActive() and not self.stopping:
-                        self.game_monitor.set_step(event.title, event.level)
+                        step = self.run_problem or event
+                        message = step.title
+                        if step.detail and step.level in ("error", "warning"):
+                            message += "\n" + step.detail
+                        self.game_monitor.set_step(message, step.level)
                     if self.bot == "trivia":
                         self.trivia_event(event)
+                    elif self.bot == "gardening" and event.code == "garden.menu_unconfirmed":
+                        self.garden_menu_warning = event.detail
+                    elif self.bot == "gardening" and event.code in (
+                            "garden.seed_review", "garden.elder_review", "garden.seed_sale",
+                            "garden.elder_walk", "garden.elder_pass", "garden.inspection", "garden.first_seed",
+                            "garden.plant_all"):
+                        self.garden_review = event
                     elif self.bot == "gardening" and event.code.startswith("garden.scan"):
                         self.scan_warning = event.title if event.level == "warning" else ""
                         self.description.setText(event.title)
@@ -1082,7 +1179,23 @@ class Launcher(QWidget):
         if self.stopping:
             self.finish("Stopped", "warning")
         elif code:
-            self.finish(f"Failed (exit {code})", "error")
+            problem = self.run_problem
+            reason = ("\n".join(filter(None, (problem.title, problem.detail))) if problem else
+                      f"The bot exited with code {code}. Check Activity and the local bot log.")
+            self.finish(f"Failed (exit {code})", "error", detail=reason)
+        elif self.bot == "gardening" and self.garden_review:
+            review = self.garden_review
+            status = {"garden.seed_review": "Review seeds", "garden.elder_review": "Elder check passed",
+                      "garden.seed_sale": "Harvest paused", "garden.elder_walk": review.title,
+                      "garden.elder_pass": review.title, "garden.inspection": review.title,
+                      "garden.first_seed": review.title, "garden.plant_all": review.title}[review.code]
+            color = "warning" if review.code == "garden.seed_sale" else review.level
+            detail = review.detail
+            if review.code == "garden.plant_all" and self.scan_warning:
+                color, detail = "warning", self.scan_warning
+            self.finish(status, color, detail=detail)
+            if not self.garden_menu_warning:
+                self.description.setText(detail)
         else:
             self.finish("Completed")
 
@@ -1176,14 +1289,22 @@ class Launcher(QWidget):
                 self.game_monitor.set_step("Stopping…", "warning")
             self.send("STOP")
 
-    def finish(self, status, color="success"):
+    def finish(self, status, color="success", *, detail=""):
         if self.desktop:
             self.desktop.bridge.history = None
-        self.game_monitor.dismiss()
+        show_result = self.game_monitor.timer.isActive() and status != "Stopped" and not self.closing
+        if not show_result:
+            self.game_monitor.dismiss()
         if self.schedule.run:
             records = readings() if not self.scan_warning else []
             self.schedule.end(status, records[0] if records else None)
             self.show_auto()
+            session, self.garden_exit_session = self.garden_exit_session, None
+            if (session and self.schedule.automatic and self.schedule.quit_after_auto
+                    and status == "Completed" and color == "success" and self.schedule.reason == "armed"
+                    and not (self.closing or self.stopping or self.garden_menu_warning or self.scan_warning)):
+                self._start_save_exit("gardening", session)
+                return
         if self.run_timer.started is not None:
             self.run_timer.advance()
             self.run_timer.show_total(self.run_timer.elapsed)
@@ -1203,19 +1324,24 @@ class Launcher(QWidget):
             summary, color = "No reward available", "warning"
         if self.scan_warning and color == "success":
             summary, color = "No plant reading", "warning"
+            detail = self.scan_warning
             if not self.garden.records:
                 self.garden.empty.setText("No plant details saved yet. The next run will check again.")
                 self.fit_window()
+        if self.bot == "gardening" and self.garden_menu_warning and color != "error" and status != "Stopped":
+            color = "warning"
+            detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
-        self.log.add(Event(color, f"{self.bot.title()} · {summary}", "run.end",
-                           detail=status if status.startswith("Failed") else ""))
+        bot = section_label(self.bot.title())
+        report = f"{status} · {detail}" if status.startswith("Failed") else detail
+        self.log.add(Event(color, f"{bot} · {summary}", "run.end", detail=report))
         self.log.recording = False
         self.log.copy.setEnabled(True)
+        if show_result:
+            self.game_monitor.show_run_result(bot, summary, detail, color)
         self.reveal()
-        if self.scan_warning and status != "Stopped":
-            self.description.setText(self.scan_warning)
-        elif color == "error":
-            self.description.setText("Open Activity to see what stopped the run.")
+        if detail and color in ("error", "warning"):
+            self.description.setText(detail)
 
     def closeEvent(self, event):
         if self.process or self.pets.library.worker:
@@ -1282,6 +1408,9 @@ def main():
     if "--enable-garden-auto" in sys.argv:
         records = readings()
         schedule.set_plan(True, records[0] if records else None)
+    elif schedule.due:
+        records = readings()
+        schedule.refresh_mature_visit(records[0] if records else None)
     window = Launcher(schedule)
     if "--native" not in sys.argv:
         try:

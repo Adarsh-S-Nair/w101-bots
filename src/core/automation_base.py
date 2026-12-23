@@ -14,6 +14,11 @@ from src.utils.logger import logger
 
 class AutomationBase(ABC):
     """Base class for all automation modules with reusable methods"""
+
+    click_speed = 1.0
+
+    def check_cancel(self):
+        """Workers with a stop signal can interrupt long startup waits."""
     
     def __init__(self, ui_detector: UIDetector):
         self.ui_detector = ui_detector
@@ -92,6 +97,7 @@ class AutomationBase(ABC):
         
         
         while time.time() - start_time < timeout:
+            self.check_cancel()
             attempts += 1
             try:
                 element = self.ui_detector.find_element(criteria, silent=True)
@@ -144,7 +150,7 @@ class AutomationBase(ABC):
             logger.debug(f"Detection method: {element.detection_method}")
             logger.debug(f"Confidence: {element.confidence:.3f}")
             
-            mouse.click(element.center.x, element.center.y, delay=delay)
+            mouse.click(element.center.x, element.center.y, delay=delay, speed=self.click_speed)
             logger.debug(f"Click performed at ({element.center.x}, {element.center.y})")
             
             return ActionResult.success_result(
@@ -185,6 +191,7 @@ class AutomationBase(ABC):
         start_time = time.time()
         
         while time.time() - start_time < timeout:
+            self.check_cancel()
             try:
                 if condition_func():
                     logger.info(f"Condition '{condition_name}' met after {time.time() - start_time:.1f}s")

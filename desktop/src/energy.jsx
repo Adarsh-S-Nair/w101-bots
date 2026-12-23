@@ -1,5 +1,5 @@
 import React from 'react'
-import { PawPrint, Sprout, Zap } from 'lucide-react'
+import { ChevronDown, Hourglass, PawPrint, Sprout, Zap } from 'lucide-react'
 import { Countdown, date, prettyTime, Section, Dropdown, Dial } from './ui'
 import { send } from './bridge'
 
@@ -42,7 +42,7 @@ function EnergyOrb({ e, mini = false }) {
   return (
     <div
       className={'energyOrb' + (mini ? ' smallOrb' : '')}
-      title={mini ? undefined : title}
+      data-tip={mini ? undefined : title}
       aria-hidden={mini}
       role={mini ? undefined : 'img'}
       aria-label={mini ? undefined : title}
@@ -63,7 +63,7 @@ function EnergyOrb({ e, mini = false }) {
           <i />
           <i />
         </div>
-        {(mini || value === null) && <Zap />}
+        {value === null && <Zap />}
         {value !== null && <b>{value}</b>}
       </div>
     </div>
@@ -128,7 +128,6 @@ export function EnergyDial({ e, open }) {
       onClick={open}
       aria-label="Energy planner"
       aria-description={amount(e) + ' · ' + description}
-      title={description}
     >
       <Dial />
       <EnergyOrb e={e} mini />
@@ -187,6 +186,7 @@ function gardenText(e) {
 }
 
 export function gardenCost(e) {
+  if (e.youngCheck) return `Care at Mature · ${e.reserve} energy`
   const task =
     e.gardenAction === 'replant' ? 'Replant ' + e.plants : e.careNeeds.join(' + ') || 'Care budget'
   return `${task} · ${e.reserve} energy`
@@ -202,13 +202,18 @@ export function trainingAllowance(e) {
   const p = e?.pet
   if (p?.runsNow == null) return null
   const runs = p.runsNow
-  const label = (e.live ? '' : 'Est. ') + runs + (runs === 1 ? ' run now' : ' runs now')
-  const visit = e.gardenAction === 'replant' ? 'replant' : 'care'
-  const balance = e.short
-    ? `Already ${e.short} short for ${visit}`
+  const count = runs + (runs === 1 ? ' run' : ' runs')
+  const label = (e.live ? '' : 'Est. ') + count + ' now'
+  const compact = (e.live ? '' : '~') + count
+  const visit = e.youngCheck ? 'Mature' : e.gardenAction === 'replant' ? 'replant' : 'care'
+  const short = p.short ?? e.short
+  const balance = short
+    ? `${short} short for ${visit}`
     : `${p.atVisit} at ${visit} · ${e.reserve} needed`
-  const spend = `${p.spendNow} energy · ${e.current - p.spendNow} left now`
-  return { label, balance, spend, tone: runs ? 'success' : 'warning' }
+  const available = p.available ?? e.current
+  const equipped = p.cap ? `${available}/${p.cap} energy with ${p.name}` : ''
+  const spend = `${p.spendNow} energy · ${available - p.spendNow} left now`
+  return { label, compact, balance, spend, equipped, short, tone: runs ? 'success' : 'warning' }
 }
 
 function TrainingBudget({ e }) {
@@ -222,7 +227,7 @@ function TrainingBudget({ e }) {
           : 'Set your maximum energy to estimate runs.'
     return <small className="trainingBudget">{reason}</small>
   }
-  const { label, spend, balance, tone } = allowance
+  const { label, spend, balance, tone, equipped, short } = allowance
   return (
     <div className="trainingBudget">
       <div>
@@ -230,19 +235,85 @@ function TrainingBudget({ e }) {
           <Zap size={14} />
           {label}
         </strong>
+        {equipped && <small>{equipped}</small>}
         <small>{spend}</small>
       </div>
       <div className="energyTime">
         <b>After training</b>
-        <small className={e.short ? 'warning' : ''}>{balance}</small>
+        <small className={short ? 'warning' : ''}>{balance}</small>
       </div>
     </div>
   )
 }
 
+export function TrainingEstimate({ e }) {
+  const p = e?.pet
+  const eta = p?.milestones?.[p.nextStage]
+  if (!eta) return null
+  const now = Date.now() / 1000
+  const later = eta.at > now
+  return (
+    <details className="trainingEstimate">
+      <summary>
+        <Hourglass size={18} />
+        <div className="grow">
+          <b>
+            {eta.stage} ·{' '}
+            {later ? (
+              <>
+                Est. <Countdown compact end={eta.at} />
+              </>
+            ) : (
+              'Enough energy now'
+            )}
+          </b>
+          <small>
+            {(p.total - p.xp).toLocaleString()} XP left · ~{eta.runs} {eta.runs === 1 ? 'run' : 'runs'} ·{' '}
+            {eta.energy} energy
+          </small>
+        </div>
+        {later && (
+          <small>
+            {date(eta.at * 1000, { weekday: 'short', month: 'short', day: 'numeric' })}
+            <br />
+            {date(eta.at * 1000, { hour: 'numeric', minute: '2-digit' })}
+          </small>
+        )}
+        <ChevronDown size={15} />
+      </summary>
+      <div className="estimateDetails">
+        <div>
+          {eta.first > now
+            ? 'Next run around ' + stamp(eta.first)
+            : 'Energy available for the first run now.'}
+        </div>
+        <div>
+          {eta.visits
+            ? `${eta.garden} energy for ${eta.visits} garden ${eta.visits === 1 ? 'visit' : 'visits'}${eta.replants ? ' including replanting' : ''}.`
+            : 'You can finish before the next paid garden visit and cover its reserve.'}
+        </div>
+        <div>
+          {eta.average
+            ? `${eta.average} XP per run over the last ${eta.sampleSize} verified ${eta.sampleSize === 1 ? 'feed' : 'feeds'}.`
+            : 'Using the snack rotation in Energy settings.'}{' '}
+          Assumes one energy every {e.rate === 450 ? '7m 30s' : '10m'} and training as energy becomes
+          available. You start each batch.
+        </div>
+      </div>
+    </details>
+  )
+}
+
 function trainingTime(e) {
   const p = e.pet
-  if (e.current === null) return { primary: e.enabled ? 'Awaiting energy' : 'Monitor off' }
+  if (!e.enabled || e.current === null) return { primary: e.enabled ? 'Awaiting energy' : 'Monitor off' }
+  const eta = p.milestones?.[p.target]
+  if (eta) {
+    if (eta.at <= Date.now() / 1000)
+      return { primary: 'Ready to train', tone: 'success', note: 'Garden covered too' }
+    return { deadline: eta.at, label: 'Est. in', when: stamp(eta.at) }
+  }
+  if (p.milestones) return { primary: 'Awaiting garden update' }
   if (p.split && !p.finish) return { primary: 'Check maximum', note: p.perFeed + ' per snack' }
   const deadline = p.afterGarden || p.finish || p.ready
   if (deadline > Date.now() / 1000) {
@@ -260,6 +331,8 @@ function trainingTime(e) {
 
 function energyNeeded(e) {
   const p = e.pet
+  const eta = p.milestones?.[p.target]
+  if (eta) return eta.garden ? `${eta.energy} training + ${eta.garden} garden` : 'Garden reserve covered'
   if (p.remaining == null) return p.cost + ' energy needed'
   if (p.afterGarden && p.split) return p.remaining + ' more energy + ' + e.reserve + ' for garden'
   if (p.afterGarden) return p.cost + ' energy · ' + e.reserve + ' reserved'
@@ -269,6 +342,7 @@ function energyNeeded(e) {
 
 export function Energy({ e, back }) {
   const p = e.pet
+  const estimate = p?.milestones?.[p.target]
   const timing = p && trainingTime(e)
   const next = snacks.indexOf(e.snack)
   const rotation = snacks.map((_, i) => snacks[(next + i) % 3]).join(' → ')
@@ -310,7 +384,7 @@ export function Energy({ e, back }) {
                 Train {p.name} to {p.target}
               </strong>
               <small>
-                {p.count} snacks · {p.cost} energy
+                {estimate?.runs ?? p.count} snacks · {estimate?.energy ?? p.cost} energy
               </small>
               {p.finish && <small>Train before the orb fills to keep regenerating.</small>}
             </div>
@@ -369,7 +443,9 @@ export function Energy({ e, back }) {
         <>
           <div className="row">
             <span>Snack XP</span>
-            <small className="grow">Skip game · No bonus</small>
+            <small className="grow">
+              {estimate?.average ? 'Run preview · ETA uses recent XP' : 'Skip game · No bonus'}
+            </small>
             <Dropdown
               label={rotation}
               options={snacks.map((_, i) => snacks.map((_, j) => snacks[(j + i) % 3]).join(' → '))}

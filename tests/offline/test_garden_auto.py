@@ -52,6 +52,39 @@ class AutomaticVisits(unittest.TestCase):
         self.assertFalse(GardenAuto(self.folder).enabled)
 
     @patch("time.time", return_value=1100)
+    def test_daily_mature_visit_repeats_from_fresh_scan_then_switches_to_elder(self, clock):
+        plan = GardenAuto(self.folder)
+        mature = replace(self.sample, stage="Mature", progress=2)
+        plan.set_plan(True, mature)
+        self.assertEqual(plan.due, 1000 + 86400)
+        for progress in (3, 95):
+            clock.return_value = plan.due
+            self.assertTrue(plan.begin(True))
+            clock.return_value += 60
+            fresh = replace(mature, observed_at=clock.return_value, progress=progress)
+            plan.end("Completed", fresh)
+            interval = 86400 if progress == 3 else (216 * .05 + .5) * 3600
+            self.assertAlmostEqual(GardenAuto(self.folder).due, fresh.observed_at + interval)
+
+    @patch("time.time", return_value=1100)
+    def test_upgrade_only_shortens_matching_future_armed_mature_visit(self, clock):
+        mature = replace(self.sample, stage="Mature", progress=2)
+        plan = GardenAuto(self.folder)
+        plan.set_plan(True, mature)
+        plan.due = 1000 + 3 * 86400
+        plan.set_quit_after_auto(True)
+        plan = GardenAuto(self.folder)
+        plan.refresh_mature_visit(replace(mature, observed_at=1050))
+        self.assertEqual(plan.due, 1000 + 3 * 86400)
+        plan.refresh_mature_visit(mature)
+        saved = GardenAuto(self.folder)
+        self.assertTrue(saved.quit_after_auto)
+        self.assertEqual(saved.due, 1000 + 86400)
+        plan.set_plan(True, reason="paused")
+        plan.refresh_mature_visit(mature)
+        self.assertIsNone(plan.due)
+
+    @patch("time.time", return_value=1100)
     def test_expired_time_survives_restart_without_arming_a_late_run(self, clock):
         plan = GardenAuto(self.folder)
         plan.set_plan(True, self.sample)
@@ -85,6 +118,18 @@ class AutomaticVisits(unittest.TestCase):
                           "worker.warning", "scan.metrics", "run.end"])
         self.assertEqual(events[-2]["frames"], 2)
         self.assertIn("elapsed_s", events[-1])
+
+    def test_training_stop_blocks_startup_input_and_allows_key_release(self):
+        gui = Mock()
+        write = gui.write
+        with patch.dict(sys.modules, {"pyautogui": gui, "win32gui": Mock(), "win32process": Mock(),
+                                      "src.utils.logger": Mock(), "src.utils.game_login": Mock()}):
+            guard_scheduled_input("game.exe", check_cancel=Mock(side_effect=RuntimeError("stopped")))
+            with self.assertRaisesRegex(RuntimeError, "stopped"):
+                gui.write("x")
+            write.assert_not_called()
+            gui.keyUp("shift")
+            gui.keyUp.assert_called_once_with("shift")
 
     def test_focus_guard_blocks_foreign_click_and_stays_stopped(self):
         gui, win, process = Mock(), Mock(), Mock()

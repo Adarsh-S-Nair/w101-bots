@@ -1,8 +1,11 @@
 """Single-wizard energy estimates. Paid training also requires a live game reading."""
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 import json
 import math
 import time
+
+from src.garden_status import daily_mature_check, growth_estimate, stage_check_at
 
 
 SNACKS = (40, 45, 50)
@@ -25,8 +28,19 @@ def care_needs(reading):
     return tuple(name for name in CARE_COSTS if name in needs)
 
 
+@lru_cache(maxsize=1)
+def _mature_action(reading):
+    try:
+        hours = growth_estimate(reading).hours
+    except (ImportError, OSError, KeyError, AttributeError, ValueError, TypeError):
+        return None
+    if hours is None:
+        return None
+    return "care" if daily_mature_check(reading.stage, hours) else "replant"
+
+
 def garden_action(reading, missed=False):
-    """A healthy Mature plot is scheduled for Elder. A care alert brings the visit forward."""
+    """Reserve care for daily Mature visits and replanting for the Elder visit."""
     if not reading or missed or reading.condition in ("Wilting", "Dead"):
         return None
     if reading.stage == "Elder":
@@ -35,10 +49,29 @@ def garden_action(reading, missed=False):
         return None
     if reading.stage == "Mature" and not reading.condition:
         if reading.needs == ("None currently",) and reading.pests == "None currently":
-            return "replant" if reading.progress is not None else None
+            return _mature_action(reading) if reading.progress is not None else None
         if not set(reading.needs).difference({"None currently"}) and reading.pests != "Present":
             return None
     return "care"
+
+
+@lru_cache(maxsize=1)
+def _young_hours(seedling):
+    # The monitor refreshes frequently. Reuse the stage duration until a new scan.
+    return growth_estimate(replace(seedling, stage="Young", progress=0)).stage_hours
+
+
+def _care_deadline(reading, check, now):
+    """Healthy seedlings still get a visit at Young. Budget care for Mature."""
+    if (not reading or reading.stage != "Seedling" or reading.source != "game"
+            or reading.condition or reading.progress is None or check is None or check <= now
+            or reading.needs != ("None currently",) or reading.pests != "None currently"):
+        return check
+    try:
+        hours = _young_hours(reading)
+    except (ImportError, OSError, KeyError, AttributeError, ValueError, TypeError):
+        return check
+    return stage_check_at(check, hours) if hours else check
 
 
 @dataclass(frozen=True)
@@ -69,6 +102,24 @@ class Gear:
         tmp.replace(folder / "energy-gear.json")
 
 
+def training_rounds(stage, end, progress, total, first, samples=()):
+    """Yield the age, energy and XP for each round, carrying excess XP forward."""
+    count, start = 0, SNACKS.index(first)
+    earned = sum(samples)
+    for age in range(stage, end):
+        required = total if age == stage else STAGE_XP[age]
+        while progress < required:
+            if samples:
+                # Round cumulative XP, keeping fractional gains between rounds.
+                gain = (count + 1) * earned // len(samples) - count * earned // len(samples)
+            else:
+                gain = SNACKS[(start + count) % len(SNACKS)]
+            yield age, 2 * (age + 1), gain
+            progress += gain
+            count += 1
+        progress -= required
+
+
 def training(pet, first=40, xp=None, target=None, *, budget=None):
     if not pet or pet.age not in STAGES[:-1] or not pet.xp_max or pet.xp is None:
         return None
@@ -77,22 +128,17 @@ def training(pet, first=40, xp=None, target=None, *, budget=None):
     if end <= stage:
         return None
     current = pet.xp if xp is None else xp
-    progress = current
-    count, cost, start = 0, 0, SNACKS.index(first)
-    runs_now = spend_now = 0
-    for age in range(stage, end):
-        required = pet.xp_max if age == stage else STAGE_XP[age]
-        while progress < required:
-            progress += SNACKS[(start + count) % len(SNACKS)]
-            cost += 2 * (age + 1)
-            count += 1
-            if budget is not None and cost <= budget:
-                runs_now, spend_now = count, cost
-        progress -= required
+    count = cost = runs_now = spend_now = gain_now = 0
+    for _, price, gain in training_rounds(stage, end, current, pet.xp_max, first):
+        cost += price
+        count += 1
+        if budget is not None and cost <= budget:
+            runs_now, spend_now = count, cost
+            gain_now += gain
     plan = dict(name=pet.name, target=STAGES[end], nextStage=STAGES[stage + 1], xp=current, total=pet.xp_max,
                 count=count, cost=cost, scanned=pet.xp, perFeed=2 * end)
     if budget is not None:
-        plan.update(runsNow=runs_now, spendNow=spend_now)
+        plan.update(runsNow=runs_now, spendNow=spend_now, gainNow=gain_now)
     return plan
 
 
@@ -121,7 +167,7 @@ class TrainingBudget:
                 or plan.get("name") != pet.name or pet.age not in STAGES[:-1]):
             raise ValueError("Training allowance changed. Check the Guide and energy settings.")
         return cls(requested, 2*(STAGES.index(pet.age)+1), projection["reserve"],
-                   int(projection["due"]), projection["rate"], projection["current"])
+                   int(projection["due"]), projection["rate"], plan.get("available", projection["current"]))
 
     def remaining(self, completed, energy, cap, now):
         # No partial tick credit and no reliance on the pre-equip maximum.
@@ -180,6 +226,11 @@ class Energy:
     def forecast(self, due=None, pet=None, xp=None, now=None, *, target=None, action=None, reading=None):
         now = int(time.time()) if now is None else now
         result = asdict(self)
+        if action == "care":
+            deadline = _care_deadline(reading, due, now)
+            if deadline != due:
+                result["youngCheck"] = due
+                due = deadline
         needs = care_needs(reading) if action == "care" else ()
         reserve = sum(CARE_COSTS[n] for n in needs) if needs else self.reserve
         if action == "replant":

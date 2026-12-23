@@ -71,6 +71,29 @@ class MouseTests(unittest.TestCase):
         self.assertNotEqual(self.points[-1], (1400, 600))
         self.gui.click.assert_not_called()
 
+    def test_stale_position_after_move_is_rechecked_without_resending(self):
+        def position():
+            if len(self.points) == 2:
+                self.gui.position.side_effect = lambda: self.points[-1]
+                return self.points[0]
+            return self.points[-1]
+
+        self.gui.position.side_effect = position
+        mouse.click(120, 140, gui=self.gui)
+        self.assertNotEqual(self.points[1], self.points[2])
+        self.gui.click.assert_called_once_with(120, 140)
+
+    def test_stalled_move_or_unexpected_position_never_clicks(self):
+        self.api.GetSystemMetrics.side_effect = [0, 0, 2000, 1000] * 2
+        for position in ((40, 180), (919, 919)):
+            with self.subTest(position=position):
+                self.points[:] = [(40, 180)]
+                self.gui.moveTo.side_effect = lambda *a, **kw: self.points.append(position)
+                with self.assertRaisesRegex(RuntimeError, "Pointer moved"):
+                    mouse.click(120, 140, gui=self.gui)
+                self.assertEqual(len(self.points), 2)
+                self.gui.click.assert_not_called()
+
     def test_pointer_interference_during_click_delay_cancels_click(self):
         with self.assertRaisesRegex(RuntimeError, "Pointer moved"):
             mouse.click(120, 140, gui=self.gui, guard=lambda: self.points.append((99, 99)))

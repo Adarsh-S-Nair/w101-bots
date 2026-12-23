@@ -33,6 +33,7 @@ class DesktopTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for target, value in (("launcher.detect_game", GameSession("closed")),
+                              ("src.launcher_collection.detect_game", GameSession("closed")),
                               ("launcher.load_settings", default_settings()),
                               ("launcher.readings", []), ("launcher.launcher_recent", Recent()),
                               ("src.desktop.load_attempts", ([], "")),
@@ -237,6 +238,54 @@ class DesktopTests(unittest.TestCase):
             self.command("run", "trivia")
             start.assert_called_once_with()
 
+    def test_overview_quick_run_starts_one_manual_visit_and_keeps_details_separate(self):
+        w = self.window
+        w.schedule.set_plan(True, reason="paused")
+        w.select("Home")
+        self.assertEqual(self.bridge.snapshot()["home"]["Gardening"]["action"], "Check now")
+        with patch.object(w, "toggle_run") as start:
+            self.command("select", "Gardening")
+            self.command("quickRun", "Gardening")
+            start.assert_not_called()
+            self.command("select", "Home")
+            self.command("quickRun", "Gear")
+            self.command("quickRun", "gardening")
+            start.assert_not_called()
+            self.command("quickRun", "Gardening")
+            self.assertEqual(w.bot, "gardening")
+            self.command("quickRun", "Gardening")
+            start.assert_called_once_with()
+
+    def test_overview_rechecks_available_actions_before_starting(self):
+        from src.garden_status import PlantReading
+        from src.trivia_history import Recent
+        w = self.window
+        w.select("Home")
+        home = self.bridge.snapshot()["home"]
+        self.assertEqual(home["Trivia"]["action"], "Run Trivia")
+        self.assertEqual(home["Farming"]["action"], "Run PvE")
+        now = time.time()
+        fresh = PlantReading(now, stage="Young", progress=1,
+                             needs=("None currently",), pests="None currently")
+        done = Recent(10, frozenset(map(str, range(10))), now + 4000, 700)
+        with patch.object(w, "toggle_run") as start:
+            with patch("launcher.readings", return_value=[fresh]), patch("launcher.launcher_recent", return_value=done):
+                self.command("quickRun", "Gardening")
+                self.command("quickRun", "Trivia")
+                home = self.bridge.snapshot()["home"]
+                self.assertIsNone(home["Gardening"]["action"])
+                self.assertIsNone(home["Trivia"]["action"])
+            w.settings["farming"] = "Already in game"
+            self.command("quickRun", "Farming")
+            start.assert_not_called()
+            w.settings["farming"] = "Full workflow"
+            for name in ("Farming", "Trivia"):
+                self.command("quickRun", name)
+                self.assertEqual(w.bot, name.lower())
+                start.assert_called_once_with()
+                start.reset_mock()
+                self.command("select", "Home")
+
     def test_snapshots_omit_account_fields_and_support_empty_collections(self):
         w = self.window
         w.account.password.setText("ignore-this-example")
@@ -246,13 +295,18 @@ class DesktopTests(unittest.TestCase):
             state = self.bridge.snapshot()
             self.assertEqual(state["page"], page.lower())
             self.assertNotIn("example", json.dumps(state))
+        self.assertEqual(state["pets"]["tab"], "Guide")
+        self.assertEqual(state["pets"]["tabs"], ["Guide", "Collection", "Family tree", "Goal"])
         self.command("tab", "Collection")
         self.assertFalse(self.bridge.snapshot()["pets"]["collection"])
-        self.command("tab", "Guide")
+        self.command("select", "Home")
+        self.command("select", "Pets")
+        self.assertEqual(self.bridge.snapshot()["pets"]["tab"], "Guide")
         self.assertEqual(self.bridge.snapshot()["pets"]["guide"]["heading"], "Scan your pets")
 
     def test_editor_and_gallery_share_one_build_and_scan_lock(self):
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("edit", [0, "New Fire"])
         self.command("save")
         self.command("tab", "Collection")
@@ -323,12 +377,38 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(self.bridge.snapshot()["home"]["lastExit"]["gold"], reading.gold)
             result.assert_called_once_with("Saved · Exit stopped", "Quit unavailable", "error")
 
+    def test_automatic_save_exit_keeps_client_identity_and_updates_home(self):
+        from src.utils.character_stats import Balances
+        from src.utils.game_session import GameSession
+        w = self.window
+        folder = w.pets.library.path.parent
+        w.energy.start(folder)
+        reading = Balances(150, 261, 12345, 500000, 6150, 5000)
+        session = GameSession("client", 42)
+        w.pets.library.train_result = dict(level="success", title="Trained", detail="1 run")
+        def simulate(game, save, report):
+            report("Equipping energy gear with Ctrl+3…")
+            save(reading, 243)
+
+        with patch("src.launcher_exit.FocusedGame") as game, patch(
+                "src.launcher_exit.save_and_exit", side_effect=simulate) as save, patch.object(
+                w, "_show_pet_result") as result, patch.object(w, "finish") as finish:
+            for source in ("pets", "gardening"):
+                w._start_save_exit(source, session)
+                self.wait_for(lambda: w.process is None)
+                self.assertEqual(game.call_args.kwargs["expected_session"], session)
+                self.assertEqual(Balances.load(folder), reading)
+            self.assertEqual(save.call_count, 2)
+            result.assert_called_once()
+            finish.assert_called_once()
+
     def test_passive_result_refreshes_home(self):
         from dataclasses import replace
         from unittest.mock import Mock
         from src.pet_collection import merge_collection
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = self.window.pets.library
         lib.pets = merge_collection(lib.path, [LEXIE, B, C])
@@ -344,6 +424,7 @@ class DesktopTests(unittest.TestCase):
         from tests.offline.test_pet_strategy import LEXIE, B, C
         w = self.window
         w.select("Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = w.pets.library
         lib.pets = [LEXIE, B, C]
@@ -388,6 +469,7 @@ class DesktopTests(unittest.TestCase):
         from tests.offline.test_pet_strategy import LEXIE, B, C
         w = self.window
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = w.pets.library
         lib.pets = [LEXIE, B, C]
@@ -428,6 +510,7 @@ class DesktopTests(unittest.TestCase):
         from src.pet_collection import merge_collection, load_collection
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         w = self.window
         lib = w.pets.library
@@ -450,6 +533,7 @@ class DesktopTests(unittest.TestCase):
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertIn("--batch", args)
+            self.assertNotIn("--quit-after-batch", args)  # allowance reduced from nine runs to two
             self.assertEqual(json.loads(args[args.index("--budget")+1])["runs"], 2)
             worker.canReadLine.side_effect = [True, True, True, False]
             worker.readLine.side_effect = [
@@ -463,10 +547,60 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
             self.assertNotEqual(lib.step["trainingId"], token)
 
+    def test_train_once_hands_off_to_save_exit_only_after_saving_the_reward(self):
+        self._train_and_request_exit(save_failure=False)
+
+    def test_training_save_error_prevents_exit(self):
+        self._train_and_request_exit(save_failure=True)
+
+    def _train_and_request_exit(self, save_failure):
+        from src.utils.game_session import GameSession
+        from src.energy import Energy, Gear
+        from src.pet_collection import merge_collection, load_collection
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        w = self.window
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        self.command("tab", "Guide")
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.garden_action = "replant"
+        w.energy.due = now
+        w.energy.state = Energy().observe(150, now)
+        with patch("src.launcher_collection.QProcess") as process, patch(
+                "src.launcher_monitor.exclude_from_capture", return_value=True):
+            self.command("trainBatch", dict(id=lib.step["trainingId"], runs=1))
+            worker = process.return_value
+            self.assertIn("--quit-after-batch", worker.start.call_args.args[1])
+            self.assertIn("--start-game", worker.start.call_args.args[1])
+            worker.canReadLine.side_effect = [True, True, True, True, False]
+            worker.readLine.side_effect = [
+                b'{"skip":{"before":150,"cost":6}}',
+                b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
+                b'{"trainingSummary":"1 run"}', b'{"complete":true,"saveExitPid":42}']
+            with patch.object(w, "_start_save_exit") as start:
+                lib.read_output()
+                start.assert_not_called()
+                worker.canReadLine.side_effect = [False]
+                if save_failure:
+                    with patch("src.launcher_collection.merge_collection", side_effect=OSError()):
+                        lib.finished(0)
+                    start.assert_not_called()
+                    self.assertEqual(lib.train_result["level"], "error")
+                    return
+                lib.finished(0)
+                start.assert_called_once_with("pets", GameSession("client", 42))
+            self.assertEqual(load_collection(lib.path)[0].xp, 55)
+            self.assertEqual(lib.train_result["level"], "success")
+
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         p = self.window.pets
         lib = p.library
@@ -503,6 +637,7 @@ class DesktopTests(unittest.TestCase):
     def test_training_stop_shows_and_logs_the_specific_reason(self):
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = self.window.pets.library
         lib.pets = [LEXIE, B, C]
@@ -883,7 +1018,7 @@ class DesktopTests(unittest.TestCase):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
         now = int(time.time())
-        latest = PlantReading(now, stage="Mature", progress=80,
+        latest = PlantReading(now, stage="Mature", progress=95,
                               needs=("None currently",), pests="None currently")
         self.window.energy.state = Energy().observe(120, now)
         self.window.energy.gear = Gear(regular=261)
@@ -900,11 +1035,30 @@ class DesktopTests(unittest.TestCase):
             self.command("reading", 1)
             self.assertNotIn("energy", self.bridge.snapshot()["garden"])
 
+    def test_home_and_gardening_share_daily_mature_care_deadline(self):
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        now = int(time.time())
+        latest = PlantReading(now, "Mature", progress=2,
+                              needs=("None currently",), pests="None currently")
+        self.window.energy.state = Energy(rate=600).observe(84, now)
+        self.window.energy.gear = Gear(regular=261)
+        with patch("launcher.readings", return_value=[latest]):
+            self.window.select("Home")
+            home = self.bridge.snapshot()["home"]["energy"]
+            self.command("select", "Gardening")
+            garden = self.bridge.snapshot()["garden"]
+            self.assertIn("Mature care", garden["until"])
+            for forecast in (home, garden["energy"]):
+                self.assertEqual(forecast["due"], now + 86400)
+                self.assertEqual((forecast["gardenAction"], forecast["reserve"]), ("care", 40))
+
     def test_home_and_guide_share_training_allowance_and_follow_new_care_alert(self):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         self.window.pets.library.pets = [LEXIE, B, C]
         now = int(time.time())
@@ -915,8 +1069,14 @@ class DesktopTests(unittest.TestCase):
             self.command("select", "Home")
             home = self.bridge.snapshot()["home"]["energy"]
             self.assertEqual((home["reserve"], home["pet"]["runsNow"]), (25, 5))
+            with patch.object(self.window.pets.library, "start") as start:
+                self.command("quickRun", "Pets")
+                self.assertTrue(self.bridge.snapshot()["pets"]["offerTraining"])
+                start.assert_not_called()
+            self.command("select", "Home")
             self.command("select", "Pets")
             self.command("tab", "Guide")
+            self.assertFalse(self.bridge.snapshot()["pets"]["offerTraining"])
             guide = self.bridge.snapshot()["pets"]["energy"]
             self.assertEqual(guide["pet"]["runsNow"], 5)
             self.assertEqual(guide["pet"]["atVisit"], 27)
@@ -927,11 +1087,16 @@ class DesktopTests(unittest.TestCase):
             self.command("tab", "Guide")
             guide = self.bridge.snapshot()["pets"]["energy"]
             self.assertEqual((guide["reserve"], guide["pet"]["runsNow"]), (138, 0))
+            self.command("select", "Home")
+            self.assertIsNone(self.bridge.snapshot()["home"]["Pets"]["action"])
+            self.command("quickRun", "Pets")
+            self.assertEqual(self.window.bot, "home")
 
     def test_home_uses_project_training_step_and_current_energy(self):
         from src.energy import Energy
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         panel = self.window.pets
         panel.library.pets = [LEXIE, B, C]
@@ -959,6 +1124,10 @@ class DesktopTests(unittest.TestCase):
 
     def test_invalid_farming_mode_and_auto_arguments_are_ignored(self):
         self.command("select", "Farming")
+        self.assertEqual(self.bridge.snapshot()["page"], "farming")
+        self.assertEqual(self.bridge.snapshot()["action"], "Launch PvE")
+        self.assertEqual(self.window.dashboard.rows["Farming"].title.text(), "PvE")
+        self.assertEqual(self.window.sidebar.items["Farming"].accessibleName(), "PvE")
         with patch.object(self.window, "change") as change:
             self.command("mode", "unrecognized")
             change.assert_not_called()
@@ -976,6 +1145,7 @@ class DesktopTests(unittest.TestCase):
         from tests.offline.test_pet_strategy import (
             DEALER, EPIC_LEXIE, GIVER, LEO, LEXIE, LUCKY, MIGHTY, PAIN, PROOF, pet)
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = self.window.pets.library
         zoe = pet("Sheriff Zoe", GIVER, PAIN, PROOF, "Fire-Boon")
@@ -1006,6 +1176,7 @@ class DesktopTests(unittest.TestCase):
         from src.pet_family import Family, Kiosk
         from tests.offline.test_pet_strategy import LEXIE, B, GIVER, MIGHTY, pet
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         panel = self.window.pets
         lib = panel.library
@@ -1048,6 +1219,7 @@ class DesktopTests(unittest.TestCase):
         from src.pet_family import Family
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.command("select", "Pets")
+        self.command("tab", "Goal")
         self.command("save")
         lib = self.window.pets.library
         lib.pets = [LEXIE, B, C]

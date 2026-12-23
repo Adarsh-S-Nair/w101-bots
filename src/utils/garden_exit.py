@@ -1,19 +1,15 @@
-"""Leave Wizard101 through its own menus, verifying each transition."""
+"""Detect and verify in-game menu controls for Save & Exit."""
 from functools import lru_cache
-import logging
 from pathlib import Path
-import time
 
 import cv2
 import numpy as np
 from PIL import ImageGrab
-import psutil
 
 from src.utils.garden_cursor import guarded_cursor
 from src.utils.garden_spell_menu import unique_match
 from src.utils.garden_targeting import View, set_gardening
 
-log = logging.getLogger("w101_bot")
 TEMPLATES = Path(__file__).resolve().parents[2] / "assets/templates/game"
 
 
@@ -46,7 +42,7 @@ def control(gray, action):
     return None
 
 
-def _locate(view, action):
+def locate_control(view, action):
     x, y, w, h = view.area
     view.check()
     frame = ImageGrab.grab(bbox=(x, y, x+w, y+h), all_screens=True)
@@ -56,53 +52,8 @@ def _locate(view, action):
         return x + point[0], y + point[1]
 
 
-def _click(view, cursor, action, timeout):
-    import pyautogui
-    import win32gui
-
-    _, move, wait = cursor
-    deadline = time.monotonic() + timeout
-    previous = None
-    while time.monotonic() < deadline:
-        wait(.12)
-        point = _locate(view, action)
-        if point and point == previous:
-            break
-        previous = point
-    else:
-        raise RuntimeError(f"Could not verify {action}")
-
-    move(point)
-    wait(.06)
-    if _locate(view, action) != point:
-        raise RuntimeError(f"{action} changed before the click")
-    wait(0)
-    window = win32gui.WindowFromPoint(point)
-    if not window or win32gui.GetAncestor(window, 2) != win32gui.GetForegroundWindow():
-        raise RuntimeError("Button obscured")
-    pyautogui.click(button="left", _pause=False)
-    log.info("Garden %s clicked", action)
-
-
-def exit_after_gardening(session):
-    """Pin the original client and stop on any uncertain transition. Never force exit."""
+def close_gardening_menu(session):
+    """Close the toolbar once, including when the game will stay open."""
     view = View(session)
-    cursor = guarded_cursor(view)
-    set_gardening(view, False)
-    exit_client(session, view, cursor)
-
-
-def exit_client(session, view, cursor):
-    import pyautogui
-
-    _, _, wait = cursor
-    wait(0)
-    pyautogui.press("esc")
-    _click(view, cursor, "quit", 8)
-    _click(view, cursor, "exit", 45)
-    deadline = time.monotonic() + 12
-    while psutil.pid_exists(session.pid):
-        if time.monotonic() >= deadline:
-            raise RuntimeError("Client still open after Exit")
-        time.sleep(.25)
-    log.info("Garden client closed")
+    _, _, wait = guarded_cursor(view)
+    set_gardening(view, False, wait=wait)

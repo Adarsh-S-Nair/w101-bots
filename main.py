@@ -58,12 +58,15 @@ def main():
     
     parser.add_argument("--desktop", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--garden-auto", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--garden-quit", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--retry-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manual-login", action="store_true",
                         help="Sign in to trivia in Chrome yourself")
     args = parser.parse_args()
     if args.garden_auto and (not args.desktop or args.type != "gardening"):
         parser.error("--garden-auto requires desktop Gardening")
+    if args.garden_quit and (not args.garden_auto or args.custom_only or args.core_only):
+        parser.error("--garden-quit requires a complete Gardening auto-run")
     if args.manual_login and args.type != "trivia":
         parser.error("--manual-login is only available for trivia")
     if args.retry_completed and (not args.desktop or args.type != "trivia" or args.manual_login):
@@ -82,7 +85,7 @@ def main():
         
         if args.desktop:
             import logging
-            from src.launcher_control import DesktopControl
+            from src.launcher_control import DesktopControl, SAVE_EXIT_PROMPT
             for handler in logger.handlers:
                 if isinstance(handler, logging.StreamHandler) and not isinstance(handler, logging.FileHandler):
                     handler.setFormatter(logging.Formatter(
@@ -97,6 +100,14 @@ def main():
 
         # Create and run the bot
         bot = ModularBot(args.type)
+        if args.garden_quit:
+            bot.framework.quit_after_gardening = True
+        if (args.type == "gardening" and args.desktop and not args.garden_auto
+                and not args.custom_only and not args.core_only):
+            from src.automation.gardening_automation import GardeningAutomation
+            for module in bot.framework.custom_modules:
+                if isinstance(module, GardeningAutomation):
+                    module.manual_gardening = True
         if args.type == "trivia":
             from src.automation.trivia_automation import TriviaAutomation
             for module in bot.framework.custom_modules:
@@ -121,6 +132,8 @@ def main():
         
         if result.success:
             logger.info("Bot execution completed successfully!")
+            if args.garden_quit and (result.data or {}).get("save_exit_pid"):
+                print(SAVE_EXIT_PROMPT, result.data["save_exit_pid"], flush=True)
             safe_input("Press Enter to exit...")
             return 0
         else:

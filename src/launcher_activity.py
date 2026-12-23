@@ -40,6 +40,7 @@ STEPS = {
     "Skipped trivia tab close": ("browser.kept", "Couldn’t verify the tab for closing"),
     "Trivia reward limit unreadable": ("reward.limit_unknown", "Couldn’t read the daily reward limit"),
     "Starting launcher automation": ("game.start", "Opening Wizard101"),
+    "Requested Wizard101 launcher focus": ("game.activate", "Bringing the Wizard101 launcher forward"),
     "Reusing open Wizard101 game": ("game.resume", "Using the open game"),
     "Reusing open Wizard101 launcher": ("game.patcher", "Using the open Wizard101 launcher"),
     "Wizard101 launcher already signed in": ("game.signed_in", "Already signed in. Waiting for Play"),
@@ -57,11 +58,24 @@ STEPS = {
     "Starting housing navigation automation": ("garden.home", "Locating Red Barn Farm"),
     "Player is already in house, executing": ("garden.home_here", "Already at a house"),
     "Starting gardening automation": ("garden.start", "Checking your garden"),
+    "Portal faded after turning. Checking for the garden deck.": ("garden.portal_faded", "Checking for the deck after the portal faded"),
+    "Comparing both sides of the deck": ("garden.deck", "Checking the landing and distance to the plot"),
     "Successfully navigated to garden area": ("garden.arrived", "Reached the garden"),
     "Checking if elder couch potatoes are ready": ("garden.elder", "Checking for Elder plants"),
+    "Checking backpack before harvest": ("garden.backpack_check", "Checking backpack space"),
+    "Inspecting Quick Sell seed pages": ("garden.seed_check", "Checking seeds in Quick Sell"),
+    "Regular harvest skipped because the backpack is full": ("garden.mature_full", "Backpack full · Skipped regular harvest"),
     "No plant needs detected": ("garden.clear", "No care indicator detected"),
     "Reading current garden needs": ("garden.check_needs", "Checking plants for water, music and pests"),
+    "Checking for regular Couch Potatoes harvest": ("garden.mature", "Checking for a Mature harvest"),
+    "Collecting regular Couch Potatoes across the plot": ("garden.collect", "Checking the plot perimeter"),
+    "Waiting for garden spell animation": ("garden.animation", "Waiting for the spell animation to finish"),
     "Checking garden responsiveness": ("garden.lag", "Waiting for the garden to respond"),
+    "Previewing Elder route without harvesting": ("garden.walk_start", "Testing the plot perimeter · No harvesting"),
+    "Collecting Elder Couch Potatoes at the front": ("garden.elder_front", "Harvesting Elders at the front"),
+    "Collecting elder Couch Potatoes across the plot": ("garden.elder_sweep", "Harvesting around the perimeter"),
+    "Waiting for Quick Sell recovery": ("garden.sale_wait", "Waiting for Wizard101 to respond after Quick Sell"),
+    "Reopening backpack after Quick Sell": ("garden.sale_reopen", "Opening the backpack to verify the sale"),
     "Selecting spell 'DOWNPOUR'": ("garden.water", "Selecting Downpour"),
     "Selecting spell 'FLUTE_ENSEMBLE'": ("garden.music", "Selecting Flute Ensemble"),
     "Selecting spell 'GUSTY_WINDS'": ("garden.pests", "Selecting Gusty Winds"),
@@ -75,6 +89,8 @@ STEPS = {
     "Casting spell with left click": ("garden.cast", "Attempting to cast the spell"),
     "Garden targeting circle cleared": ("garden.cleared", "Targeting circle cleared"),
     "Garden quit clicked": ("garden.quit", "Returning to character selection"),
+    "Gardening menu closed with G": ("garden.menu_closed", "Gardening menu closed"),
+    "Garden visit saved. Leaving Wizard101 open.": ("garden.open", "Visit saved · Wizard101 left open"),
     "Garden exit clicked": ("garden.exit", "Closing Wizard101"),
     "Garden client closed": ("garden.closed", "Wizard101 closed"),
     "Couch potatoes harvest completed": ("garden.harvested", "Finished the harvest pass"),
@@ -86,6 +102,15 @@ STEPS = {
     "Starting continuous farming": ("farm.start", "Starting the battle loop"),
 }
 FAILURES = {
+    "Error in gardening automation: Could not confirm the farm during inspection": (
+        "garden.view_lost", "Couldn’t verify the farm view. Check the game window and any open menus."),
+    "Error in gardening automation: Wizard101 lost focus or the window changed": (
+        "garden.focus", "Wizard101 lost focus or the window moved. Keep the game in front."),
+    "Error in gardening automation: Mouse moved or game took control of the cursor": (
+        "garden.pointer", "Pointer moved unexpectedly. Check the plot before trying again."),
+    "Error in gardening automation: Couldn’t confirm the Gardening menu opened": (
+        "garden.menu_missing", "The Gardening menu didn’t open. Check the game and try again."),
+    "Elder prompt missing after Backpack check": ("garden.elder_missing", "Elder prompt disappeared · Harvest paused"),
     "Scheduled input stopped": ("garden.focus", "Stopped because Wizard101 lost focus"),
     "Garden care failed": ("garden.care_failed", "Plant care failed. Check the garden before resuming"),
     "Harvest incomplete": ("garden.harvest_failed", "Harvest incomplete. Check the plot before replanting"),
@@ -103,6 +128,8 @@ FAILURES = {
     "Game input placeholder still visible": ("game.placeholder", "Sign-in stopped before typing the password"),
     "Game login button unverified": ("game.submit_missing", "Couldn’t verify the Log In button"),
     "Game login form unverified": ("game.form", "Keep the Wizard101 login window in front"),
+    "Wizard101 launcher not detected": ("game.launch_timeout", "The Wizard101 launcher did not appear"),
+    "Wizard101 launcher identity unverified": ("game.identity", "Couldn’t verify the Wizard101 launcher"),
     "Multiple Wizard101 sessions detected": ("game.multiple", "Keep only one Wizard101 session open"),
     "Wizard101 window unavailable": ("game.focus", "Bring Wizard101 to the front and try again"),
     "Wizard101 game screen unrecognized": ("game.screen", "Open the game with the spellbook visible"),
@@ -134,6 +161,7 @@ SCAN = {
     "menu": ("warning", "No new reading. Gardening controls weren’t detected."),
     "missing": ("warning", "No new reading. No plant tooltip appeared."),
     "unreadable": ("warning", "No new reading. Couldn’t read the plant details."),
+    "seedling": ("warning", "Couldn’t verify a new Couch Potato Seedling. Previous reading kept."),
 }
 SESSION = {
     "missing_local_credentials": "Add a Wizard101 account in Settings.",
@@ -160,9 +188,197 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
+    bag = re.fullmatch(r"Garden backpack (\d{1,3})/([1-9]\d{1,2}) required=([1-9]\d{0,2})", line)
+    if bag:
+        used, limit, needed = map(int, bag.groups())
+        space = f"{limit-used} free" if used <= limit else f"{used-limit} over limit"
+        title = f"Backpack {used}/{limit} · {space}"
+        if used + needed > limit:
+            return event("warning", "garden.space_low", title,
+                         f"Clear {used+needed-limit} items to leave {needed} free before harvesting.")
+        return event("info", "garden.space", title)
+    selling = re.fullmatch(r"Selling seeds selected=([1-9]\d{0,2}) kept=(\d{1,3})", line)
+    if selling:
+        return event("info", "garden.selling", f"Quick Sell · {selling[1]} selected · {selling[2]} kept")
+    confirming = re.fullmatch(r"Confirming seed sale selected=([1-9]\d{0,2}) gold=([1-9]\d{0,8})", line)
+    if confirming:
+        return event("info", "garden.sale_confirm", f"Confirming {confirming[1]} seeds for {int(confirming[2]):,} gold")
+    crowns = re.fullmatch(r"Confirming seed sale Crowns items=([1-9]\d{0,2})", line)
+    if crowns:
+        return event("info", "garden.sale_crowns", f"Confirming Crowns items · {crowns[1]} selected")
+    sale = re.fullmatch(r"Seed sale backpack (\d{1,3})/([1-9]\d{1,2}) to (\d{1,3})/([1-9]\d{1,2}) required=([1-9]\d{0,2})", line)
+    if sale:
+        old, limit, used, capacity, needed = map(int, sale.groups())
+        if limit != capacity or old <= used:
+            return None
+        free = capacity - used
+        space = f"{free} free" if free >= 0 else f"{-free} over limit"
+        short = max(0, needed - free)
+        detail = f"Sold {old-used} seeds. {space.capitalize()}."
+        if short:
+            detail += f" Clear {short} more for {needed} slots."
+        return event("warning" if short else "info", "garden.seed_sale",
+                     f"Backpack {old}/{limit} → {used}/{capacity} · {space}", detail + " Harvest paused.")
+    sample = re.fullmatch(r"Backpack sample after Sell (\d{1,3})/([1-9]\d{1,2})", line)
+    if sample:
+        return event("info", "garden.sale_sample", f"Checking backpack · {sample[1]}/{sample[2]}")
+    if line == "Quick Sell recovery timed out before backpack verification":
+        return event("warning", "garden.sale_timeout", "Game didn’t recover · Backpack check skipped")
+    if line == "No readable backpack count after Quick Sell":
+        return event("warning", "garden.sale_unreadable", "Couldn’t read the backpack after Quick Sell")
+    if line == "Seed sale outcome unverified":
+        return event("error", "garden.sale_unverified", "Check Quick Sell · Sale unverified",
+                     "Check the backpack and any game prompt before retrying. Harvest stopped.")
+    inspection = re.fullmatch(
+        r"(?:Garden inspection|First seed check) empty=(True|False) seeds=(None|\d{1,3}) target=([1-9]\d{0,2}) "
+        r"energy=(None|\d{1,3}) cost=([1-9]\d{0,3})", line)
+    if inspection:
+        empty, seeds, target, energy, cost = inspection.groups()
+        enough = (empty == "True" and seeds != "None" and int(seeds) >= int(target)
+                  and energy != "None" and int(energy) >= int(cost))
+        plot = "Plot looks empty" if empty == "True" else "Empty plot unconfirmed"
+        count = f"{seeds}/{target} seeds" if seeds != "None" else "Seeds unverified"
+        power = f"{energy} energy available" if energy != "None" else "Energy unverified"
+        if line.startswith("First seed check"):
+            action = "Checking the center for one seed." if enough else "Stopped before planting."
+            return event("info" if enough else "warning", "garden.first_seed", f"{plot} · {count}",
+                         f"{power}, {cost} needed. {action}")
+        return event("success" if enough else "warning", "garden.inspection", f"{plot} · {count}",
+                     f"Couch Potatoes · {power}, {cost} needed. Planting is disabled.")
+    planted = re.fullmatch(r"First seed verified items=(\d{1,3}/\d{1,3}) seeds=(\d{1,3})", line)
+    if planted:
+        return event("success", "garden.first_seed", "One Couch Potato planted",
+                     f"{planted[2]} seeds left · House items {planted[1]}. Stopped before Plant All.")
+    if line == "First seed controls changed":
+        return event("warning", "garden.first_seed", "Planting skipped",
+                     "Couldn’t verify the seed stack and empty bed again.")
+    if line == "First seed aim changed":
+        return event("warning", "garden.first_seed", "Bed moved · No soil click",
+                     "A seed may still be selected. Cancel it before continuing.")
+    if line == "First seed placement clicked":
+        return event("info", "garden.first_seed", "Waiting for the seed and house counts to update")
+    missed = re.fullmatch(
+        r"First seed placement unconfirmed items=(None|\d{1,3}/\d{1,3}) seeds=(None|\d{1,3}) "
+        r"expected=(\d{1,3}/\d{1,3}) remaining=(\d{1,3})", line)
+    if missed:
+        items, seeds, expected, remaining = missed.groups()
+        observed = f"{seeds} seeds" if seeds != "None" else "seed count unreadable"
+        house = f"house items {items}" if items != "None" else "house count unreadable"
+        return event("warning", "garden.first_seed", "First planting unconfirmed",
+                     f"Couldn’t verify {remaining} seeds and {expected} twice. "
+                     f"Last check showed {observed}, {house}. Check the soil before retrying.")
+    if line == "First seed placement unconfirmed":
+        return event("warning", "garden.first_seed", "First planting unconfirmed",
+                     "Check the soil and seed count. No second click or Plant All.")
+    ready = re.fullmatch(r"Plant All ready items=(\d{1,3}/\d{1,3}) seeds=(\d{1,3}) energy=(\d{1,3})", line)
+    if ready:
+        return event("info", "garden.plant_all_step", f"{ready[2]} seeds · Checking the planted Couch Potato")
+    if line == "Plant All target clicked":
+        return event("info", "garden.plant_all_step", "Checking the Plant All question")
+    if line == "Plant All confirmed":
+        return event("info", "garden.plant_all_step", "Plant All confirmed · Waiting for house items")
+    check = re.fullmatch(
+        r"Plant All check stopped items=(None|\d{1,3}/\d{1,3}) seeds=(None|\d{1,3}) energy=(None|\d{1,3}) "
+        r"expected=(\d{1,3}) remaining=(\d{1,3}) cost=(\d{1,3})", line)
+    if check:
+        items, seeds, energy = ("unreadable" if n == "None" else n for n in check.groups()[:3])
+        return event("warning", "garden.plant_all", "Plant All skipped",
+                     f"Need {check[4]} house items with room for {check[5]} seeds and {check[6]} energy. "
+                     f"Last read was {items}, {seeds} seeds and {energy} energy.")
+    if line.startswith("Plant All stopped "):
+        reasons = {
+            "spell": "Couldn’t find Plant All in Utility Spells.",
+            "sprout": "Couldn’t find a single sprout near the bed center.",
+            "tooltip": "Couldn’t verify a healthy Couch Potato sprout from its tooltip.",
+            "changed": "The bed, plant or counters changed before spell selection.",
+            "aim": "The view moved. Cancel the selected spell before continuing.",
+            "question": "Couldn’t verify the planting question and quantity. Check the dialog in game.",
+            "missing": "No confirmation button detected. Check the plot before retrying.",
+        }
+        reason = reasons.get(line[len("Plant All stopped "):])
+        if reason:
+            return event("warning", "garden.plant_all", "Plant All stopped", reason)
+    result = re.fullmatch(r"Plant All verified items=(\d{1,3}/\d{1,3}) planted=(\d{1,3})", line)
+    if result:
+        return event("success", "garden.plant_all", f"Plant All · {result[2]} more planted",
+                     f"House items reached {result[1]} twice. Checking a new sprout.")
+    if line == "Plant All seedling timer updated":
+        return event("success", "garden.plant_all", "Plant All · Seedling",
+                     "Growth timer updated from a new Couch Potato. Stopped before care.")
+    if line == "Plant All seedling timer unavailable":
+        return event("warning", "garden.plant_all", "Plant All · Seedling saved",
+                     "Couldn’t verify the growth timer. Stopped before care.")
+    missed = re.fullmatch(r"Plant All unconfirmed items=(None|\d{1,3}/\d{1,3}) expected=(\d{1,3}/\d{1,3})", line)
+    if missed:
+        seen = "unreadable" if missed[1] == "None" else missed[1]
+        return event("warning", "garden.plant_all", "Plant All result unconfirmed",
+                     f"Expected {missed[2]} house items twice. Last read was {seen}. No retry.")
+    if line == "Elder preview complete with sufficient backpack space":
+        return event("success", "garden.elder_review", "Elder plants ready · Backpack has room",
+                     "Elder harvesting is disabled. Nothing was sold, harvested or replanted.")
+    stop = re.fullmatch(r"Elder walk stop=(\d{1,2}) total=(\d{1,2}) prompt=(True|False)", line)
+    if stop:
+        visible = stop[3] == "True"
+        label = "Elder prompt visible" if visible else "Elder prompt unconfirmed"
+        targets = ("front left", "left", "back left", "back", "back right", "right", "front right", "front")
+        target = ""
+        if int(stop[2]) == len(targets) and 1 <= int(stop[1]) <= len(targets):
+            target = f" · aiming for {targets[int(stop[1])-1]}"
+        return event("info" if visible else "warning", "garden.walk_stop",
+                     f"Stop {stop[1]}/{stop[2]}{target} · {label}")
+    walk = re.fullmatch(r"Elder walk complete prompts=(\d{1,2}) stops=([1-9]\d?)", line)
+    if walk:
+        return event("success" if walk[1] == walk[2] else "warning", "garden.elder_walk",
+                     f"Elder prompt at {walk[1]}/{walk[2]} stops",
+                     "Movement only. No X presses, sales or planting. Stops can reach the same plant.")
+    presses = re.fullmatch(r"Elder harvest stop (\d{1,2}): (\d{1,2}) X presses", line)
+    if presses:
+        where = "Starting point" if presses[1] == "0" else f"Perimeter stop {presses[1]}"
+        return event("info", "garden.elder_stop", f"{where} · {presses[2]} X presses")
+    finished = re.fullmatch(r"Elder harvest pass ended presses=(\d{1,2})", line)
+    if finished:
+        return event("info" if int(finished[1]) else "warning", "garden.elder_pass",
+                     f"Elder pass · {finished[1]} X presses",
+                     "Stopped before replanting. Check the plot for remaining plants. Presses count attempts only.")
+    if line in ("Elder walk skipped without verified Elder plants", "Elder walk skipped without backpack space"):
+        why = "Elder plants unconfirmed" if "plants" in line else "Not enough backpack space"
+        return event("warning", "garden.elder_walk", "Route skipped", why + ". No selling or harvesting.")
+    blocked = re.fullmatch(r"Error in gardening automation: Elder movement blocked at stop (\d{1,2})\.", line)
+    if blocked:
+        return event("error", "garden.walk_blocked", f"Movement unconfirmed at stop {blocked[1]}",
+                     "The camera barely changed after moving forward. Check for an obstacle.")
+    review = re.fullmatch(r"Seed review selected=(\d{1,3}) kept=(\d{1,3}) short=(\d{1,4})", line)
+    if review:
+        short = int(review[3])
+        extra = f" You’d still need to clear {short} more." if short else ""
+        return event("warning", "garden.seed_review",
+                     f"Quick Sell · {review[1]} selected · {review[2]} unchecked",
+                     f"Review in Wizard101. Nothing sold or harvested.{extra}")
+    if line == "Failed to navigate to garden: No stable match on both sides of the deck. Stopped in place.":
+        return event("error", "garden.deck_missing", "Couldn’t verify the garden deck",
+                     "Stopped before checking plants or opening the backpack.")
+    if line == "Failed to navigate to garden: Lost sight of the portal while riding.":
+        return event("error", "garden.portal_lost", "Lost the portal on approach",
+                     "Stopped before confirming the crossing.")
+    if line == "Garden backpack check interrupted":
+        return event("error", "garden.backpack_failed", "Backpack check interrupted · Harvest stopped",
+                     "Discard any unverified Quick Sell selection before retrying.")
+    if line == "Error in gardening automation: Sell label unreadable while hovering.":
+        return event("error", "garden.sell_unreadable", "Couldn’t read Sell while hovering",
+                     "Sell was not clicked. Discard the Quick Sell selection before retrying.")
+    if line == "Quick Sell settings unreadable":
+        return event("error", "garden.sale_settings", "Quick Sell paused",
+                     "Review and save the seed keep list in Settings → Quick Sell.")
+    if line.startswith("Error in gardening automation: Insufficient backpack space for Elder seeds"):
+        return event("warning", "garden.elder_full", "Backpack space needed · Elder harvest paused",
+                     "Check your protected seeds in Settings → Quick Sell before clearing space.")
+
+    if line.startswith("Garden menu close unconfirmed"):
+        return event("warning", "garden.menu_unconfirmed", "Check the Gardening menu",
+                     "Couldn’t confirm Gardening closed. Wizard101 was left open.")
     if line.startswith("Garden exit incomplete"):
-        return event("warning", "garden.exit_incomplete", "Garden saved · Check Wizard101",
-                     "Couldn’t confirm the game closed. The visit is complete.")
+        return event("warning", "garden.exit_incomplete", "Check Wizard101",
+                     "Couldn’t confirm the game closed after Auto-run.")
 
     if line.startswith("Visible garden signals: "):
         signals = {"flute_ensemble": "Music notes", "gusty_winds": "Fly swarm",
@@ -177,6 +393,10 @@ def parse_event(line):
             return event("info", "garden.plan", "No matching care needed · Skipping spells")
         if all(spell in names for spell in spells):
             return event("info", "garden.plan", "Planned care · " + ", ".join(names[s] for s in spells))
+    regular = re.fullmatch(r"Regular harvest attempts: (\d{1,2})", line)
+    if regular:
+        title = "No regular harvest prompt" if regular[1] == "0" else f"Regular harvest · {regular[1]} X presses"
+        return event("info", "garden.mature_attempts", title)
     recovery = re.fullmatch(r"Garden responsive after (\d{1,3}\.\d)s \(\d+ fresh samples\)", line)
     if recovery:
         return event("info", "garden.ready", f"Garden responding again after {recovery[1]}s")

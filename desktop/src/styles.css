@@ -1,4 +1,10 @@
 @font-face {
+  font-family: 'Nunito';
+  src: url('./fonts/nunito.ttf') format('truetype');
+  font-weight: 200 1000;
+  font-display: swap;
+}
+@font-face {
   font-family: 'Skranji';
   src: url('./fonts/skranji-latin-400.woff2') format('woff2');
   font-weight: 400;
@@ -10,7 +16,7 @@
 body {
   margin: 0;
   font:
-    13px 'Segoe UI Variable Text',
+    500 13px 'Nunito',
     'Segoe UI',
     sans-serif;
   user-select: none;
@@ -18,33 +24,38 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 .app {
-  --base: #171717;
-  --ink: #f4f4f6;
-  --text: #d1d0d5;
-  --muted: #a2a0aa;
-  --track: #414146;
-  --soft: #232326;
-  --hover: #2d2d32;
-  --pop: #29292e;
-  --accent: #c1b1ff;
+  --base: #111111;
+  --ink: #f7f5f0;
+  --text: #deddd9;
+  --muted: #adaba7;
+  --track: #393939;
+  --soft: #202020;
+  --hover: #2d2d2d;
+  --pop: #262626;
+  --accent: #f2cd84;
   --green: #7bdcb4;
   --amber: #ffca85;
   --red: #ff9798;
   --blue: #8cbaff;
-  --wash: #282338;
+  --wash: #30291d;
+  --button-rim: linear-gradient(170deg, #fff5a6, #ffca57 28%, #b46a17 53%, #ffe481 80%, #c6882d);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --spring: cubic-bezier(0.22, 1.45, 0.4, 1);
   color-scheme: dark;
 }
 .light {
-  --base: #fff;
-  --ink: #19191b;
-  --text: #434249;
-  --muted: #696873;
-  --track: #d8d7df;
-  --soft: #f5f5f7;
-  --hover: #ebebef;
-  --pop: white;
+  --base: #fff8ea;
+  --ink: #302034;
+  --text: #4c3942;
+  --muted: #705e57;
+  --track: #dac7a9;
+  --soft: #f5ead5;
+  --hover: #eedfc6;
+  --pop: #fff9eb;
+  --gold: #8d5013;
+  --dusk: #edbf6938;
+  --horizon: #d7943d26;
+  --flecks: #915111;
   --accent: #6753aa;
   --green: #137756;
   --amber: #9f580c;
@@ -62,8 +73,51 @@ body {
     background 0.22s,
     color 0.22s;
 }
+.app.light {
+  background:
+    radial-gradient(ellipse 60% 37% at 86% 36%, var(--dusk), transparent 100%),
+    radial-gradient(ellipse at 18% 92%, var(--horizon), transparent 57%), var(--base);
+}
+.app.dark {
+  --flecks: #f9c472;
+  background: var(--base) url('../../assets/launcher-chart.svg') center / cover;
+}
+.app::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.26;
+  background:
+    radial-gradient(circle at 24px 32px, var(--flecks) 0.8px, transparent 1.3px) 0 0 / 177px 173px,
+    radial-gradient(circle at 73px 48px, var(--flecks) 0.55px, transparent 1px) 0 0 / 113px 131px,
+    radial-gradient(circle at 33px 82px, var(--flecks) 0.65px, transparent 1.2px) 0 0 / 269px 103px;
+  mask-image: linear-gradient(100deg, #000, #0003 36%, #0005 70%, #000);
+}
+.light :is(.hero h1, .section h1, .moonTrail, .energyDial .dial, .farm .dial) {
+  color: var(--gold);
+}
+.dark .moonTrail {
+  color: #f0ba67;
+  opacity: 0.78;
+}
+.dark :is(.headingStars, .energyDial .dial, .farm .dial) {
+  display: none;
+}
+.light nav::after {
+  content: '';
+  position: absolute;
+  top: 1%;
+  bottom: 3%;
+  right: 0;
+  width: 1px;
+  background: linear-gradient(transparent, var(--gold) 20%, var(--gold) 75%, transparent);
+  opacity: 0.28;
+}
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
   color: inherit;
   border: 0;
@@ -147,31 +201,58 @@ nav button:enabled:is(:hover, :focus-visible),
 nav [aria-current] {
   color: var(--ink);
 }
-nav svg {
+nav .emblem {
+  width: 26px;
+  height: 26px;
+  filter: saturate(0.8) brightness(0.93);
   transition:
     transform 0.24s var(--spring),
-    stroke-width 0.16s;
+    filter 0.18s;
 }
-nav [aria-current] svg {
-  stroke-width: 2;
+nav [aria-current] .emblem,
+nav button:enabled:is(:hover, :focus-visible) .emblem {
+  filter: drop-shadow(0 0 3px #ffc54470);
 }
 nav button:enabled:is(:hover, :focus-visible) svg {
-  transform: translateX(2px) scale(1.2);
+  transform: scale(1.12);
 }
 nav button:enabled:active svg {
-  transform: translateX(2px) scale(0.96);
+  transform: scale(0.96);
   transition-duration: 75ms;
 }
+.tooltip,
 nav button span {
   pointer-events: none;
+  width: max-content;
+  max-width: min(285px, calc(100vw - 16px));
+  overflow-wrap: anywhere;
+  background:
+    linear-gradient(#322920, #1b1613) padding-box,
+    var(--button-rim) border-box;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px #492909,
+    0 4px 12px #0006,
+    inset 0 1px #fff1;
+  color: #fff1cf;
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 6px 11px;
+}
+.tooltip {
+  position: fixed;
+  z-index: 100;
+  animation: pop 0.14s var(--ease);
+}
+nav button span {
   position: absolute;
   left: calc(100% + 5px);
   z-index: 1;
-  font-size: 12px;
-  background: var(--ink);
-  color: var(--base);
-  padding: 4px 8px;
-  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 11px;
   opacity: 0;
   transform: translateX(-6px) scale(0.96);
   transform-origin: left;
@@ -229,7 +310,7 @@ h2,
 h3,
 strong,
 b {
-  font-weight: 600;
+  font-weight: 700;
 }
 h1,
 .summary strong {
@@ -301,6 +382,8 @@ small {
 }
 .home {
   height: 100%;
+  margin-left: -12px;
+  padding-left: 12px;
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -323,7 +406,6 @@ small {
   top: 50%;
   transform: translateY(-50%);
   width: 29%;
-  color: var(--muted);
   pointer-events: none;
 }
 @media (max-width: 595px) {
@@ -370,34 +452,57 @@ small {
 .exitBar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 14px;
   border-top: 1px solid var(--track);
-  padding: 11px 4px 15px;
-  font-size: 12px;
+  padding: 13px 4px 16px 0;
 }
 .balances,
-.balances span {
+.balances > div {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 12px;
 }
 .balances {
   flex-wrap: wrap;
-  column-gap: 16px;
-  font-weight: 600;
-  margin-top: 3px;
+  column-gap: clamp(18px, 6vw, 54px);
+}
+.balances svg {
+  width: 38px;
+  height: 38px;
+}
+.balances strong {
+  display: block;
+  font-size: 16px;
+  line-height: 20px;
+  letter-spacing: -0.25px;
 }
 .exitBar button {
+  --exit-face: var(--soft);
   flex: none;
-  border-radius: 8px;
-  color: var(--accent);
-  background: var(--wash);
-  padding: 10px 14px;
+  border-radius: 22px;
+  color: var(--ink);
+  background:
+    linear-gradient(var(--exit-face), var(--exit-face)) padding-box,
+    var(--button-rim) border-box;
+  border: 1px solid transparent;
+  box-shadow:
+    0 0 0 1px #7e4c173d,
+    inset 0 1px 0 #ffffff0d,
+    0 2px 4px #0000000d;
+  padding: 0 17px;
+  height: 39px;
+  gap: 10px;
   font-weight: 600;
 }
-.exitBar button:enabled:hover {
-  color: var(--base);
-  background: var(--accent);
+.exitBar button:enabled:is(:hover, :focus-visible) {
+  box-shadow: 0 0 8px #ffbc424d;
+}
+.exitBar button:disabled {
+  background: transparent;
+  border-color: var(--track);
+  box-shadow: none;
+  color: var(--muted);
+  opacity: 0.8;
 }
 .energy {
   padding-bottom: 12px;
@@ -433,11 +538,24 @@ small {
   width: var(--size);
   height: var(--size);
   border-radius: 50%;
-  padding: 2px;
-  background: linear-gradient(145deg, #fffdd0, #9aaf62 24%, #334723 46%, #596330 76%, #d8fb95);
+  padding: calc(var(--size) * 0.075);
+  background: conic-gradient(
+    from -30deg,
+    #fffac3,
+    #e6a12d 18%,
+    #854316 32%,
+    #ffdf65 51%,
+    #9e4d13 66%,
+    #ffe272 82%,
+    #fffac3
+  );
   box-shadow:
-    0 4px 12px #0a130d2e,
-    0 0 24px #a2d93a14;
+    inset 0 0 0 1px #4d280a,
+    inset 0 2px 2px #ffffc4,
+    inset 0 -3px 2px #6e330c,
+    0 0 0 1px #301704,
+    0 3px 7px #11082160,
+    0 0 16px #ffdd672d;
   transition: transform 0.3s var(--spring);
 }
 .vessel {
@@ -449,8 +567,9 @@ small {
   isolation: isolate;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 43% 72%, #435333, #19261b 65%, #101911);
-  color: white;
+  background: radial-gradient(ellipse at 49% 28%, #8c9950, #455126 48%, #16220b 85%);
+  box-shadow: 0 0 0 2px #281704;
+  color: #fff526;
 }
 .vessel::before,
 .vessel::after {
@@ -462,12 +581,13 @@ small {
 }
 .vessel::before {
   background:
-    radial-gradient(ellipse at 35% 12%, #fff8, transparent 10%),
-    radial-gradient(ellipse at 42% 0%, #fcffe952, transparent 40%),
-    radial-gradient(ellipse at 65% 99%, #d4ff9a88, transparent 25%);
+    radial-gradient(ellipse 12% 14% at 43% 15%, #fffef0 15%, #fff9 52%, transparent 95%),
+    radial-gradient(circle at 59% 24%, #ffffb042 3%, #fff8 4%, transparent 6%),
+    radial-gradient(ellipse at 48% 5%, #fff4a3b0, transparent 53%),
+    radial-gradient(ellipse at 50% 96%, #13470ac9, transparent 52%);
   box-shadow:
-    inset 0 -3px 8px #0d19088a,
-    inset 0 0 0 1px #111c08;
+    inset 0 -4px 10px #182800a8,
+    inset 0 0 0 1px #432803;
 }
 .vessel::after {
   inset: 6%;
@@ -479,7 +599,7 @@ small {
 .liquid {
   position: absolute;
   inset: var(--surface) 0 0;
-  background: linear-gradient(#f6fa57, #afe320 24%, #57bb0c 58%, #009344);
+  background: linear-gradient(#ffe33b, #d1df02 34%, #7db806 64%, #357600);
   transition:
     top 1.1s var(--ease),
     opacity 0.3s;
@@ -490,11 +610,11 @@ small {
   height: calc(var(--size) * 0.16);
   left: 0;
   bottom: calc(100% - var(--size) * 0.09);
-  fill: #b9f242aa;
+  fill: #ffffa8b0;
   animation: flow 5s linear infinite reverse;
 }
 .swell.front {
-  fill: #f6fa57;
+  fill: #ffe33b;
   animation: flow 3.8s linear infinite;
 }
 @keyframes flow {
@@ -551,13 +671,26 @@ small {
 .vessel b,
 .vessel .lucide {
   z-index: 2;
-  font-size: 32px;
-  letter-spacing: -1px;
-  filter: drop-shadow(0 1px 2px #183010cf) drop-shadow(0 0 5px #152c07b0);
+  filter: drop-shadow(0 1.5px 0 #211500);
+}
+.vessel b {
+  font:
+    400 calc(var(--size) * 0.34) / 1 'Skranji',
+    'Nunito',
+    sans-serif;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 0.025em currentColor;
+  text-shadow:
+    -1px -1px #211500,
+    1px -1px #211500,
+    -1px 1px #211500,
+    1px 1px #211500;
 }
 .vessel .lucide {
-  fill: #ffffdd;
-  stroke: #ffffdd;
+  fill: currentColor;
+  stroke: #382500;
+  width: 50%;
+  height: 50%;
 }
 .energyDial {
   position: absolute;
@@ -568,7 +701,6 @@ small {
   border-radius: 50%;
 }
 .energyDial .dial {
-  color: var(--muted);
   transition: color 0.3s;
 }
 /* Rotate the artwork inside the SVG so its box never widens the dashboard. */
@@ -596,19 +728,7 @@ small {
   color: var(--accent);
 }
 .smallOrb {
-  --size: 60px;
-  padding: 1px;
-}
-.smallOrb .vessel b {
-  font-size: 19px;
-  letter-spacing: -0.5px;
-  transform: translateY(4px);
-}
-.smallOrb .lucide:has(+ b) {
-  position: absolute;
-  top: 7px;
-  width: 11px;
-  height: 11px;
+  --size: 70px;
 }
 .smallOrb .liquid i {
   width: 2px;
@@ -634,16 +754,21 @@ small {
   margin: 4px 0;
 }
 .trainingBudget strong,
+.trainHint,
 .runsNow {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
-.runsNow {
+.runsNow,
+.trainHint {
   font-size: 12px;
   font-weight: 600;
   margin-left: 10px;
   white-space: nowrap;
+}
+.trainHint {
+  font-size: 11px;
 }
 .trainingBudget small {
   margin-top: 2px;
@@ -683,7 +808,26 @@ small {
 .energyField:is(:hover, :focus) {
   background: var(--hover);
 }
+.overviewRow {
+  display: flex;
+  gap: 16px;
+  min-width: 0;
+  padding-right: 4px;
+  align-items: center;
+}
+.primary.quickRun {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  padding: 0 0 0 2px;
+}
+.primary.quickRun:enabled:hover .lucide-play {
+  transform: scale(1.12);
+}
 .summary {
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
   text-align: left;
   justify-content: flex-start;
   gap: 14px;
@@ -703,15 +847,25 @@ small {
   --recess: #d6d8d9;
   --rim: #babdc0;
 }
-.emblem {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  margin-inline: 4px;
-  color: var(--text);
+.summary .emblem {
+  width: 40px;
+  height: 40px;
 }
 .emblem .spark {
   animation-duration: 3.7s;
+}
+.rimSweep {
+  fill: none;
+  stroke: #fff59a;
+  stroke-width: 3.6;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 0.17s ease-out;
+}
+button:enabled:is(:hover, :focus-visible) .rimSweep {
+  stroke-dashoffset: 0;
+  transition-duration: 0.58s;
+  transition-timing-function: linear;
 }
 .summary strong {
   font-size: 16px;
@@ -797,6 +951,22 @@ small {
     inset 0 -1px 1px #ffffff24,
     0 0 0 1px var(--rim);
 }
+.summary .xpReadout {
+  width: min(190px, 42%);
+}
+.xpTarget {
+  color: var(--amber);
+}
+.xpEstimate {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background:
+    repeating-linear-gradient(-55deg, #ffe48755 0 3px, transparent 3px 6px),
+    linear-gradient(#ecb545, #855315);
+  box-shadow: inset -2px 0 #ffe596;
+  transition: width 0.55s var(--ease);
+}
 .xpTrack > div {
   position: relative;
   height: 100%;
@@ -825,9 +995,25 @@ small {
     0 0 0 1px #347338,
     0 0 8px #60ef6270;
 }
+.xpEstimate + div {
+  border-radius: 10px 0 0 10px;
+}
+.xpTrack:not([aria-valuenow='0']) > .xpEstimate + div::after {
+  width: 3px;
+  right: 0;
+  border-radius: 3px;
+  background: #bdff9c;
+}
 @media (prefers-reduced-motion: no-preference) {
+  nav .plume {
+    transform-origin: 31px 20px;
+    transition: transform 0.25s var(--spring);
+  }
+  nav button:enabled:hover .plume {
+    transform: rotate(25deg);
+  }
   .summary:is(:hover, :focus-visible) .sprout {
-    transform-origin: 16px 26px;
+    transform-origin: 30px 46px;
     animation: sway 1.1s ease-in-out;
   }
   .summary:is(:hover, :focus-visible) .quizGems .earned {
@@ -860,11 +1046,11 @@ small {
 }
 .summary .chev {
   color: var(--muted);
-  margin-right: 5px;
+  margin-inline: 10px 7px;
 }
 .summary:is(:hover, :focus-visible) .emblem {
-  color: var(--ink);
-  transform: translateY(-1px) scale(1.05);
+  transform: scale(1.11);
+  filter: drop-shadow(0 0 4px #ffc54470);
 }
 .summary:is(:hover, :focus-visible) .grow {
   transform: translateX(3px);
@@ -924,6 +1110,65 @@ small {
   position: relative;
   z-index: 4;
 }
+.backButton {
+  width: 27px;
+  height: 27px;
+  flex: none;
+  color: #fff3cc;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(#51483e, #1a1716) padding-box,
+    var(--button-rim) border-box;
+  box-shadow:
+    inset 0 0 0 1px #291504,
+    0 0 0 1px #542b0c;
+}
+.backButton svg {
+  stroke-width: 2.8;
+}
+/* Sweep only the edge of a control, leaving its hit area and text in place. */
+@property --sweep {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+:is(.backButton, .primary, .exitBar button) {
+  position: relative;
+}
+:is(.backButton, .primary, .exitBar button, .smallOrb)::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: -2px;
+  border-radius: inherit;
+  padding: 2px;
+  background: conic-gradient(#fff59a var(--sweep), transparent 0);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  transition:
+    --sweep 0.17s ease-out,
+    inset 0.2s var(--ease);
+}
+.smallOrb::after {
+  inset: 1px;
+}
+:is(.backButton, .primary, .exitBar button):enabled:is(:hover, :focus-visible)::after,
+.energyDial:is(:hover, :focus-visible) .smallOrb::after {
+  --sweep: 360deg;
+  transition:
+    --sweep 0.58s linear,
+    inset 0.2s var(--ease);
+}
+:is(.primary, .exitBar button):enabled:is(:hover, :focus-visible)::after {
+  inset: -3px;
+}
+.backButton:is(:hover, :focus-visible) {
+  transform: scale(1.11);
+  box-shadow: 0 0 8px #ffbc4266;
+}
 .row,
 .footer {
   justify-content: space-between;
@@ -943,21 +1188,43 @@ small {
   min-height: 60px;
 }
 .primary {
-  background: var(--ink);
-  color: var(--base);
+  --button-face: linear-gradient(#b73248, #8e122f 55%, #650d25);
+  background:
+    var(--button-face) padding-box,
+    var(--button-rim) border-box;
+  border: 2px solid transparent;
+  box-shadow:
+    0 0 0 1px #502b0e,
+    inset 0 0 0 1px #510d1b,
+    inset 0 2px 0 #ffffff38,
+    0 2px 3px #0002;
+  color: #fff2b1;
+  text-shadow: 0 1px 1px #46051c;
   font-weight: 600;
-  height: 34px;
-  border-radius: 20px;
-  padding: 0 17px;
+  height: 36px;
+  border-radius: 11px;
+  padding: 0 15px;
   flex-shrink: 0;
 }
 .primary:enabled:is(:hover, :focus-visible) {
+  --button-face: linear-gradient(#ce4050, #a41836 55%, #84132a);
+  color: #fffbdc;
   box-shadow:
-    0 3px 10px #0002,
-    0 0 0 3px color-mix(in srgb, var(--ink) 12%, transparent);
+    0 0 0 1px #7b4111,
+    inset 0 0 0 1px #620d20,
+    inset 0 2px 0 #ffffff45,
+    0 0 10px #ffbc424d;
+}
+.primary:focus-visible {
+  outline-offset: 3px;
 }
 .primary:enabled:active {
-  box-shadow: none;
+  box-shadow:
+    0 0 0 1px #502b0e,
+    inset 0 2px 5px #46051c;
+}
+.primary:disabled {
+  filter: saturate(0.45);
 }
 .primary svg,
 .icon svg,
@@ -983,7 +1250,9 @@ small {
 }
 .link:enabled:hover,
 .icon:enabled:hover,
-.trigger:enabled:hover,
+.trigger:enabled:hover {
+  color: var(--amber);
+}
 .trigger[aria-expanded='true'] {
   background: var(--hover);
   color: var(--ink);
@@ -1181,18 +1450,83 @@ small {
   font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
-.plant {
-  padding: 12px 0 16px;
+.quizProgress {
+  padding: 0 0 5px;
+  gap: 18px;
 }
-.plant h2 {
-  font-size: 22px;
+.quizProgress .ring {
+  width: 78px;
+  height: 78px;
+}
+.quizProgress .quizNote {
+  margin-left: auto;
+  max-width: 40%;
+  color: var(--text);
+}
+.quizProgress h2 {
+  font-size: 26px;
+}
+.trivia > .fold .foldButton {
+  height: 34px;
+}
+.quizHistory {
+  border-top: 1px solid var(--track);
+  margin-top: 5px;
+  padding-top: 7px;
+}
+.quizHistory h3 {
+  font:
+    400 17px 'Skranji',
+    'Nunito',
+    sans-serif;
+}
+.quizHistory .row {
+  gap: 6px;
+}
+.weekTotals,
+.weekTotals span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.weekTotals {
+  border-block: 1px solid var(--track);
+  padding: 8px 3px;
+  margin-bottom: 3px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 700;
+}
+.weekTotals svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+.quizHistory summary {
+  padding: 6px 0;
+}
+.quizHistory summary b {
+  min-width: 72px;
+  text-align: right;
+  font-size: 12px;
+}
+.quizHistory summary svg {
+  color: var(--muted);
+  transition: transform 0.18s;
+}
+.quizHistory details[open] summary svg {
+  transform: rotate(90deg);
 }
 .bars {
   display: flex;
-  align-items: flex-end;
-  padding: 10px 0 18px;
+  padding: 5px 0 8px;
 }
 .bars div {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 85px;
   flex: 1;
   text-align: center;
   font-size: 12px;
@@ -1201,10 +1535,17 @@ small {
   display: block;
   margin: 6px auto;
   width: 32%;
-  border-radius: 2px 2px 0 0;
-  background: var(--accent);
+  border-radius: 4px 4px 1px 1px;
+  background: linear-gradient(#ffe6a2, #d79935);
   transform-origin: bottom;
   animation: rise 0.45s var(--ease);
+}
+.light .bars i {
+  background: linear-gradient(#b77722, #854612);
+}
+.bars div:hover i {
+  filter: brightness(1.18);
+  box-shadow: 0 0 9px #ffc54450;
 }
 @keyframes rise {
   from {
@@ -1317,10 +1658,9 @@ details[open] p {
   top: 4px;
   right: calc(50% - 75px);
 }
-.farm > .lucide {
-  padding: 10px;
-  background: var(--base);
-  border-radius: 50%;
+.farm .emblem {
+  width: 78px;
+  height: 78px;
   z-index: 1;
 }
 .field .trigger {
@@ -1490,6 +1830,40 @@ details[open] p {
 .trainingPreview {
   margin-top: 10px;
 }
+.trainingEstimate {
+  width: min(100%, 404px);
+  margin: -6px 0 16px;
+  padding: 0 14px;
+  text-align: left;
+  background: linear-gradient(115deg, var(--wash), var(--soft));
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
+  border-radius: 14px;
+}
+.trainingEstimate summary {
+  color: var(--accent);
+}
+.trainingEstimate summary > small {
+  max-width: 96px;
+  text-align: right;
+  color: var(--text);
+}
+.trainingEstimate .grow small {
+  display: block;
+  margin-top: 2px;
+}
+.trainingEstimate[open] .lucide-chevron-down {
+  transform: rotate(180deg);
+}
+.estimateDetails {
+  border-top: 1px solid var(--track);
+  padding: 9px 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.estimateDetails div:first-child {
+  color: var(--green);
+}
 .partnerResults {
   width: min(100%, 365px);
   margin-top: 16px;
@@ -1510,6 +1884,10 @@ details[open] p {
   flex-wrap: wrap;
   justify-content: center;
 }
+.guide:has(.trainingEstimate) .backups {
+  order: 1;
+  margin: 20px 0 0;
+}
 .backups {
   width: min(100%, 350px);
   margin-bottom: 14px;
@@ -1527,17 +1905,11 @@ details[open] p {
   gap: 16px;
   text-align: left;
 }
-.fields,
-.caps {
+.fields {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 9px 16px;
   margin-bottom: 8px;
-}
-.caps {
-  grid-template-columns: repeat(5, 1fr);
-  gap: 10px;
-  margin-bottom: 12px;
 }
 label,
 .label {
@@ -1546,11 +1918,105 @@ label,
   color: var(--text);
   min-width: 0;
 }
-.label .row {
-  min-height: 18px;
+.goalEditor {
+  display: grid;
+  grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+  gap: 26px;
+  padding-top: 3px;
 }
-.label small {
-  font-size: 12px;
+.goalBasics,
+.talents,
+.caps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.goalBasics,
+.talents {
+  min-width: 0;
+}
+.goalBasics input {
+  height: 32px;
+}
+.caps {
+  gap: 6px;
+}
+.caps .row {
+  min-height: 26px;
+}
+.caps .link {
+  color: var(--amber);
+  padding-right: 0;
+}
+.caps label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 13px;
+}
+.caps img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+}
+.caps input {
+  width: 66px;
+  height: 28px;
+  margin: 0 0 0 auto;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.goalSummary {
+  border-top: 1px solid var(--track);
+}
+.goalSummary b {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.goalSummary small {
+  margin-top: 3px;
+}
+.talents h3:not(:first-child) {
+  margin-top: 6px;
+}
+.talents .choice {
+  display: flex;
+  align-items: center;
+  padding-right: 30px;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.talents .choice:hover {
+  background: var(--hover);
+}
+.talents .choice input {
+  margin: 0;
+  min-width: 0;
+  height: 36px;
+  padding-right: 5px;
+  background: transparent;
+}
+.choice input:not(:focus),
+.goalBasics input:not(:focus) {
+  text-overflow: ellipsis;
+}
+.talents .choice label {
+  flex: none;
+  color: var(--muted);
+  cursor: text;
+}
+.talents .choice label.below {
+  color: var(--amber);
+}
+.talents input:focus ~ label {
+  display: none;
+}
+.goalBasics .suggestions {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
 }
 .choice {
   position: relative;
@@ -1597,7 +2063,7 @@ label,
   overscroll-behavior: contain;
   scroll-behavior: auto;
 }
-.talents .label:nth-child(n + 3) .suggestions {
+.talents .choice:nth-of-type(n + 4) .suggestions {
   bottom: calc(100% + 4px);
   top: auto;
   transform-origin: bottom;
@@ -1655,6 +2121,7 @@ input:enabled:hover {
     scroll-behavior: auto !important;
   }
   nav button:enabled:is(:hover, :focus-visible) svg,
+  .backButton:is(:hover, :focus-visible),
   .energyDial:is(:hover, :focus-visible) :is(.dialFace, .smallOrb),
   .summary:is(:hover, :focus-visible) :is(.emblem, .grow, .chev),
   .pet:enabled:is(:hover, :focus-visible) .portrait,

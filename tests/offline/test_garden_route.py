@@ -57,6 +57,18 @@ class RouteTests(unittest.TestCase):
             self.travel(Mock(kind="closed"))
         self.movement.navigate_to_garden.assert_not_called()
 
+    def test_portal_failure_reaches_launcher_without_exposing_unknown_errors(self):
+        from src.navigation.garden import GardenRouteError
+        walk = self.movement.navigate_to_garden.return_value
+        walk.success = False
+        for error, expected in [(GardenRouteError("Hidden blue portal"), "blue portal"),
+                                (RuntimeError("private"), "interrupted")]:
+            walk.error = error
+            with self.assertRaisesRegex(RuntimeError, expected) as raised:
+                self.travel(Mock(kind="closed"))
+            self.assertNotIn("private", str(raised.exception))
+        self.set_gardening.assert_not_called()
+
     @patch("tools.garden_cycle.send")
     @patch("src.utils.garden_targeting.find_bed")
     def test_missed_bed_retries_after_opening_gardening_without_second_trip(self, find_bed, send):

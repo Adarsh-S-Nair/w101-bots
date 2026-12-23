@@ -49,6 +49,7 @@ class Page(QWebEnginePage):
 def garden_state(w):
     g = w.garden
     state = dict(index=g.index, count=len(g.records), auto=w.schedule.enabled,
+                 quitAfterAuto=w.schedule.quit_after_auto,
                  autoNote=w.auto_note.text(), missed=w.schedule.reason == "expired",
                  missedAt=getattr(g.missed, "missed_at", None), warning=w.scan_warning)
     if g.records:
@@ -87,7 +88,7 @@ def family_state(lib, ids):
 def pets_state(p):
     lib = p.library
     build = p.build()
-    state = dict(tab=p.page, goals=[b.name for b in p.builds], build=asdict(build),
+    state = dict(tab=p.page, tabs=list(p.tabs), goals=[b.name for b in p.builds], build=asdict(build),
                  original=p.original.name, saved=p.original in p.builds, error=lib.error,
                  canSave=p.save.isEnabled(), total=p.total.toolTip(), note=p.note.text(),
                  results=[r.text() for r in p.results], scan=bool(lib.worker),
@@ -133,11 +134,34 @@ def pets_state(p):
     return state
 
 
+def home_action(w, name, energy):
+    """Offer the same manual actions as the bot pages, when applicable."""
+    if name == "Trivia":
+        if w.recent is not None and not w.recent.full:
+            return "Resume" if w.recent.completed else "Run Trivia"
+    elif name == "Gardening":
+        if not w.dashboard.rows[name].deadline:
+            return "Check now"
+    elif name == "Farming":
+        mode = w.settings["farming"]
+        session = w.dashboard.rows[name].session
+        if session == "client":
+            return "Run PvE" if mode != "Game startup only" else None
+        if session == "closed" and mode != "Already in game":
+            return "Start game" if mode == "Game startup only" else "Run PvE"
+    elif name == "Pets":
+        if (w.energy.route == "train" and energy.get("enabled") and not energy.get("warning")
+                and not w.scan_warning and (energy.get("pet") or {}).get("runsNow")):
+            return "Train…"
+    return None
+
+
 def home_state(w):
     result = {"energy": w.energy.snapshot(),
               "lastExit": asdict(w.energy.last_exit) if w.energy.last_exit else None}
     for name, row in w.dashboard.rows.items():
-        data = dict(status=row.status.text(), value=row.value.text())
+        data = dict(status=row.status.text(), value=row.value.text(),
+                    action=home_action(w, name, result["energy"]))
         if name == "Pets":
             data.update(status=data["status"].lstrip("· "), count=len(w.pets.library.pets),
                         route=w.energy.route)
@@ -164,6 +188,7 @@ class Bridge(QObject):
         self.w, self.view = window, view
         self.ready = self.dispatching = False
         self.mounted = False
+        self.offer_training = False
         self.last = None
         self.photo_keys = None
         self.history = None
@@ -183,6 +208,7 @@ class Bridge(QObject):
             guide = data["pets"].get("guide")
             if guide and guide.get("trainingId"):
                 data["pets"]["energy"] = w.energy.for_pet(w.pets.library.review, guide["target"])
+                data["pets"]["offerTraining"] = self.offer_training
             self.send_portraits()
         else:
             if self.activity is None or self.activity[0] != tuple(w.log.history):
@@ -262,6 +288,7 @@ class Bridge(QObject):
         self.dispatching = True
         try:
             arg = json.loads(raw)
+            self.offer_training = False
             if w.pets.library.worker:
                 if action == "scanStop":
                     w.stop()
@@ -271,6 +298,16 @@ class Bridge(QObject):
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":
                 w.save_exit()
+            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Farming", "Pets"):
+                w.refresh_overview()
+                w.refresh_game()
+                if not home_action(w, arg, w.energy.snapshot()):
+                    return
+                self.history = None
+                self.offer_training = arg == "Pets"
+                w.select(arg)
+                if arg != "Pets" and w.bot == arg.lower():
+                    w.toggle_run()
             elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets", "Gear"):
                 self.history = None
                 w.select(arg)
@@ -297,6 +334,8 @@ class Bridge(QObject):
             elif w.bot == "gardening":
                 if action == "auto" and type(arg) is bool:
                     w.toggle_auto(arg)
+                elif action == "gardenQuit" and type(arg) is bool:
+                    w.toggle_garden_quit(arg)
                 elif action == "reading" and type(arg) is int and 0 <= arg < len(w.garden.records):
                     w.garden.show_index(arg)
                 elif action == "debug":
@@ -364,7 +403,8 @@ class Bridge(QObject):
                 lib.train_result = dict(level="error", title="Skip unavailable",
                                         detail="Recheck the Guide and garden allowance. No energy spent.")
                 return
-            lib.start(training_id=arg, budget=budget, skip_once=action == "skipOnce", batch=batch)
+            lib.start(training_id=arg, budget=budget, skip_once=action == "skipOnce", batch=batch,
+                      requested_runs=requested if batch else None)
         elif action == "findPartner" and p.page == "Guide" and isinstance(arg, str):
             lib.start(partner_id=arg)
         elif action == "scan" and p.page == "Collection" and not lib.selected:
@@ -439,7 +479,7 @@ class Desktop(QWebEngineView):
         super().resizeEvent(event)
         # The web surface meets the bottom two corners of the native shell.
         mask = QPainterPath()
-        mask.addRoundedRect(0, -12, self.width(), self.height()+12, 11, 11)
+        mask.addRoundedRect(0, -12, self.width(), self.height()+12, 12, 12)
         self.setMask(QRegion(mask.toFillPolygon().toPolygon()))
 
     def poll(self):
@@ -459,6 +499,7 @@ class Desktop(QWebEngineView):
         w.observer.stop()
         w.desktop = None
         w.bar.menu.show()
+        w.escape.setEnabled(not w.account.isHidden() or not w.back.isHidden())
         w.home.setVisible(w.account.isHidden())
         w.fit_window()
 
@@ -471,4 +512,5 @@ class Desktop(QWebEngineView):
         if active:
             self.page().setBackgroundColor(QColor(w.colors["surface"]))
             QTimer.singleShot(0, self.bridge.publish)
-        return active
+        # Settings is native but uses the same shell geometry as the web pages.
+        return not native

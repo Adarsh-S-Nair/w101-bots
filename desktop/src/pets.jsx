@@ -15,7 +15,7 @@ import {
 import { Dropdown, Section, Tabs, Fold, pad } from './ui'
 import { icons, send } from './bridge'
 import { FamilyTree } from './family'
-import { trainingAllowance } from './energy'
+import { trainingAllowance, TrainingEstimate } from './energy'
 
 function Dots({ pet }) {
   return (
@@ -193,7 +193,7 @@ function Collection({ p, photos }) {
               <button
                 className="pet"
                 key={r.id}
-                title={
+                aria-description={
                   r.name +
                   ' · ' +
                   r.body +
@@ -248,7 +248,7 @@ function Collection({ p, photos }) {
           className="primary"
           disabled={!!p.error}
           onClick={() => send(p.scan ? 'scanStop' : 'scan')}
-          title="Opens Pets and selects Talents. Leave the keyboard and mouse free. F8 stops the scan."
+          aria-description="Opens Pets and selects Talents. Leave the keyboard and mouse free. F8 stops the scan."
         >
           <ScanLine size={16} />
           {p.scan ? 'Stop · F8' : p.scanResult?.level === 'error' ? 'Retry scan' : 'Scan collection'}
@@ -258,7 +258,7 @@ function Collection({ p, photos }) {
   )
 }
 
-function Choice({ initial, options, label, id, effects = {} }) {
+function Choice({ initial, options, label, id, effects = {}, result }) {
   const [value, set] = useState(initial),
     [open, toggle] = useState(false),
     [focus, highlight] = useState(0)
@@ -284,9 +284,13 @@ function Choice({ initial, options, label, id, effects = {} }) {
   }, [open, focus])
   const src = icons[effects[value]]
   return (
-    <div className="choice">
+    <div
+      className="choice"
+      aria-description={open ? undefined : [value, result].filter(Boolean).join(' · ')}
+    >
       {src && <img src={src} alt="" />}
       <input
+        id={'choice' + id}
         aria-label={label}
         role="combobox"
         aria-expanded={open}
@@ -318,6 +322,11 @@ function Choice({ initial, options, label, id, effects = {} }) {
         }}
       />
       <ChevronDown size={14} />
+      {result && (
+        <label htmlFor={'choice' + id} className={result.includes(' · ') ? 'below' : ''}>
+          {result.split(' · ')[0]}
+        </label>
+      )}
       {open && list.length > 0 && (
         <div className="menu suggestions" role="listbox" id={'list' + id}>
           {list.map((item, i) => (
@@ -346,72 +355,86 @@ function Editor({ p }) {
   return (
     <>
       <div className="scroll">
-        <div className="fields">
-          <label>
-            Goal name
-            <input
-              maxLength="60"
-              aria-label="Goal name"
-              defaultValue={b.name}
-              placeholder="Goal name"
-              onChange={(e) => send('edit', [0, e.target.value])}
-            />
-          </label>
-          <div className="label">
-            Pet body
-            <Choice id={1} label="Pet body" initial={b.body} options={p.bodies} />
-          </div>
-        </div>
-        <div className="row">
-          <h3>Base stats</h3>
-          <button className="link" onClick={() => send('max')}>
-            Max all
-          </button>
-        </div>
-        <div className="caps">
-          {p.stats.map((name, i) => (
-            <label key={name}>
-              {name}
+        <div className="goalEditor">
+          <div className="goalBasics">
+            <label>
+              Goal name
               <input
-                type="number"
-                min={1}
-                max={p.max[i]}
-                defaultValue={b.caps[i]}
-                onBlur={(e) => {
-                  e.target.value = Math.max(1, Math.min(p.max[i], Math.floor(Number(e.target.value))))
-                  send('edit', [8 + i, e.target.value])
-                }}
-                onChange={(e) => send('edit', [8 + i, e.target.value])}
+                maxLength="60"
+                aria-label="Goal name"
+                defaultValue={b.name}
+                placeholder="Goal name"
+                onChange={(e) => send('edit', [0, e.target.value])}
               />
             </label>
-          ))}
-        </div>
-        <div className="fields talents">
-          {[...b.talents, b.jewel].map((t, i) => (
-            <div className="label" key={i}>
-              <span className="row">
-                {i === 5 ? 'Jewel' : 'Talent ' + (i + 1)}
-                <small>{p.results[i]}</small>
-              </span>
+            <div className="label">
+              Pet body
+              <Choice id={1} label="Pet body" initial={b.body} options={p.bodies} />
+            </div>
+            <div className="caps">
+              <div className="row">
+                <h3>Base stats</h3>
+                <button className="link" onClick={() => send('max')}>
+                  Max all
+                </button>
+              </div>
+              {p.stats.map((name, i) => (
+                <label key={name}>
+                  {icons[name] && <img src={icons[name]} alt="" />}
+                  {name}
+                  <input
+                    type="number"
+                    min={1}
+                    max={p.max[i]}
+                    defaultValue={b.caps[i]}
+                    onBlur={(e) => {
+                      e.target.value = Math.max(
+                        1,
+                        Math.min(p.max[i], Math.floor(Number(e.target.value))),
+                      )
+                      send('edit', [8 + i, e.target.value])
+                    }}
+                    onChange={(e) => send('edit', [8 + i, e.target.value])}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="talents">
+            <h3>Talents</h3>
+            {b.talents.map((t, i) => (
               <Choice
+                key={i}
                 id={i + 2}
                 initial={t}
-                label={i === 5 ? 'Optional jewel' : 'Talent ' + (i + 1)}
+                label={'Talent ' + (i + 1)}
                 options={p.talents}
                 effects={p.effects}
+                result={p.results[i]}
               />
-            </div>
-          ))}
+            ))}
+            <h3>Jewel</h3>
+            <Choice
+              id={7}
+              initial={b.jewel}
+              label="Optional jewel"
+              options={p.talents}
+              effects={p.effects}
+              result={p.results[5]}
+            />
+          </div>
         </div>
-        <small>{p.note}</small>
       </div>
-      <div className="footer">
+      <div className="footer goalSummary">
+        <div className="grow">
+          <b aria-description={p.total}>{p.total}</b>
+          <small role="status">{p.note}</small>
+        </div>
         {p.saved && (
           <button className="icon" aria-label="Delete goal" onClick={() => send('delete')}>
             <Trash2 size={17} />
           </button>
         )}
-        <b className="grow">{p.total}</b>
         <button className="primary" disabled={!p.canSave} onClick={() => send('save')}>
           Save goal
         </button>
@@ -424,7 +447,7 @@ function Guide({ p, photos, selected }) {
   const { heading, detail, pets, backups, trainingId, partnerId, partnerName } = p.guide
   const allowance = trainingAllowance(p.energy)
   const byId = new Map(p.collection.map((pet) => [pet.id, pet]))
-  const [pending, confirm] = useState(null)
+  const [pending, confirm] = useState(p.offerTraining ? trainingId : null)
   const choosing = trainingId && pending === trainingId && !p.scan
   const runs = p.energy?.pet?.runsNow ?? 0
   const canSkip = p.energy?.enabled && !p.energy.warning && runs > 0
@@ -458,6 +481,7 @@ function Guide({ p, photos, selected }) {
         </div>
         <h2>{heading}</h2>
         <p>{detail}</p>
+        {trainingId && <TrainingEstimate e={p.energy} />}
         {backups.length > 0 && (
           <div className="backups">
             <h3>
@@ -488,7 +512,10 @@ function Guide({ p, photos, selected }) {
               Skip only · {p.guide.skipCost} energy
             </button>
             {canSkip && (
-              <button className={runs > 1 ? 'secondary' : 'primary'} onClick={() => start('trainBatch', 1)}>
+              <button
+                className={runs > 1 ? 'secondary' : 'primary'}
+                onClick={() => start('trainBatch', 1)}
+              >
                 Train once · {p.guide.skipCost} energy
               </button>
             )}
@@ -521,7 +548,7 @@ function Guide({ p, photos, selected }) {
               <button
                 className={trainingId ? 'link' : 'primary'}
                 disabled={p.scan && !p.searching}
-                title={`Walk to the kiosk and compare Sparkling Elves for ${partnerName}. No hatch. F8 stops.`}
+                aria-description={`Walk to the kiosk and compare Sparkling Elves for ${partnerName}. No hatch. F8 stops.`}
                 onClick={() => (p.searching ? send('scanStop') : send('findPartner', partnerId))}
               >
                 {p.searching ? <CircleStop size={15} /> : <Search size={15} />}
@@ -532,7 +559,7 @@ function Guide({ p, photos, selected }) {
               <button
                 className="primary"
                 disabled={p.scan && !p.training}
-                title="Equip this pet and open Grumpy Gobblers in the Pet Pavilion. F8 to stop."
+                aria-description="Travel to the Pet Pavilion, equip this pet and open Grumpy Gobblers. F8 to stop."
                 onClick={() => (p.training ? send('scanStop') : confirm(trainingId))}
               >
                 {p.training ? <CircleStop size={15} /> : <Play size={15} />}
@@ -542,8 +569,14 @@ function Guide({ p, photos, selected }) {
           </div>
         )}
         {allowance && (
-          <small className="trainingPreview" title={allowance.spend}>
+          <small className="trainingPreview" aria-description={allowance.spend}>
             <b className={allowance.tone}>{allowance.label}</b> · {allowance.balance}
+            {allowance.equipped && (
+              <>
+                <br />
+                {allowance.equipped}
+              </>
+            )}
           </small>
         )}
         {trainingId && !p.scan && (
@@ -551,8 +584,8 @@ function Guide({ p, photos, selected }) {
             {choosing && !canSkip
               ? p.energy?.warning || 'Check energy and the garden budget to enable a skip.'
               : choosing
-                ? 'Train skips and feeds from the largest mega snack stack. Skip only stops before feeding. F8 stops training.'
-                : 'Grumpy Gobblers · Preview, skip once, or train with mega snacks.'}
+                ? 'Train feeds from the largest mega snack stack. Save & Exit runs only if Train opened the game and saved every round. F8 stops training.'
+                : 'Opens Wizard101 if needed and travels to the Pet Pavilion. Preview spends no energy.'}
           </small>
         )}
         {partnerId && !p.partners && !choosing && (
@@ -567,7 +600,7 @@ function Guide({ p, photos, selected }) {
               {p.partners.skipped > 0 && ` · ${p.partners.skipped} unreadable`}
             </small>
             {p.partners.top.map((candidate, i) => (
-              <div key={i} title={candidate.talents.join(' · ')}>
+              <div key={i} aria-description={candidate.talents.join(' · ')}>
                 <small>{i + 1}</small>
                 <b className="grow">{candidate.name}</b>
                 <small>{candidate.matches}/5</small>
@@ -594,7 +627,7 @@ export function Pets({ data, photos }) {
         {p.tab === 'Collection' && !p.scan && (
           <label
             className="legend"
-            title="While Wizard101 is focused, pause on Talents to update a pet or compare a kiosk pair against saved goals."
+            aria-description="While Wizard101 is focused, pause on Talents to update a pet or compare a kiosk pair against saved goals."
           >
             Auto-update
             <button
@@ -618,7 +651,8 @@ export function Pets({ data, photos }) {
         )}
       </Section>
       <Tabs
-        items={['Goal', 'Collection', 'Guide', 'Family tree']}
+        items={p.tabs}
+        label={(tab) => (tab === 'Goal' ? 'Goals' : tab)}
         value={p.tab}
         change={(tab) => send('tab', tab)}
       />

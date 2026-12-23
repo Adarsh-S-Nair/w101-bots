@@ -1,6 +1,7 @@
 """Launcher worker. Only --live uses desktop input. Send only the pet portrait crop."""
 import argparse
 from base64 import b64encode
+from contextlib import redirect_stdout
 from dataclasses import asdict
 import json
 import os
@@ -9,6 +10,7 @@ from threading import Event, Thread
 
 from src.pet_builds import builds_path
 from src.pet_collection import load_collection, portrait_path
+from src.utils.game_session import detect_game
 from src.utils.garden_cursor import InputStop
 from src.utils.local_ocr import OcrUnavailable
 from src.utils.pet_menu import Unreadable
@@ -17,6 +19,71 @@ from src.utils.pet_scan import GameBook, import_images, portrait_png, scan_pages
 
 def emit(**data):
     print(json.dumps(data), flush=True)
+
+
+def start_training_game(stopped, report):
+    """Reuse an in-world client as-is, or run just the shared sign-in and entry steps."""
+    initial = detect_game()
+    if initial.kind == "client":
+        return None
+    if initial.kind not in ("closed", "launcher"):
+        raise RuntimeError("Couldn’t identify a single Wizard101 session.")
+    report("Opening Wizard101 and signing in…" if initial.kind == "closed"
+           else "Continuing from the Wizard101 launcher…")
+    import win32api
+    import win32con
+    done = Event()
+
+    def watch_f8():
+        while not done.wait(.03):
+            if win32api.GetAsyncKeyState(win32con.VK_F8) & 0x8000:
+                stopped.set()
+                return
+
+    def check_cancel():
+        if stopped.is_set():
+            raise RuntimeError("Training stopped.")
+
+    Thread(target=watch_f8, daemon=True).start()
+    try:
+        # Keep stdout exclusively for the launcher's JSON messages.
+        with redirect_stdout(sys.stderr):
+            from config import config
+            from src.core.bot_framework import BotFramework
+            from src.utils.game_session import guard_scheduled_input
+            check_cancel()
+            guard_scheduled_input(config.LAUNCHER_PATH, check_cancel=check_cancel)
+            startup = BotFramework("training")
+            for module in startup.core_modules:
+                module.check_cancel = check_cancel
+            result = startup.run_core_workflow()
+            check_cancel()
+            if not result.success:
+                raise RuntimeError("Wizard101 startup failed. Check the launcher and sign-in settings.")
+            return startup.started_client if initial.kind == "closed" else None
+    finally:
+        done.set()
+
+
+def finish_training(game, started, verified_runs, requested, report):
+    """Offer the original client to the desktop launcher only after a full batch."""
+    if started is None or started != game.session or verified_runs != requested:
+        return
+    from src.utils.character_stats import hud_energy
+    from src.utils.pet_snacks import REWARD, locate
+
+    report("Verifying Finish and saving training progress…")
+    for _ in range(30):
+        game.wait(.2)
+        frame = game.frame()
+        if hud_energy(frame) is not None and locate(frame, REWARD) is None:
+            break
+    else:
+        raise RuntimeError("Rewards verified, but couldn’t confirm Finish. Check Wizard101.")
+    if started.kind != "client" or detect_game() != started:
+        raise RuntimeError("Wizard101 session changed. Skipped exit.")
+    game.wait(0)
+    return started.pid
 
 
 def main():
@@ -28,10 +95,12 @@ def main():
     travel = parser.add_mutually_exclusive_group()
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
+    parser.add_argument("--start-game", action="store_true", help="Start Wizard101 for Guide training if needed")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
     paid = parser.add_mutually_exclusive_group()
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
     paid.add_argument("--batch", action="store_true", help="Skip and feed within the Guide allowance")
+    parser.add_argument("--quit-after-batch", action="store_true", help="Exit only after a full, saved batch")
     travel.add_argument("--partner", metavar="SEARCH", help="Find a kiosk partner without hatching")
     args = parser.parse_args()
     if args.dance and not args.live:
@@ -42,16 +111,22 @@ def main():
         parser.error("--budget requires --train")
     if (args.skip_once or args.batch) and not args.budget:
         parser.error("Paid training requires --train and --budget")
+    if args.start_game and args.train is None:
+        parser.error("--start-game requires --train")
+    if args.quit_after_batch and not (args.batch and args.start_game):
+        parser.error("--quit-after-batch requires --batch and --start-game")
     if args.partner is not None and not (args.live and args.launcher):
         parser.error("--partner requires --live and --launcher")
     try:
         stopped = Event()
+        exit_pid = None
         stop_reason = ""
         if args.launcher:
             def listen():
                 nonlocal stop_reason
                 try:
-                    stop_reason = ("Launcher requested a stop." if os.read(0, 1)
+                    command = os.read(0, 1)
+                    stop_reason = ("Launcher requested a stop." if command
                                    else "Launcher connection closed.")
                 except OSError:
                     stop_reason = "Couldn’t read the launcher stop signal."
@@ -80,16 +155,24 @@ def main():
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
             target = saved_target(builds_path().with_name("pet-collection.json"), json.loads(args.train))
+            started = start_training_game(stopped, report) if args.start_game else None
             game = TrainingGame(stopped.is_set, report=report)
+            if started is not None and game.session != started:
+                raise RuntimeError("Wizard101 session changed before training.")
             pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
+            verified_runs = 0
             def charged(before, cost):
                 emit(skip=dict(before=before, cost=cost))
 
             def verified(current, snack):
+                nonlocal verified_runs
                 emit(reward=dict(xp=current.xp, trained=current.trained, snack=snack))
+                verified_runs += 1
 
             if args.batch:
                 emit(trainingSummary=train_batch(game, pet, budget, report, charged, verified))
+                if args.quit_after_batch:
+                    exit_pid = finish_training(game, started, verified_runs, budget.runs, report)
             elif args.skip_once:
                 skip_once(game, pet, budget, report, charged)
             elif budget:
@@ -114,7 +197,10 @@ def main():
         else:
             for pet in import_images(args.images, report):
                 emit(pet=asdict(pet))
-        emit(complete=True)
+        if exit_pid:
+            emit(complete=True, saveExitPid=exit_pid)
+        else:
+            emit(complete=True)
         return 0
     except OcrUnavailable:
         emit(error="Install Tesseract with English language data to scan pets.")

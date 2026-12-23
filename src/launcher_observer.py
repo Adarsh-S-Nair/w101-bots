@@ -7,6 +7,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from src.utils.game_capture import observe_window
+from src.launcher_exit import ExitWorker
 
 
 @dataclass
@@ -50,7 +51,7 @@ class GameObserver(QObject):
         self.readers = []
         lib = window.pets.library
         # Save & exit owns the final reading until the client has closed.
-        self.subscribe(window.energy, lambda: not (window.process and window.bot == "home"))
+        self.subscribe(window.energy, lambda: not isinstance(window.process, ExitWorker))
         self.subscribe(lib.watch, lambda: not (lib.worker or lib.error or window.process or window.debug.worker
                                                or window.widget_preview.isVisible()))
         lib.busy.connect(self.wake)

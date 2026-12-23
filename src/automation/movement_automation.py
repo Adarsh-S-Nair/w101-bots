@@ -69,18 +69,27 @@ class MovementAutomation(AutomationBase):
     def navigate_to_garden(self) -> ActionResult:
         """Navigate to the main garden area"""
         try:
-            if not self.garden_config or "go_to_garden" not in self.garden_config:
+            if not self.garden_config:
                 return ActionResult.failure_result("Garden movement pattern not configured")
             
             logger.info("Navigating to garden area...")
             
-            # Execute the go_to_garden pattern
-            result = self.execute_pattern("go_to_garden")
-            if result.success:
+            route = self.garden_config.get("garden_navigation", "timed")
+            if route == "visual":
+                from src.navigation.garden import ride_from_entrance
+                ride_from_entrance(logger.info, wait=self.wait)
                 logger.info("Successfully navigated to garden")
+                return ActionResult.success_result("Deck alignment confirmed")
+            if route != "timed":
+                return ActionResult.failure_result("Unknown garden navigation mode")
+            result = self.execute_pattern("go_to_garden")
+            if not result.success:
                 return result
-            else:
-                return result
+            if self.garden_config.get("align_to_saved_deck") is True:
+                from src.navigation.garden import align_after_walk
+                align_after_walk(logger.info, wait=self.wait)
+            logger.info("Successfully navigated to garden")
+            return result
             
         except Exception as e:
             logger.error(f"Failed to navigate to garden: {e}")
@@ -115,6 +124,12 @@ class MovementAutomation(AutomationBase):
     def execute_simple_command(self, command) -> ActionResult:
         """Execute a simple movement command"""
         try:
+            if isinstance(command, dict) and set(command) == {"wait"}:
+                delay = command["wait"]
+                if type(delay) not in (int, float) or not 0 <= delay <= 60:
+                    return ActionResult.failure_result("Invalid movement wait")
+                self.wait(delay)
+                return ActionResult.success_result("Waited in place")
             if isinstance(command, dict) and "key" in command and "duration" in command:
                 # Handle key press commands like "key: w, duration: 2.5"
                 key = command["key"]

@@ -21,9 +21,11 @@ class EnterGameAutomation(AutomationBase):
     
     def __init__(self, ui_detector):
         super().__init__(ui_detector)
+        self.startup_session = None
     
     def execute(self) -> ActionResult:
         """Execute enter game automation workflow"""
+        self.startup_session = None
         try:
             logger.info("Starting enter game automation")
             
@@ -53,6 +55,7 @@ class EnterGameAutomation(AutomationBase):
         play = marker("play_button", templates.PLAY_BUTTON)
         title_handled = play_handled = False
         for _ in range(120):
+            self.check_cancel()
             if not session.in_front():
                 return ActionResult.failure_result("Wizard101 window unavailable")
             if self.ui_detector.find_element(book, silent=True):
@@ -118,7 +121,8 @@ class EnterGameAutomation(AutomationBase):
                 # Continue anyway, don't fail the entire process
             
             logger.info("Successfully completed fresh game startup")
-            return ActionResult.success_result("Successfully completed fresh game startup")
+            return ActionResult.success_result("Successfully completed fresh game startup",
+                                               data={"shop_unconfirmed": True} if not result.success else None)
             
         except Exception as e:
             return ActionResult.failure_result("Failed to handle fresh startup", error=e)
@@ -221,6 +225,7 @@ class EnterGameAutomation(AutomationBase):
         session = None
         taps = 0
         while time.monotonic() - started < timeout:
+            self.check_cancel()
             tick = time.monotonic()
             if session is None:
                 candidate = detect_game()
@@ -229,6 +234,7 @@ class EnterGameAutomation(AutomationBase):
                     time.sleep(0.2)
                     continue
                 session = candidate
+                self.startup_session = session
                 # Bound speculative taps. Slow loads can still advance on a confirmed title.
                 skip_until = tick + 30.0
                 logger.info("Skipping Wizard101 intro screens")

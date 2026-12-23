@@ -2,7 +2,7 @@
   "name": "w101-desktop",
   "private": true,
   "scripts": {
-    "build": "esbuild src/main.jsx --bundle --outdir=dist --loader:.woff2=dataurl --minify --legal-comments=linked --target=chrome110",
+    "build": "esbuild src/main.jsx --bundle --outdir=dist --loader:.woff2=dataurl --loader:.ttf=dataurl --loader:.svg=dataurl --minify --legal-comments=linked --target=chrome110",
     "watch": "npm run build -- --watch",
     "format": "prettier --write src"
   },
