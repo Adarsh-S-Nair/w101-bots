@@ -211,7 +211,7 @@ export function OverviewRow({ name, row, energy, index }) {
   if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = row.value
   if (name === 'Pets' && pet) {
     const eta = pet.milestones?.[pet.nextStage]
-    subtitle = `Train ${pet.name} to ${pet.nextStage}`
+    subtitle = `Train ${pet.name} toward ${pet.target}`
     if (eta && eta.at > Date.now() / 1000) {
       const time = date(eta.at * 1000, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
       subtitle = `${pet.name} · ${eta.stage} ~${time}`

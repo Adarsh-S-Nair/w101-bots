@@ -20,7 +20,7 @@ from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, find_reveal, loca
 
 
 class TalentCheck(Unreadable):
-    """Feed was clicked. Never replay it or spend another skip on this plan."""
+    """Never replay a feed. Require a verified reveal before another skip."""
 
     def __init__(self, message="Pet may have aged up. Check Talents.", *, panel=None, snack=None):
         super().__init__(message)
@@ -524,6 +524,11 @@ def prepare_training(game, target, report, trace):
     reach_pavilion(game, report)
     navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
     pet = equip_target(game, target, report)
+    return enter_gobblers(game, pet, report)
+
+
+def enter_gobblers(game, pet, report):
+    """After a reveal we're already equipped at the game. Recheck the prompt and stats."""
     report("Checking the Grumpy Gobblers prompt…")
     for _ in range(15):
         game.wait(.12)

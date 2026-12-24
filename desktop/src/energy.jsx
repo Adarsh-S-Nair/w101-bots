@@ -335,7 +335,7 @@ function trainingTime(e) {
     return { deadline: eta.at, label: 'Est. in', when: stamp(eta.at) }
   }
   if (p.milestones) return { primary: 'Awaiting garden update' }
-  if (p.split && !p.finish) return { primary: 'Check maximum', note: p.perFeed + ' per snack' }
+  if (p.split && !p.finish) return { primary: 'Check maximum', note: p.maxFeed + ' per snack' }
   const deadline = p.afterGarden || p.finish || p.ready
   if (deadline > Date.now() / 1000) {
     const label = p.split ? 'Est. finish in' : p.afterGarden ? 'After garden' : 'Est.'

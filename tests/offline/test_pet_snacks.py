@@ -224,6 +224,9 @@ class SnackTests(unittest.TestCase):
             self.assertEqual(cv.countNonZero(read.call_args.args[0][0]), 15*184)
             read.return_value = ["A NEW TALENT"]
             self.assertEqual(read_reveal(frame, panel, LUCKY), "Mega · A New Talent")
+            title.return_value = "LIL’ TYSON HAS LEVELED UP TO TEEN!"
+            baby = replace(LUCKY, name="Lil' Tyson", age="Baby", talents=(), pool=())
+            self.assertEqual(read_reveal(frame, panel, baby), "Teen · A New Talent")
             read.reset_mock()
             title.return_value = "OTHER HAS LEVELED UP TO MEGA!"
             self.assertIsNone(read_reveal(frame, panel, LUCKY))

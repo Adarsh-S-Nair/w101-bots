@@ -171,7 +171,8 @@ def read_reveal(frame, panel, pet):
             cv.inRange(blue, (35, 12, 0), (125, 80, 30)).mean() < 100):
         return None
     title = _text(cv.inRange(field(150, 184, 800, 43), (0,)*3, (68,)*3))
-    if " ".join(title.split()).rstrip("!").casefold() != f"{pet.name} has leveled up to {age}".casefold():
+    title = " ".join(title.replace("’", "'").split()).rstrip("!")
+    if title.casefold() != f"{pet.name} has leveled up to {age}".casefold():
         return None
     try:
         talent = _talent(_lines([cv.inRange(red, (0, 190, 214), (85, 255, 255))])[0])

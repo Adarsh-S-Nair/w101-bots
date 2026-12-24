@@ -606,9 +606,9 @@ class PetLibrary(QWidget):
                 self.step["checkId"] = check_id
                 self.primary.setToolTip("Check both talent views in Wizard101. F8 stops the check.")
         elif plan.route == "train":
-            detail = "Training checks new talents automatically. Stop on a mismatch."
+            detail = "Training continues after each matching talent and stops on a mismatch."
             if plan.egg:
-                detail = f"{plan.egg.parent} × {plan.egg.donor}. Check each new talent before continuing."
+                detail = f"{plan.egg.parent} × {plan.egg.donor}. " + detail
             if plan.donor:
                 fit = plan.parent.fit
                 options = [name for name, slots in fit.slots if slots] if fit else plan.parent.missing
@@ -733,10 +733,15 @@ class PetLibrary(QWidget):
                 self.render()
                 return
             self.trainee = plan.parent.pet
+            self.batch_goal = self.goal
+            self.batch_target = plan.target
+            self.energy_limit = budget.limit if batch else 0
+            self.energy_spent = 0
             self.xp_gains = list(recent_gains(self.path.parent, self.trainee, import_legacy=True))
             self.training_summary = ""
             self.skip_cost = budget.cost if skip_once or batch else None
             self.batch_limit = budget.runs if batch else 0
+            self.run_limit = self.batch_limit
             self.quit_after_batch = bool(batch and requested_runs == budget.runs and
                                          (owned if garden_session else detect_game().kind == "closed"))
             self.garden_session = garden_session
@@ -810,19 +815,48 @@ class PetLibrary(QWidget):
     def batch_complete(self):
         return (self.batch_limit > 0 and self.training_saved and not self.talent_check
                 and 0 < self.feeds == self.skips <= self.batch_limit
-                and (self.feeds == self.batch_limit or self.leveled_up))
+                and (self.feeds == self.run_limit or self.leveled_up))
 
     def _save_training(self):
         if not self.updated_pet or self.training_saved:
             return
         try:
             self.pets = merge_collection(self.path, [self.updated_pet])
-            if self.selected == self.trainee:
+            if self.selected and self.selected.key == self.trainee.key:
                 self.selected = self.updated_pet
             self.training_saved = True
             save_gains(self.path.parent, self.updated_pet, self.xp_gains)
         except (OSError, ValueError):
             self.problem = "Couldn’t save training progress. Rescan your pets."
+
+    def _review_level(self, previous, runs):
+        """Save first. Only the same Guide project and pet may resume a paid batch."""
+        pet = self.updated_pet
+        cost = 2 * (AGES[pet.age] + 1)
+        if (type(runs) is not int or not 0 < runs <= self.run_limit - self.feeds
+                or self.energy_spent + cost * runs > self.energy_limit):
+            raise ValueError("Invalid remaining training allowance.")
+        self._save_training()
+        if self.problem or self.canceling:
+            self.worker.write(b"STOP\n")
+            return
+        if not self.confirm_talents(previous, pet):
+            raise ValueError("Couldn’t clear the talent reminder.")
+        self.talent_check = False
+        plan = self.breeding_plan(project=self.batch_goal)
+        if not plan or self.goal != self.batch_goal:
+            raise ValueError("The Guide changed during training.")
+        if (AGES[pet.age] >= AGES[self.batch_target] or plan.route != "train"
+                or plan.parent.pet != pet or AGES[plan.target] <= AGES[pet.age]
+                or assess(pet, self.batch_goal, include_jewel=True).outside):
+            self.worker.write(b"D")
+            return
+        self.batch_target = min(self.batch_target, plan.target, key=AGES.get)
+        self.run_limit = self.feeds + runs
+        self.skip_cost = cost
+        self.leveled_up = False
+        self.record("training_continued", age=pet.age, target=self.batch_target, cost=cost, runs=runs)
+        self.worker.write(b"G")
 
     def read_output(self):
         while self.worker and self.worker.canReadLine():
@@ -838,6 +872,9 @@ class PetLibrary(QWidget):
                     if self.talent_check or self.skips != self.feeds + 1:
                         raise ValueError("Missing paid round.")
                     self.talent_check = True
+                    self.talent_previous = self.updated_pet or self.trainee
+                    self.reveal_preview = ""
+                    self.reveal_frames = 0
                     self.talent_checks.add(self.trainee.key)
                     self.record("talent_check", run=self.skips)
                     try:
@@ -852,11 +889,13 @@ class PetLibrary(QWidget):
                 if self.training and self.skip_cost and "skip" in line:
                     skip = line["skip"]
                     before = skip.get("before")
-                    if (self.talent_check or self.skips != self.feeds or self.skips >= (self.batch_limit or 1)
+                    if (self.talent_check or self.leveled_up or self.skips != self.feeds or self.skips >= (self.run_limit or 1)
+                            or (self.energy_limit and self.energy_spent + self.skip_cost > self.energy_limit)
                             or type(before) is not int or not self.skip_cost <= before <= 999
                             or skip.get("cost") != self.skip_cost):
                         raise ValueError("Invalid skip reading.")
                     self.skips += 1
+                    self.energy_spent += self.skip_cost
                     self.skip_clicked.emit(before, self.skip_cost)
                     self.record("skip_clicked", before=before, cost=self.skip_cost)
                 if self.training and self.batch_limit and "reward" in line:
@@ -868,6 +907,7 @@ class PetLibrary(QWidget):
                         raise ValueError("Unexpected training reward.")
                     self.xp_gains.append(current.xp - (previous.xp or 0))
                     self.updated_pet = current
+                    self.training_saved = False
                     self.feeds += 1
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=reward["snack"])
                 if self.training and "levelUp" in line:
@@ -878,10 +918,13 @@ class PetLibrary(QWidget):
                             or learned_talent(previous, current) != self.reveal_preview):
                         raise ValueError("Unexpected level-up.")
                     self.updated_pet = current
+                    self.training_saved = False
                     self.leveled_up = True
                     self.feeds += 1
                     # A new XP bar starts at this age. Never log the reset as an XP gain.
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=line["snack"])
+                    if "nextRuns" in line:
+                        self._review_level(previous, line["nextRuns"])
                 if self.searching and "search" in line:
                     if line["search"].get("egg"):
                         self.saved_egg = line["search"]["egg"]
@@ -915,6 +958,8 @@ class PetLibrary(QWidget):
                             self.exit_session = session
             except (ValueError, TypeError, AttributeError):
                 self.problem = "Couldn’t verify the worker output."
+                if self.training:
+                    self.worker.write(b"STOP\n")
 
     def failed(self, error):
         if error == QProcess.FailedToStart:
@@ -1012,9 +1057,9 @@ class PetLibrary(QWidget):
             self.train.setText(f"Train {self.trainee.name}")
             self.primary.setEnabled(True)
             self._save_training()
-            if (self.leveled_up and self.training_saved and self.complete and not code
+            if (self.leveled_up and self.talent_check and self.training_saved and self.complete and not code
                     and not self.canceling and not self.problem and self.training_summary):
-                if self.confirm_talents(self.trainee, self.updated_pet):
+                if self.confirm_talents(self.talent_previous, self.updated_pet):
                     self.talent_check = False
                 else:
                     self.problem = "Couldn’t clear the talent reminder. Rescan before training."
@@ -1023,7 +1068,7 @@ class PetLibrary(QWidget):
             if self.talent_check:
                 level, title = "warning", f"Check talents · {self.trainee.name}"
                 preview = self.reveal_preview or "Possible level-up"
-                detail = (f"{preview} · {self.skips*self.skip_cost} energy budgeted. "
+                detail = (f"{preview} · {self.energy_spent} energy budgeted. "
                           "Check Wizard101, then open Pets → Talents for this pet.")
                 if not self.watch.enabled:
                     detail += " Run Scan collection."
@@ -1042,6 +1087,10 @@ class PetLibrary(QWidget):
             elif self.batch_limit:
                 level, title = "success", f"Trained {self.trainee.name}"
                 detail = self.training_summary
+                if self.leveled_up:
+                    outside = assess(self.updated_pet, self.batch_goal, include_jewel=True).outside
+                    if outside:
+                        detail = f"{outside[0]} is outside {self.batch_goal.name}. Training ended. {detail}"
             elif self.skips:
                 level, title = "success", f"Skip clicked · {self.trainee.name}"
                 detail = f"{self.skip_cost} energy budgeted. Stopped before feeding."
@@ -1050,7 +1099,7 @@ class PetLibrary(QWidget):
                 detail = (self.training_summary or "Grumpy Gobblers ready.") + " No energy spent."
             if self.skips and level != "success" and not self.talent_check:
                 if self.feeds:
-                    detail += f" {self.feeds} verified. {self.skips*self.skip_cost} energy budgeted."
+                    detail += f" {self.feeds} verified. {self.energy_spent} energy budgeted."
                 if self.skips > self.feeds:
                     detail += " Skip was clicked. Check the game before trying again."
             self.train_result = dict(level=level, title=title, detail=detail)

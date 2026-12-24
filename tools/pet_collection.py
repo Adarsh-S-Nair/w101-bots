@@ -5,8 +5,10 @@ from contextlib import redirect_stdout
 from dataclasses import asdict
 import json
 import os
+from queue import Empty, Queue
 import sys
 from threading import Event, Thread
+import time
 
 from src.pet_builds import builds_path
 from src.pet_collection import learned_talent, load_collection, portrait_path
@@ -66,7 +68,7 @@ def start_training_game(stopped, report):
 
 
 def finish_training(game, started, verified_runs, requested, report, *, leveled=False):
-    """A verified age change ends the plan, even when a bonus cut it short."""
+    """Only a completed allowance or a verified stopping point can offer Save & Exit."""
     if (started is None or started != game.session or not 0 < verified_runs <= requested
             or (verified_runs < requested and not leveled)):
         return
@@ -130,17 +132,23 @@ def main():
         stopped = Event()
         exit_pid = None
         stop_reason = ""
+        decisions = Queue()
         if args.launcher:
             def listen():
                 nonlocal stop_reason
                 try:
-                    command = os.read(0, 1)
+                    while True:
+                        command = os.read(0, 1)
+                        if command not in (b"G", b"D"):
+                            break
+                        decisions.put(command)
                     stop_reason = ("Launcher requested a stop." if command
                                    else "Launcher connection closed.")
                 except OSError:
                     stop_reason = "Couldn’t read the launcher stop signal."
                 finally:
                     stopped.set()
+                    decisions.put(None)
             Thread(target=listen, daemon=True).start()
 
         def report(message):
@@ -193,7 +201,7 @@ def main():
         elif args.train is not None:
             import cv2
             from src.energy import TrainingBudget
-            from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, prepare_training,
+            from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, enter_gobblers, prepare_training,
                                                 preview_batch, saved_target, skip_once, train_batch,
                                                 verify_level_up)
             cv2.setNumThreads(2)
@@ -214,7 +222,12 @@ def main():
             pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
             preparing = False
             verified_runs = 0
+            spent = balance = 0
+
             def charged(before, cost):
+                nonlocal spent, balance
+                spent += cost
+                balance = before - cost
                 emit(skip=dict(before=before, cost=cost))
 
             def verified(current, snack):
@@ -225,31 +238,55 @@ def main():
 
             if args.batch:
                 leveled = False
-                try:
-                    summary = train_batch(game, pet, budget, report, charged, verified)
-                except TalentCheck as check:
-                    emit(talentCheck=True)
-                    report(f"{pet.name} may have leveled up. Saving the reveal…")
-                    count = 0
-                    folder = builds_path().parent / "pet-level-up"
+                reveals = []
+                while True:
+                    start = verified_runs
                     try:
-                        count = capture_reveal(game, folder)
-                    except (OSError, cv2.error):
-                        pass
-                    if count != 3 or check.panel is None or not check.snack:
-                        emit(complete=True, revealFrames=count)
-                        return 0
-                    emit(revealFrames=count)
-                    updated = verify_level_up(game, pet, check.panel, report,
-                                              lambda result: emit(revealPreview=result))
-                    emit(levelUp=asdict(updated), snack=check.snack)
+                        summary = train_batch(game, pet, budget, report, charged, verified)
+                        break
+                    except TalentCheck as check:
+                        emit(talentCheck=True)
+                        report(f"{pet.name} may have leveled up. Saving the reveal…")
+                        count = 0
+                        folder = builds_path().parent / "pet-level-up"
+                        try:
+                            count = capture_reveal(game, folder)
+                        except (OSError, cv2.error):
+                            pass
+                        if count != 3 or check.panel is None or not check.snack:
+                            emit(complete=True, revealFrames=count)
+                            return 0
+                        emit(revealFrames=count)
+                        updated = verify_level_up(game, pet, check.panel, report,
+                                                  lambda result: emit(revealPreview=result))
+                        snack = check.snack
                     verified_runs += 1
-                    leveled = True
-                    summary = (f"{learned_talent(pet, updated)} · "
-                               f"{verified_runs*budget.cost} energy · Guide updated")
+                    reveals.append(learned_talent(pet, updated))
+                    remaining = budget.after_level(verified_runs - start, balance, time.time())
+                    if not remaining:
+                        emit(levelUp=asdict(updated), snack=snack)
+                        leveled = True
+                        break
+                    # No new paid input until the launcher saves the reading and runs the Guide.
+                    emit(levelUp=asdict(updated), snack=snack, nextRuns=remaining.runs)
+                    try:
+                        decision = decisions.get(timeout=15)
+                    except Empty:
+                        raise Unreadable("No response from the Guide. Training paused.") from None
+                    if stopped.is_set() or decision is None:
+                        raise RuntimeError("Training stopped.")
+                    if decision != b"G":
+                        leveled = True
+                        break
+                    pet, budget = updated, remaining
+                    report(f"{reveals[-1]} · Continuing {pet.name} at {budget.cost} energy per run.")
+                    enter_gobblers(game, pet, report)
+                if reveals:
+                    runs = "1 run" if verified_runs == 1 else f"{verified_runs} runs"
+                    summary = " · ".join([*reveals, runs, f"{spent} energy", "Guide updated"])
                 emit(trainingSummary=summary)
                 if args.quit_after_batch:
-                    exit_pid = finish_training(game, started, verified_runs, budget.runs, report,
+                    exit_pid = finish_training(game, started, verified_runs, start + budget.runs, report,
                                                leveled=leveled)
             elif args.skip_once:
                 skip_once(game, pet, budget, report, charged)

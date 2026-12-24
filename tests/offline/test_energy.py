@@ -17,6 +17,19 @@ LUCKY = SimpleNamespace(name="Princess Lucky", age="Epic", xp=239, xp_max=2125)
 
 
 class PlannerTests(unittest.TestCase):
+    def test_level_up_reprices_without_increasing_user_limit_or_using_garden_reserve(self):
+        baby = SimpleNamespace(name="Scout", age="Baby", xp=0, xp_max=125)
+        forecast = Energy(cap=180).observe(60, 1000).forecast(1000, baby, now=1000,
+                                                              action="care", target="Epic")
+        budget = TrainingBudget.from_plan(forecast, baby, 5)
+        self.assertEqual(budget.limit, 14)
+        teen = budget.after_level(2, 56, 1000)  # Extra XP advances a round early.
+        self.assertEqual((teen.runs, teen.cost, teen.limit, teen.reserve), (2, 4, 10, 40))
+        self.assertIsNone(teen.after_level(2, 48, 1000))
+        self.assertIsNone(budget.after_level(2, 43, 1000))
+        self.assertIsNone(TrainingBudget.from_plan(forecast, baby, 1).after_level(1, 58, 1000))
+        self.assertIsNone(TrainingBudget.from_plan(forecast, baby, 3).after_level(2, 56, 1000))
+
     def test_seedling_visit_stays_on_time_but_paid_training_reserves_for_mature(self):
         seedling = PlantReading(1000, stage="Seedling", progress=0, needs=("None currently",),
                                 pests="None currently", likes=("Garden Gnomes", "This house"))

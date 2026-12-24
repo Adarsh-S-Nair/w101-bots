@@ -134,6 +134,139 @@ class DesktopTests(unittest.TestCase):
             w.finish("Completed")
             self.assertFalse(w.play_all.active)
 
+    def test_matching_reveals_continue_through_epic_in_one_game(self):
+        self._train_egg("Epic")
+
+    def test_off_goal_reveal_saves_and_stops_mid_batch(self):
+        self._train_egg("Mismatch")
+
+    def test_unreadable_second_reveal_keeps_first_save_and_holds_training(self):
+        self._train_egg("Unreadable")
+
+    def test_failed_checkpoint_never_authorizes_another_skip(self):
+        self._train_egg("Save failure")
+
+    def test_bonus_level_up_keeps_energy_limit_and_saves_next_age_xp(self):
+        self._train_egg("Bonus")
+
+    def _train_egg(self, outcome):
+        from contextlib import ExitStack
+        from dataclasses import replace
+        from queue import Queue
+        from src.energy import Energy, Gear
+        from src.pet_collection import learned_talent, load_collection, merge_collection
+        from src.pet_eggs import Egg, save_egg
+        from src.utils import pet_training as training
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, GIVER, PAIN, PROOF, BREAKER, pet
+        from tools import pet_collection as worker
+
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        w = self.window
+        lib = w.pets.library
+        baby = replace(pet("Lil' Tyson"), xp_max=125, pool=(
+            "Rare", "Uncommon", "Ultra-Rare", "Epic", "Rare", "Ultra-Rare", "Common",
+            "Ultra-Rare", "Epic", "Ultra-Rare"))
+        lib.pets = merge_collection(lib.path, [EPIC_LEXIE, baby])
+        save_egg(lib.path.with_name("pet-eggs.json"), Egg(
+            baby.name, "Otherworldly Egg", EPIC_LEXIE.name, "Young Leo", 1000, 2000,
+            goal=lib.goal.name, body=baby.body))
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["target"], "Epic")
+        w.energy.gear = Gear(regular=200)
+        w.energy.state = Energy().observe(180, int(time.time()))
+        w.energy.garden_action = "care"
+        w.energy.due = int(time.time())
+        decisions = Queue()
+        costs, saves = [], []
+        reveals = iter([("Teen", 1, GIVER), ("Adult", 9, "Armor Piercer") if outcome == "Mismatch"
+                        else ("Adult", 2, PAIN), ("Ancient", 3, PROOF), ("Epic", 8, BREAKER)])
+
+        def skip(game, current, budget, report, charged, **kw):
+            charged(180-sum(costs), budget.cost)
+            costs.append(budget.cost)
+            return Mock(energy=180-sum(costs)+budget.cost, cost=budget.cost, cap=200)
+
+        def feed(game, current, report, **kw):
+            if outcome == "Bonus" and current.age == "Teen":
+                snack = Mock(count=50)
+                snack.name = "Fancy Yogurt"
+                return replace(current, xp=current.xp+50), snack, Mock()
+            raise training.TalentCheck(panel=Mock(), snack="Fancy Yogurt")
+
+        def reveal(game, current, panel, report, preview):
+            age, index, name = next(reveals)
+            if outcome == "Unreadable" and age == "Adult":
+                raise training.Unreadable("Cannot verify the new talent.")
+            pool = list(current.pool)
+            pool[index] = name
+            new = replace(current, age=age, talents=(*current.talents, name), pool=tuple(pool))
+            preview(learned_talent(current, new))
+            return new
+
+        def reply(command):
+            saves.append(load_collection(lib.path)[-1].age)
+            decisions.put(None if command.startswith(b"S") else command)
+
+        def receive(**message):
+            process.canReadLine.side_effect = [True, False]
+            process.readLine.return_value = json.dumps(message).encode()
+            lib.read_output()
+
+        with ExitStack() as stack:
+            mock = lambda target, **kw: stack.enter_context(patch(target, **kw))
+            process = mock("src.launcher_collection.QProcess").return_value
+            mock("src.launcher_monitor.exclude_from_capture", return_value=True)
+            self.command("trainBatch", dict(id=lib.step["trainingId"], runs=4 if outcome == "Bonus" else 20))
+            process.write.side_effect = reply
+            args = process.start.call_args.args[1]
+            stack.enter_context(patch("sys.argv", args[2:]))
+            mock("tools.pet_collection.Thread")
+            mock("tools.pet_collection.Queue", return_value=decisions)
+            mock("tools.pet_collection.emit", side_effect=receive)
+            mock("tools.pet_collection.builds_path", return_value=lib.path.with_name("builds.json"))
+            mock("tools.pet_collection.start_training_game", return_value=None)
+            mock("src.utils.pet_training.TrainingGame")
+            mock("src.utils.pet_training.prepare_training", return_value=baby)
+            mock("src.utils.pet_training.skip_once", side_effect=skip)
+            mock("src.utils.pet_training.feed_once", side_effect=feed)
+            mock("src.utils.pet_training._click")
+            mock("src.utils.pet_training.capture_reveal", return_value=3)
+            mock("src.utils.pet_training.verify_level_up", side_effect=reveal)
+            enter = mock("src.utils.pet_training.enter_gobblers")
+            if outcome == "Save failure":
+                mock("src.launcher_collection.merge_collection", side_effect=OSError())
+            code = worker.main()
+            process.canReadLine.side_effect = None
+            process.canReadLine.return_value = False
+            lib.finished(code)
+        saved = load_collection(lib.path)[-1]
+        if outcome == "Bonus":
+            self.assertEqual(costs, [2, 4, 4], lib.train_result)
+            self.assertEqual((saved.age, saved.xp), ("Teen", 100))
+            self.assertEqual((lib.energy_spent, lib.energy_limit), (10, 10))
+            self.assertTrue(lib.batch_complete)
+            return
+        self.assertEqual(costs, {"Epic": [2, 4, 6, 8], "Save failure": [2]}.get(outcome, [2, 4]),
+                         lib.train_result)
+        self.assertEqual(enter.call_count, len(costs)-1)
+        self.assertEqual(w.energy.state.value, 180-sum(costs))
+        if outcome in ("Unreadable", "Save failure"):
+            self.assertTrue(lib._check_path(baby).exists())
+            self.assertFalse(lib.batch_complete)
+            self.assertIsNone(lib.exit_session)
+            self.assertEqual(saved.age, "Teen" if outcome == "Unreadable" else "Baby")
+        else:
+            self.assertEqual(lib.train_result["level"], "success", lib.train_result)
+            self.assertTrue(lib.batch_complete)
+            self.assertFalse(lib._check_path(baby).exists())
+            self.assertEqual(saves, ["Teen", "Adult", "Ancient", "Epic"] if outcome == "Epic"
+                             else ["Teen", "Adult"])
+            self.assertEqual(saved.talents[-1], BREAKER if outcome == "Epic" else "Armor Piercer")
+            if outcome == "Mismatch":
+                self.assertIn("outside Fire PvE", lib.train_result["detail"])
+
     def test_play_all_verified_level_up_saves_exits_and_starts_trivia(self):
         self._play_level_up(owned=True)
 

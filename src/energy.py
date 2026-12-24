@@ -130,16 +130,18 @@ def training(pet, first=40, xp=None, target=None, *, budget=None):
         return None
     current = pet.xp if xp is None else xp
     count = cost = runs_now = spend_now = gain_now = 0
+    costs = []
     for _, price, gain in training_rounds(stage, end, current, pet.xp_max, first):
         cost += price
         count += 1
         if budget is not None and cost <= budget:
             runs_now, spend_now = count, cost
             gain_now += gain
+            costs.append(cost)
     plan = dict(name=pet.name, target=STAGES[end], nextStage=STAGES[stage + 1], xp=current, total=pet.xp_max,
-                count=count, cost=cost, scanned=pet.xp, perFeed=2 * end)
+                count=count, cost=cost, scanned=pet.xp, perFeed=2 * (stage + 1), maxFeed=2 * end)
     if budget is not None:
-        plan.update(runsNow=runs_now, spendNow=spend_now, gainNow=gain_now)
+        plan.update(runsNow=runs_now, spendNow=spend_now, gainNow=gain_now, runCosts=costs)
     return plan
 
 
@@ -152,12 +154,14 @@ class TrainingBudget:
     due: int
     rate: int
     available: int
+    limit: int = 0  # Approved energy. Older requests stop at the first reveal.
 
     def __post_init__(self):
         if (not all(type(n) is int for n in asdict(self).values())
                 or not 1 <= self.runs <= 500 or self.cost not in (2, 4, 6, 8, 10)
                 or self.rate not in (450, 600) or not 0 <= self.reserve <= 999
-                or not 0 < self.due <= 4102444800 or not self.runs*self.cost <= self.available <= 999):
+                or not 0 < self.due <= 4102444800 or not self.runs*self.cost <= self.available <= 999
+                or (self.limit and not self.runs*self.cost <= self.limit <= self.available)):
             raise ValueError("Invalid training budget.")
 
     @classmethod
@@ -168,16 +172,30 @@ class TrainingBudget:
                 or plan.get("name") != pet.name or pet.age not in STAGES[:-1]):
             raise ValueError("Training allowance changed. Check the Guide and energy settings.")
         return cls(requested, 2*(STAGES.index(pet.age)+1), projection["reserve"],
-                   int(projection["due"]), projection["rate"], plan.get("available", projection["current"]))
+                   int(projection["due"]), projection["rate"], plan.get("available", projection["current"]),
+                   plan["runCosts"][requested-1])
 
-    def remaining(self, completed, energy, cap, now):
+    def after_level(self, completed, balance, now):
+        """Reprice the remaining rounds without adding runs or spending new regen."""
+        spent = completed * self.cost
+        cost = self.cost + 2
+        available = min(balance, self.available - spent)
+        limit = min(available, self.limit - spent)
+        runs = min(self.runs - completed, limit // cost, self._spendable(available, now) // cost)
+        if cost > 10 or completed <= 0 or runs <= 0:
+            return None
+        return replace(self, cost=cost, available=available, runs=runs, limit=limit)
+
+    def _spendable(self, balance, now):
         # No partial tick credit and no reliance on the pre-equip maximum.
         ticks = max(0, self.due - math.ceil(now)) // self.rate
-        balance = min(energy, self.available - completed*self.cost)
+        return min(balance, balance + ticks - self.reserve)
+
+    def remaining(self, completed, energy, cap, now):
         if not 0 <= completed < self.runs or not 0 <= energy <= cap or cap < self.reserve:
             return 0
-        spendable = min(balance, balance + ticks - self.reserve)
-        return max(0, min(self.runs - completed, spendable // self.cost))
+        balance = min(energy, self.available - completed*self.cost)
+        return max(0, min(self.runs - completed, self._spendable(balance, now) // self.cost))
 
 
 @dataclass(frozen=True)
@@ -274,7 +292,7 @@ class Energy:
                 # The orb can never hold the whole cost. Forecast completion
                 # assuming training frees room before each refill would stall.
                 # A full orb has no partial tick saved toward the next point.
-                if self.cap < plan["perFeed"]:
+                if self.cap < plan["maxFeed"]:
                     return result
                 finish = tick + remaining * self.rate
                 plan["finish"] = finish

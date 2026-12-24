@@ -223,8 +223,9 @@ and can pause for sign-in or a CAPTCHA. PvE has no play button and stays out
 of the queue.
 
 If Play All opened Wizard101, it uses **Save & Exit** after successful in-game
-work and before Trivia. It leaves an existing game open. A verified level-up
-completes training and the queue continues. An unverified level-up, a failed
+work and before Trivia. It leaves an existing game open. After each verified
+level-up, the Guide decides whether to continue training the same pet within
+the original budget. An unverified level-up, a failed
 step or a stop request ends the queue. Use **F8** on the PC or
 **Stop** on the phone. Review the game before starting another run.
 
@@ -308,7 +309,7 @@ keyboard and mouse free. **F8** stops training. The widget shows progress.
   the planned garden visit. A skip counts against energy even if feeding fails.
 
 Train once and Train up to N use **Save & Exit** only if Train opened Wizard101
-from a closed state, finished the requested rounds or verified a level-up,
+from a closed state, finished the approved batch or reached a verified stopping point,
 returned to the world and saved progress. Existing games and patchers,
 Preview, Skip only, other early stops and failures stay open.
 
@@ -358,8 +359,11 @@ Derby ability. It closes the popup, chooses **Finish** and checks the same
 equipped pet in both normal and Full Talent View. The new talent must agree
 with the popup and the previous collection. The launcher saves the new age,
 XP, stats and ten-slot pool, records the talent in Activity and refreshes the
-Guide. A level-up ends the current batch even if bonus XP got there early.
-The next training decision uses the updated Guide.
+Guide. If the Guide still recommends training that same pet, the trainer
+returns to Grumpy Gobblers and checks the new skip price and garden reserve.
+It stops at the original target age, the first off-goal talent, or the run
+or energy limit, whichever comes first. Bonus XP can raise the skip price
+earlier than expected, so the batch may finish with fewer runs.
 
 If verification fails, the game stays open. The launcher keeps the skip
 charge, earlier verified rewards and a reminder that survives restarts.
@@ -433,8 +437,8 @@ If verification fails, leave the game open and use Check pet or Scan collection.
 
 The bot reads both talent views before saving the baby. The Guide links the
 child to the recorded pair, keeps the parent as backup, and recommends training
-a suitable child toward Epic. Each batch stops at a level-up to recheck talents
-and energy. The search leaves Wizard101 open.
+a suitable child toward Epic. Training can span several ages in one batch.
+The search leaves Wizard101 open.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 
 ### Scan a pet collection

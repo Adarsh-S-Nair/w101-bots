@@ -527,7 +527,7 @@ function Pets({ d, ask, locked }) {
         <Sheet>
           <RunPicker n={n} limit={limit} set={set} />
           <Run disabled={locked || !n} onClick={() => chooseTraining(d, ask, n)}>
-            Train · {n * t.perFeed} energy
+            Train · {t.runCosts?.[n - 1] ?? n * t.perFeed} energy
           </Run>
           {!limit && <p>{e.warning || 'No runs available. Check energy and garden readings.'}</p>}
           <div className="duo">
@@ -1285,10 +1285,16 @@ function App() {
                       set={(runs) => request({ ...pending, value: { ...pending.value, runs } })}
                     />
                     <p aria-live="polite">
-                      Up to <b>{pending.value.runs * d.energy.pet.perFeed} energy</b> ·{' '}
-                      {d.energy.pet.perFeed} per run
+                      Up to{' '}
+                      <b>
+                        {d.energy.pet.runCosts?.[pending.value.runs - 1] ??
+                          pending.value.runs * d.energy.pet.perFeed}{' '}
+                        energy
+                      </b>
                     </p>
-                    <small>The launcher checks your garden budget again before training.</small>
+                    <small>
+                      Training checks each new talent and the garden reserve before continuing.
+                    </small>
                   </>
                 ) : (
                   <>

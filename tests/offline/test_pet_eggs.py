@@ -236,7 +236,7 @@ class EggTests(TestCase):
             with self.assertRaises(Unreadable):
                 bag.egg_row(frame, self.egg)
 
-    def test_epic_forecast_keeps_current_batch_at_baby_cost_until_teen(self):
+    def test_epic_forecast_prices_each_age_and_keeps_first_skip_at_baby_cost(self):
         from src.energy import Energy, Gear
         from src.launcher_energy import EnergyMonitor
         from tests.offline.test_pet_strategy import pet
@@ -247,5 +247,7 @@ class EggTests(TestCase):
         with patch("src.launcher_energy.time.time", return_value=1000):
             plan = monitor.project(90000, "care", baby, target="Epic")["pet"]
         self.assertEqual((plan["target"], plan["nextStage"]), ("Epic", "Teen"))
-        self.assertEqual((plan["runsNow"], plan["perFeed"], plan["spendNow"]), (3, 2, 6))
+        self.assertEqual((plan["runsNow"], plan["perFeed"], plan["spendNow"]), (28, 2, 158))
+        self.assertEqual(plan["runCosts"][:5], [2, 4, 6, 10, 14])
+        self.assertEqual(plan["runCosts"][-1], plan["spendNow"])
         self.assertGreater(plan["count"], plan["runsNow"])

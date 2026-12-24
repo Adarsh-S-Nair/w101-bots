@@ -548,7 +548,7 @@ function Guide({ p, photos, selected }) {
             )}
             {canSkip && runs > 1 && (
               <button className="primary" onClick={() => start('trainBatch', runs)}>
-                <Play size={15} /> Train up to {runs} · {runs * p.guide.skipCost} energy
+                <Play size={15} /> Train up to {runs} · {p.energy.pet.spendNow} energy
               </button>
             )}
           </div>
