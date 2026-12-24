@@ -4,6 +4,8 @@ import json
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QLabel
 
+from src.activity_timeline import record_task
+
 
 def _item_name(text):
     words = text.title().replace("'S", "'s").split()
@@ -83,6 +85,7 @@ class GearPanel(QLabel):
         self.cleared.emit()
         self.changed.emit()
         if error:
+            record_task(self.path.parent, "Gear", "Gear scan", "Failed", error)
             self.notice.emit("Gear scan stopped", error, "warning", 5000)
 
     def reset(self, status="checking"):
@@ -159,5 +162,6 @@ class GearPanel(QLabel):
             self.error = "Couldn’t save these sets. Your previous scan is unchanged."
             return
         self.saved = data
+        record_task(self.path.parent, "Gear", "Gear scan", "Done", f"{len(rows)} equipment sets saved")
         self.discard()
         self._summary()

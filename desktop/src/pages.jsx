@@ -20,6 +20,7 @@ import { Energy, EnergyDial } from './energy'
 import { Garden } from './garden'
 import { MoonTrail, OverviewRow } from './overview'
 import { CurrencyIcon } from './currency'
+import { ActivityLink, Timeline } from './timeline'
 
 function ExitBar({ saved, session }) {
   const ready = session === 'client'
@@ -66,6 +67,8 @@ function ExitBar({ saved, session }) {
 
 function Home({ home }) {
   const [energy, showEnergy] = useState(false)
+  const [activity, showActivity] = useState(false)
+  if (activity) return <Timeline home={home} back={() => showActivity(false)} />
   if (energy) return <Energy e={home.energy} back={() => showEnergy(false)} />
   return (
     <div className="home">
@@ -84,6 +87,7 @@ function Home({ home }) {
             <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
           ))}
       </div>
+      <ActivityLink latest={home.timeline?.[0]} open={() => showActivity(true)} />
       <ExitBar saved={home.lastExit} session={home.Farming.session} />
     </div>
   )

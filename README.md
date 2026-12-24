@@ -138,6 +138,20 @@ last scan's estimated progress toward Elder advances. PvE shows the game
 session and selected run mode. When the Guide recommends training, Pets shows
 the current XP bar for the next age. Other steps show the recommended action.
 
+Open **Recent activity** on Home to see the next garden visit, Trivia reset
+and pet training estimate when available. Select a run to see its details or
+use **Issues** to find failures, stops and results that need review. Garden
+energy is estimated from cast attempts. Harvest counts are attempts, and
+snack counts come from verified feeds. A failed aim check can show the local
+targeting image while its timestamp still matches the run.
+
+The timeline shows up to 100 results, ten at a time. It reads existing Trivia
+history, the 14 most recent gardening report files and the latest pet reports.
+The launcher keeps up to 100 additional local summaries in
+`%LOCALAPPDATA%\W101 Bot Launcher\activity.jsonl` for replaced pet reports,
+PvE, gear scans and Save & Exit. Previously overwritten pet reports
+cannot be recovered. Viewing the timeline never starts a bot.
+
 The energy orb shows the time until full at the selected regeneration rate,
 assuming no spending. Click it to see the Guide's training cost and finish estimate.
 When the cost exceeds the orb maximum, the countdown estimates the earliest

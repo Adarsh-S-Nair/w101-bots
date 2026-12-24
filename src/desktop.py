@@ -12,6 +12,7 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngin
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src.launcher import OPTIONS, ROOT
+from src.activity_timeline import load_timeline, preview_path
 from src.energy import TrainingBudget, garden_action
 from src.launcher_pets import STAT_ICONS
 from src.launcher_theme import LIGHT
@@ -193,14 +194,21 @@ class Bridge(QObject):
         self.photo_keys = None
         self.history = None
         self.activity = None
+        self.timeline = None
         self.revision = 0
 
     def snapshot(self):
         w = self.w
         data = dict(page=w.bot, theme="light" if w.colors == LIGHT else "dark",
                     status=w.current_status, revision=self.revision)
+        if w.bot != "home":
+            self.timeline = None
         if w.bot == "home":
             data["home"] = home_state(w)
+            if self.timeline is None:
+                folder = w.schedule.folder
+                self.timeline = load_timeline(folder.parent if folder else None)
+            data["home"]["timeline"] = self.timeline
         elif w.bot == "gear":
             data["gear"] = w.gear.snapshot()
         elif w.bot == "pets":
@@ -229,6 +237,20 @@ class Bridge(QObject):
                                       reset=r.next_change if r.full else None, elapsed=w.run_timer.elapsed,
                                       last=r.last_reward_seconds)
         return data
+
+    @Slot(str, result=str)
+    def gardenPreview(self, key):
+        """Only the existing last-care image for a matching failed visit."""
+        folder = self.w.schedule.folder
+        if self.w.bot == "home" and folder:
+            item = next((r for r in self.timeline or () if r["id"] == key and r.get("preview")), None)
+            path = item and preview_path(folder.parent, item)
+            if path:
+                try:
+                    return "data:image/png;base64," + b64encode(path.read_bytes()).decode("ascii")
+                except OSError:
+                    pass
+        return ""
 
     def send_portraits(self):
         lib = self.w.pets.library

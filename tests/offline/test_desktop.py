@@ -51,6 +51,27 @@ class DesktopTests(unittest.TestCase):
     def command(self, name, value=None):
         self.bridge.command(name, json.dumps(value))
 
+    def test_home_timeline_rechecks_image_before_display_and_caches_reports(self):
+        with TemporaryDirectory() as folder:
+            garden = Path(folder, "gardening")
+            path = garden / "probes/last-care/unverified-ring.png"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"sample")
+            row = dict(id="test", bot="Gardening", preview=True, aimFailure=True,
+                       at=int(path.stat().st_mtime * 1000) + 1000)
+            with patch.object(self.window.schedule, "folder", garden), \
+                    patch("src.desktop.load_timeline", return_value=[row]) as load:
+                self.assertEqual(self.bridge.snapshot()["home"]["timeline"], [row])
+                self.bridge.snapshot()
+                load.assert_called_once_with(Path(folder))
+                self.assertEqual(self.bridge.gardenPreview(str(path)), "")
+                self.assertEqual(self.bridge.gardenPreview("test"), "data:image/png;base64,c2FtcGxl")
+                os.utime(path, (1, 1))
+                self.assertEqual(self.bridge.gardenPreview("test"), "")
+                self.command("select", "Trivia")
+                self.bridge.snapshot()
+                self.assertIsNone(self.bridge.timeline)
+
     def test_gear_scan_preserves_order_and_waits_for_local_review(self):
         from src.launcher_gear import GearPanel
         from src.utils.gear_reader import EquipmentPage

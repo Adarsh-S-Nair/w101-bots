@@ -390,8 +390,8 @@ small {
 }
 .hero {
   position: relative;
-  height: 23%;
-  min-height: 80px;
+  height: 19%;
+  min-height: 90px;
   display: flex;
   flex-direction: column-reverse;
   justify-content: center;
@@ -446,15 +446,14 @@ small {
 .overview {
   flex: 1;
   display: grid;
-  grid-template-rows: repeat(4, minmax(68px, 1fr));
-  padding-bottom: 10px;
+  grid-template-rows: repeat(4, minmax(61px, 1fr));
+  padding-bottom: 4px;
 }
 .exitBar {
   display: flex;
   align-items: center;
   gap: 14px;
-  border-top: 1px solid var(--track);
-  padding: 13px 4px 16px 0;
+  padding: 10px 4px 12px 0;
 }
 .balances,
 .balances > div {

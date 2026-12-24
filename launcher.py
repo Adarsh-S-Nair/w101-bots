@@ -17,6 +17,7 @@ from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settin
                           start_process)
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
+from src.activity_timeline import record_task
 from src.launcher_feed import ActivityPanel
 from src.launcher_dashboard import Dashboard, RunList
 from src.launcher_garden import GardenPanel
@@ -489,6 +490,13 @@ class Launcher(QWidget):
 
     def exit_finished(self):
         worker, self.process = self.process, None
+        if self.schedule.folder and self.exit_source != "pets":
+            record_task(self.schedule.folder.parent, "Home", "Save & Exit",
+                        "Check" if worker.error else "Done",
+                        ("Balances saved · Exit stopped" if worker.saved else "Exit stopped")
+                        if worker.error else "Balances saved · Wizard101 closed")
+            if self.desktop:
+                self.desktop.bridge.timeline = None
         worker.deleteLater()
         self.lock(False)
         self.observer.wake()
@@ -1290,8 +1298,15 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success", *, detail=""):
+        if self.bot == "farming" and self.schedule.folder:
+            outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
+            summary = self.settings["farming"]
+            if outcome == "Failed":
+                summary += " · " + (self.run_problem.title if self.run_problem else status)
+            record_task(self.schedule.folder.parent, "Farming", "PvE", outcome, summary)
         if self.desktop:
             self.desktop.bridge.history = None
+            self.desktop.bridge.timeline = None
         show_result = self.game_monitor.timer.isActive() and status != "Stopped" and not self.closing
         if not show_result:
             self.game_monitor.dismiss()

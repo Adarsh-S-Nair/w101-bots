@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
+from src.activity_timeline import archive_pet
 from src.launcher_activity import timestamp
 from src.launcher_pet_watch import PetMonitor
 from src.launcher_theme import DARK
@@ -556,6 +557,8 @@ class PetLibrary(QWidget):
         """Keep only the latest scan. Never write worker payloads or image bytes here."""
         try:
             self.report.parent.mkdir(parents=True, exist_ok=True)
+            if event == "start":
+                archive_pet(self.report)
             with self.report.open("w" if event == "start" else "a", encoding="utf-8") as stream:
                 entry = dict(time=timestamp(), event=event, verified=len(self.pending), **fields)
                 stream.write(json.dumps(entry, ensure_ascii=False) + "\n")

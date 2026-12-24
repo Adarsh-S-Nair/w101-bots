@@ -26,10 +26,17 @@ def render(app, folder, theme, hover=False):
                           needs=("None currently",), pests="None currently", progress=69)
     runs = [Attempt(datetime.now()-timedelta(days=i), 726+i, n, 0, "Completed" if n==10 else "Stopped",
                     "Sample run") for i, n in enumerate((10, 7, 10, 8, 9, 10))]
+    timeline = [
+        dict(id="train", bot="Pets", title="Pet training", status="Done", at=int(time.time()*1000),
+             summary="3 runs · +135 XP · 30 energy", details=["3 × Captain Canteloupe"], seconds=85),
+        dict(id="garden", bot="Gardening", title="Gardening", status="Failed", at=int((time.time()-3600)*1000),
+             summary="Gusty Winds · Couldn’t verify aim", details=["Scheduled visit"], seconds=63),
+    ]
     with patch("launcher.load_settings", return_value=dict(default_settings(),theme=theme)), \
             patch("launcher.detect_game", return_value=GameSession("closed")), \
             patch("launcher.readings", return_value=[plants]), patch("launcher.launcher_recent",return_value=batch), \
             patch("src.desktop.load_attempts",return_value=(runs,"")), patch("launcher.save_settings"), \
+            patch("src.desktop.load_timeline", return_value=timeline), \
             patch("launcher.start_process",side_effect=AssertionError("No bots in preview")), \
             patch("src.launcher_pets.save_builds",side_effect=AssertionError("No writes in preview")):
         w = Launcher()
@@ -108,6 +115,28 @@ def render(app, folder, theme, hover=False):
         preview_hover("sidebar", "nav button:nth-child(3)")
         preview_hover("overview", ".summary")
         assert web.bridge.mounted
+        layout = []
+        web.page().runJavaScript("""(() => {
+            const home = document.querySelector('.home')
+            return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
+                document.querySelector('.activityLink').getBoundingClientRect().bottom <=
+                document.querySelector('.exitBar').getBoundingClientRect().top &&
+                document.querySelector('.exitBar').getBoundingClientRect().bottom <= innerHeight
+        })()""", layout.append)
+        QTest.qWait(150)
+        assert layout == [True], "Home must still fit above Save & Exit"
+        capture("timeline", ".activityLink")
+        capture("timeline-details", ".runHead")
+        details = []
+        web.page().runJavaScript("document.querySelector('.runDetails')?.innerText", details.append)
+        QTest.qWait(150)
+        assert details and "Canteloupe" in details[0]
+        capture("timeline-issues", ".runFilters button:last-child")
+        issues = []
+        web.page().runJavaScript("Array.from(document.querySelectorAll('.runTitle b'), n => n.innerText).join()", issues.append)
+        QTest.qWait(150)
+        assert issues == ["Gardening"], issues
+        capture("timeline-back", ".timeline .backButton")
         with patch("src.account.account_name",return_value=None):
             geometry = w.geometry(), w.shell.geometry()
             w.toggle_settings()
@@ -172,7 +201,7 @@ def render(app, folder, theme, hover=False):
         monitor = w.game_monitor
         monitor.setAttribute(Qt.WA_DontShowOnScreen)
         with patch("src.launcher_collection.QProcess") as process, \
-                patch.object(lib, "report", folder / f"{theme}-preview-scan.jsonl"), \
+                patch.object(lib, "record"), \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
                 patch("launcher.QApplication.alert"), patch.object(w, "reveal", side_effect=w.show):
             worker = process.return_value
