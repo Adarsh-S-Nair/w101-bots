@@ -49,7 +49,7 @@ export function MoonTrail() {
   )
 }
 
-function QuizGems({ row }) {
+export function QuizGems({ row }) {
   const done = Math.round(row.fraction * row.segments)
   return (
     <div className="quizGems" aria-hidden="true">
@@ -60,7 +60,7 @@ function QuizGems({ row }) {
   )
 }
 
-function Growth({ fraction }) {
+export function Growth({ fraction }) {
   const vine = (
     <svg viewBox="0 0 172 22" fill="currentColor" aria-hidden="true">
       <path

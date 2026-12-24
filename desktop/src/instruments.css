@@ -1,0 +1,218 @@
+.energyOrb {
+  --size: 108px;
+  position: relative;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  padding: calc(var(--size) * 0.075);
+  background: conic-gradient(
+    from -30deg,
+    #fffac3,
+    #e6a12d 18%,
+    #854316 32%,
+    #ffdf65 51%,
+    #9e4d13 66%,
+    #ffe272 82%,
+    #fffac3
+  );
+  box-shadow:
+    inset 0 0 0 1px #4d280a,
+    inset 0 2px 2px #ffffc4,
+    inset 0 -3px 2px #6e330c,
+    0 0 0 1px #301704,
+    0 3px 7px #11082160,
+    0 0 16px #ffdd672d;
+  transition: transform 0.3s var(--spring);
+}
+.vessel {
+  position: relative;
+  border-radius: inherit;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 49% 28%, #8c9950, #455126 48%, #16220b 85%);
+  box-shadow: 0 0 0 2px #281704;
+  color: #fff526;
+}
+.vessel::before,
+.vessel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 1;
+}
+.vessel::before {
+  background:
+    radial-gradient(ellipse 12% 14% at 43% 15%, #fffef0 15%, #fff9 52%, transparent 95%),
+    radial-gradient(circle at 59% 24%, #ffffb042 3%, #fff8 4%, transparent 6%),
+    radial-gradient(ellipse at 48% 5%, #fff4a3b0, transparent 53%),
+    radial-gradient(ellipse at 50% 96%, #13470ac9, transparent 52%);
+  box-shadow:
+    inset 0 -4px 10px #182800a8,
+    inset 0 0 0 1px #432803;
+}
+.vessel::after {
+  inset: 6%;
+  transform: rotate(-36deg);
+  border-top: 2px solid #ffffeaab;
+  border-bottom: 1px solid #e2ffbc77;
+  mask-image: linear-gradient(90deg, transparent 12%, black 44%, transparent 78%);
+}
+.liquid {
+  position: absolute;
+  inset: var(--surface) 0 0;
+  background: linear-gradient(#ffe33b, #d1df02 34%, #7db806 64%, #357600);
+  transition:
+    top 1.1s var(--ease),
+    opacity 0.3s;
+}
+.swell {
+  position: absolute;
+  width: 200%;
+  height: calc(var(--size) * 0.16);
+  left: 0;
+  bottom: calc(100% - var(--size) * 0.09);
+  fill: #ffffa8b0;
+  animation: flow 5s linear infinite reverse;
+}
+.swell.front {
+  fill: #ffe33b;
+  animation: flow 3.8s linear infinite;
+}
+@keyframes flow {
+  to {
+    transform: translateX(-50%);
+  }
+}
+.liquid i {
+  position: absolute;
+  top: 100%;
+  left: 17%;
+  width: 5px;
+  height: 5px;
+  border: 1px solid #ffffffaf;
+  background: #eeffbe44;
+  border-radius: 50%;
+  animation: fizz 4.5s ease-in infinite -2s;
+}
+.liquid i:nth-of-type(2) {
+  left: 68%;
+  animation-delay: -3s;
+  width: 3px;
+  height: 3px;
+}
+.liquid i:nth-of-type(3) {
+  left: 81%;
+  animation-delay: -0.8s;
+}
+.liquid i:nth-of-type(4) {
+  left: 37%;
+  animation-delay: -1.5s;
+  width: 3px;
+  height: 3px;
+}
+@keyframes fizz {
+  0% {
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    top: 0;
+    transform: translateX(5px);
+  }
+}
+.energyOrb[data-empty='true'] .liquid {
+  display: none;
+}
+.energyOrb[data-still='true'] .liquid * {
+  animation-play-state: paused;
+}
+.vessel b,
+.vessel .lucide {
+  z-index: 2;
+  filter: drop-shadow(0 1.5px 0 #211500);
+}
+.vessel b {
+  font:
+    400 calc(var(--size) * 0.34) / 1 'Skranji',
+    'Nunito',
+    sans-serif;
+  letter-spacing: 0.02em;
+  -webkit-text-stroke: 0.025em currentColor;
+  text-shadow:
+    -1px -1px #211500,
+    1px -1px #211500,
+    -1px 1px #211500,
+    1px 1px #211500;
+}
+.vessel .lucide {
+  fill: currentColor;
+  stroke: #382500;
+  width: 50%;
+  height: 50%;
+}
+.smallOrb {
+  --size: 70px;
+}
+.smallOrb .liquid i {
+  width: 2px;
+  height: 2px;
+}
+.smallOrb .vessel::after {
+  border-top-width: 1px;
+}
+.quizGems {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 20px;
+  padding-inline: 2px;
+}
+.quizGems i,
+.sessionLight::before {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 22%, #ffffff38, transparent 33%), var(--recess);
+  box-shadow:
+    inset 0 -1px 1px #ffffff24,
+    inset 0 1px 2px #0006,
+    0 0 0 1px var(--rim);
+}
+.quizGems .earned,
+[data-session='client'] .sessionLight::before {
+  background: var(--emerald);
+  box-shadow:
+    inset 0 0 1px 1px #174a2244,
+    0 0 0 1px #33643f,
+    0 0 6px #62ff792e;
+}
+.growth {
+  position: relative;
+  color: var(--track);
+}
+.growth svg {
+  width: 100%;
+  display: block;
+}
+.growth div {
+  position: absolute;
+  inset: 0;
+  color: var(--leaf);
+  transition: clip-path 0.55s var(--ease);
+}
+.growth .leafLight {
+  fill: #ffffff30;
+}
+.growth div .leafLight {
+  fill: var(--glint);
+}

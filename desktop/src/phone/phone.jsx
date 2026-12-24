@@ -11,10 +11,7 @@ import {
   Square,
   Check,
   RefreshCw,
-  Sun,
-  Moon,
   ShieldCheck,
-  Zap,
   Minus,
   Plus,
   LogOut,
@@ -23,7 +20,9 @@ import {
   WifiOff,
   Camera,
 } from 'lucide-react'
-import { Skyline, Sigil } from './art'
+import { Sigil } from './art'
+import { MoonTrail, Growth, QuizGems } from '../overview'
+import { EnergyOrb } from '../energy'
 import { Emblem } from '../emblems'
 import { CurrencyIcon } from '../currency'
 import { GardenArt } from '../garden-art'
@@ -42,8 +41,8 @@ const wait = (t) => {
   return (
     [
       m >= 1440 && Math.floor(m / 1440) + 'd',
-      m >= 60 && Math.floor((m % 1440) / 60) + 'h',
-      m < 1440 && (m % 60) + 'm',
+      m % 1440 >= 60 && Math.floor((m % 1440) / 60) + 'h',
+      m < 1440 && m % 60 > 0 && (m % 60) + 'm',
     ]
       .filter(Boolean)
       .join(' ') || 'Now'
@@ -131,7 +130,7 @@ function Pair({ pair, connecting, error }) {
   const [code, set] = useState(initialCode)
   return (
     <div className="pair">
-      <Skyline />
+      <MoonTrail />
       <Sigil />
       <h1>Wizard Companion</h1>
       <Sheet>
@@ -166,46 +165,66 @@ function Pair({ pair, connecting, error }) {
   )
 }
 function Hero({ d, go }) {
-  const e = d.energy,
-    amount = e.current == null ? '—' : e.cap ? e.current : e.value
+  const e = d.energy
   const note =
     e.warning ||
-    (e.current == null
-      ? 'Waiting for a reading'
-      : !e.cap
-        ? 'Last reading'
-        : e.fullAt
-          ? 'Full in ' + wait(e.fullAt)
-          : 'Energy full')
+    (!e.enabled
+      ? 'Tracking off'
+      : e.current == null
+        ? 'No reading'
+        : !e.cap
+          ? 'Last reading'
+          : e.fullAt
+            ? 'Full in ' + wait(e.fullAt)
+            : 'Energy full')
   return (
-    <button className="vista" onClick={() => go('Energy')}>
-      <Skyline />
-      <div className="power">
-        <div className="orb">
-          <Zap size={36} fill="#ffea74" color="#633900" />
-        </div>
-        <div>
-          <div className="label">{e.live ? 'Energy' : 'Est. energy'}</div>
-          <strong>{amount}</strong>
-          {!!e.cap && <span> / {e.cap}</span>}
-        </div>
+    <div className="vista">
+      <div>
+        <h1>Overview</h1>
+        <time className="dateline">
+          {new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
+        </time>
       </div>
-      <div className="fill">
-        <div style={{ width: (e.cap ? Math.min(100, (100 * (e.current || 0)) / e.cap) : 0) + '%' }} />
-      </div>
-      <small>{note}</small>
-      <div className="coins">
-        {['gold', 'crowns'].map((c) => (
-          <span key={c}>
-            <CurrencyIcon currency={c} />
-            {d.balances?.[c]?.toLocaleString() ?? '—'}
-          </span>
-        ))}
-        <ChevronRight size={16} />
-      </div>
-    </button>
+      <MoonTrail />
+      <button
+        className="power"
+        aria-label={[
+          'Energy planner',
+          e.current != null &&
+            (e.live ? '' : 'estimated ') + (e.cap ? e.current + ' of ' + e.cap : e.value),
+          note,
+        ]
+          .filter(Boolean)
+          .join(', ')}
+        onClick={() => go('Energy')}
+      >
+        <span>
+          <b>
+            {e.live || !e.cap ? 'Energy' : 'Est. energy'}
+            {e.cap > 0 && e.current != null ? ' · ' + e.current + '/' + e.cap : ''}
+          </b>
+          <small>{note}</small>
+        </span>
+        <EnergyOrb e={e} mini />
+      </button>
+    </div>
   )
 }
+
+function Readout({ bot, d }) {
+  const pet = d.energy.pet
+  if (bot === 'Gardening' && d.garden.plant) return <Growth fraction={d.garden.progress} />
+  if (bot === 'Trivia' && d.trivia?.total)
+    return <QuizGems row={{ fraction: d.trivia.done / d.trivia.total, segments: d.trivia.total }} />
+  if (bot === 'Pets' && pet?.total)
+    return (
+      <div className="fill" role="img" aria-label={Math.round((100 * pet.xp) / pet.total) + '% XP'}>
+        <div style={{ width: Math.min(100, (100 * pet.xp) / pet.total) + '%' }} />
+      </div>
+    )
+  return null
+}
+
 function Home({ d, go, ask, locked }) {
   const { garden: g, trivia: q, energy: e, pets: p } = d
   const train = e.pet,
@@ -228,13 +247,15 @@ function Home({ d, go, ask, locked }) {
       'Pets',
       'Pet training',
       train?.name || p.name || p.collection.length + ' pets',
-      train?.runsNow != null ? train.runsNow + ' runs available' : 'Open guide',
+      train?.runsNow != null
+        ? train.runsNow + (train.runsNow === 1 ? ' run ready' : ' runs ready')
+        : 'Open guide',
       null,
     ],
     [
       'Trivia',
       'Trivia',
-      q ? q.done + ' / ' + q.total + ' quizzes' : 'Check progress',
+      q ? q.done + '/' + q.total + ' quizzes' : 'Check progress',
       q?.reset ? 'Reset in ' + wait(q.reset) : 'Daily rewards',
       q && !q.reset ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.') : null,
     ],
@@ -249,31 +270,39 @@ function Home({ d, go, ask, locked }) {
   return (
     <>
       <Hero d={d} go={go} />
-      <div className="caption">
-        <h2>My bots</h2>
-        <small>{gameLabel[d.game]}</small>
-      </div>
-      <Sheet>
+      <section className="bots" aria-label="Bots">
         {bots.map(([bot, title, a, b, play]) => (
           <div className="bot" key={bot}>
-            <button onClick={() => go(bot)}>
+            <button className="openBot" onClick={() => go(bot)}>
               <Emblem name={bot} />
-              <span>
+              <span className="name">
                 <b>{title}</b>
-                <small>
-                  {a} · {b}
+                <small>{a}</small>
+              </span>
+              <span className="readout">
+                <Readout bot={bot} d={d} />
+                <small
+                  className={
+                    bot === 'Gardening' && g.urgent
+                      ? 'urgent'
+                      : bot === 'Farming' && d.game === 'client'
+                        ? 'activeGame'
+                        : ''
+                  }
+                >
+                  {b}
                 </small>
               </span>
               {!play && <ChevronRight size={17} />}
             </button>
             {play && (
               <button className="play" aria-label={'Run ' + title} onClick={play} disabled={locked}>
-                <Play size={15} fill="currentColor" />
+                <Play size={14} fill="currentColor" />
               </button>
             )}
           </div>
         ))}
-      </Sheet>
+      </section>
       <button className="recent" onClick={() => go('Activity')}>
         <Journal />
         <span>
@@ -284,22 +313,33 @@ function Home({ d, go, ask, locked }) {
               : 'View journal'}
           </small>
         </span>
-        <ChevronRight size={18} />
+        <ChevronRight size={17} />
       </button>
-      <button
-        className="quiet"
-        disabled={locked || d.game !== 'client'}
-        onClick={() =>
-          ask(
-            'exit',
-            null,
-            'Save & Exit?',
-            'Save balances and close Wizard101 through the standard exit route.',
-          )
-        }
-      >
-        <LogOut size={16} /> Save & Exit
-      </button>
+      <div className="balances">
+        {['gold', 'crowns'].map((c) => (
+          <span className="currency" key={c}>
+            <CurrencyIcon currency={c} />
+            <span>
+              <small>{c}</small>
+              <b>{d.balances?.[c]?.toLocaleString() ?? '—'}</b>
+            </span>
+          </span>
+        ))}
+        <button
+          className="exit"
+          disabled={locked || d.game !== 'client'}
+          onClick={() =>
+            ask(
+              'exit',
+              null,
+              'Save & Exit?',
+              'Save balances and close Wizard101 through the standard exit route.',
+            )
+          }
+        >
+          Save & Exit <LogOut size={16} />
+        </button>
+      </div>
     </>
   )
 }
@@ -328,6 +368,7 @@ function Garden({ d, ask, locked }) {
         <Row label="Last scan">{stamp(p?.observed_at)}</Row>
       </Sheet>
       <Sheet>
+        <h2 className="label">Schedule</h2>
         <Switch
           label="Automatic visits"
           checked={g.auto}
@@ -343,7 +384,7 @@ function Garden({ d, ask, locked }) {
         />
         {g.auto && (
           <>
-            <Row label="Schedule">{g.reason}</Row>
+            <Row label="Status">{g.reason}</Row>
             <Switch
               label="Quit after success"
               checked={g.quit}
@@ -476,14 +517,15 @@ function Pets({ d, ask, locked }) {
         </Sheet>
       )}
       {p.partner && (
-        <Run
+        <button
+          className="quiet"
           disabled={locked || d.game !== 'client'}
           onClick={() =>
             ask('kiosk', p.partner, 'Find a partner?', 'Compare kiosk pets without hatching.')
           }
         >
-          Search kiosk
-        </Run>
+          Search kiosk <ChevronRight size={15} />
+        </button>
       )}
       {p.snacks && (
         <>
@@ -714,7 +756,10 @@ function SettingsPage({ d, ask, locked, alerts, light, theme }) {
       <Sheet>
         <Switch label="Parchment theme" checked={light} change={theme} />
         <button className="row" onClick={alerts}>
-          <Bell size={18} /> Run alerts <b>{d.alerts ? 'Turn off' : 'Enable'}</b>
+          <span className="alertName">
+            <Bell size={17} /> Run alerts
+          </span>{' '}
+          <b>{d.alerts ? 'Turn off' : 'Enable'}</b>
         </button>
         {d.pushError && <p>Notification delivery failed. Turn alerts off and back on.</p>}
         <p>
@@ -755,6 +800,7 @@ function Energy({ d, ask, locked }) {
         {e.warning && <p>{e.warning}</p>}
       </Sheet>
       <Sheet>
+        <h2 className="label">Energy settings</h2>
         <Switch
           label="Energy tracking"
           checked={e.enabled}
@@ -817,6 +863,10 @@ function Screen({ page, ...props }) {
     return (
       <>
         <Sheet>
+          <div className="pet">
+            <Emblem name="Farming" />
+            <h2>Farming</h2>
+          </div>
           <Select
             label="Mode"
             value={d.mode}
@@ -835,6 +885,12 @@ function Screen({ page, ...props }) {
     return (
       <>
         <Sheet>
+          {d.trivia?.total > 0 && (
+            <div className="quizProgress">
+              <Emblem name="Trivia" />
+              <Readout bot="Trivia" d={d} />
+            </div>
+          )}
           <Row label="Quizzes completed">
             {d.trivia ? d.trivia.done + ' / ' + d.trivia.total : 'Unknown'}
           </Row>
@@ -925,6 +981,7 @@ function App() {
     }
   }, [error, pairing])
   useEffect(() => {
+    document.querySelector('meta[name="theme-color"]').content = light ? '#fff8ea' : '#0e0e0e'
     localStorage.theme = light ? 'light' : 'dark'
   }, [light])
   async function submit(fn) {
@@ -988,11 +1045,23 @@ function App() {
       ) : (
         <>
           <header>
-            <Sigil />
-            <b>Wizard Companion</b>
+            {page === 'Home' ? (
+              <>
+                <Sigil />
+                <b>Wizard Companion</b>
+              </>
+            ) : (
+              <>
+                <button aria-label="Back home" onClick={() => go('Home')}>
+                  <ChevronLeft size={22} />
+                </button>
+                <h1>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
+              </>
+            )}
+
             <small className={offline ? 'lost' : 'online'}>{offline ? 'Offline' : 'Connected'}</small>
           </header>
-          <main>
+          <main className={page === 'Home' ? 'overview' : undefined}>
             {offline ? (
               <button className="warning" onClick={refresh}>
                 <WifiOff /> Offline · Last known state · Retry
@@ -1029,14 +1098,6 @@ function App() {
             ) : d.blocked ? (
               <p className="warning">{d.blocked}</p>
             ) : null}
-            {page !== 'Home' && (
-              <div className="sub">
-                <button aria-label="Back home" onClick={() => go('Home')}>
-                  <ChevronLeft />
-                </button>
-                <h1>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
-              </div>
-            )}
             <Screen key={page} {...{ page, d, go, locked, ask, alerts, light, theme }} />
           </main>
           <nav>
@@ -1044,7 +1105,11 @@ function App() {
               <button
                 key={name}
                 onClick={() => go(name)}
-                aria-current={(page in tabs ? page : 'Home') === name ? 'page' : undefined}
+                aria-current={
+                  (page === 'Energy' ? 'Settings' : page in tabs ? page : 'Home') === name
+                    ? 'page'
+                    : undefined
+                }
               >
                 <Icon size={22} />
                 {name}

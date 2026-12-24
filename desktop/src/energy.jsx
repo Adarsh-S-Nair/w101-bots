@@ -35,7 +35,7 @@ function gauge(e) {
   return { value, ratio }
 }
 
-function EnergyOrb({ e, mini = false }) {
+export function EnergyOrb({ e, mini = false }) {
   const { value, ratio } = gauge(e)
   const title =
     value === null ? status(e) : 'Energy · ' + amount(e) + (!e.cap ? ' · Maximum unknown' : '')
