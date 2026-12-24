@@ -13,6 +13,9 @@ from src.utils.pet_menu import Unreadable
 from src.utils.pet_training import PavilionGame
 
 
+CATALOG_ARROWS = ("next page", "previous page")
+
+
 def saved_search(path, request):
     """Revalidate the launcher's snapshots before activating the game."""
     def matches(value, key):
@@ -65,9 +68,11 @@ class KioskGame(PavilionGame):
             x, y = page.origin
             park = (self.area[0] + round(x + 589*page.scale),
                     self.area[1] + round(y + 180*page.scale))
-        elif action == "Browse by Type":
-            # The button is directly over the incoming donor's talent rows.
-            # Park on the book spine at the center of the catalog instead.
+        elif action == "Browse by Type" or action in CATALOG_ARROWS:
+            # Let the kiosk process the release before moving off the arrow.
+            # Park on the spine, clear of the type button and incoming talents.
+            if action in CATALOG_ARROWS:
+                self.wait(.12)
             x, y = page.origin
             park = (self.area[0] + round(x + 724*page.scale),
                     self.area[1] + round(y + 600*page.scale))
@@ -76,7 +81,7 @@ class KioskGame(PavilionGame):
         self.move(park, seconds=.06)
 
 
-def _wait(game, detect, label, previous=None, *, allow_repeat=False):
+def _wait(game, detect, label, previous=None, *, repeat_after=None):
     last, stable = None, 0
     for _ in range(18):
         game.wait(.09)
@@ -89,9 +94,9 @@ def _wait(game, detect, label, previous=None, *, allow_repeat=False):
         if previous is None or page.state != previous.state:
             if stable >= 2:
                 return page
-        elif allow_repeat and stable >= 4:
-            # Different kiosk listings may be visually identical. Give the old
-            # frame extra time to clear after a verified donor arrow click.
+        elif repeat_after is not None and stable >= repeat_after:
+            # The caller decides whether a stable repeat is a duplicate donor
+            # or a catalog page that never turned.
             return page
     raise Unreadable(f"Couldn’t confirm {label}. Check the kiosk and try again.")
 
@@ -114,6 +119,27 @@ def _open_catalog(game, report, trace):
     report("Opening Browse Pets…")
     game.choose(home, "Browse Pets")
     return _wait(game, screen.catalog, "Browse Pets")
+
+
+def _turn_catalog_page(game, page, direction, report):
+    """Retry only a verified, unchanged catalog arrow. Never retry a donor click."""
+    if direction not in CATALOG_ARROWS or not page.state[0]:
+        raise Unreadable("Expected an Exclusive Pets page arrow.")
+    target = page.target(direction)
+    for attempt in range(3):
+        if attempt:
+            report(f"Exclusive Pets page unchanged · Retrying {direction} ({attempt}/2)")
+        game.choose(page, direction)
+        live = _wait(game, screen.catalog, "another Exclusive Pets page", page, repeat_after=12)
+        if not live.state[0]:
+            raise Unreadable("The kiosk left Exclusive Pets while paging.")
+        # Compare the list of names, not the selected pet or Pet Tome status.
+        if live.state[3] != page.state[3]:
+            return live
+        if live.state != page.state or live.target(direction) != target:
+            raise Unreadable("The kiosk selection or arrow moved while paging.")
+        page = live
+    raise Unreadable(f"The {direction} arrow didn’t change the Exclusive Pets page after 3 attempts.")
 
 
 def _find_elf(game, page, report):
@@ -140,8 +166,7 @@ def _find_elf(game, page, report):
             if direction not in page.controls:
                 break
         report(f"Looking for Sparkling Elf · {i+1} pages checked")
-        game.choose(page, direction)
-        page = _wait(game, screen.catalog, "another Exclusive Pets page", page)
+        page = _turn_catalog_page(game, page, direction, report)
     raise Unreadable("Couldn’t find Sparkling Elf in Exclusive Pets.")
 
 
@@ -204,7 +229,7 @@ def _scan(game, page, own, goal, donors, report, trace, limit=200):
             break
         if index + 1 < limit:
             game.choose(page, "next donor")
-            page = _wait(game, screen.comparison, "the next kiosk listing", page, allow_repeat=True)
+            page = _wait(game, screen.comparison, "the next kiosk listing", page, repeat_after=4)
     if not results:
         raise Unreadable("No readable kiosk pets found.")
     ranked = sorted(results.values(), key=lambda item: item[:2], reverse=True)
@@ -215,7 +240,7 @@ def _scan(game, page, own, goal, donors, report, trace, limit=200):
     for step in range(index-1, best-1, -1):
         game.choose(page, "previous donor")
         page = _wait(game, screen.comparison, "the expected donor", page,
-                     allow_repeat=order[step] == order[step+1])
+                     repeat_after=4 if order[step] == order[step+1] else None)
         if ((page.comparison.signature(0) != owned and page.comparison.owned() != own)
                 or page.comparison.signature(1) != order[step]):
             raise Unreadable("Kiosk order changed while returning. Run Find Partner again.")

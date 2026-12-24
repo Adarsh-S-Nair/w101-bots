@@ -14,7 +14,7 @@ from src.pet_builds import EXAMPLE, save_builds
 from src.pet_strategy import rank_partner, search_body
 from src.utils import kiosk_screen as screen
 from src.utils.partner_search import (KioskGame, _find_elf, _open_catalog, _scan, _select_parent,
-                                      _wait, saved_search)
+                                      _turn_catalog_page, _wait, saved_search)
 from src.utils.pet_kiosk import Comparison
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_reader import PetReading
@@ -176,6 +176,55 @@ class SearchTests(TestCase):
             self.assertEqual(_find_elf(game, first, Mock()), "ready")
         self.assertEqual([c.args[1] for c in game.choose.call_args_list],
                          ["Exclusive Pets", "next page", "Sparkling Elf", "Browse by Type"])
+
+    def test_catalog_retries_missed_turn_without_skipping_sparkling_elf(self):
+        start = screen.Page((0, 0), 1, {"next page": (1242, 913)}, (True, False, True, b"first"))
+        found = replace(start, controls={"Sparkling Elf": (1080, 228)}, state=(True, False, True, b"second"))
+        selected = replace(found, controls={**found.controls, "Browse by Type": (1080, 1000)},
+                           state=(True, True, True, b"second"))
+        game, report = Mock(), Mock()
+        # Only the second arrow click registers.
+        def catalog(_):
+            return [start, start, found, selected][game.choose.call_count]
+
+        ready = comparison(PAIR.donor)
+        with patch.object(screen, "catalog", side_effect=catalog), patch.object(screen, "comparison", return_value=ready):
+            result = _find_elf(game, start, report)
+        self.assertEqual(result.comparison.donor(), PAIR.donor)
+        self.assertEqual([c.args[1] for c in game.choose.call_args_list],
+                         ["next page", "next page", "Sparkling Elf", "Browse by Type"])
+        self.assertEqual(sum("Retrying" in c.args[0] for c in report.call_args_list), 1)
+
+    def test_catalog_late_turn_during_retry_blocks_second_click(self):
+        first = screen.Page((0, 0), 1, {"next page": (1242, 913)}, (True, False, True, b"first"))
+        second = replace(first, state=(True, False, True, b"second"))
+        game = Mock(area=(0, 0, 1920, 1080))
+        game.choose.side_effect = lambda page, action: KioskGame.choose(game, page, action)
+        # The new list appears under the pointer just before the second click.
+        with patch.object(screen, "catalog", side_effect=[first]*13 + [second]):
+            with self.assertRaisesRegex(Unreadable, "selection changed"):
+                _turn_catalog_page(game, first, "next page", Mock())
+        game._click_at_cursor.assert_called_once_with((1242, 913))
+
+    def test_slow_catalog_turn_never_clicks_twice(self):
+        page = screen.Page((0, 0), 1, {"previous page": (919, 913)}, (True, False, True, b"second"))
+        first = replace(page, controls={"next page": (1242, 913)}, state=(True, False, True, b"first"))
+        game = Mock()
+        with patch.object(screen, "catalog", side_effect=[page]*10 + [None, first, first]):
+            self.assertIs(_turn_catalog_page(game, page, "previous page", Mock()), first)
+        game.choose.assert_called_once_with(page, "previous page")
+
+    def test_catalog_retries_are_bounded_and_require_same_page_and_arrow(self):
+        page = screen.Page((0, 0), 1, {"next page": (1242, 913)}, (True, False, True, b"first"))
+        for live, clicks in ((page, 3), (None, 1), (replace(page, controls={}), 1),
+                             (replace(page, origin=(50, 0)), 1),
+                             (replace(page, state=(False, False, True, b"other")), 1),
+                             (replace(page, state=(True, False, False, b"first")), 1)):
+            game = Mock()
+            with self.subTest(live=live), patch.object(screen, "catalog", return_value=live):
+                with self.assertRaises(Unreadable):
+                    _turn_catalog_page(game, page, "next page", Mock())
+                self.assertEqual(game.choose.call_count, clicks)
 
     def test_browse_by_type_parks_cursor_between_panels_after_single_click(self):
         game = Mock(area=(100, 50, 1920, 1080))

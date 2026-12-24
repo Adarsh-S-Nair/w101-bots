@@ -396,7 +396,8 @@ Start in the Pet Pavilion with chat closed, the Pavilion map open, or the
 Hatchmaking or Browse Pets menu open. If you’re already comparing pets, go
 back to Browse Pets first. The worker verifies the interaction prompt before
 pressing **X**, browses Exclusive Pets by type, and requires **In Pet Tome? No**
-for Sparkling Elf. It uses the left panel to select the parent and checks its
+for Sparkling Elf. If a catalog page stays unchanged, it rechecks the arrow and
+retries up to twice. It uses the left panel to select the parent and checks its
 name, body, displayed stats and talents before paging through donors on the right.
 
 The Guide shows up to three distinct matches for the selected goal. The search
