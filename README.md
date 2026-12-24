@@ -336,7 +336,20 @@ After feeding, the trainer checks the green snack bonus and stats twice
 before saving progress. If it cannot read the bonus, it checks for a stable
 XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, the
 selection, or the reward. Check the game before restarting an interrupted
-run. Verified XP and stats update the collection. Rescan after a new talent.
+run. Verified XP and stats update the collection.
+
+**Possible level-up.** When a feed reaches the XP cap, or a snack could
+reach it and the reward is obscured, training pauses. The game stays open.
+The launcher attempts to save up to three game-only images in
+`%LOCALAPPDATA%\W101 Bot Launcher\pet-level-up`. These local files are
+reused on subsequent reveals. The last feed's XP and talent remain
+unconfirmed. Earlier verified feeds and the skip charge are retained.
+
+Finish the reveal yourself, then leave that pet's **Pets → Talents** page
+visible in the foreground with the launcher running. If auto-update is off,
+use **Scan collection**. A verified reading clears the training hold for
+that pet, records any new talent in Activity and updates the Guide. The
+hold survives launcher restarts. The pause does not trigger a repair.
 When Train leaves the game open, use **Save & exit** on Home to restore the
 energy set and its pet before closing Wizard101.
 

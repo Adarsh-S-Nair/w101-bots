@@ -443,9 +443,21 @@ function Pets({ d, ask, locked }) {
           <Emblem name="Pets" />
           <div>
             <h2>{t?.name || p.name || 'Pet Guide'}</h2>
-            <small>{t ? 'Training to ' + t.target : p.route || 'Scan your collection'}</small>
+            <small>
+              {p.talentChecks?.includes(p.name)
+                ? 'Check talents'
+                : t
+                  ? 'Training to ' + t.target
+                  : p.route || 'Scan your collection'}
+            </small>
           </div>
         </div>
+        {p.talentChecks?.map((name, i) => (
+          <p key={i}>
+            Training paused for {name}. Finish the reveal in Wizard101, then{' '}
+            {p.watch ? 'open Pets → Talents for this pet.' : 'scan your collection.'}
+          </p>
+        ))}
         {t && (
           <>
             <div className="fill">

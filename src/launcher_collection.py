@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
-from src.activity_timeline import archive_pet
+from src.activity_timeline import archive_pet, record_task
 from src.launcher_activity import timestamp
 from src.launcher_pet_watch import PetMonitor
 from src.launcher_theme import DARK
@@ -176,6 +176,7 @@ class PetLibrary(QWidget):
         self.training = False
         self.exit_session = None
         self.train_result = None
+        self.talent_check = False
         self.searching = False
         self.search_result = self.partners = self.search_id = None
         self.worker = self.goal = self.selected = None
@@ -197,6 +198,7 @@ class PetLibrary(QWidget):
             self.pets = []
             self.error = "Couldn’t read pet-collection.json. The saved file is protected."
 
+        self.talent_checks = {p.key for p in self.pets if self._check_path(p).exists()}
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(9)
@@ -427,6 +429,25 @@ class PetLibrary(QWidget):
             field.setFixedHeight(field.heightForWidth(field.width()))
         box.addStretch()
 
+    def _check_path(self, pet):
+        key = sha256(repr(pet.key).encode()).hexdigest()[:24]
+        return self.path.with_name(f"talent-{key}.pending")
+
+    def confirm_talents(self, previous, pet):
+        """Only a fresh, successfully merged Talents reading releases the hold."""
+        if pet.key not in self.talent_checks or not pet.has_xp or not previous:
+            return ""
+        try:
+            self._check_path(pet).unlink(missing_ok=True)
+        except OSError:
+            return ""
+        self.talent_checks.remove(pet.key)
+        learned = [name for name in pet.talents if name not in previous.talents]
+        result = " + ".join(learned) if learned else pet.experience_label
+        detail = f"{pet.name} · {pet.age} · {result}"
+        record_task(self.path.parent, "Pets", "New talent" if learned else "Talents checked", "Done", detail)
+        return detail
+
     def breeding_plan(self, *, project=None):
         goal = project or self.goal
         if not goal or self.family_error:
@@ -438,8 +459,11 @@ class PetLibrary(QWidget):
             # matches from other lines, but don't adopt unrelated babies.
             ranked = [r for r in ranked if r.pet.key in members or
                       (r.same_body and r.matches and not r.outside)]
-        return recommend(ranked, goal, None if project else self.selected,
+        plan = recommend(ranked, goal, None if project else self.selected,
                          donors=self.family.donors(goal)) if ranked else None
+        if plan and plan.parent and plan.parent.pet.key in self.talent_checks:
+            return replace(plan, route="verify", target="")
+        return plan
 
     def _training_id(self, plan):
         # Bind the rendered action to the specific goal, pet reading and destination age.
@@ -501,7 +525,9 @@ class PetLibrary(QWidget):
                           "donor whose body you can’t receive. Train the baby to Adult.")
             self._step(box, f"Hatch with {pet.name}", detail, (pet,))
         elif plan.route == "verify":
-            self._step(box, f"Check {pet.name}", "Verify the socket, stat caps and talent names.", (pet,))
+            detail = ("Possible level-up. Open Pets → Talents for this pet or scan the collection."
+                      if pet.key in self.talent_checks else "Verify the socket, stat caps and talent names.")
+            self._step(box, f"Check {pet.name}", detail, (pet,))
         elif plan.route == "train":
             detail = "Rescan after each talent. Stop on a mismatch."
             if plan.donor:
@@ -577,6 +603,8 @@ class PetLibrary(QWidget):
             return
         train = training_id is not None
         self.repair_safe = False
+        self.talent_check = False
+        self.reveal_frames = 0
         self.repair_training_id = training_id
         if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
@@ -686,6 +714,18 @@ class PetLibrary(QWidget):
                     self.record("movement", step=line["movement"])
                 if self.training and "trainingSummary" in line:
                     self.training_summary = line["trainingSummary"]
+                if self.training and self.batch_limit and line.get("talentCheck") is True:
+                    if self.skips != self.feeds + 1:
+                        raise ValueError("Missing paid round.")
+                    self.talent_check = True
+                    self.talent_checks.add(self.trainee.key)
+                    self.record("talent_check", run=self.skips)
+                    try:
+                        self._check_path(self.trainee).touch()
+                    except OSError:
+                        self.problem = "Couldn’t save the talent reminder. Rescan before training."
+                if self.talent_check and line.get("revealFrames") in (1, 2, 3):
+                    self.reveal_frames = line["revealFrames"]
                 if self.training and self.skip_cost and "skip" in line:
                     skip = line["skip"]
                     before = skip.get("before")
@@ -774,9 +814,19 @@ class PetLibrary(QWidget):
             self.train.setText(f"Train {self.trainee.name}")
             self.primary.setEnabled(True)
             self._save_training()
-            if self.training_saved:
+            if self.training_saved or self.talent_check:
                 self.render()
-            if self.canceling or self.problem == "Training stopped.":
+            if self.talent_check:
+                level, title = "warning", f"Check talents · {self.trainee.name}"
+                detail = (f"Possible level-up · {self.skips*self.skip_cost} energy budgeted. "
+                          "Finish the reveal, then open Pets → Talents for this pet.")
+                if not self.watch.enabled:
+                    detail += " Run Scan collection."
+                if self.reveal_frames:
+                    detail += " Game images saved locally."
+                if self.problem:
+                    detail += " " + self.problem
+            elif self.canceling or self.problem == "Training stopped.":
                 level, title = "warning", "Training stopped"
                 detail = self.stop_reason or ("Launcher requested a stop." if self.canceling
                                               else "Check the current game screen.")
@@ -793,7 +843,7 @@ class PetLibrary(QWidget):
             else:
                 level, title = "success", f"{self.trainee.name} equipped"
                 detail = (self.training_summary or "Grumpy Gobblers ready.") + " No energy spent."
-            if self.skips and level != "success":
+            if self.skips and level != "success" and not self.talent_check:
                 if self.feeds:
                     detail += f" {self.feeds} verified. {self.skips*self.skip_cost} energy budgeted."
                 if self.skips > self.feeds:
@@ -809,6 +859,7 @@ class PetLibrary(QWidget):
         conflicts = {}
         stopped = self.canceling or self.problem == "Scan stopped."
         if count:
+            previous = {p.key: p for p in self.pets}
             try:
                 self.pets = merge_collection(self.path, self.pending, conflicts=conflicts)
             except (OSError, ValueError):
@@ -828,6 +879,8 @@ class PetLibrary(QWidget):
                     self.problem = f"{warning} {self.problem}".strip()
                     stopped = False
                 for pet in self.pending:
+                    if pet.key not in conflicts:
+                        self.confirm_talents(previous.get(pet.key), pet)
                     if pet.key not in conflicts and pet.key in self.portraits:
                         try:
                             save_portrait(self.path, pet, self.portraits[pet.key])

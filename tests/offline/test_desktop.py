@@ -597,6 +597,56 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
             self.assertNotEqual(lib.step["trainingId"], token)
 
+    def test_talent_pause_keeps_verified_feeds_and_releases_after_fresh_read(self):
+        from dataclasses import replace
+        from src.energy import Energy, Gear
+        from src.pet_collection import merge_collection
+        from src.activity_timeline import load_timeline
+        from tests.offline.test_pet_strategy import LEXIE, B, C, LUCKY, DEALER
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        self.command("tab", "Guide")
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.garden_action = "replant"
+        w.energy.due = now
+        w.energy.state = Energy().observe(192, now)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(w, "_start_save_exit") as start:
+            self.command("trainBatch", dict(id=lib.step["trainingId"], runs=2))
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True]*5 + [False]
+            worker.readLine.side_effect = [
+                b'{"skip":{"before":192,"cost":6}}',
+                b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
+                b'{"skip":{"before":186,"cost":6}}',
+                b'{"talentCheck":true}', b'{"complete":true,"revealFrames":3}']
+            lib.finished(0)
+            start.assert_not_called()
+        self.assertEqual(lib.train_result["level"], "warning")
+        self.assertEqual(lib.updated_pet.xp, 55)
+        self.assertTrue(lib._check_path(LEXIE).exists())
+        self.assertNotIn("trainingId", lib.step)
+        self.assertEqual(lib.breeding_plan().route, "verify")
+        self.assertTrue(lib.watch.accept(lib.updated_pet, b""))
+        self.assertFalse(lib._check_path(LEXIE).exists())
+        self.assertEqual(lib.breeding_plan().route, "train")
+        self.assertTrue(lib.watch.accept(LUCKY, b""))
+        lib.talent_checks.add(LUCKY.key)
+        mega = replace(LUCKY, age="Mega", xp=0, xp_max=2250, talents=LUCKY.talents+(DEALER,), pool=())
+        self.assertFalse(lib.watch.accept(replace(mega, talents=mega.talents[:-2]+("Other", DEALER)), b""))
+        self.assertIn(LUCKY.key, lib.talent_checks)
+        self.assertTrue(lib.watch.accept(mega, b""))
+        self.assertNotIn(LUCKY.key, lib.talent_checks)
+        self.assertIn(DEALER, lib.watch.message)
+        self.assertTrue(any(row["title"] == "New talent" and DEALER in row["summary"]
+                            for row in load_timeline(lib.path.parent)))
+
     def test_train_once_hands_off_to_save_exit_only_after_saving_the_reward(self):
         self._train_and_request_exit(save_failure=False)
 

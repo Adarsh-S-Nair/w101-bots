@@ -9,7 +9,7 @@ import numpy as np
 from src.energy import TrainingBudget
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, _count, choose
-from src.utils.pet_training import SkipOffer, feed_once, train_batch
+from src.utils.pet_training import SkipOffer, TalentCheck, feed_once, train_batch
 from tests.offline.test_pet_strategy import LUCKY
 
 
@@ -187,6 +187,29 @@ class SnackTests(unittest.TestCase):
                 feed_once(game, LUCKY, Mock())
             self.assertEqual(game._click_at_cursor.call_count, 1 + selected)
 
+    @patch("src.utils.pet_training.skip_once")
+    @patch("src.utils.pet_training._panel_stats")
+    @patch("src.utils.pet_training.locate")
+    def test_hidden_reward_near_mega_never_replays(self, locate, stats, skip):
+        before, selected = Mock(), Mock()
+        before.point.return_value = (341, 800)
+        before.button.return_value = None
+        before.snacks.return_value = tray((83, 84, 84))
+        selected.button.return_value = (979, 1005)
+        selected.snacks.return_value = tray((83, 84, 84), 1)
+        stats.return_value = tuple(zip(LUCKY.trained, LUCKY.caps))
+        for xp, expected in [(2081, TalentCheck), (2003, Unreadable)]:
+            locate.side_effect = [before, selected] + [None]*30
+            game, verified = Mock(area=(0, 0, 1600, 1080)), Mock()
+            skip.reset_mock()
+            with self.assertRaises(Unreadable) as exc:
+                train_batch(game, replace(LUCKY, xp=xp), TrainingBudget(3, 10, 40, 1000, 600, 120),
+                            Mock(), Mock(), verified)
+            self.assertIs(type(exc.exception), expected)
+            self.assertEqual(game._click_at_cursor.call_count, 2)
+            skip.assert_called_once()
+            verified.assert_not_called()
+
     @patch("src.utils.pet_training.locate")
     @patch("src.utils.pet_training._panel_stats")
     def test_wait_for_verified_reward_and_stop_at_age_change(self, stats, locate):
@@ -206,7 +229,7 @@ class SnackTests(unittest.TestCase):
                 (value, LUCKY.xp_max) for value in (0, 50, 110, 150, 180, 239, 275, xp, xp)]
             stats.side_effect = [original] + [((13, 320), *original[1:])]*2
             if xp == LUCKY.xp_max:
-                with self.assertRaisesRegex(Unreadable, "aged up"):
+                with self.assertRaisesRegex(TalentCheck, "aged up"):
                     feed_once(game, LUCKY, Mock())
             else:
                 pet, snack, _ = feed_once(game, LUCKY, Mock())
@@ -216,7 +239,7 @@ class SnackTests(unittest.TestCase):
         reward.snack_gain.return_value = 45
         locate.side_effect = [before, selected, reward]
         stats.side_effect = [original]
-        with self.assertRaisesRegex(Unreadable, "aged up"):
+        with self.assertRaisesRegex(TalentCheck, "aged up"):
             feed_once(game, replace(LUCKY, xp=LUCKY.xp_max-43), Mock())
 
     @patch("src.utils.pet_training.time.time", return_value=1000)

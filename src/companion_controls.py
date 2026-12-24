@@ -159,6 +159,7 @@ class Controls(QObject):
                     gear=[row["name"] for row in w.gear.saved["sets"]],
                     pets=dict(goal=goal.name if goal else "", goals=[b.name for b in w.pets.builds],
                               route=plan.route if plan else "", name=target, train=training,
+                              talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan) if plan else None,
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,

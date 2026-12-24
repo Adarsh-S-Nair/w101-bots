@@ -151,8 +151,8 @@ def main():
         elif args.train is not None:
             import cv2
             from src.energy import TrainingBudget
-            from src.utils.pet_training import (TrainingGame, prepare_training, preview_batch, saved_target,
-                                                skip_once, train_batch)
+            from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, prepare_training,
+                                                preview_batch, saved_target, skip_once, train_batch)
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
             target = saved_target(builds_path().with_name("pet-collection.json"), json.loads(args.train))
@@ -173,7 +173,19 @@ def main():
                 verified_runs += 1
 
             if args.batch:
-                emit(trainingSummary=train_batch(game, pet, budget, report, charged, verified))
+                try:
+                    summary = train_batch(game, pet, budget, report, charged, verified)
+                except TalentCheck:
+                    emit(talentCheck=True)
+                    report(f"{pet.name} may have leveled up. Saving the reveal…")
+                    try:
+                        count = capture_reveal(game, builds_path().parent / "pet-level-up")
+                    except Exception:
+                        # Focus loss or F8 ends capture. Keep the post-feed pause.
+                        count = 0
+                    emit(complete=True, revealFrames=count)
+                    return 0
+                emit(trainingSummary=summary)
                 if args.quit_after_batch:
                     exit_pid = finish_training(game, started, verified_runs, budget.runs, report)
             elif args.skip_once:

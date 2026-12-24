@@ -53,13 +53,15 @@ class PetMonitor(QObject):
             self.message = f"{pet.name} unchanged · {conflicts[pet.key]}."
             self.notice.emit("Pet unchanged", self.message, "warning", 4500)
             return False
-        changed = lib.pets != merged
+        previous = next((p for p in lib.pets if p.key == pet.key), None)
+        confirmed = lib.confirm_talents(previous, pet)
+        changed = lib.pets != merged or bool(confirmed)
         added = not any(p.key == pet.key for p in lib.pets)
         if changed:
             lib.pets = merged
             if lib.selected:
                 lib.selected = next((p for p in merged if p.key == lib.selected.key), None)
-        detail = f"{pet.name} · {pet.experience_label}"
+        detail = confirmed or f"{pet.name} · {pet.experience_label}"
         if portrait and (added or not portrait_path(lib.path, pet).exists()):
             try:
                 save_portrait(lib.path, pet, portrait)
@@ -140,4 +142,6 @@ class PetMonitor(QObject):
                 lib.render()
             w.refresh_overview(reuse=True)
         if w.desktop and (changed or previous != self.message):
+            if changed:
+                w.desktop.bridge.timeline = None
             w.desktop.bridge.publish()

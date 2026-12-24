@@ -24,6 +24,36 @@ from tools import pet_collection as worker
 
 
 class TrainingSessionTests(unittest.TestCase):
+    def test_reveal_capture_stops_if_the_game_changes(self):
+        from src.utils.pet_training import capture_reveal
+        game = Mock(session=GameSession("client", 42), window=5)
+        frame = Mock(session=game.session, window=game.window, width=80, height=45)
+        frame.capture.return_value = np.zeros((45, 80, 3), np.uint8)
+        other = Mock(session=GameSession("client", 44), window=6)
+        with TemporaryDirectory() as tmp, patch("src.utils.game_capture.observe_window",
+                side_effect=[("focused", frame), ("focused", other)]):
+            self.assertEqual(capture_reveal(game, Path(tmp)), 1)
+            self.assertEqual(len(list(Path(tmp).glob("*.png"))), 1)
+            other.capture.assert_not_called()
+
+    def test_reveal_bypasses_quit_even_if_screenshot_fails(self):
+        from src.utils.pet_training import TalentCheck
+        args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(LUCKY)),
+                "--budget", json.dumps(asdict(TrainingBudget(1, 10, 40, 2000000000, 600, 120))),
+                "--batch", "--quit-after-batch"]
+        with patch("sys.argv", args), patch.object(worker, "Thread"), patch.object(worker, "emit") as emit, \
+                patch.object(worker, "start_training_game", return_value=None), \
+                patch.object(worker, "finish_training") as finish, patch("cv2.setNumThreads"), \
+                patch("src.utils.pet_training.saved_target", return_value=LUCKY), \
+                patch("src.utils.pet_training.TrainingGame"), \
+                patch("src.utils.pet_training.prepare_training", return_value=LUCKY), \
+                patch("src.utils.pet_training.train_batch", side_effect=TalentCheck()), \
+                patch("src.utils.pet_training.capture_reveal", side_effect=OSError()):
+            self.assertEqual(worker.main(), 0)
+            finish.assert_not_called()
+            emit.assert_any_call(talentCheck=True)
+            emit.assert_any_call(complete=True, revealFrames=0)
+
     def test_worker_only_requests_exit_for_finished_paid_batch(self):
         client = GameSession("client", 42)
         args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(LUCKY)),
