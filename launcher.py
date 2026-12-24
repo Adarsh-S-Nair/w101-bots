@@ -31,6 +31,7 @@ from src.launcher_energy import EnergyMonitor
 from src.launcher_exit import ExitWorker
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
+from src.play_all import PlayAll
 from src.launcher_gear import GearPanel
 from src.launcher_overlay import GameOverlay
 from src.garden_status import readings
@@ -134,6 +135,7 @@ class Launcher(QWidget):
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
         self.account = AccountSettings(self.settings["theme"], self.change_theme, self.schedule.folder)
+        self.play_all = PlayAll(self)
         self.companion = Companion(self, self.schedule.folder.parent) if self.schedule.folder else None
         self.account.mobile.setEnabled(self.companion is not None)
         self.escape = QShortcut("Escape", self, activated=self.escape_panel)
@@ -288,7 +290,7 @@ class Launcher(QWidget):
 
     def reload_launcher(self):
         """Reload application code from this checkout without stopping a worker."""
-        if self.process or self.pets.library.worker or self.debug.worker or self.closing or self.reloading:
+        if self.play_all.active or self.process or self.pets.library.worker or self.debug.worker or self.closing or self.reloading:
             return
         if not self.account.isHidden() and (self.account.username.isModified()
                                             or self.account.password.text() or self.account.confirming):
@@ -532,8 +534,13 @@ class Launcher(QWidget):
             if self.repairs:
                 self.repairs.finished("train", "error" if worker.error else result["level"],
                                       "Save & Exit after training did not finish.")
-            self._show_pet_result(result, minimize=not worker.error)
+            self._show_pet_result(result, minimize=not worker.error, exited=not worker.error)
             return
+        if self.play_all.stage == "saving":
+            if worker.error or self.play_all.cancelled:
+                self.play_all.end("Play All stopped at Save & Exit.")
+            elif self.play_all.last():
+                return
         self.refresh_game()
         self.reveal()
         if worker.error:
@@ -546,7 +553,8 @@ class Launcher(QWidget):
         library = self.pets.library
         if self.repairs and busy:
             self.repairs.started()
-        if not busy and library.training and library.exit_session and not self.closing:
+        if (not busy and library.training and library.exit_session and not self.closing
+                and not (self.play_all.active and self.play_all.cancelled)):
             session, library.exit_session = library.exit_session, None
             self._start_save_exit("pets", session)
             return
@@ -570,14 +578,16 @@ class Launcher(QWidget):
                 issue = ("Sensitive account step" if SENSITIVE.search(library.problem or "") else
                          pet_issue(library.problem or ""))
                 self.repairs.finished(task, result["level"], issue, arg=arg,
-                                      safe=bool(batch and library.repair_safe and not library.canceling))
+                                      safe=bool(batch and library.repair_safe and not library.canceling and not self.play_all.active))
             minimize = (library.training and result["level"] == "success" or
                         library.searching and library.partners and result["level"] != "error")
             self._show_pet_result(result, minimize=minimize)
 
-    def _show_pet_result(self, result, *, minimize):
+    def _show_pet_result(self, result, *, minimize, exited=False):
         if self.companion:
             self.companion.notify("Pet task complete." if result["level"] == "success" else "Check your pet task.")
+        if self.play_all.stage == "training" and self.play_all.trained(result["level"] == "success", exited):
+            return
         if minimize:
             self.showMinimized()
         else:
@@ -728,7 +738,7 @@ class Launcher(QWidget):
             self.show_missed_run()
 
         self.countdown.hide()
-        self.action.show()
+        self.action.setVisible(self.bot != "farming")
         if trivia:
             self.refresh_history(preserve_run)
         self.fit_window()
@@ -806,6 +816,8 @@ class Launcher(QWidget):
         self.show_auto()
 
     def check_auto(self):
+        if self.play_all.active:
+            return
         plan = self.schedule
         now = time.time()
         if not plan.due:
@@ -1015,6 +1027,8 @@ class Launcher(QWidget):
         if self.bot == "trivia":
             self.refresh_history()
             self.early_run = self.recent.full
+            if self.early_run and self.play_all.stage == "trivia":
+                return
             if self.early_run:
                 self.countdown.hide()
                 self.progress.reset(self.recent.total)
@@ -1039,6 +1053,7 @@ class Launcher(QWidget):
         if self.repairs:
             self.repairs.started()
         self.repair_safe = False
+        self.action.show()
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
@@ -1067,9 +1082,10 @@ class Launcher(QWidget):
             if self.early_run:
                 command.append("--retry-completed")
             # An unattended retry must never enable manual-only Quick Sell or Elder modes.
-            if automatic or (self.bot == "gardening" and self.repairs and self.repairs.phase == "Retrying"):
+            queued = self.bot == "gardening" and self.play_all.stage == "gardening"
+            if automatic or queued or (self.bot == "gardening" and self.repairs and self.repairs.phase == "Retrying"):
                 command.append("--garden-auto")
-                if automatic and self.bot == "gardening" and self.schedule.quit_after_auto and game_state == "closed":
+                if (queued or (automatic and self.schedule.quit_after_auto)) and game_state == "closed":
                     self.garden_exit_allowed = True
                     command.append("--garden-quit")
             self.process = start_process(command, self.output,
@@ -1205,7 +1221,7 @@ class Launcher(QWidget):
                             self.garden.tick()
         code = self.process.poll()
         if code is None:
-            if (self.schedule.run and self.schedule.automatic and not self.stopping
+            if (self.schedule.run and (self.schedule.automatic or self.play_all.stage == "gardening") and not self.stopping
                     and time.monotonic() - self.schedule.started > 1200):
                 self.schedule.record("run.timeout")
                 self.stop()
@@ -1316,6 +1332,11 @@ class Launcher(QWidget):
             self.stop()
 
     def stop(self):
+        if self.play_all.active:
+            self.play_all.cancelled = True
+            if self.play_all.stage == "energy":
+                self.play_all.abort("Stopped before training.")
+                return
         if isinstance(self.process, ExitWorker):
             self.process.requestInterruption()
             return
@@ -1344,8 +1365,10 @@ class Launcher(QWidget):
         show_result = self.game_monitor.timer.isActive() and status != "Stopped" and not self.closing
         if not show_result:
             self.game_monitor.dismiss()
+        session = fresh = None
         if self.schedule.run:
             records = readings() if not self.scan_warning else []
+            fresh = records and records[0].observed_at >= self.schedule.wall_start
             self.schedule.end(status, records[0] if records else None)
             self.show_auto()
             session, self.garden_exit_session = self.garden_exit_session, None
@@ -1387,7 +1410,7 @@ class Launcher(QWidget):
             issue = self.run_problem.title if self.run_problem else summary
             outcome = "warning" if status == "Stopped" or self.garden_review else color
             self.repairs.finished(self.bot, outcome, issue, events=safe_events(self.log.history),
-                                  safe=self.repair_safe and not self.early_run and status == "Failed (exit 1)",
+                                  safe=not self.play_all.active and self.repair_safe and not self.early_run and status == "Failed (exit 1)",
                                   automatic=self.bot == "gardening" and getattr(self.schedule, "automatic", False))
         if self.companion:
             self.companion.notify(f"{bot} · {summary}")
@@ -1395,6 +1418,12 @@ class Launcher(QWidget):
         self.log.add(Event(color, f"{bot} · {summary}", "run.end", detail=report))
         self.log.recording = False
         self.log.copy.setEnabled(True)
+        if self.play_all.stage == "gardening":
+            ok = status == "Completed" and color == "success" and fresh and not self.garden_review
+            if self.play_all.garden_done(ok, session):
+                return
+        elif self.play_all.stage == "trivia":
+            self.play_all.end("" if color == "success" else "Play All stopped at Trivia.")
         if show_result:
             self.game_monitor.show_run_result(bot, summary, detail, color)
         self.reveal()
@@ -1402,6 +1431,8 @@ class Launcher(QWidget):
             self.description.setText(detail)
 
     def closeEvent(self, event):
+        if self.play_all.stage == "energy":
+            self.play_all.end()
         if self.process or self.pets.library.worker:
             event.ignore()
             self.closing = True

@@ -119,6 +119,7 @@ class GameOverlay(QObject):
     def available(self):
         w = self.window
         return not (w.process or w.pets.library.worker or w.debug.worker or w.pinned
+                    or (getattr(w, "play_all", None) and w.play_all.active)
                     or w.closing or w.reloading or QApplication.activeModalWidget())
 
     def start(self):

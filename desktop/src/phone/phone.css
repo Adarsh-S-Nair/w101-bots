@@ -187,20 +187,19 @@ header {
 header.mast {
   height: auto;
   position: relative;
-  padding: 24px 0 17px;
+  padding: 20px 0 9px;
+  justify-content: space-between;
 }
 header.mast h1 {
-  font-size: clamp(28px, 8vw, 34px);
+  font-size: clamp(22px, 6.65vw, 30px);
 }
-.mast .moonTrail {
-  position: absolute;
-  width: 29%;
-  top: 25px;
-  left: 41%;
+header.mast > small {
+  margin-left: 0;
+  font-size: 0;
+  gap: 0;
 }
-.mast small {
-  align-self: flex-start;
-  margin-top: 9px;
+header.mast .wallet {
+  margin-left: auto;
 }
 .sigil {
   width: 27px;
@@ -356,9 +355,6 @@ nav button:active,
   pointer-events: none;
 }
 
-.vista {
-  padding: 0 0 16px;
-}
 .energyDial {
   gap: clamp(7px, 2.6vw, 14px);
   transition: transform 0.22s var(--spring);
@@ -378,31 +374,7 @@ nav button:active,
 .dialHint small {
   font-size: 12px;
 }
-.balances {
-  gap: 9px;
-}
-.currency div {
-  display: block;
-}
-.currency small {
-  display: block;
-  font-size: 11px;
-}
-.currency strong {
-  display: block;
-  font-size: 13.5px;
-}
 @media (max-width: 360px) {
-  .currency strong {
-    font-size: 12px;
-  }
-  .currency svg {
-    width: 20px;
-    height: 20px;
-  }
-  .currency {
-    gap: 4px;
-  }
   .energyLabel {
     font-size: 10px;
     letter-spacing: 1px;
@@ -410,11 +382,7 @@ nav button:active,
   .dialHint small {
     font-size: 11px;
   }
-  .resources {
-    gap: 6px;
-  }
 }
-.dateline,
 .label,
 .sheet > h2.label {
   font:
@@ -423,11 +391,6 @@ nav button:active,
   letter-spacing: 1.3px;
   text-transform: uppercase;
   color: var(--accent);
-}
-.dateline {
-  display: block;
-  margin-top: 5px;
-  font-size: 10.5px;
 }
 .bots,
 .recent {
@@ -440,7 +403,7 @@ details {
 }
 .bot,
 .recent {
-  min-height: clamp(73px, 10.45dvh, 96px);
+  min-height: clamp(70px, 9.6dvh, 91px);
 }
 .openBot,
 .recent {
@@ -927,13 +890,6 @@ details summary {
   .readout small,
   .name small {
     font-size: 11.5px;
-  }
-  .mast .moonTrail {
-    width: 22%;
-    left: 44%;
-  }
-  .mast small {
-    font-size: 11px;
   }
   header {
     gap: 6px;

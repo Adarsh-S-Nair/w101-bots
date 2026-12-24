@@ -51,6 +51,191 @@ class DesktopTests(unittest.TestCase):
     def command(self, name, value=None):
         self.bridge.command(name, json.dumps(value))
 
+    def test_play_all_rechecks_energy_and_finishes_in_order(self):
+        self._play_garden_and_train(owned=True)
+
+    def test_play_all_preserves_a_game_already_open(self):
+        self._play_garden_and_train(owned=False)
+
+    def _play_garden_and_train(self, owned):
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from src.pet_collection import merge_collection
+        from src.utils.game_session import GameSession
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        w = self.window
+        lib = w.pets.library
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.state = Energy().observe(57, now)
+        alert = PlantReading(now, stage="Young", needs=("Music",), pests="Present")
+        healthy = PlantReading(now + 1, stage="Young", progress=1, needs=("None currently",),
+                               pests="None currently")
+        client = GameSession("client", 42)
+        initial = GameSession("closed") if owned else client
+        with patch("launcher.readings", return_value=[alert]) as scans, \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("src.play_all.detect_game", return_value=initial) as game, \
+                patch("launcher.detect_game", return_value=initial), \
+                patch("launcher.start_process") as launch, \
+                patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_exit.ExitWorker.start") as save, patch.object(w, "reveal"):
+            self.command("select", "Home")
+            self.assertEqual(self.bridge.snapshot()["home"]["playAll"]["runs"], 5)
+            self.command("playAll")
+            self.assertEqual(w.bot, "gardening")
+            launch.assert_called_once()
+            self.assertIn("--garden-auto", launch.call_args.args[0])
+            self.assertEqual("--garden-quit" in launch.call_args.args[0], owned)
+            w.monitor.stop()
+            w.process = None
+            w.garden_exit_session = client if owned else None
+            scans.return_value = [healthy]
+            game.return_value = client
+            w.finish("Completed")
+            self.assertEqual(w.play_all.stage, "energy")
+            save.assert_not_called()
+            w.energy.receive((42, 6), now + 1)
+            w.play_all.poll()
+            process.assert_not_called()
+            w.energy.receive((42, 6), now + 2)
+            with patch("src.energy.time.time", return_value=now + 2):
+                w.play_all.poll()
+            self.assertEqual(w.play_all.stage, "training", w.play_all.message)
+            self.assertEqual(lib.batch_limit, 1)
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertEqual(args[args.index("--garden-client") + 1], "42")
+            self.assertEqual("--quit-after-batch" in args, owned)
+            launch.assert_called_once()
+            worker.canReadLine.side_effect = [True] * 4 + [False]
+            worker.readLine.side_effect = [
+                b'{"skip":{"before":6,"cost":6}}',
+                b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
+                b'{"trainingSummary":"1 run"}', b'{"complete":true,"saveExitPid":42}']
+            lib.finished(0)
+            if owned:
+                save.assert_called_once()
+                launch.assert_called_once()
+                self.assertEqual(w.process.expected_session, client)
+                w.process.saved = True
+                w.exit_finished()
+            else:
+                save.assert_not_called()
+            self.assertEqual(w.bot, "trivia")
+            self.assertEqual(launch.call_count, 2)
+            w.monitor.stop()
+            w.process = None
+            w.finish("Completed")
+            self.assertFalse(w.play_all.active)
+
+    def test_play_all_training_only_starts_game_and_pauses_for_talents(self):
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from src.trivia_history import Recent
+        from src.utils.game_session import GameSession
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = [LEXIE, B, C]
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.state = Energy().observe(12, now)
+        scan = PlantReading(now, stage="Young", progress=1, needs=("None currently",), pests="None currently")
+        done = Recent(10, frozenset(map(str, range(10))), now + 4000, 700)
+        with patch("launcher.readings", return_value=[scan]), patch("launcher.launcher_recent", return_value=done), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("src.play_all.detect_game", return_value=GameSession("closed")), \
+                patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(w, "_start_save_exit") as save, patch.object(w, "reveal"), \
+                patch.object(w, "toggle_run") as launch:
+            self.command("select", "Home")
+            self.command("playAll")
+            self.assertEqual(w.play_all.stage, "training", w.play_all.message)
+            args = process.return_value.start.call_args.args[1]
+            self.assertIn("--start-game", args)
+            self.assertIn("--quit-after-batch", args)
+            self.assertNotIn("--garden-client", args)
+            self.assertEqual(lib.batch_limit, 2)
+            lib.talent_check = True
+            process.return_value.canReadLine.return_value = False
+            lib.finished(0)
+            self.assertFalse(w.play_all.active)
+            save.assert_not_called()
+            launch.assert_not_called()
+
+    def test_play_all_stops_on_review_failure_or_cancel(self):
+        w = self.window
+        queue = w.play_all
+        with patch.object(w, "_start_save_exit") as save, patch.object(w, "toggle_run") as launch, \
+                patch.object(w, "reveal"), patch.object(w.game_monitor, "show_result"):
+            queue.trivia = True
+            queue.stage = "gardening"
+            self.assertFalse(queue.garden_done(False, None))
+            queue.stage = "energy"
+            queue.timer.start()
+            w.stop()
+            self.assertFalse(queue.timer.isActive())
+            self.assertFalse(queue.active)
+            queue.cancelled = False
+            queue.stage = "training"
+            queue.requested = 1
+            lib = w.pets.library
+            lib.training_saved, lib.feeds, lib.talent_check = True, 1, True
+            self.assertFalse(queue.trained(True, False))
+            queue.stage = "training"
+            lib.talent_check, lib.feeds = False, 0
+            self.assertFalse(queue.trained(True, False))
+            save.assert_not_called()
+            launch.assert_not_called()
+
+    def test_play_all_garden_only_requires_owned_client_and_successful_exit_before_trivia(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        q = w.play_all
+        client = GameSession("client", 42)
+        with patch("src.play_all.detect_game", return_value=client), patch.object(w, "reveal"), \
+                patch("src.launcher_exit.ExitWorker.start") as save, patch.object(w, "toggle_run") as trivia, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            q.trivia = True
+            q.stage, q.session = "gardening", GameSession("closed")
+            q.garden_done(True, None)
+            self.assertFalse(q.active)
+            save.assert_not_called()
+            trivia.assert_not_called()
+            q.stage, q.session = "gardening", GameSession("closed")
+            q.garden_done(True, client)
+            save.assert_called_once()
+            self.assertEqual(q.stage, "saving")
+            trivia.assert_not_called()
+            w.process.error = "Could not verify balances"
+            w.exit_finished()
+            self.assertFalse(q.active)
+            trivia.assert_not_called()
+
+    def test_play_all_skips_completed_trivia_and_future_visit(self):
+        from src.trivia_history import Recent
+        w = self.window
+        w.schedule.due = time.time() + 3600
+        done = Recent(10, frozenset(map(str, range(10))), time.time() + 4000, 700)
+        with patch("launcher.launcher_recent", return_value=done), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch.object(w, "toggle_run") as launch:
+            self.command("select", "Home")
+            self.command("playAll")
+            self.assertFalse(w.play_all.active)
+            launch.assert_not_called()
+            self.assertFalse(self.bridge.snapshot()["home"]["playAll"]["garden"])
+
     def test_home_timeline_rechecks_image_before_display_and_caches_reports(self):
         with TemporaryDirectory() as folder:
             garden = Path(folder, "gardening")
@@ -286,7 +471,7 @@ class DesktopTests(unittest.TestCase):
         w.select("Home")
         home = self.bridge.snapshot()["home"]
         self.assertEqual(home["Trivia"]["action"], "Run Trivia")
-        self.assertEqual(home["Farming"]["action"], "Run PvE")
+        self.assertIsNone(home["Farming"]["action"])
         now = time.time()
         fresh = PlantReading(now, stage="Young", progress=1,
                              needs=("None currently",), pests="None currently")
@@ -302,12 +487,12 @@ class DesktopTests(unittest.TestCase):
             self.command("quickRun", "Farming")
             start.assert_not_called()
             w.settings["farming"] = "Full workflow"
-            for name in ("Farming", "Trivia"):
-                self.command("quickRun", name)
-                self.assertEqual(w.bot, name.lower())
-                start.assert_called_once_with()
-                start.reset_mock()
-                self.command("select", "Home")
+            self.command("quickRun", "Farming")
+            start.assert_not_called()
+            self.command("quickRun", "Trivia")
+            self.assertEqual(w.bot, "trivia")
+            start.assert_called_once_with()
+            self.command("select", "Home")
 
     def test_snapshots_omit_account_fields_and_support_empty_collections(self):
         w = self.window

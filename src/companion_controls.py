@@ -47,6 +47,8 @@ def current_job(w):
         return "PvE" if w.bot == "farming" else w.bot.title()
     if w.gear.enabled:
         return "Gear scan"
+    if getattr(w, "play_all", None) and w.play_all.active:
+        return "Play All"
     return ""
 
 
@@ -142,7 +144,8 @@ class Controls(QObject):
         training = lib._training_id(plan) if plan and plan.route == "train" and not lib.error else None
         garden = w.dashboard.rows["Gardening"]
         game = w.observer.kind or detect_game().kind
-        return dict(ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
+        from src.play_all import plan as play_plan
+        return dict(playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
                     repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
                     canExit=not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
@@ -222,6 +225,11 @@ class Controls(QObject):
 
     def start(self, name, arg):
         w = self.w
+        if name == "playAll":
+            w.play_all.start()
+            if not w.play_all.active:
+                raise Unavailable(w.play_all.message or "No tasks are ready.")
+            return
         if name == "trivia":
             try:
                 recent = launcher_recent()
@@ -264,20 +272,26 @@ class Controls(QObject):
                     raise Unavailable("Check the current partner recommendation.")
                 lib.start(partner_id=arg)
                 return
-            if (not isinstance(arg, dict) or not lib.review or not arg.get("id")
-                    or arg["id"] != lib.step.get("trainingId")):
-                raise Unavailable("The pet recommendation changed. Check the Guide.")
-            budget = None
-            runs = arg.get("runs") if name == "train" else 1
-            if name != "preview":
-                forecast = w.energy.for_pet(lib.review, lib.step["target"])
-                try:
-                    budget = TrainingBudget.from_plan(forecast, lib.review, runs)
-                except (ValueError, KeyError, TypeError):
-                    raise Unavailable("Check your available energy and gardening reserve.") from None
-                if w.scan_warning or budget.cost != lib.step.get("skipCost"):
-                    raise Unavailable("Check your garden scan and pet costs first.")
-            lib.start(training_id=arg["id"], budget=budget, batch=name == "train",
-                      requested_runs=runs if name == "train" else None, skip_once=name == "skip")
+            start_training(w, name, arg)
         else:
             raise Unavailable("Unknown action.")
+
+
+def start_training(w, name, arg, *, garden_session=None, owned=False):
+    """Revalidate the selected Guide step and spending limit for either launcher."""
+    lib = w.pets.library
+    if (not isinstance(arg, dict) or not lib.review or not arg.get("id")
+            or arg["id"] != lib.step.get("trainingId")):
+        raise Unavailable("The pet recommendation changed. Check the Guide.")
+    budget = None
+    runs = arg.get("runs") if name == "train" else 1
+    if name != "preview":
+        forecast = w.energy.for_pet(lib.review, lib.step["target"])
+        try:
+            budget = TrainingBudget.from_plan(forecast, lib.review, runs)
+        except (ValueError, KeyError, TypeError):
+            raise Unavailable("Check your available energy and gardening reserve.") from None
+        if w.scan_warning or budget.cost != lib.step.get("skipCost"):
+            raise Unavailable("Check your garden scan and pet costs first.")
+    lib.start(training_id=arg["id"], budget=budget, batch=name == "train", garden_session=garden_session, owned=owned,
+              requested_runs=runs if name == "train" else None, skip_once=name == "skip")

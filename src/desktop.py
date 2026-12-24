@@ -14,6 +14,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from src.launcher import OPTIONS, ROOT
 from src.activity_timeline import load_timeline, preview_path
 from src.energy import TrainingBudget, garden_action
+from src.play_all import plan as play_plan, training_runs
 from src.launcher_pets import STAT_ICONS
 from src.launcher_theme import LIGHT
 from src.pet_builds import ATTRIBUTES, BODIES, MAX_CAPS, RULES, bonuses, summary
@@ -142,16 +143,8 @@ def home_action(w, name, energy):
             return "Resume" if w.recent.completed else "Run Trivia"
     elif name == "Gardening":
         return w.dashboard.garden_action
-    elif name == "Farming":
-        mode = w.settings["farming"]
-        session = w.dashboard.rows[name].session
-        if session == "client":
-            return "Run PvE" if mode != "Game startup only" else None
-        if session == "closed" and mode != "Already in game":
-            return "Start game" if mode == "Game startup only" else "Run PvE"
     elif name == "Pets":
-        if (w.energy.route == "train" and energy.get("enabled") and not energy.get("warning")
-                and not w.scan_warning and (energy.get("pet") or {}).get("runsNow")):
+        if training_runs(w, energy):
             return "Train…"
     return None
 
@@ -160,6 +153,7 @@ def home_state(w):
     result = {"energy": w.energy.snapshot(),
               "canExit": w.dashboard.rows["Farming"].session == "client" and w.observer.world_session is not None,
               "lastExit": asdict(w.energy.last_exit) if w.energy.last_exit else None}
+    result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():
         data = dict(status=row.status.text(), value=row.value.text(),
                     action=home_action(w, name, result["energy"]))
@@ -314,13 +308,19 @@ class Bridge(QObject):
             if w.pets.library.worker:
                 if action == "scanStop":
                     w.stop()
+            elif w.play_all.active:
+                return
             elif action == "reload":
                 w.reload_launcher()
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":
                 w.save_exit()
-            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Farming", "Pets"):
+            elif w.bot == "home" and action == "playAll":
+                self.history = None
+                w.overlay.leave()
+                w.play_all.start()
+            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Pets"):
                 w.refresh_overview()
                 w.refresh_game()
                 if not home_action(w, arg, w.energy.snapshot()):

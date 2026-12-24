@@ -96,6 +96,7 @@ def main():
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
     parser.add_argument("--start-game", action="store_true", help="Start Wizard101 for Guide training if needed")
+    parser.add_argument("--garden-client", type=int, help="Require this client from the preceding visit")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
     paid = parser.add_mutually_exclusive_group()
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
@@ -156,9 +157,16 @@ def main():
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
             target = saved_target(builds_path().with_name("pet-collection.json"), json.loads(args.train))
-            started = start_training_game(stopped, report) if args.start_game else None
+            if args.garden_client is not None:
+                client = detect_game()
+                if client.kind != "client" or client.pid != args.garden_client:
+                    raise RuntimeError("Wizard101 changed after gardening.")
+                started = client if args.quit_after_batch else None
+            else:
+                started = start_training_game(stopped, report) if args.start_game else None
             game = TrainingGame(stopped.is_set, report=report)
-            if started is not None and game.session != started:
+            expected = client if args.garden_client is not None else started
+            if expected is not None and game.session != expected:
                 raise RuntimeError("Wizard101 session changed before training.")
             preparing = True
             pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))

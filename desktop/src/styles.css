@@ -95,12 +95,8 @@ body {
     radial-gradient(circle at 33px 82px, var(--flecks) 0.65px, transparent 1.2px) 0 0 / 269px 103px;
   mask-image: linear-gradient(100deg, #000, #0003 36%, #0005 70%, #000);
 }
-.light :is(.hero h1, .section h1, .moonTrail, .farm .dial) {
+.light :is(.hero h1, .section h1, .farm .dial) {
   color: var(--gold);
-}
-.dark .moonTrail {
-  color: #f0ba67;
-  opacity: 0.78;
 }
 .dark :is(.headingStars, .farm .dial) {
   display: none;
@@ -390,36 +386,16 @@ small {
   overflow: auto;
 }
 .hero {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr auto;
+  display: flex;
+  justify-content: space-between;
   align-items: center;
-  padding: 5px 0 7px;
-  row-gap: 4px;
-  border-bottom: 1px solid var(--track);
+  padding: 2px 0 4px;
+}
+.home .vista {
+  min-height: 94px;
 }
 .hero h1 {
-  font-size: 27px;
-}
-.hero .eyebrow {
-  text-align: right;
-}
-.moonTrail {
-  position: absolute;
-  left: 44%;
-  top: 22px;
-  transform: translate(-50%, -50%);
-  width: 26%;
-  pointer-events: none;
-}
-@media (max-width: 595px) {
-  .moonTrail {
-    display: none;
-  }
-}
-.hero .resources {
-  grid-column: 1/-1;
-  padding-right: 10px;
+  font-size: 26px;
 }
 .dial {
   width: 108px;
@@ -454,7 +430,7 @@ small {
 .overview {
   flex: 1;
   display: grid;
-  grid-template-rows: repeat(4, minmax(61px, 1fr));
+  grid-template-rows: repeat(4, minmax(57px, 1fr));
   padding-bottom: 4px;
 }
 .homeFooter {
@@ -462,7 +438,7 @@ small {
   align-items: center;
   gap: 16px;
   border-top: 1px solid var(--track);
-  padding: 6px 4px 12px 0;
+  padding: 4px 4px 5px 0;
 }
 .exitBar button {
   --exit-face: var(--soft);

@@ -2,7 +2,6 @@ import React, { useState } from 'react'
 import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
 import {
-  pages,
   pageLabel,
   fmt,
   date,
@@ -16,10 +15,10 @@ import {
   Launch,
 } from './ui'
 import { send } from './bridge'
-import { Energy, EnergyDial } from './energy'
+import { Energy } from './energy'
 import { Garden } from './garden'
-import { MoonTrail, OverviewRow } from './overview'
-import { Balances } from './currency'
+import { OverviewRow } from './overview'
+import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
 
 function ExitBar() {
@@ -41,18 +40,17 @@ function Home({ home }) {
   return (
     <div className="home">
       <div className="hero enter">
-        <MoonTrail />
         <h1>Overview</h1>
-        <div className="eyebrow">
-          {date(Date.now(), { weekday: 'long', month: 'long', day: 'numeric' })}
-        </div>
-        <div className="resources">
-          <EnergyDial e={home.energy} open={() => showEnergy(true)} />
-          <Balances saved={home.lastExit} />
-        </div>
+        <Wallet saved={home.lastExit} />
       </div>
+      <HomeBanner
+        energy={home.energy}
+        open={() => showEnergy(true)}
+        queue={home.playAll}
+        run={() => send('playAll')}
+      />
       <div className="overview">
-        {pages
+        {['Gardening', 'Pets', 'Trivia', 'Farming']
           .filter((name) => home[name])
           .map((name, i) => (
             <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
@@ -208,7 +206,6 @@ function Farm({ data }) {
         <p>{data.hint}</p>
         <Log data={data} />
       </div>
-      <Launch data={data} />
     </>
   )
 }

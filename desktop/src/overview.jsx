@@ -246,7 +246,6 @@ export function OverviewRow({ name, row, energy, index }) {
         ) : name === 'Farming' ? (
           <div className="readout">
             <b className="sessionLight">{row.status}</b>
-            <small>{row.note}</small>
           </div>
         ) : (
           <Schedule name={name} row={row} energy={energy} />

@@ -145,6 +145,11 @@ export function EnergyDial({ e, open }) {
           {e.current == null ? '—' : known ? e.current : e.value}
           {known && <span> / {e.cap}</span>}
         </strong>
+        {known && (
+          <span className="energyTrack">
+            <span style={{ width: Math.min(100, (100 * e.current) / e.cap) + '%' }} />
+          </span>
+        )}
         <small>
           {e.warning ? (
             'Check settings'

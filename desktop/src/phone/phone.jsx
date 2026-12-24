@@ -19,9 +19,9 @@ import {
 } from 'lucide-react'
 import { Sigil } from './art'
 import { MoonTrail, Growth, QuizGems } from '../overview'
-import { EnergyDial } from '../energy'
+import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
-import { Balances, Medallion } from '../currency'
+import { Medallion } from '../currency'
 import { GardenArt } from '../garden-art'
 import { Entry, Journal } from '../timeline'
 import './phone.css'
@@ -176,17 +176,6 @@ function Pair({ pair, connecting, error }) {
     </div>
   )
 }
-function Hero({ d, go }) {
-  return (
-    <div className="vista">
-      <div className="resources">
-        <EnergyDial e={d.energy} open={() => go('Energy')} />
-        <Balances saved={d.balances} />
-      </div>
-    </div>
-  )
-}
-
 function Readout({ bot, d }) {
   const pet = d.energy.pet
   if (bot === 'Gardening' && d.garden.plant) return <Growth fraction={d.garden.progress} />
@@ -267,17 +256,42 @@ function Home({ d, go, ask, locked }) {
       q?.reset ? 'Reset in ' + wait(q.reset) : 'Daily rewards',
       q && !q.reset ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.') : null,
     ],
-    [
-      'Farming',
-      'PvE',
-      d.mode,
-      gameLabel[d.game],
-      () => ask('farming', null, 'Launch PvE?', d.mode + ' will use your PC controls.'),
-    ],
+    ['Farming', 'PvE', d.mode, gameLabel[d.game], null],
   ]
   return (
     <>
-      <Hero d={d} go={go} />
+      <HomeBanner
+        energy={e}
+        queue={d.playAll}
+        locked={locked}
+        open={() => go('Energy')}
+        run={(order) =>
+          ask(
+            'playAll',
+            null,
+            'Play All?',
+            order +
+              '. ' +
+              [
+                d.playAll.garden && 'Gardening can spend energy.',
+                d.playAll.garden &&
+                  e.enabled &&
+                  e.pet &&
+                  'Training depends on the energy left after care.',
+                !d.playAll.garden &&
+                  d.playAll.runs > 0 &&
+                  'Train ' +
+                    e.pet.name +
+                    ' for up to ' +
+                    d.playAll.runs +
+                    (d.playAll.runs === 1 ? ' run.' : ' runs.'),
+                d.playAll.trivia && 'Trivia opens Chrome on your PC.',
+              ]
+                .filter(Boolean)
+                .join(' '),
+          )
+        }
+      />
       <section className="bots" aria-label="Bots">
         {bots.map(([bot, title, a, b, play]) => (
           <div className="bot" key={bot}>
@@ -939,9 +953,6 @@ function Screen({ page, ...props }) {
           />
           <Row label="Wizard101">{gameLabel[d.game]}</Row>
         </Sheet>
-        <Run disabled={locked} onClick={() => ask('farming', null, 'Launch PvE?', d.mode)}>
-          Launch PvE
-        </Run>
       </>
     )
   if (page === 'Trivia')
@@ -1120,17 +1131,8 @@ function App() {
           <header className={page === 'Home' ? 'mast' : undefined}>
             {page === 'Home' ? (
               <>
-                <div>
-                  <h1>Overview</h1>
-                  <time className="dateline">
-                    {new Date().toLocaleDateString([], {
-                      weekday: 'long',
-                      month: 'long',
-                      day: 'numeric',
-                    })}
-                  </time>
-                </div>
-                <MoonTrail />
+                <h1>Overview</h1>
+                <Wallet saved={d.balances} />
               </>
             ) : (
               <>
@@ -1141,7 +1143,12 @@ function App() {
               </>
             )}
 
-            <small className={offline ? 'lost' : 'online'}>{offline ? 'Offline' : 'Connected'}</small>
+            <small
+              aria-label={offline ? 'Offline' : 'Connected'}
+              className={offline ? 'lost' : 'online'}
+            >
+              {offline ? 'Offline' : 'Connected'}
+            </small>
           </header>
           <main
             key={page}
@@ -1155,7 +1162,10 @@ function App() {
             ) : d.job ? (
               <section className="running">
                 <div>
-                  <div className="label">Running · {d.job}</div>
+                  <div className="label">
+                    {d.playAll?.stage ? 'Play All' : 'Running'} ·{' '}
+                    {d.job === 'Play All' ? 'Energy' : d.job}
+                  </div>
                   <span>{d.step || 'Starting…'}</span>
                 </div>
                 <button

@@ -598,7 +598,7 @@ class PetLibrary(QWidget):
         self.progress.emit(message)
 
     def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False, batch=False,
-              requested_runs=None):
+              requested_runs=None, garden_session=None, owned=False):
         if self.worker or self.error:
             return
         train = training_id is not None
@@ -632,7 +632,9 @@ class PetLibrary(QWidget):
             self.training_summary = ""
             self.skip_cost = budget.cost if skip_once or batch else None
             self.batch_limit = budget.runs if batch else 0
-            self.quit_after_batch = bool(batch and requested_runs == budget.runs and detect_game().kind == "closed")
+            self.quit_after_batch = bool(batch and requested_runs == budget.runs and
+                                         (owned if garden_session else detect_game().kind == "closed"))
+            self.garden_session = garden_session
             self.training_saved = False
             self.exit_session = None
             self.skips = self.feeds = 0
@@ -673,6 +675,8 @@ class PetLibrary(QWidget):
         args = ["-u", "-m", "tools.pet_collection", "--launcher", "--live"]
         if train:
             args.extend(("--train", json.dumps(asdict(self.trainee)), "--start-game"))
+            if garden_session:
+                args.extend(("--garden-client", str(garden_session.pid)))
             if budget:
                 args.extend(("--budget", json.dumps(asdict(budget))))
             if skip_once or batch:
@@ -767,7 +771,11 @@ class PetLibrary(QWidget):
                     self.complete = True
                     pid = line.get("saveExitPid")
                     if self.training and self.quit_after_batch and type(pid) is int and 0 < pid < 2**32:
-                        self.exit_session = GameSession("client", pid)
+                        session = GameSession("client", pid)
+                        if self.garden_session and session != self.garden_session:
+                            self.problem = "Wizard101 changed after gardening."
+                        else:
+                            self.exit_session = session
             except (ValueError, TypeError, AttributeError):
                 self.problem = "Couldn’t verify the worker output."
 

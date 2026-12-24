@@ -225,6 +225,17 @@ class CompanionTests(TempPairing):
         self.w.stop.assert_not_called()
         self.w.toggle_run.assert_not_called()
 
+    def test_play_all_uses_phone_ticket_and_rechecks_what_is_due(self):
+        import time
+        self.w.schedule.due = time.time() + 3600
+        state = self.controls.state()
+        self.assertFalse(state["playAll"]["garden"])
+        self.assertTrue(state["playAll"]["trivia"])
+        self.controls.action(dict(ticket=state["ticket"], name="playAll"))
+        self.assertEqual(self.w.bot, "trivia")
+        self.w.toggle_run.assert_called_once_with()
+        self.assertEqual(self.controls.state()["playAll"]["stage"], "trivia")
+
     def test_garden_action_tracks_desktop_countdown(self):
         import time
         self.w.schedule.due = int(time.time()) + 3600

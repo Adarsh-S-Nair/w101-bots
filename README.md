@@ -215,6 +215,18 @@ still use the configured rotation. Edit XP for the session or rescan the collect
 
 ## Home and Trivia history
 
+**Play All** on desktop and phone runs one pass through the activities shown on
+Home. It checks a due garden first, then trains the Guide pet with the available
+energy after the gardening reserve. It checks the orb again after gardening,
+so the number of training runs can change. Unfinished Trivia runs last in Chrome
+and can pause for sign-in or a CAPTCHA. PvE has no play button and stays out
+of the queue.
+
+If Play All opened Wizard101, it uses **Save & Exit** after successful in-game
+work and before Trivia. It leaves an existing game open. A failed step, a
+possible level-up, or a stop request ends the queue. Use **F8** on the PC or
+**Stop** on the phone. Review the game before starting another run.
+
 Each gem on Home represents one trivia quiz. Gardening fills a vine as the
 last scan's estimated progress toward Elder advances. PvE shows the game
 session and selected run mode. When the Guide recommends training, Pets shows

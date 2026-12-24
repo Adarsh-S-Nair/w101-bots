@@ -127,6 +127,13 @@ class GameObserver(QObject):
         return self.pool is not None and not (self.window.closing or self.window.reloading
                                               or self.window.overlay.active)
 
+    def resample_energy(self):
+        """Discard samples captured while the garden worker was still spending energy."""
+        for reader in self.readers:
+            if reader.monitor is self.window.energy:
+                reader.reset()
+        self.wake()
+
     def wake(self):
         self.timer.stop()
         if self.pool is None:
