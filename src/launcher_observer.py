@@ -7,6 +7,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from src.utils.game_capture import observe_window
+from src.utils.game_session import passive_client
 from src.launcher_exit import ExitWorker
 
 
@@ -37,6 +38,26 @@ def _read(sample, frame):
     return sample(frame), stamp
 
 
+def _observe(previous):
+    status, frame = observe_window()
+    world = None
+    if frame:
+        # Reuse the energy reader's cached crop. A client alone might still
+        # be loading or waiting at character selection.
+        try:
+            from src.utils.energy_reader import energy_patch, regions
+            _, rect = next(regions(frame.width, frame.height))
+            pixels = frame.capture(rect)
+            if pixels is not None and energy_patch(pixels) is not None:
+                world = (frame.session, time.monotonic())
+        except Exception:
+            pass  # A missing HUD must not interfere with other readers.
+    elif status == "background" and previous and passive_client() == previous[0]:
+        # Allow time to switch to the launcher without capturing background windows.
+        world = previous
+    return status, frame, world
+
+
 class GameObserver(QObject):
     finished = Signal(object)
     window_changed = Signal(str)
@@ -48,6 +69,7 @@ class GameObserver(QObject):
         self.timer.timeout.connect(self._probe)
         self.finished.connect(self._finish, Qt.QueuedConnection)
         self.pool = self.probe = self.identity = None
+        self.world = None
         self.readers = []
         lib = window.pets.library
         # Save & exit owns the final reading until the client has closed.
@@ -56,6 +78,12 @@ class GameObserver(QObject):
                                                or window.widget_preview.isVisible()))
         lib.busy.connect(self.wake)
         window.debug.worker_changed.connect(self.wake)
+
+    @property
+    def world_session(self):
+        if self.world and time.monotonic() - self.world[1] < 30:
+            return self.world[0]
+        return None
 
     @property
     def kind(self):
@@ -88,6 +116,7 @@ class GameObserver(QObject):
         self.timer.stop()
         pool, self.pool = self.pool, None
         self.probe = self.identity = None
+        self.world = None
         for reader in self.readers:
             reader.reset()
             reader.future = None
@@ -110,6 +139,7 @@ class GameObserver(QObject):
                 deadlines.append(reader.due)
         if not any(r.active for r in self.readers):
             self.identity = None
+            self.world = None
         if deadlines and self.probe is None:
             self.timer.start(max(0, round(1000 * (min(deadlines) - time.monotonic()))))
 
@@ -124,7 +154,7 @@ class GameObserver(QObject):
         if not self._ready():
             self.wake()
             return
-        self.probe = self.pool.submit(observe_window)
+        self.probe = self.pool.submit(_observe, self.world if self.world_session else None)
         self.probe.add_done_callback(self._notify)
 
     def _notify(self, future):
@@ -136,9 +166,9 @@ class GameObserver(QObject):
 
     def _dispatch(self, future):
         try:
-            status, frame = future.result()
+            status, frame, self.world = future.result()
         except Exception:
-            status, frame = "unknown", None
+            status, frame, self.world = "unknown", None, None
         identity = (status, frame.session.pid, frame.window, frame.area) if frame else (status,)
         if self.identity != identity:
             # Translating the same client does not change any client-relative

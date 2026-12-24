@@ -95,14 +95,14 @@ body {
     radial-gradient(circle at 33px 82px, var(--flecks) 0.65px, transparent 1.2px) 0 0 / 269px 103px;
   mask-image: linear-gradient(100deg, #000, #0003 36%, #0005 70%, #000);
 }
-.light :is(.hero h1, .section h1, .moonTrail, .energyDial .dial, .farm .dial) {
+.light :is(.hero h1, .section h1, .moonTrail, .farm .dial) {
   color: var(--gold);
 }
 .dark .moonTrail {
   color: #f0ba67;
   opacity: 0.78;
 }
-.dark :is(.headingStars, .energyDial .dial, .farm .dial) {
+.dark :is(.headingStars, .farm .dial) {
   display: none;
 }
 .light nav::after {
@@ -391,30 +391,50 @@ small {
 }
 .hero {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 14px 0 10px;
-}
-.hero .balances {
-  margin-top: 10px;
-  align-self: flex-start;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 10px 0 14px;
+  row-gap: 15px;
+  border-bottom: 1px solid var(--track);
 }
 .hero h1 {
-  font-size: 26px;
+  font-size: 27px;
+}
+.hero .eyebrow {
+  text-align: right;
 }
 .moonTrail {
   position: absolute;
-  left: 32%;
-  top: 34%;
-  transform: translateY(-50%);
-  width: 29%;
+  left: 44%;
+  top: 27px;
+  transform: translate(-50%, -50%);
+  width: 26%;
   pointer-events: none;
 }
 @media (max-width: 595px) {
   .moonTrail {
     display: none;
   }
+}
+.hero .resources {
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr) max-content;
+  align-items: center;
+  gap: 10px;
+  padding-right: 10px;
+}
+.hero .currency svg {
+  width: 42px;
+  height: 42px;
+}
+.hero .currency strong,
+.dialHint strong {
+  font-size: 16px;
+}
+.hero .currency {
+  gap: 9px;
 }
 .dial {
   width: 108px;
@@ -456,6 +476,7 @@ small {
   display: flex;
   align-items: center;
   gap: 16px;
+  border-top: 1px solid var(--track);
   padding: 6px 4px 12px 0;
 }
 .exitBar button {
@@ -478,13 +499,6 @@ small {
 }
 .exitBar button:enabled:is(:hover, :focus-visible) {
   box-shadow: 0 0 8px #ffbc424d;
-}
-.exitBar button:disabled {
-  background: transparent;
-  border-color: var(--track);
-  box-shadow: none;
-  color: var(--muted);
-  opacity: 0.8;
 }
 .energy {
   padding-bottom: 12px;
@@ -514,36 +528,37 @@ small {
   font-size: inherit;
 }
 .energyDial {
-  position: absolute;
-  right: 0;
-  top: calc(50% - 54px);
-  width: 108px;
-  height: 108px;
-  border-radius: 50%;
+  justify-content: start;
+  gap: 10px;
+  text-align: left;
+  min-width: 0;
 }
-.energyDial .dial {
-  transition: color 0.3s;
+.energyDial .smallOrb {
+  --size: 40px;
+  margin-left: 1px;
 }
-/* Rotate the artwork inside the SVG so its box never widens the dashboard. */
-.energyDial .dialFace {
-  transform-origin: center;
-  transition: transform 0.5s var(--ease);
-}
-.energyDial:is(:hover, :focus-visible) .dial {
+.dialHint small span {
   color: var(--accent);
 }
-.energyDial:is(:hover, :focus-visible) .dialFace {
-  transform: rotate(12deg);
+.dialHint > span {
+  display: block;
+  font-size: 12px;
 }
 .dialHint {
-  position: absolute;
-  right: 96%;
-  width: min(164px, 30vw);
-  text-align: right;
   transition: color 0.2s;
 }
-.dialHint small {
-  margin-top: 3px;
+@media (max-width: 580px) {
+  .hero .currency strong,
+  .dialHint strong {
+    font-size: 14px;
+  }
+  .hero .currency svg {
+    width: 34px;
+    height: 34px;
+  }
+  .energyDial {
+    gap: 6px;
+  }
 }
 .energyDial:is(:hover, :focus-visible) .dialHint {
   color: var(--accent);
@@ -1886,7 +1901,7 @@ input:enabled:hover {
   }
   nav button:enabled:is(:hover, :focus-visible) svg,
   .backButton:is(:hover, :focus-visible),
-  .energyDial:is(:hover, :focus-visible) :is(.dialFace, .smallOrb),
+  .energyDial:is(:hover, :focus-visible) .smallOrb,
   .summary:is(:hover, :focus-visible) :is(.emblem, .grow, .chev),
   .pet:enabled:is(:hover, :focus-visible) .portrait,
   .primary:enabled:hover svg,

@@ -461,11 +461,12 @@ class Launcher(QWidget):
             self.status_text(*self.pets.status)
 
     def save_exit(self):
+        session = self.observer.world_session
         if (self.bot != "home" or self.process or self.pets.library.worker or self.debug.worker
-                or self.closing or self.reloading or not self.energy.path or detect_game().kind != "client"):
+                or self.closing or self.reloading or not self.energy.path or not session or detect_game() != session):
             self.refresh_game()
             return
-        self._start_save_exit("home")
+        self._start_save_exit("home", session)
 
     def _start_save_exit(self, source, session=None):
         if self.process or self.closing or self.reloading or (source != "home" and session is None):

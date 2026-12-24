@@ -225,7 +225,15 @@ class CompanionTests(TempPairing):
         self.w.stop.assert_not_called()
         self.w.toggle_run.assert_not_called()
 
+    def test_garden_action_tracks_desktop_countdown(self):
+        import time
+        self.w.schedule.due = int(time.time()) + 3600
+        self.assertIsNone(self.controls.state()["garden"]["action"])
+        self.w.schedule.due -= 3700
+        self.assertEqual(self.controls.state()["garden"]["action"], "Check now")
+
     def test_save_exit_and_settings(self):
+        import time
         from src.utils.game_session import GameSession
         c = self.controls
         c.action(dict(ticket=c.state()["ticket"], name="energy", value={"rate": 600}))
@@ -235,7 +243,12 @@ class CompanionTests(TempPairing):
         with self.assertRaises(api.Unavailable):
             c.action(dict(ticket=c.state()["ticket"], name="exit"))
         self.w.save_exit.assert_not_called()
-        self.game.return_value = GameSession("client")
+        self.game.return_value = GameSession("client", 42)
+        self.assertFalse(c.state()["canExit"])
+        with self.assertRaises(api.Unavailable):
+            c.action(dict(ticket=c.state()["ticket"], name="exit"))
+        self.w.observer.world = (self.game.return_value, time.monotonic())
+        self.assertTrue(c.state()["canExit"])
         c.action(dict(ticket=c.state()["ticket"], name="exit"))
         self.w.save_exit.assert_called_once()
 

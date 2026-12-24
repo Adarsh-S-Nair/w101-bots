@@ -22,14 +22,11 @@ import { MoonTrail, OverviewRow } from './overview'
 import { Balances } from './currency'
 import { ActivityLink, Timeline } from './timeline'
 
-function ExitBar({ session }) {
-  const ready = session === 'client'
-  const hint = ready
-    ? 'Equip Ctrl+3, save energy, gold and Crowns, then close Wizard101'
-    : 'Enter the world in one Wizard101 window to save and exit'
+function ExitBar() {
+  const hint = 'Equip Ctrl+3, save energy, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
-      <button disabled={!ready} aria-description={hint} onClick={() => send('saveExit')}>
+      <button aria-description={hint} onClick={() => send('saveExit')}>
         Save &amp; Exit <LogOut size={16} aria-hidden="true" />
       </button>
     </div>
@@ -43,14 +40,16 @@ function Home({ home }) {
   if (energy) return <Energy e={home.energy} back={() => showEnergy(false)} />
   return (
     <div className="home">
-      <div className="hero">
+      <div className="hero enter">
         <MoonTrail />
-        <EnergyDial e={home.energy} open={() => showEnergy(true)} />
         <h1>Overview</h1>
         <div className="eyebrow">
           {date(Date.now(), { weekday: 'long', month: 'long', day: 'numeric' })}
         </div>
-        <Balances saved={home.lastExit} />
+        <div className="resources">
+          <EnergyDial e={home.energy} open={() => showEnergy(true)} />
+          <Balances saved={home.lastExit} />
+        </div>
       </div>
       <div className="overview">
         {pages
@@ -61,7 +60,7 @@ function Home({ home }) {
       </div>
       <div className="homeFooter">
         <ActivityLink latest={home.timeline?.[0]} open={() => showActivity(true)} />
-        <ExitBar session={home.Farming.session} />
+        {home.canExit && <ExitBar />}
       </div>
     </div>
   )

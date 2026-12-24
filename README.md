@@ -86,14 +86,18 @@ depends on browser support, permissions and a connected launcher.
 Every game exit uses the same sequence, including scheduled Gardening and
 completed training batches. For a manual exit, close chat and other menus
 with one wizard in the world, then click **Save & exit** on **Home**.
+The desktop and phone show this action once the observer sees the health,
+mana and energy orbs in a single foreground game. Keep Energy or Pets
+monitoring on. You have 30 seconds to switch to the launcher after the
+last sighting. Bring the game forward again if the action disappears.
 Leave the mouse still. The launcher equips the Gardening set and its saved
 pet with **Ctrl+3**, releases Ctrl and opens character stats
 with **C**. It checks two readings of energy, gold and Crowns against each
 other, checks energy against the orb and verifies your Energy gear maximum
 if configured. The first verified reading sets an unknown maximum.
 
-On desktop and mobile, Home shows the last saved Gold and Crowns under the
-Overview date. On desktop, hover over either balance for the save time or
+On desktop and mobile, Home shows Energy alongside the last saved Gold
+and Crowns. On desktop, hover over either balance for the save time or
 over Gold for its cap.
 The launcher uses the refill countdown when readable.
 It writes the numbers to `character.json` alongside the energy settings,
@@ -118,7 +122,7 @@ scans, bot runs and gardening diagnostics. Energy can still read the garden HUD.
 
 ## Energy
 
-Click the energy orb in the upper-right corner of **Home** to pause monitoring
+Click the energy orb at the top of **Home** to pause monitoring
 or set your energy maximum, regeneration rate, garden budget and next snack.
 Hover over the orb for its status. Choose **Regular gear** or **Energy gear**
 next to **Maximum energy** and enter the corresponding total from your character

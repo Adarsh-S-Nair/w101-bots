@@ -1,10 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
-  House,
-  BookOpen,
   Settings,
-  Monitor,
   ChevronRight,
   ChevronLeft,
   Play,
@@ -24,14 +21,29 @@ import { Sigil } from './art'
 import { MoonTrail, Growth, QuizGems } from '../overview'
 import { EnergyOrb } from '../energy'
 import { Emblem } from '../emblems'
-import { Balances } from '../currency'
+import { Balances, Medallion } from '../currency'
 import { GardenArt } from '../garden-art'
 import { Entry, Journal } from '../timeline'
 import './phone.css'
 
 const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') || ''
 if (location.hash) history.replaceState(null, '', '/')
-const tabs = { Home: House, Activity: BookOpen, Game: Monitor, Settings }
+const tabs = ['Home', 'Activity', 'Game', 'Settings']
+const tabFor = (page) => (tabs.includes(page) ? page : page === 'Energy' ? 'Settings' : 'Home')
+function DockIcon({ name }) {
+  if (name === 'Activity') return <Journal />
+  if (name === 'Settings')
+    return (
+      <Medallion
+        className="emblem"
+        enamel={['#594729', '#2c221b', '#140f0b']}
+        face={['#fffabe', '#ffce68', '#cc7834']}
+      >
+        <Settings x="12" y="12" width="40" height="40" color="#ffe1a1" />
+      </Medallion>
+    )
+  return <Emblem compact name={name === 'Game' ? 'Gear' : 'Home'} />
+}
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })
 const stamp = (t) => (t ? day(t * 1000) + ' · ' + clock(t * 1000) : 'No estimate yet')
@@ -179,35 +191,28 @@ function Hero({ d, go }) {
             : 'Energy full')
   return (
     <div className="vista">
-      <div>
-        <h1>Overview</h1>
-        <time className="dateline">
-          {new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}
-        </time>
+      <div className="resources">
+        <button
+          className="power"
+          aria-label={[
+            'Energy planner',
+            e.current != null &&
+              (e.live ? '' : 'estimated ') + (e.cap ? e.current + ' of ' + e.cap : e.value),
+            note,
+          ]
+            .filter(Boolean)
+            .join(', ')}
+          onClick={() => go('Energy')}
+        >
+          <EnergyOrb e={e} mini />
+          <span>
+            <small>{!e.live && e.cap && e.current != null ? 'Est. energy' : 'Energy'}</small>
+            <strong>{e.current == null ? '—' : e.cap ? e.current + ' / ' + e.cap : e.value}</strong>
+          </span>
+          <small className="refill">{e.warning ? 'Check settings' : note}</small>
+        </button>
+        <Balances saved={d.balances} />
       </div>
-      <MoonTrail />
-      <button
-        className="power"
-        aria-label={[
-          'Energy planner',
-          e.current != null &&
-            (e.live ? '' : 'estimated ') + (e.cap ? e.current + ' of ' + e.cap : e.value),
-          note,
-        ]
-          .filter(Boolean)
-          .join(', ')}
-        onClick={() => go('Energy')}
-      >
-        <span>
-          <b>
-            {e.live || !e.cap ? 'Energy' : 'Est. energy'}
-            {e.cap > 0 && e.current != null ? ' · ' + e.current + '/' + e.cap : ''}
-          </b>
-          <small>{note}</small>
-        </span>
-        <EnergyOrb e={e} mini />
-      </button>
-      <Balances saved={d.balances} />
     </div>
   )
 }
@@ -236,13 +241,15 @@ function Home({ d, go, ask, locked }) {
       'Gardening',
       g.plant?.stage || 'No scan',
       g.urgent ? 'Check now' : g.due ? 'Check in ' + wait(g.due) : 'Open garden',
-      () =>
-        ask(
-          'gardening',
-          null,
-          'Run gardening?',
-          'Check plants and tend the garden. This can spend energy.',
-        ),
+      g.action
+        ? () =>
+            ask(
+              'gardening',
+              null,
+              'Run gardening?',
+              'Check plants and tend the garden. This can spend energy.',
+            )
+        : null,
     ],
     [
       'Pets',
@@ -316,20 +323,22 @@ function Home({ d, go, ask, locked }) {
         </span>
         <ChevronRight size={17} />
       </button>
-      <button
-        className="exit"
-        disabled={locked || d.game !== 'client'}
-        onClick={() =>
-          ask(
-            'exit',
-            null,
-            'Save & Exit?',
-            'Save balances and close Wizard101 through the standard exit route.',
-          )
-        }
-      >
-        Save & Exit <LogOut size={16} />
-      </button>
+      {d.canExit && (
+        <button
+          className="exit"
+          disabled={locked}
+          onClick={() =>
+            ask(
+              'exit',
+              null,
+              'Save & Exit?',
+              'Save balances and close Wizard101 through the standard exit route.',
+            )
+          }
+        >
+          Save & Exit <LogOut size={16} />
+        </button>
+      )}
     </>
   )
 }
@@ -709,12 +718,14 @@ function Game({ d, ask, locked }) {
           Refreshes every three seconds while visible. Only the foreground game window can be viewed.
         </p>
       </Sheet>
-      <Run
-        disabled={locked || d.game !== 'client'}
-        onClick={() => ask('exit', null, 'Save & Exit?', 'Save your balances and close Wizard101.')}
-      >
-        Save & Exit
-      </Run>
+      {d.canExit && (
+        <Run
+          disabled={locked}
+          onClick={() => ask('exit', null, 'Save & Exit?', 'Save your balances and close Wizard101.')}
+        >
+          Save & Exit
+        </Run>
+      )}
       <h2>Equipment sets</h2>
       <Sheet>
         {d.gear.map((s, i) => (
@@ -912,6 +923,7 @@ function Screen({ page, ...props }) {
 function App() {
   const [d, set] = useState(null),
     [page, change] = useState('Home'),
+    [direction, slide] = useState(1),
     [pending, request] = useState(null),
     [offline, fail] = useState(false),
     [pairing, unpaired] = useState(false),
@@ -922,6 +934,8 @@ function App() {
     refreshing = useRef(false),
     sending = useRef(false)
   const go = (name) => {
+    if (name !== page)
+      slide(tabs.indexOf(tabFor(name)) < tabs.indexOf(tabFor(page)) || name === tabFor(page) ? -1 : 1)
     change(name)
     window.scrollTo(0, 0)
   }
@@ -1021,8 +1035,7 @@ function App() {
         <Pair pair={(code) => submit(() => api('pair', { code }))} connecting={busy} error={error} />
       ) : !d ? (
         <div className="pair">
-          <Sigil />
-          <h1>Wizard Companion</h1>
+          <MoonTrail />
           <p>
             {offline
               ? 'Check that your PC is awake and phone access is enabled.'
@@ -1034,24 +1047,37 @@ function App() {
         </div>
       ) : (
         <>
-          <header>
+          <header className={page === 'Home' ? 'mast' : undefined}>
             {page === 'Home' ? (
               <>
-                <Sigil />
-                <b>Wizard Companion</b>
+                <div>
+                  <h1>Overview</h1>
+                  <time className="dateline">
+                    {new Date().toLocaleDateString([], {
+                      weekday: 'long',
+                      month: 'long',
+                      day: 'numeric',
+                    })}
+                  </time>
+                </div>
+                <MoonTrail />
               </>
             ) : (
               <>
                 <button aria-label="Back home" onClick={() => go('Home')}>
                   <ChevronLeft size={22} />
                 </button>
-                <h1>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
+                <h1 key={page}>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
               </>
             )}
 
             <small className={offline ? 'lost' : 'online'}>{offline ? 'Offline' : 'Connected'}</small>
           </header>
-          <main className={page === 'Home' ? 'overview' : undefined}>
+          <main
+            key={page}
+            style={{ '--direction': direction }}
+            className={page === 'Home' ? 'overview' : undefined}
+          >
             {offline ? (
               <button className="warning" onClick={refresh}>
                 <WifiOff /> Offline · Last known state · Retry
@@ -1088,21 +1114,18 @@ function App() {
             ) : d.blocked ? (
               <p className="warning">{d.blocked}</p>
             ) : null}
-            <Screen key={page} {...{ page, d, go, locked, ask, alerts, light, theme }} />
+            <Screen {...{ page, d, go, locked, ask, alerts, light, theme }} />
           </main>
-          <nav>
-            {Object.entries(tabs).map(([name, Icon]) => (
+          <nav aria-label="Main">
+            {tabs.map((name) => (
               <button
                 key={name}
+                aria-label={name}
                 onClick={() => go(name)}
-                aria-current={
-                  (page === 'Energy' ? 'Settings' : page in tabs ? page : 'Home') === name
-                    ? 'page'
-                    : undefined
-                }
+                aria-current={tabFor(page) === name ? 'page' : undefined}
               >
-                <Icon size={22} />
-                {name}
+                <DockIcon name={name} />
+                <span>{name}</span>
               </button>
             ))}
           </nav>

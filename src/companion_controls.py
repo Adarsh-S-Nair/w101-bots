@@ -113,7 +113,7 @@ class Controls(QObject):
         return (job, id(w.process), id(w.pets.library.worker), w.schedule.run, w.schedule.due,
                 w.schedule.enabled, w.schedule.quit_after_auto, w.settings["farming"],
                 w.pets.original, w.reward_request, w.confirm.isVisible(), w.energy.state.rate,
-                w.energy.state.reserve, w.energy.state.plants)
+                w.energy.state.reserve, w.energy.state.plants, w.observer.world_session)
 
     def state(self):
         w = self.w
@@ -143,12 +143,13 @@ class Controls(QObject):
         garden = w.dashboard.rows["Gardening"]
         game = w.observer.kind or detect_game().kind
         return dict(ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
+                    canExit=not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
                     prompt=w.confirm.text() if job == "Trivia" and w.confirm.isVisible() else "",
                     energy=energy, balances=asdict(w.energy.last_exit) if w.energy.last_exit else None,
                     garden=dict(plant=asdict(plant) if plant else None, auto=w.schedule.enabled,
                                 reason=w.schedule.reason, quit=w.schedule.quit_after_auto,
-                                warning=bool(w.scan_warning), due=garden.deadline,
+                                warning=bool(w.scan_warning), due=garden.deadline, action=w.dashboard.garden_action,
                                 label=garden.caption.text(), urgent=garden.tone == "warning",
                                 progress=garden.meter.fraction),
                     trivia=dict(done=len(recent.completed), total=recent.total or DAILY_LIMIT,
@@ -227,12 +228,15 @@ class Controls(QObject):
             w.select("Trivia")
             w.toggle_run()
             return
-        game = detect_game().kind
+        session = detect_game()
+        game = session.kind
         if game in ("unknown", "multiple"):
             raise Unavailable("Check the open Wizard101 windows first.")
         if name in ("exit", "scan", "kiosk", "gear") and game != "client":
             raise Unavailable("Open Wizard101 first.")
         if name == "exit":
+            if session != w.observer.world_session:
+                raise Unavailable("Enter the world and show the energy orb first.")
             w.select("Home")
             w.save_exit()
         elif name in ("gardening", "farming"):

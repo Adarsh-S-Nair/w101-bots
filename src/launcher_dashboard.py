@@ -95,6 +95,10 @@ class Dashboard(QWidget):
             last = format_run_time(recent.last_reward_seconds)
             tile.display(count, f"Last run  {last}" if recent.last_reward_seconds else "Start a new batch")
 
+    @property
+    def garden_action(self):
+        return None if self.rows["Gardening"].deadline else "Check now"
+
     def refresh_garden(self, reading, schedule, scan_missed, now):
         tile = self.rows["Gardening"]
         due = schedule.due or next_visit(reading)

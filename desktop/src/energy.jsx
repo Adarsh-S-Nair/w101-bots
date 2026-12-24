@@ -1,6 +1,6 @@
 import React from 'react'
 import { ChevronDown, Hourglass, PawPrint, Sprout, Zap } from 'lucide-react'
-import { Countdown, date, prettyTime, Section, Dropdown, Dial } from './ui'
+import { Countdown, date, prettyTime, Section, Dropdown } from './ui'
 import { send } from './bridge'
 
 const set = (key, value) => send('energy', { [key]: value })
@@ -63,8 +63,8 @@ export function EnergyOrb({ e, mini = false }) {
           <i />
           <i />
         </div>
-        {value === null && <Zap />}
-        {value !== null && <b>{value}</b>}
+        {(mini || value === null) && <Zap />}
+        {!mini && value !== null && <b>{value}</b>}
       </div>
     </div>
   )
@@ -119,7 +119,7 @@ function EnergyLevel({ e }) {
 export function EnergyDial({ e, open }) {
   const message = e.warning || status(e)
   const known = e.current !== null && e.cap > 0
-  const detail = e.current !== null && !e.cap ? 'Set maximum energy' : message
+  const detail = status(e)
   const refill = e.fullAt ? 'Estimated full by ' + stamp(e.fullAt) : 'Energy full'
   const description = [message, known && refill].filter(Boolean).join(' · ')
   return (
@@ -129,23 +129,31 @@ export function EnergyDial({ e, open }) {
       aria-label="Energy planner"
       aria-description={amount(e) + ' · ' + description}
     >
-      <Dial />
       <EnergyOrb e={e} mini />
       <span className="dialHint">
-        <strong>
-          {!known ? (
-            'Energy'
-          ) : e.fullAt ? (
-            <>
-              Full in <Countdown compact end={e.fullAt} />
-            </>
+        <small>
+          Energy
+          {e.warning ? (
+            <span className="warning"> · Check settings</span>
+          ) : !e.enabled ? (
+            ' · Tracking off'
           ) : (
-            'Energy full'
+            known && (
+              <span>
+                {' '}
+                ·{' '}
+                {e.fullAt ? (
+                  <>
+                    Full in <Countdown compact end={e.fullAt} />
+                  </>
+                ) : (
+                  'Full'
+                )}
+              </span>
+            )
           )}
-        </strong>
-        <small className={e.warning ? 'warning' : ''}>
-          {e.warning || (!e.enabled ? 'Monitoring off' : known ? amount(e) + ' energy' : detail)}
         </small>
+        {e.current !== null ? <strong>{amount(e)}</strong> : <span>{detail}</span>}
       </span>
     </button>
   )

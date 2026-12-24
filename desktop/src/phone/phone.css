@@ -110,7 +110,7 @@ small,
   --spring: cubic-bezier(0.22, 1.45, 0.4, 1);
   --gutter: clamp(16px, 5.4vw, 32px);
   --width: 560px;
-  --bottom: calc(68px + env(safe-area-inset-bottom));
+  --bottom: calc(84px + env(safe-area-inset-bottom));
   position: relative;
   isolation: isolate;
   background: var(--base);
@@ -184,10 +184,23 @@ header {
   height: 68px;
   gap: 9px;
 }
-header b {
-  font-size: 15px;
-  letter-spacing: -0.2px;
-  font-weight: 800;
+header.mast {
+  height: auto;
+  position: relative;
+  padding: 24px 0 17px;
+}
+header.mast h1 {
+  font-size: clamp(28px, 8vw, 34px);
+}
+.mast .moonTrail {
+  position: absolute;
+  width: 29%;
+  top: 25px;
+  left: 41%;
+}
+.mast small {
+  align-self: flex-start;
+  margin-top: 9px;
 }
 .sigil {
   width: 27px;
@@ -243,38 +256,85 @@ main.overview {
 nav {
   position: fixed;
   z-index: 4;
-  inset: auto 0 0;
+  inset: auto 0 calc(12px + env(safe-area-inset-bottom));
   margin: auto;
-  max-width: var(--width);
-  background: var(--base);
-  border-top: 1px solid var(--edge);
-  padding-bottom: env(safe-area-inset-bottom);
+  width: min(91%, 392px);
+  padding: 6px;
+  border: 1px solid #493e2c;
+  border-radius: 40px;
+  background: #1b1a18;
+  box-shadow:
+    0 8px 28px #0009,
+    inset 0 1px #302e28;
+}
+.light nav {
+  background: #fff6e4;
+  border-color: #ccaa66;
+  box-shadow: 0 6px 20px #82552038;
 }
 nav button {
-  color: var(--muted);
-  flex: 1;
-  gap: 4px;
-  height: 67px;
-  flex-direction: column;
-  font-weight: 700;
-  font-size: 11px;
-  position: relative;
-}
-nav svg {
-  stroke-width: 1.7;
+  height: 48px;
+  flex: 1 0 0;
+  min-width: 0;
+  gap: 0;
+  border-radius: 30px;
+  font-weight: 800;
+  font-size: 14px;
+  transition:
+    flex-grow 0.36s var(--ease),
+    background-color 0.26s,
+    transform 0.26s var(--spring);
 }
 nav button[aria-current] {
-  color: var(--accent);
+  flex-grow: 1.85;
+  background: #392e1e;
+  color: #ffda94;
 }
-nav button[aria-current]::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  position: absolute;
-  top: -3.5px;
-  transform: rotate(45deg);
-  background: var(--accent);
-  box-shadow: 0 0 8px #ecb05570;
+.light nav button[aria-current] {
+  background: #f7dfac;
+  color: #633810;
+}
+nav button span {
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    max-width 0.36s var(--ease),
+    opacity 0.2s,
+    margin 0.36s var(--ease);
+}
+nav button[aria-current] span {
+  opacity: 1;
+  max-width: 70px;
+  margin-left: 7px;
+}
+nav button :is(.emblem, .journalArt) {
+  width: 32px;
+  height: 32px;
+  transition: transform 0.4s var(--spring);
+}
+nav button .journalArt {
+  width: 38px;
+}
+nav button[aria-current] > svg {
+  transform: scale(1.1);
+}
+nav button:active,
+.play:active,
+.power:active {
+  transform: scale(0.92);
+}
+@media (max-width: 360px) {
+  nav button {
+    font-size: 12px;
+  }
+  nav button[aria-current] {
+    flex-grow: 2;
+  }
+  nav button :is(.emblem, .journalArt) {
+    width: 28px;
+    height: 28px;
+  }
 }
 .rimSweep {
   display: none;
@@ -296,19 +356,45 @@ nav button[aria-current]::before {
   pointer-events: none;
 }
 .vista {
-  position: relative;
+  padding: 6px 0 18px;
+}
+.vista .resources {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 16px 8px;
-  padding: 14px 0 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
 }
-.vista .balances {
-  grid-column: 1 / -1;
+.vista .currency,
+.power {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  gap: 6px;
+  min-width: 0;
 }
-
-.vista h1 {
-  font-size: clamp(26px, 7.8vw, 34px);
+.vista .currency svg {
+  width: 44px;
+  height: 44px;
+}
+.power {
+  position: relative;
+  transition: transform 0.22s var(--spring);
+}
+.power .smallOrb {
+  --size: 42px;
+  margin-block: 1px;
+}
+.resources strong {
+  display: block;
+  font-size: clamp(13px, 4.1vw, 17px);
+  margin-top: 2px;
+}
+.resources small {
+  font-weight: 650;
+}
+.power .refill {
+  margin-top: -4px;
+  font-size: 11px;
+  color: var(--accent);
 }
 .dateline,
 .label,
@@ -324,33 +410,6 @@ nav button[aria-current]::before {
   display: block;
   margin-top: 5px;
   font-size: 10.5px;
-}
-.vista .moonTrail {
-  position: absolute;
-  left: 34%;
-  width: 27%;
-  top: -3px;
-}
-.power {
-  gap: 11px;
-  justify-self: end;
-  min-width: 0;
-  text-align: right;
-}
-.power span {
-  min-width: 0;
-}
-.power span b {
-  font-size: 13px;
-  font-weight: 800;
-}
-.power small {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-}
-.smallOrb {
-  --size: clamp(52px, 15.8vw, 70px);
 }
 .bots,
 .recent {
@@ -703,7 +762,7 @@ details summary {
   background: none;
 }
 .timeline .runHead[aria-expanded='true'] {
-  background: linear-gradient(90deg, transparent, var(--edge), transparent);
+  color: var(--accent);
 }
 .timeline .runHead small {
   font-size: 12px;
@@ -731,6 +790,9 @@ details summary {
   display: block;
   width: 76%;
   margin: 0 auto -25px;
+}
+.pair .moonTrail:has(+ p) {
+  margin-bottom: 10px;
 }
 .pair .sigil,
 .shade .sigil {
@@ -821,33 +883,71 @@ details summary {
     font-size: 15px;
   }
   .readout small,
-  .name small,
-  .power small {
+  .name small {
     font-size: 11.5px;
   }
-  .currency {
-    gap: 4px;
+  .mast .moonTrail {
+    width: 22%;
+    left: 44%;
   }
-  .currency svg {
-    width: 25px;
-    height: 25px;
-  }
-  .currency strong {
-    font-size: 13px;
-  }
-  .power {
-    gap: 7px;
-  }
-  .power span b {
-    font-size: 12px;
-  }
-  .vista .moonTrail {
-    width: 25%;
-    top: 0;
-    left: 35%;
+  .mast small {
+    font-size: 11px;
   }
   header {
     gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main {
+    animation: arrive 0.34s var(--ease) backwards;
+  }
+  .bot,
+  .recent,
+  header h1,
+  .runDetails,
+  .shade section {
+    animation: rise 0.36s var(--ease) backwards;
+  }
+  .bot:nth-child(2) {
+    animation-delay: 40ms;
+  }
+  .bot:nth-child(3) {
+    animation-delay: 75ms;
+  }
+  .bot:nth-child(4) {
+    animation-delay: 110ms;
+  }
+  .recent {
+    animation-delay: 145ms;
+  }
+  .shade {
+    animation: fade 0.18s backwards;
+  }
+  .openBot:active .emblem,
+  .recent:active .journalArt {
+    transform: scale(0.9) rotate(-5deg);
+  }
+  .openBot .emblem,
+  .recent .journalArt,
+  .play {
+    transition: transform 0.22s var(--spring);
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--direction) * 12px));
+  }
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

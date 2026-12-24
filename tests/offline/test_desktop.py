@@ -140,7 +140,9 @@ class DesktopTests(unittest.TestCase):
         gui.ClientToScreen.return_value = (0, 0)
         gui.GetClientRect.return_value = (0, 0, 1920, 1080)
         def pixel(frame):
-            return int(frame.capture((0, 0, 1, 1))[0, 0, 0])
+            from src.utils.energy_reader import regions
+            _, rect = next(regions(frame.width, frame.height))
+            return int(frame.capture(rect)[0, 0, 0])
         with patch.dict("sys.modules", win32gui=gui), \
                 patch("src.utils.game_capture.game_area", return_value=(0, 0, 1920, 1080)), \
                 patch("src.utils.game_capture._grab", side_effect=lambda *_: np.ones((1, 1, 3), np.uint8)) as grab, \
@@ -150,7 +152,7 @@ class DesktopTests(unittest.TestCase):
             self.wait_for(lambda: w.energy.pending and lib.watch.reader)
             self.assertIs(energy.call_args.args[0], pets.call_args.args[0])
             self.assertEqual((lookup.call_count, grab.call_count), (1, 1))
-            self.wait_for(lambda: grab.call_count == 2)
+            self.wait_for(lambda: pets.call_count == 2 and grab.call_count == 2)
             self.assertEqual((lookup.call_count, energy.call_count, pets.call_count), (2, 1, 2))
             observer.stop()
 
@@ -369,6 +371,30 @@ class DesktopTests(unittest.TestCase):
         self.command("petAuto", True)
         self.assertFalse(watch.disabled.exists())
 
+    def test_exit_presence_requires_hud_and_expires_on_switch_or_timeout(self):
+        from src.launcher_observer import _observe
+        from src.utils.game_session import GameSession
+        frame = Mock(width=1920, height=1080, session=GameSession("client", 42))
+        observer = self.window.observer
+        with patch("src.launcher_observer.observe_window", return_value=("focused", frame)) as probe, \
+                patch("src.utils.energy_reader.energy_patch", return_value=object()) as hud, \
+                patch("src.launcher_observer.passive_client", return_value=frame.session) as client:
+            observer.world = _observe(None)[2]
+            self.assertEqual(observer.world_session, frame.session)
+            self.assertFalse(self.bridge.snapshot()["home"]["canExit"])
+            self.window.dashboard.rows["Farming"].session = "client"
+            self.assertTrue(self.bridge.snapshot()["home"]["canExit"])
+            probe.return_value = ("background", None)
+            observer.world = _observe(observer.world)[2]
+            self.assertEqual(observer.world_session, frame.session)
+            client.return_value = GameSession("client", 44)
+            self.assertIsNone(_observe(observer.world)[2])
+            observer.world = (frame.session, time.monotonic() - 31)
+            self.assertIsNone(observer.world_session)
+            probe.return_value = ("focused", frame)
+            hud.return_value = None
+            self.assertIsNone(_observe(observer.world)[2])
+
     def test_save_exit_persists_before_quit_and_blocks_duplicate_launch(self):
         from src.utils.character_stats import Balances
         from src.utils.game_session import GameSession
@@ -390,6 +416,9 @@ class DesktopTests(unittest.TestCase):
             self.command("saveExit")
             self.assertIsNone(w.process)
             with patch("launcher.detect_game", return_value=GameSession("client", 42)):
+                self.command("saveExit")
+                self.assertIsNone(w.process)
+                w.observer.world = (GameSession("client", 42), time.monotonic())
                 self.command("saveExit")
                 self.command("saveExit")
                 self.wait_for(lambda: w.process is None)

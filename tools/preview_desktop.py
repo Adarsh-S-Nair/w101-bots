@@ -13,6 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from launcher import Launcher
+from src.energy import Energy, Gear
 from src.garden_status import PlantReading
 from src.launcher import default_settings
 from src.trivia_history import Recent
@@ -42,6 +43,8 @@ def render(app, folder, theme, hover=False):
             patch("src.launcher_pets.save_builds",side_effect=AssertionError("No writes in preview")):
         w = Launcher()
         w.energy.last_exit = Balances(114, 150, 145530, 525000, 8230, int(time.time()))
+        w.energy.gear = Gear(regular=150)
+        w.energy.state = Energy(rate=600).observe(114, int(time.time()))
         w.setAttribute(Qt.WA_DontShowOnScreen)
         w.enable_desktop()
         w.show()
@@ -121,13 +124,13 @@ def render(app, folder, theme, hover=False):
         web.page().runJavaScript("""(() => {
             const home = document.querySelector('.home')
             const bounds = selector => home.querySelector(selector).getBoundingClientRect()
-            const balances = bounds('.hero .balances')
+            const balances = bounds('.hero .resources')
             const activity = bounds('.activityLink')
-            const exit = bounds('.exitBar')
+            const [gold, crowns] = [...home.querySelectorAll('.balances .currency')].map(el => el.getBoundingClientRect())
             return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
                 bounds('.eyebrow').bottom <= balances.top && balances.bottom <= bounds('.overview').top &&
-                balances.right <= bounds('.energyDial').left &&
-                activity.right <= exit.left && Math.max(activity.bottom, exit.bottom) <= innerHeight
+                bounds('.energyDial').right <= gold.left && gold.right <= crowns.left &&
+                !home.querySelector('.exitBar') && activity.bottom <= innerHeight
         })()""", layout.append)
         QTest.qWait(150)
         assert layout == [True], "Home balances and footer actions must fit without overlap"

@@ -52,6 +52,13 @@ def _number(image):
 
 
 def playing(frame):
+    patch = energy_patch(frame)
+    if patch is not None:
+        return _number(patch)
+
+
+def energy_patch(frame):
+    """Locate the in-world health, mana and energy cluster without running OCR."""
     # Energy sits directly below health, to the left of mana. Estimate the
     # HUD scale from the digit height, independently of the window size.
     mask = cv2.inRange(frame, (0, 228, 228), (60, 255, 255))
@@ -79,8 +86,8 @@ def playing(frame):
                     (patch[:, :, channel] > (r if channel == 0 else b)+45)).mean() > .13
 
         if orb(-.35, -3.1, 2) and orb(3.4, -1, 0):
-            return _number(frame[round(cy-.72*h):round(cy+.72*h),
-                                 round(cx-1.41*h):round(cx+1.41*h)])
+            return frame[round(cy-.72*h):round(cy+.72*h),
+                         round(cx-1.41*h):round(cx+1.41*h)]
 
 
 def gardening(frame):

@@ -141,8 +141,7 @@ def home_action(w, name, energy):
         if w.recent is not None and not w.recent.full:
             return "Resume" if w.recent.completed else "Run Trivia"
     elif name == "Gardening":
-        if not w.dashboard.rows[name].deadline:
-            return "Check now"
+        return w.dashboard.garden_action
     elif name == "Farming":
         mode = w.settings["farming"]
         session = w.dashboard.rows[name].session
@@ -159,6 +158,7 @@ def home_action(w, name, energy):
 
 def home_state(w):
     result = {"energy": w.energy.snapshot(),
+              "canExit": w.dashboard.rows["Farming"].session == "client" and w.observer.world_session is not None,
               "lastExit": asdict(w.energy.last_exit) if w.energy.last_exit else None}
     for name, row in w.dashboard.rows.items():
         data = dict(status=row.status.text(), value=row.value.text(),
