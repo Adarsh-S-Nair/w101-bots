@@ -655,7 +655,7 @@ class GardeningAutomation(AutomationBase):
 
     def _save_scan(self, reading) -> ActionResult:
         try:
-            save_reading(reading)
+            reading = save_reading(reading)
         except OSError:
             logger.warning("Garden scan storage")
             return ActionResult.failure_result("Could not save plant status")

@@ -7,7 +7,7 @@ from PySide6.QtCore import QAbstractAnimation, Qt, QRectF, QEasingCurve, QTimer,
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from src.garden_status import (CHECK_BUFFER_MINUTES, ITEMS, GrowthEstimate, daily_mature_check,
+from src.garden_status import (CHECK_BUFFER_MINUTES, ITEMS, GrowthEstimate, mature_check_at,
                                growth_estimate, stage_check_at)
 from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
@@ -441,13 +441,13 @@ class GardenPanel(QWidget):
             label = "Rescan for timing"
         elif self.tone != "success":
             label = "Verify needs and pests first"
-        elif daily_mature_check(reading.stage, self.estimate.hours):
+        elif mature_check_at(reading.observed_at, self.estimate.hours, reading.stage, reading.mature_since):
             if now >= self.check_at:
                 label = "Now · Check Mature plants"
             else:
                 label, detail = check_time(self.check_at, now)
                 detail = f"Mature care {detail}"
-            tip = "Check needs, pests and regular harvests 24 hours after the last Mature scan."
+            tip = "Check needs, pests and regular harvests once, 24 hours after the first Mature scan."
         elif now >= self.check_at:
             label = f"Now · Check for {self.estimate.next_stage}"
         else:
@@ -540,7 +540,8 @@ class GardenPanel(QWidget):
                     and not reading.condition):
                 self.deadline = reading.observed_at + estimate.hours * 3600
                 self.elder_deadline = reading.observed_at + estimate.elder_hours * 3600
-                self.check_at = stage_check_at(reading.observed_at, estimate.hours, reading.stage)
+                self.check_at = stage_check_at(reading.observed_at, estimate.hours, reading.stage,
+                                               reading.mature_since)
             summary, self.tone = health_summary(reading)
             self.health.setText(summary)
             self.health.setWordWrap(self.health.fontMetrics().horizontalAdvance(summary) > 232)

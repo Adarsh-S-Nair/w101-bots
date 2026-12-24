@@ -5,7 +5,7 @@ import json
 import re
 
 from src.energy import STAGES, training_rounds
-from src.garden_status import MATURE_INTERVAL_HOURS, growth_estimate, stage_check_at
+from src.garden_status import growth_estimate, mature_check_at, stage_check_at
 
 
 @lru_cache(maxsize=4)
@@ -95,30 +95,30 @@ def _visits(e, reading):
     when = e["due"]
     replant = e["gardenAction"] == "replant"
     yield int(when), e["reserve"], replant
-    if not replant:
-        # A healthy Seedling's free Young check has already been skipped by Energy.forecast.
-        if reading.stage == "Mature":
-            elder = stage_check_at(reading.observed_at, mature * (1 - reading.progress / 100))
-        else:
-            elder = stage_check_at(when, mature)
-    interval = MATURE_INTERVAL_HOURS * 3600
+    # The first paid visit for a Mature plant is already the one follow-up
+    # or the replant. Earlier stages first pay at the transition to Mature.
+    if not replant and reading.stage == "Mature":
+        when = stage_check_at(reading.observed_at, mature * (1 - reading.progress / 100))
+        replant = True
+        yield int(when), e["plants"] * e["perSeed"], True
     # Bound the simulation even when a garden consumes all available regeneration.
-    for _ in range(96):
+    for _ in range(32):
         if replant:
             when = stage_check_at(stage_check_at(when, seedling), young)
-            elder = stage_check_at(when, mature)
-            replant = False
-        else:
-            when = min(when + interval, elder)
-            replant = when == elder
-        yield int(when), e["plants"] * e["perSeed"] if replant else e["careBudget"], replant
+            yield int(when), e["careBudget"], False
+        follow_up = mature_check_at(when, mature, "Mature")
+        if follow_up:
+            yield int(follow_up), e["careBudget"], False
+        when = stage_check_at(when, mature)
+        yield int(when), e["plants"] * e["perSeed"], True
+        replant = True
 
 
 def _timeline(e, now, rounds, visits):
     """Train as energy becomes available, leaving enough for each upcoming visit."""
     rate, cap, balance = e["rate"], e["cap"], e["current"]
     tick = now if balance == cap else e["anchor"] + (balance - e["value"]) * rate
-    # A replant shortly after a daily check can require saving extra at that check.
+    # A replant shortly after a care visit can require saving extra at that visit.
     required = [cost for _, cost, _ in visits]
     for i in range(len(visits) - 2, -1, -1):
         ticks = (visits[i+1][0] - visits[i][0]) // rate

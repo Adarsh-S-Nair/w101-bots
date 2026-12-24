@@ -45,7 +45,7 @@ class GardenScheduleTests(unittest.TestCase):
         self.assertEqual(status["execution_stats"]["successful_executions"], 1)
         self.assertEqual(path.read_bytes(), original)
 
-    def test_mature_visit_is_daily_without_overwriting_elder_estimate(self):
+    def test_single_mature_follow_up_then_elder(self):
         observed = datetime.now()
         run = self.tracker.start_execution()
         plant = dict(current_stage="mature", next_stage="elder", progress=2,
@@ -54,6 +54,12 @@ class GardenScheduleTests(unittest.TestCase):
         self.tracker.reload_tracking_data()
         self.assertEqual(self.tracker.get_next_run_time(), datetime.fromtimestamp(observed.timestamp()+86400))
         self.assertEqual(self.tracker.tracking_data["last_execution"]["time_to_next"]["hours"], 69.95)
+        run = self.tracker.start_execution()
+        plant.update(mature_since=observed.timestamp(), observed_at=observed.timestamp()+86500,
+                     time_to_next_hours=45)
+        self.tracker.complete_execution(run["execution_id"], plant_data=plant)
+        self.assertEqual(self.tracker.get_next_run_time(),
+                         datetime.fromtimestamp(plant["observed_at"] + 45.5*3600))
 
     def test_review_succeeds_without_overwriting_visit_or_schedule(self):
         run = self.tracker.start_execution()

@@ -10,7 +10,7 @@ from unittest.mock import patch
 from src.energy import Energy, garden_action
 from src.garden_auto import next_visit
 from src.garden_status import PlantReading
-from src.training_forecast import milestones, recent_gains, save_gains
+from src.training_forecast import _visits, milestones, recent_gains, save_gains
 
 
 LUCKY = SimpleNamespace(name="Princess Lucky", body="Enchanted Armament", age="Epic", xp=1564, xp_max=2125)
@@ -42,14 +42,32 @@ class ForecastTests(unittest.TestCase):
             self.assertEqual((eta["garden"], eta["at"]), (0, now+10*rate))
             self.assertIsNone(eta["average"])
 
-    def test_repeated_cycles_charge_replants_and_each_mature_visit(self):
+    def test_one_follow_up_between_mature_and_replant_each_cycle(self):
+        for reading in (GARDEN, replace(GARDEN, mature_since=100000-86400, progress=36)):
+            e = Energy().forecast(next_visit(reading), action=garden_action(reading), reading=reading)
+            visits = list(_visits(e, reading))
+            self.assertEqual(visits[0][0], int(next_visit(reading)))
+            costs = [cost for _, cost, _ in visits]
+            if not reading.mature_since:
+                self.assertEqual(costs.pop(0), 40)
+            self.assertEqual(costs[:7], [138, 40, 40, 138, 40, 40, 138])
+
+    def test_epic_to_mega_finishes_before_second_replant(self):
         state = Energy(cap=218, rate=600).observe(0, 100000)
         pet = SimpleNamespace(**{**vars(LUCKY), "xp": 0})
         e = state.forecast(next_visit(GARDEN), pet, now=100000, action=garden_action(GARDEN), reading=GARDEN)
         eta = milestones(e, GARDEN, pet, 100000, (40,))["Mega"]
-        self.assertGreaterEqual(eta["replants"], 2)
-        self.assertEqual(eta["garden"], 138*eta["replants"] + 40*(eta["visits"]-eta["replants"]))
+        self.assertEqual((eta["replants"], eta["visits"], eta["garden"]), (1, 4, 138 + 3*40))
         self.assertEqual(eta["at"], 100000 + (540 + eta["garden"])*600)
+
+    def test_ancient_to_mega_budgets_two_replants(self):
+        state = Energy(cap=218, rate=600).observe(0, 100000)
+        pet = SimpleNamespace(**{**vars(LUCKY), "age": "Ancient", "xp": 0, "xp_max": 1050})
+        e = state.forecast(next_visit(GARDEN), pet, now=100000, action=garden_action(GARDEN),
+                           reading=GARDEN, target="Mega")
+        eta = milestones(e, GARDEN, pet, 100000, (40,))["Mega"]
+        self.assertEqual((eta["replants"], eta["visits"], eta["garden"]), (2, 7, 2*138 + 5*40))
+        self.assertEqual(eta["at"], 100000 + (746 + eta["garden"])*600)
 
     def test_full_orb_restarts_clock_and_next_age_precedes_guide_goal(self):
         pet = SimpleNamespace(name="Test", age="Baby", xp=85, xp_max=125)

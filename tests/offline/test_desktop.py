@@ -1035,7 +1035,7 @@ class DesktopTests(unittest.TestCase):
             self.command("reading", 1)
             self.assertNotIn("energy", self.bridge.snapshot()["garden"])
 
-    def test_home_and_gardening_share_daily_mature_care_deadline(self):
+    def test_home_and_gardening_share_mature_care_and_replant_deadlines(self):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
         now = int(time.time())
@@ -1052,6 +1052,17 @@ class DesktopTests(unittest.TestCase):
             for forecast in (home, garden["energy"]):
                 self.assertEqual(forecast["due"], now + 86400)
                 self.assertEqual((forecast["gardenAction"], forecast["reserve"]), ("care", 40))
+        checked = PlantReading(now, "Mature", progress=36, mature_since=now-86400,
+                               needs=("None currently",), pests="None currently")
+        with patch("launcher.readings", return_value=[checked]):
+            self.command("select", "Home")
+            home = self.bridge.snapshot()["home"]["energy"]
+            self.command("select", "Gardening")
+            garden = self.bridge.snapshot()["garden"]
+            self.assertNotIn("Mature care", garden["until"])
+            for forecast in (home, garden["energy"]):
+                self.assertAlmostEqual(forecast["due"], now + (216*.64 + .5)*3600)
+                self.assertEqual((forecast["gardenAction"], forecast["reserve"]), ("replant", 138))
 
     def test_home_and_guide_share_training_allowance_and_follow_new_care_alert(self):
         from src.energy import Energy, Gear

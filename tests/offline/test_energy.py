@@ -146,7 +146,7 @@ class PlannerTests(unittest.TestCase):
         self.assertIsNone(garden_action(replace(clear, progress=None)))
         self.assertIsNone(garden_action(replace(clear, pests=None)))
 
-    def test_daily_mature_care_protects_40_by_visit_including_regeneration(self):
+    def test_mature_follow_up_protects_40_by_visit_including_regeneration(self):
         clear = PlantReading(1000, "Mature", progress=2, needs=("None currently",),
                              pests="None currently")
         due = next_visit(clear)

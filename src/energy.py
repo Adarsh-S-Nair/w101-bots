@@ -5,7 +5,7 @@ import json
 import math
 import time
 
-from src.garden_status import daily_mature_check, growth_estimate, stage_check_at
+from src.garden_status import growth_estimate, mature_check_at, stage_check_at
 
 
 SNACKS = (40, 45, 50)
@@ -36,11 +36,12 @@ def _mature_action(reading):
         return None
     if hours is None:
         return None
-    return "care" if daily_mature_check(reading.stage, hours) else "replant"
+    follow_up = mature_check_at(reading.observed_at, hours, reading.stage, reading.mature_since)
+    return "care" if follow_up else "replant"
 
 
 def garden_action(reading, missed=False):
-    """Reserve care for daily Mature visits and replanting for the Elder visit."""
+    """Reserve care for the Mature follow-up and replanting for the Elder visit."""
     if not reading or missed or reading.condition in ("Wilting", "Dead"):
         return None
     if reading.stage == "Elder":

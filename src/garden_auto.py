@@ -56,7 +56,7 @@ def next_visit(reading):
     except (ImportError, OSError, KeyError, AttributeError, ValueError, TypeError):
         return None
     if hours and hours > 0:
-        return stage_check_at(reading.observed_at, hours, reading.stage)
+        return stage_check_at(reading.observed_at, hours, reading.stage, reading.mature_since)
     return None
 
 
@@ -125,12 +125,12 @@ class GardenAuto:
         self.record("auto." + self.reason, due=local_time(self.due) if self.due else None)
 
     def refresh_mature_visit(self, reading):
-        """Bring an older Elder-only plan forward without reviving a paused or missed run."""
+        """Reconcile a future visit with the cycle history without reviving a missed run."""
         if (self.reason != "armed" or not self.due or not reading or reading.stage != "Mature"
                 or reading.observed_at != self.observed):
             return
         due = next_visit(reading)
-        if due and time.time() < due < self.due:
+        if due and due != self.due and time.time() < min(due, self.due):
             self.set_plan(True, reading)
 
     def set_quit_after_auto(self, enabled):

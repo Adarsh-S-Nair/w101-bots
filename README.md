@@ -91,7 +91,7 @@ gear. The rate starts at 7m 30s per point. Switch to 10m when membership ends.
 
 Forecasts assume no spending after the last reading. The lightning bolt next to
 the Gardening timer shows the planned energy cost. Gardening and the energy
-orb show the projected balance or shortfall. Daily Mature checks use the care
+orb show the projected balance or shortfall. The one-day Mature check uses the care
 budget (40 by default). When the next visit is the Elder check or harvest,
 the planner reserves 2 energy per seed (138 for 69 Couch Potatoes).
 For a care alert with complete needs and pest information, the planner estimates
@@ -143,7 +143,7 @@ assuming no spending. Click it to see the Guide's training cost and finish estim
 When the cost exceeds the orb maximum, the countdown estimates the earliest
 finish across refills. Train before the orb fills to keep regeneration going.
 The forecast assumes current plant likes and growth rates continue, budgets
-each Mature visit and replant, and recalculates after new readings. If a
+care at Mature, one follow-up and replanting each cycle. It recalculates after new readings. If a
 garden deadline cannot be covered, the Guide withholds the estimate.
 
 Open **Trivia** and select **History**. The top arrows
@@ -803,10 +803,12 @@ ordered by potential time savings while active. Expand the list for any
 dislikes you can remove. Only observed effects count toward the timers.
 
 **Next check** gives the suggested return time in your local time zone.
-After a healthy Mature scan, the next visit is in 24 hours or at the
-buffered Elder check, whichever comes first. Each daily visit checks needs,
-pests and regular harvests. A fresh reading updates both the Elder estimate
-and the next visit. Only stage checks include a 30-minute cushion
+The first Mature scan starts a single 24-hour timer for needs, pests and
+regular harvests. Earlier rescans keep that deadline. If the estimated Elder
+check comes first, the launcher skips the extra visit. After a healthy scan
+at or beyond the 24-hour mark, the next visit is the estimated Elder check.
+This follows a [player-reported workaround](https://www.reddit.com/r/Wizard101/comments/1mswlk5/)
+for plots that stall after reaching Mature. Only stage checks include a 30-minute cushion
 to reduce the chance of arriving early. For example, with 8h 48m left
 until Mature, the suggested visit is in 9h 18m. Return then, check for
 new needs and pests, and clear them before leaving. The launcher flags

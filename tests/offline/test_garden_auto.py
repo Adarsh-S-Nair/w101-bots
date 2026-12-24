@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from src.garden_auto import GardenAuto, next_visit
-from src.garden_status import PlantReading
+from src.garden_status import LIMIT, PlantReading, readings, save_reading
 from src.launcher_activity import parse_event
 from src.utils.game_session import guard_scheduled_input
 
@@ -52,22 +52,49 @@ class AutomaticVisits(unittest.TestCase):
         self.assertFalse(GardenAuto(self.folder).enabled)
 
     @patch("time.time", return_value=1100)
-    def test_daily_mature_visit_repeats_from_fresh_scan_then_switches_to_elder(self, clock):
+    def test_mature_follow_up_is_anchored_once_then_switches_to_elder(self, clock):
         plan = GardenAuto(self.folder)
-        mature = replace(self.sample, stage="Mature", progress=2)
+        path = self.folder / "garden.json"
+        mature = save_reading(replace(self.sample, stage="Mature", progress=2), path)
         plan.set_plan(True, mature)
         self.assertEqual(plan.due, 1000 + 86400)
-        for progress in (3, 95):
-            clock.return_value = plan.due
-            self.assertTrue(plan.begin(True))
-            clock.return_value += 60
-            fresh = replace(mature, observed_at=clock.return_value, progress=progress)
-            plan.end("Completed", fresh)
-            interval = 86400 if progress == 3 else (216 * .05 + .5) * 3600
-            self.assertAlmostEqual(GardenAuto(self.folder).due, fresh.observed_at + interval)
+        for i in range(LIMIT + 2):
+            clock.return_value += 600
+            save_reading(replace(mature, observed_at=clock.return_value), path)
+        self.assertEqual(next_visit(readings(path)[0]), plan.due)
+        clock.return_value = plan.due
+        self.assertTrue(plan.begin(True))
+        fresh = save_reading(replace(mature, observed_at=clock.return_value, progress=36), path)
+        plan.end("Completed", fresh)
+        elder = fresh.observed_at + (216 * .64 + .5) * 3600
+        self.assertAlmostEqual(GardenAuto(self.folder).due, elder)
+        self.assertAlmostEqual(next_visit(readings(path)[0]), elder)
+        self.assertIsNone(next_visit(replace(fresh, pests="Present")))
+        save_reading(replace(self.sample, stage="Seedling", observed_at=clock.return_value), path)
+        new = save_reading(replace(mature, observed_at=clock.return_value), path)
+        self.assertEqual(next_visit(new), clock.return_value + 86400)
+
+    @patch("time.time", return_value=90000)
+    def test_existing_daily_schedule_moves_to_elder_only_if_still_armed_and_future(self, clock):
+        path = self.folder / "garden.json"
+        path.write_text(json.dumps([dict(vars(self.sample), observed_at=t, stage="Mature")
+                                    for t in (89000, 1000)]))
+        latest = readings(path)[0]
+        self.assertEqual(latest.mature_since, 1000)
+        plan = GardenAuto(self.folder)
+        plan.set_plan(True, replace(latest, mature_since=None))
+        old = plan.due
+        self.assertEqual(old, 89000 + 86400)
+        plan.refresh_mature_visit(latest)
+        self.assertGreater(GardenAuto(self.folder).due, old)
+        self.assertEqual(plan.due, next_visit(latest))
+        plan.due = old
+        clock.return_value = old + 1
+        plan.refresh_mature_visit(latest)
+        self.assertEqual(plan.due, old)
 
     @patch("time.time", return_value=1100)
-    def test_upgrade_only_shortens_matching_future_armed_mature_visit(self, clock):
+    def test_upgrade_only_changes_matching_future_armed_mature_visit(self, clock):
         mature = replace(self.sample, stage="Mature", progress=2)
         plan = GardenAuto(self.folder)
         plan.set_plan(True, mature)

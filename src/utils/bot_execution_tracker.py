@@ -374,7 +374,8 @@ class GardeningBotTracker(BotExecutionTracker):
             next_run_time = end_time + timedelta(hours=1)
         else:
             observed_at = plant_info.get("observed_at") or end_time.timestamp()
-            next_run_time = datetime.fromtimestamp(stage_check_at(observed_at, time_to_next_hours, current_stage))
+            next_run_time = datetime.fromtimestamp(stage_check_at(
+                observed_at, time_to_next_hours, current_stage, plant_info.get("mature_since")))
         modifiers = plant_info.get("modifiers", {})
         likes_seen = list(plant_info.get("likes", modifiers.keys()))
 

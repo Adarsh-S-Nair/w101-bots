@@ -314,7 +314,8 @@ class GardenRunTests(unittest.TestCase):
                         close_gardening_menu=Mock(),
                         OcrUnavailable=OcrUnavailable,
                         hovered_plant=Mock(), game_area=Mock(return_value=(30, 50, 1200, 800)),
-                        save_reading=Mock(), garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
+                        save_reading=Mock(side_effect=lambda reading: reading),
+                        garden_menu_open=Mock(return_value=False), growth_estimate=growth_estimate,
                         ScanStats=ScanStats, hover_points=hover_points, find_seedling=Mock(return_value=None))
         exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), "exec"), self.env)
         self.bot = self.env["GardeningAutomation"]()

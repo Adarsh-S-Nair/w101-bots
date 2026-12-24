@@ -1,5 +1,5 @@
 """Only structured observations of a single hovered plant may reach the launcher."""
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 import math
 import os
@@ -14,22 +14,24 @@ ITEMS = ("This house", "King Parsley", "Ultra King Parsley", "Litter", "Sandwich
 NEEDS = ("Water", "Music", "Sun", "Pollination", "Magic", "None currently")
 LIMIT = 12
 CHECK_BUFFER_MINUTES = 30
-MATURE_INTERVAL_HOURS = 24
+MATURE_CHECK_DELAY = 24 * 3600
 
 
-def daily_mature_check(stage, hours):
-    """Prefer an earlier Elder visit when its buffered estimate is within a day."""
-    return (stage in ("Mature", "mature") and hours is not None
-            and hours + CHECK_BUFFER_MINUTES / 60 > MATURE_INTERVAL_HOURS)
+def mature_check_at(observed_at, hours, stage, mature_since=None):
+    """One follow-up per cycle. Only a new scan can satisfy it, never elapsed wall time."""
+    if stage in ("Mature", "mature") and hours is not None and hours > 0:
+        follow_up = (mature_since or observed_at) + MATURE_CHECK_DELAY
+        if observed_at < follow_up < observed_at + hours * 3600 + CHECK_BUFFER_MINUTES * 60:
+            return follow_up
+    return None
 
 
-def stage_check_at(observed_at, hours, stage=None):
+def stage_check_at(observed_at, hours, stage=None, mature_since=None):
     """Anchor visits to the scan. Only stage transitions need a rounding buffer."""
-    if daily_mature_check(stage, hours):
-        return observed_at + MATURE_INTERVAL_HOURS * 3600
     if hours <= 0:
         return observed_at
-    return observed_at + hours * 3600 + CHECK_BUFFER_MINUTES * 60
+    return (mature_check_at(observed_at, hours, stage, mature_since)
+            or observed_at + hours * 3600 + CHECK_BUFFER_MINUTES * 60)
 
 
 @dataclass(frozen=True)
@@ -43,10 +45,14 @@ class PlantReading:
     pests: Optional[str] = None
     progress: Optional[int] = None
     source: str = "game"
+    mature_since: Optional[float] = None
 
     def __post_init__(self):
         if not 0 < self.observed_at <= time.time() + 60:
             raise ValueError("Invalid timestamp")
+        if self.mature_since is not None and (type(self.mature_since) not in (float, int)
+                                              or not 0 < self.mature_since <= self.observed_at):
+            raise ValueError("Invalid first Mature scan")
         if self.stage not in (*STAGES, None) or self.condition not in (*CONDITIONS, None):
             raise ValueError("Invalid plant state")
         if self.source not in ("game", "image") or self.pests not in (None, "None currently", "Present"):
@@ -142,6 +148,16 @@ def history_path():
     return Path(os.environ["LOCALAPPDATA"]) / "W101 Bot Launcher" / "garden.json"
 
 
+def _with_cycle_start(reading, older):
+    """Recover legacy history and retain the first scan even after it ages out."""
+    if reading.stage != "Mature" or reading.mature_since is not None:
+        return reading
+    previous = next((r for r in older if r.stage), None)
+    if previous and previous.stage == "Mature" and previous.observed_at <= reading.observed_at:
+        return replace(reading, mature_since=previous.mature_since or previous.observed_at)
+    return reading
+
+
 def readings(path=None):
     try:
         rows = json.loads((path or history_path()).read_text(encoding="utf-8"))
@@ -150,12 +166,13 @@ def readings(path=None):
     except (OSError, KeyError, ValueError):
         return []
     result = []
-    for row in rows[:LIMIT]:
+    for row in reversed(rows[:LIMIT]):
         try:
             if row.get("source") != "game":
                 continue
-            result.append(PlantReading(**{k: tuple(v) if isinstance(v, list) else v
-                                          for k, v in row.items()}))
+            reading = PlantReading(**{k: tuple(v) if isinstance(v, list) else v
+                                      for k, v in row.items()})
+            result.insert(0, _with_cycle_start(reading, result))
         except (AttributeError, ValueError, TypeError):
             continue
     return result
@@ -166,7 +183,10 @@ def save_reading(reading, path=None):
         raise ValueError("Only game observations belong in garden history")
     path = path or history_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    records = [reading, *readings(path)[:LIMIT - 1]]
+    previous = readings(path)
+    reading = _with_cycle_start(reading, previous)
+    records = [reading, *previous[:LIMIT - 1]]
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps([asdict(r) for r in records]), encoding="utf-8")
     temp.replace(path)
+    return reading
