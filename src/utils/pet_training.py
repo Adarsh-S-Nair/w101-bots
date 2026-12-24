@@ -64,7 +64,7 @@ class PavilionGame(GameBook, NavigationGame):
         import win32con
         if any(win32api.GetAsyncKeyState(key) & 0x8000 for key in
                (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
-                win32con.VK_LWIN, win32con.VK_RWIN, win32con.VK_HOME, *map(ord, "HXMWASD"))):
+                win32con.VK_LWIN, win32con.VK_RWIN, win32con.VK_HOME, *map(ord, "BHXMWASD"))):
             raise RuntimeError("Release the keyboard and try again.")
         self.wait(0)
         pyautogui.press(key, _pause=False)

@@ -414,9 +414,16 @@ Hatchmaking question, gold amount and both pets before clicking **Yes** once.
 If the **Exclusive Pet Alert** follows, the bot rechecks the warning, pair and
 price before clicking the second **Yes** once. The warning means the egg cannot
 give you the exclusive pet type. A different price or unclear prompt stops the
-run. A partial match stays on screen. **Hatch submitted** means the prompts
-closed. Check the game for the egg.
-The search leaves Wizard101 open and does not edit the collection or family tree.
+run. A partial match stays on screen.
+
+After submission, Find Partner waits for the egg creation notice. It saves the
+name, egg type, parents and natural hatch time to `pet-eggs.json` before
+closing the notice and kiosk and opening the Backpack. Check **Pets → Collection**
+on desktop or **Pets** on the phone for pending eggs. A timer alone never adds a
+pet to training or the family tree. Scan the collection after hatching to read
+the baby's actual stats. If the notice is unclear, verify the egg in Wizard101
+before starting another search. Another perfect match can spend another 45,000 gold.
+The search leaves Wizard101 open.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 
 ### Scan a pet collection

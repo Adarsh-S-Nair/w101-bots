@@ -24,6 +24,7 @@ from src.pet_collection import (AGES, RARITIES, Pet, assess, check_talent_readin
                                 save_portrait)
 from src.pet_strategy import HATCH_GOLD, recommend, search_body
 from src.pet_family import Family
+from src.pet_eggs import pending_eggs
 from src.training_forecast import recent_gains, save_gains
 from src.utils.game_session import GameSession, detect_game
 
@@ -184,6 +185,7 @@ class PetLibrary(QWidget):
         self.reveal_preview = ""
         self.searching = False
         self.hatch_pending = False
+        self.saved_egg = None
         self.search_result = self.partners = self.search_id = None
         self.worker = self.goal = self.selected = None
         self.watch = PetMonitor(self)
@@ -482,6 +484,13 @@ class PetLibrary(QWidget):
                 and plan.parent.pet.key in self.talent_checks):
             return sha256(repr(("check", self.goal, plan.parent.pet)).encode()).hexdigest()
 
+    def egg_inventory(self):
+        try:
+            return pending_eggs(self.path.with_name("pet-eggs.json"), self.pets)
+        except (ValueError, OSError):
+            # A damaged egg file must not disable normal pet scans.
+            return []
+
     def _partner_id(self, plan):
         if (not plan or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
                 or self.goal not in getattr(self.parentWidget(), "builds", ())):
@@ -649,6 +658,7 @@ class PetLibrary(QWidget):
                 return
             request = dict(goal=asdict(self.goal), parent=asdict(plan.parent.pet), hatchGold=HATCH_GOLD)
             self.hatch_pending = False
+            self.saved_egg = None
             self.partner.setText("Stop   F8")
             self.train.setEnabled(False)
             self.primary.setEnabled(False)
@@ -808,6 +818,8 @@ class PetLibrary(QWidget):
                     # A new XP bar starts at this age. Never log the reset as an XP gain.
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=line["snack"])
                 if self.searching and "search" in line:
+                    if line["search"].get("egg"):
+                        self.saved_egg = line["search"]["egg"]
                     if line["search"].get("hatch") == "confirming":
                         self.hatch_pending = True
                     self.record("search", step=line["search"])
@@ -860,12 +872,15 @@ class PetLibrary(QWidget):
             title = f"{best['name']} · {best['matches']}/5"
             outcome = "No hatch made."
             if found.get("hatchGold") == HATCH_GOLD:
-                outcome = f"Hatch submitted for {HATCH_GOLD:,} gold."
+                outcome = found.get("eggStatus") or f"Hatch submitted for {HATCH_GOLD:,} gold."
             detail = f"{found['parent']} · {best['verdict']} · {found['checked']} checked. {outcome}"
             self.record("ranked", **found)
         if self.hatch_pending and (self.canceling or self.problem or code or not self.complete or not self.partners):
             level, title = "warning", "Check the hatch"
             detail = "Yes may have been clicked. Check Wizard101 before starting another search."
+            if self.saved_egg:
+                title = f"{self.saved_egg} · Egg saved"
+                detail = self.problem or "Check the Backpack before continuing."
         self.search_result = dict(level=level, title=title, detail=detail)
         self.message(f"{title} · {detail}")
         self.record("finish", exit_code=code, **self.search_result)

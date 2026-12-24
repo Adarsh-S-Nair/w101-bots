@@ -1,6 +1,7 @@
 import React, { useState, useRef, useLayoutEffect, useEffect } from 'react'
 import {
   PawPrint,
+  Egg,
   ArrowLeft,
   ChevronDown,
   ScanLine,
@@ -170,9 +171,31 @@ function Collection({ p, photos }) {
     )
   return (
     <>
-      {!!p.collection.length && p.scanResult && <ScanResult result={p.scanResult} />}
+      {(!!p.collection.length || !!p.eggs?.length) && p.scanResult && (
+        <ScanResult result={p.scanResult} />
+      )}
       <div className="scroll" ref={gallery}>
-        {!p.collection.length && (
+        {p.eggs?.map((egg) => (
+          <div className="row setting" key={egg.observed}>
+            <Egg size={24} className="warning" />
+            <div className="grow">
+              <b>{egg.name}</b> · {egg.kind}
+              <small>
+                {egg.parent} × {egg.donor}
+              </small>
+            </div>
+            <small>
+              {egg.ready * 1000 > Date.now()
+                ? 'Unhatched · ' +
+                  new Date(egg.ready * 1000).toLocaleTimeString([], {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                  })
+                : 'Timer ended · Scan to verify'}
+            </small>
+          </div>
+        ))}
+        {!p.collection.length && !p.eggs?.length && (
           <div className="empty">
             {p.scanResult ? (
               <ScanResult result={p.scanResult} />
@@ -613,7 +636,8 @@ function Guide({ p, photos, selected }) {
             <small>
               {p.partners.top[0].reason} ·{' '}
               {p.partners.hatchGold
-                ? `Hatch submitted for ${p.partners.hatchGold.toLocaleString()} gold`
+                ? p.partners.eggStatus ||
+                  `Hatch submitted for ${p.partners.hatchGold.toLocaleString()} gold`
                 : 'No hatch made'}
             </small>
           </div>

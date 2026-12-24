@@ -566,7 +566,10 @@ function Pets({ d, ask, locked }) {
           </Sheet>
         </>
       )}
-      <h2>Collection · {p.collection.length}</h2>
+      <h2>
+        Collection · {p.collection.length}
+        {!!p.eggs?.length && ` + ${p.eggs.length} egg${p.eggs.length === 1 ? '' : 's'}`}
+      </h2>
       <Sheet>
         <Switch
           label="Auto-update pets"
@@ -583,6 +586,17 @@ function Pets({ d, ask, locked }) {
         >
           <RefreshCw size={16} /> Scan collection
         </button>
+        {p.eggs?.map((egg) => (
+          <details key={egg.observed}>
+            <summary>
+              {egg.name} · {egg.ready * 1000 > Date.now() ? 'Unhatched' : 'Scan to verify'}
+            </summary>
+            <p>
+              {egg.kind} · {egg.parent} × {egg.donor}
+            </p>
+            <p>Hatch timer · {new Date(egg.ready * 1000).toLocaleString()}</p>
+          </details>
+        ))}
         {p.collection.map((pet, i) => (
           <details key={i}>
             <summary>

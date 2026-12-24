@@ -104,6 +104,7 @@ def pets_state(p):
     ranked = rank_collection(lib.pets, lib.goal) if lib.goal else []
     entries = {r.pet.key: r for r in ranked}
     state["collection"] = []
+    state["eggs"] = lib.egg_inventory()
     ids = {pet.key: i for i, pet in enumerate(lib.pets)}
     members = lib.family.members(lib.goal)
     state["project"] = bool(members)

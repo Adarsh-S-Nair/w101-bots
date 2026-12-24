@@ -166,6 +166,7 @@ class Controls(QObject):
                               checkId=lib._check_id(plan),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan) if plan else None, hatchGold=HATCH_GOLD,
+                              eggs=lib.egg_inventory(),
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,
                                                talents=p.talents) for p in lib.pets]))

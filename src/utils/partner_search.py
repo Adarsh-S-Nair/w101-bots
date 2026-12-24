@@ -5,8 +5,10 @@ from src.navigation import navigate
 from src.navigation.pavilion import HATCHMAKING_KIOSK
 from src.pet_builds import load_builds
 from src.pet_collection import load_collection
+from src.pet_eggs import load_eggs
 from src.pet_family import Family
 from src.pet_strategy import HATCH_GOLD, rank_partner, search_body
+from src.utils.egg_result import record_result, open_backpack
 from src.utils.kiosk_hatch import submit_hatch
 from src.utils import kiosk_screen as screen
 from src.utils.pet_kiosk import Comparison
@@ -190,7 +192,7 @@ def _select_parent(game, page, parent, report):
     raise Unreadable(f"Couldn’t find {parent.name} in My Pet.")
 
 
-def _scan(game, page, own, goal, donors, report, trace, limit=200, *, hatch_gold=None):
+def _scan(game, page, own, goal, donors, report, trace, limit=200, *, hatch_gold=None, egg_path=None):
     owned = page.comparison.signature(0)
     order, results = [], {}
     skipped = 0
@@ -253,14 +255,23 @@ def _scan(game, page, own, goal, donors, report, trace, limit=200, *, hatch_gold
     result = dict(parent=own.name, checked=len(order), skipped=skipped, end=end,
                   top=[entry[3] for entry in ranked[:3]])
     if hatch_gold == HATCH_GOLD and rank_partner(pair, goal, donors)[1]:
+        if egg_path is not None:
+            try:
+                load_eggs(egg_path)
+            except (OSError, ValueError) as exc:
+                raise Unreadable("Check the saved egg inventory before hatching. No gold spent.") from exc
         submit_hatch(game, current, report, trace)
         result["hatchGold"] = HATCH_GOLD
+        if egg_path is not None:
+            egg = record_result(game, current, own.name, winner.name, egg_path, report, trace)
+            open_backpack(game, current, report)
+            result["eggStatus"] = f"{egg.name} · {egg.kind} saved"
     return result
 
 
-def find_partner(game, goal, parent, donors, report, trace, *, hatch_gold=None):
+def find_partner(game, goal, parent, donors, report, trace, *, hatch_gold=None, egg_path=None):
     catalog = _open_catalog(game, report, trace)
     page = _find_elf(game, catalog, report)
     page, own = _select_parent(game, page, parent, report)
     report(f"Comparing Sparkling Elves for {own.name}…")
-    return _scan(game, page, own, goal, donors, report, trace, hatch_gold=hatch_gold)
+    return _scan(game, page, own, goal, donors, report, trace, hatch_gold=hatch_gold, egg_path=egg_path)

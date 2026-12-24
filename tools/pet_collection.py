@@ -153,7 +153,8 @@ def main():
             search = saved_search(builds_path(), request)
             game = KioskGame(stopped.is_set, report=report)
             result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
-                                  hatch_gold=request.get("hatchGold"))
+                                  hatch_gold=request.get("hatchGold"),
+                                  egg_path=builds_path().with_name("pet-eggs.json"))
             emit(partners=result)
         elif args.check_talents is not None:
             import cv2
