@@ -534,15 +534,20 @@ function Pets({ d, ask, locked }) {
           </div>
         </Sheet>
       )}
-      {p.partner && (
+      {p.partner && p.hatchGold && (
         <button
           className="quiet"
           disabled={locked || d.game !== 'client'}
           onClick={() =>
-            ask('kiosk', p.partner, 'Find a partner?', 'Compare kiosk pets without hatching.')
+            ask(
+              'kiosk',
+              { id: p.partner, gold: p.hatchGold },
+              'Find a partner and hatch?',
+              `A perfect match for ${p.name} will automatically hatch for ${p.hatchGold.toLocaleString()} gold.`,
+            )
           }
         >
-          Search kiosk <ChevronRight size={15} />
+          Find Partner <ChevronRight size={15} />
         </button>
       )}
       {p.snacks && (

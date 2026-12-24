@@ -9,6 +9,7 @@ from src.pet_family import Kiosk
 from src.pet_pool import check_pool
 
 
+HATCH_GOLD = 45_000
 STAGES = ("Baby", "Teen", "Adult", "Ancient", "Epic", "Mega")
 
 

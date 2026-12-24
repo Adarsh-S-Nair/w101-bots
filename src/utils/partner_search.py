@@ -1,4 +1,4 @@
-"""Browse exclusive Sparkling Elves for a Guide parent. No hatch or equip actions."""
+"""Find Sparkling Elves for a Guide parent and hatch only a verified perfect pair."""
 from dataclasses import asdict
 
 from src.navigation import navigate
@@ -6,7 +6,8 @@ from src.navigation.pavilion import HATCHMAKING_KIOSK
 from src.pet_builds import load_builds
 from src.pet_collection import load_collection
 from src.pet_family import Family
-from src.pet_strategy import rank_partner, search_body
+from src.pet_strategy import HATCH_GOLD, rank_partner, search_body
+from src.utils.kiosk_hatch import submit_hatch
 from src.utils import kiosk_screen as screen
 from src.utils.pet_kiosk import Comparison
 from src.utils.pet_menu import Unreadable
@@ -189,7 +190,7 @@ def _select_parent(game, page, parent, report):
     raise Unreadable(f"Couldn’t find {parent.name} in My Pet.")
 
 
-def _scan(game, page, own, goal, donors, report, trace, limit=200):
+def _scan(game, page, own, goal, donors, report, trace, limit=200, *, hatch_gold=None):
     owned = page.comparison.signature(0)
     order, results = [], {}
     skipped = 0
@@ -245,16 +246,21 @@ def _scan(game, page, own, goal, donors, report, trace, limit=200):
                 or page.comparison.signature(1) != order[step]):
             raise Unreadable("Kiosk order changed while returning. Run Find Partner again.")
     current = _wait(game, screen.comparison, "the final pairing")
-    if current.comparison.read() != Comparison(own, winner):
+    pair = current.comparison.read()
+    if pair != Comparison(own, winner):
         raise Unreadable("The final comparison changed. Check both pets.")
     game.wait(0)
-    return dict(parent=own.name, checked=len(order), skipped=skipped, end=end,
-                top=[entry[3] for entry in ranked[:3]])
+    result = dict(parent=own.name, checked=len(order), skipped=skipped, end=end,
+                  top=[entry[3] for entry in ranked[:3]])
+    if hatch_gold == HATCH_GOLD and rank_partner(pair, goal, donors)[1]:
+        submit_hatch(game, current, report, trace)
+        result["hatchGold"] = HATCH_GOLD
+    return result
 
 
-def find_partner(game, goal, parent, donors, report, trace):
+def find_partner(game, goal, parent, donors, report, trace, *, hatch_gold=None):
     catalog = _open_catalog(game, report, trace)
     page = _find_elf(game, catalog, report)
     page, own = _select_parent(game, page, parent, report)
     report(f"Comparing Sparkling Elves for {own.name}…")
-    return _scan(game, page, own, goal, donors, report, trace)
+    return _scan(game, page, own, goal, donors, report, trace, hatch_gold=hatch_gold)

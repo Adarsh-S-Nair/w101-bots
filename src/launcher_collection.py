@@ -22,7 +22,7 @@ from src.pet_builds import ATTRIBUTES, bonuses, summary
 from src.pet_collection import (AGES, RARITIES, Pet, assess, check_talent_reading, learned_talent,
                                 load_collection, merge_collection, portrait_path, rank, rank_collection,
                                 save_portrait)
-from src.pet_strategy import recommend, search_body
+from src.pet_strategy import HATCH_GOLD, recommend, search_body
 from src.pet_family import Family
 from src.training_forecast import recent_gains, save_gains
 from src.utils.game_session import GameSession, detect_game
@@ -183,6 +183,7 @@ class PetLibrary(QWidget):
         self.talent_check = False
         self.reveal_preview = ""
         self.searching = False
+        self.hatch_pending = False
         self.search_result = self.partners = self.search_id = None
         self.worker = self.goal = self.selected = None
         self.watch = PetMonitor(self)
@@ -576,7 +577,8 @@ class PetLibrary(QWidget):
         if partner_id:
             self.step["partnerId"] = partner_id
             self.step["partnerName"] = pet.name
-            self.partner.setToolTip(f"Compare Sparkling Elves for {pet.name}. No hatch. F8 stops.")
+            self.step["hatchGold"] = HATCH_GOLD
+            self.partner.setToolTip(f"Auto-hatch {pet.name} with a perfect Sparkling Elf for {HATCH_GOLD:,} gold. F8 stops.")
             self.partner.show()
 
     @staticmethod
@@ -645,7 +647,8 @@ class PetLibrary(QWidget):
             if self._partner_id(plan) != partner_id:
                 self.render()
                 return
-            request = dict(goal=asdict(self.goal), parent=asdict(plan.parent.pet))
+            request = dict(goal=asdict(self.goal), parent=asdict(plan.parent.pet), hatchGold=HATCH_GOLD)
+            self.hatch_pending = False
             self.partner.setText("Stop   F8")
             self.train.setEnabled(False)
             self.primary.setEnabled(False)
@@ -805,6 +808,8 @@ class PetLibrary(QWidget):
                     # A new XP bar starts at this age. Never log the reset as an XP gain.
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=line["snack"])
                 if self.searching and "search" in line:
+                    if line["search"].get("hatch") == "confirming":
+                        self.hatch_pending = True
                     self.record("search", step=line["search"])
                 if self.searching and "partners" in line:
                     self.partners = line["partners"]
@@ -844,7 +849,7 @@ class PetLibrary(QWidget):
         self.partner.setText("Find Partner")
         self.primary.setEnabled(True)
         if self.canceling or self.problem == "Search stopped.":
-            level, title, detail = "warning", "Search stopped", self.stop_reason or "No hatch made."
+            level, title, detail = "warning", "Search stopped", self.stop_reason or "Search canceled."
         elif self.problem or code or not self.complete or not self.partners:
             level, title = "error", "Search incomplete"
             detail = self.problem or "Couldn’t verify the final comparison."
@@ -853,8 +858,14 @@ class PetLibrary(QWidget):
             best = found["top"][0]
             level = "success" if best["verdict"] == "Good hatch" else "warning"
             title = f"{best['name']} · {best['matches']}/5"
-            detail = f"{found['parent']} · {best['verdict']} · {found['checked']} checked. No hatch made."
+            outcome = "No hatch made."
+            if found.get("hatchGold") == HATCH_GOLD:
+                outcome = f"Hatch submitted for {HATCH_GOLD:,} gold."
+            detail = f"{found['parent']} · {best['verdict']} · {found['checked']} checked. {outcome}"
             self.record("ranked", **found)
+        if self.hatch_pending and (self.canceling or self.problem or code or not self.complete or not self.partners):
+            level, title = "warning", "Check the hatch"
+            detail = "Yes may have been clicked. Check Wizard101 before starting another search."
         self.search_result = dict(level=level, title=title, detail=detail)
         self.message(f"{title} · {detail}")
         self.record("finish", exit_code=code, **self.search_result)

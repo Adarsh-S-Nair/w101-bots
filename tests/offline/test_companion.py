@@ -225,6 +225,34 @@ class CompanionTests(TempPairing):
         self.w.stop.assert_not_called()
         self.w.toggle_run.assert_not_called()
 
+    def test_phone_kiosk_requires_current_pair_and_price_before_search(self):
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.game.return_value = Mock(kind="client")
+        self.w.select("Pets")
+        self.w.pets.switch("Goal")
+        self.w.pets.save_current()
+        lib = self.w.pets.library
+        lib.pets = [LEXIE, B, C]
+        c = self.controls
+        state = c.state()["pets"]
+        partner = state["partner"]
+        self.assertTrue(partner)
+        self.assertEqual(state["hatchGold"], 45000)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            for stale in (partner, dict(id=partner, gold=1), dict(id="changed", gold=45000)):
+                with self.assertRaisesRegex(api.Unavailable, "hatch price"):
+                    c.action(dict(ticket=c.state()["ticket"], name="kiosk", value=stale))
+            process.assert_not_called()
+            c.action(dict(ticket=c.state()["ticket"], name="kiosk", value=dict(id=partner, gold=45000)))
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertEqual(json.loads(args[args.index("--partner")+1])["hatchGold"], 45000)
+            worker.canReadLine.side_effect = [True, False]
+            worker.readLine.return_value = b'{"search":{"hatch":"confirming","gold":45000}}'
+            lib.finished(1)
+            self.assertEqual(lib.search_result["title"], "Check the hatch")
+
     def test_phone_check_only_starts_for_the_current_pending_pet(self):
         from tests.offline.test_level_up import EPIC
         self.w.select("Pets")

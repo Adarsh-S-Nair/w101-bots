@@ -15,6 +15,7 @@ from src.garden_auto import desktop_blocker
 from src.garden_status import readings
 from src.launcher import OPTIONS
 from src.launcher_exit import ExitWorker
+from src.pet_strategy import HATCH_GOLD
 from src.trivia_history import launcher_recent, DAILY_LIMIT
 from src.utils.game_session import detect_game
 
@@ -164,7 +165,7 @@ class Controls(QObject):
                               route=plan.route if plan else "", name=target, train=training,
                               checkId=lib._check_id(plan),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
-                              partner=lib._partner_id(plan) if plan else None,
+                              partner=lib._partner_id(plan) if plan else None, hatchGold=HATCH_GOLD,
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,
                                                talents=p.talents) for p in lib.pets]))
@@ -274,9 +275,11 @@ class Controls(QObject):
                 lib.start(check_id=arg)
                 return
             if name == "kiosk":
-                if not arg or arg != lib.step.get("partnerId"):
-                    raise Unavailable("Check the current partner recommendation.")
-                lib.start(partner_id=arg)
+                # Older phone pages explicitly promised a search without hatching.
+                if (not isinstance(arg, dict) or arg.get("gold") != HATCH_GOLD or not arg.get("id")
+                        or arg["id"] != lib.step.get("partnerId")):
+                    raise Unavailable("Refresh the Guide and check the hatch price.")
+                lib.start(partner_id=arg["id"])
                 return
             start_training(w, name, arg)
         else:

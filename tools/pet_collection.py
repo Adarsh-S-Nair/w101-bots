@@ -104,7 +104,7 @@ def main():
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
     paid.add_argument("--batch", action="store_true", help="Skip and feed within the Guide allowance")
     parser.add_argument("--quit-after-batch", action="store_true", help="Exit only after a full, saved batch")
-    travel.add_argument("--partner", metavar="SEARCH", help="Find a kiosk partner without hatching")
+    travel.add_argument("--partner", metavar="SEARCH", help="Search the kiosk with the Guide’s hatch budget")
     args = parser.parse_args()
     if args.dance and not args.live:
         parser.error("--dance requires --live")
@@ -149,9 +149,11 @@ def main():
             import cv2
             from src.utils.partner_search import KioskGame, find_partner, saved_search
             cv2.setNumThreads(2)
-            search = saved_search(builds_path(), json.loads(args.partner))
+            request = json.loads(args.partner)
+            search = saved_search(builds_path(), request)
             game = KioskGame(stopped.is_set, report=report)
-            result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step))
+            result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
+                                  hatch_gold=request.get("hatchGold"))
             emit(partners=result)
         elif args.check_talents is not None:
             import cv2

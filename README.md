@@ -407,7 +407,13 @@ the planned jewel, or when the forward arrow is unavailable. Identical listings
 count toward the limit even if they look like the first pet again. Unreadable
 listings are excluded from the ranking. The bot returns to the most recent
 occurrence of the best match and verifies the pair, even for a **Skip** verdict.
-The search never equips a pet, clicks Hatch, or changes the collection or family tree.
+**Find Partner automatically spends 45,000 gold on a perfect match.** It requires
+a **Good hatch** verdict, five matches, max base stats and full combined coverage.
+It verifies the final pair and price, clicks **Hatch** once, then checks the
+Hatchmaking question, gold amount and both pets before clicking **Yes** once.
+A different price or unclear prompt stops the run. A partial match stays on screen.
+**Hatch submitted** means the confirmation closed. Check the game for the egg.
+The search leaves Wizard101 open and does not edit the collection or family tree.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 
 ### Scan a pet collection
@@ -432,7 +438,8 @@ talents (including a planned jewel talent) and checks projected bonuses
 using the higher normalized caps from the pair. A good match means the
 donor adds something and the pair shows at least five distinct goal talents
 with no visible off-goal talents. Body return and hidden talents are still
-uncertain. Comparing never adds the donor, records a hatch or spends gold.
+uncertain. The passive comparison notice never adds the donor, records a
+hatch or spends gold. Only **Find Partner** can submit a kiosk hatch.
 
 The regular view shows the socket. Full Talent View shows the ten ordered
 slots. Auto-update reads whichever view you choose, keeping the last known

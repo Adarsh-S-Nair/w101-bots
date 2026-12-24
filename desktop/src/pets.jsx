@@ -548,7 +548,7 @@ function Guide({ p, photos, selected }) {
               <button
                 className={trainingId ? 'link' : 'primary'}
                 disabled={p.scan && !p.searching}
-                aria-description={`Walk to the kiosk and compare Sparkling Elves for ${partnerName}. No hatch. F8 stops.`}
+                aria-description={`Auto-hatch ${partnerName} with a perfect Sparkling Elf for ${p.guide.hatchGold.toLocaleString()} gold. F8 stops.`}
                 onClick={() => (p.searching ? send('scanStop') : send('findPartner', partnerId))}
               >
                 {p.searching ? <CircleStop size={15} /> : <Search size={15} />}
@@ -588,9 +588,10 @@ function Guide({ p, photos, selected }) {
                 : 'Opens Wizard101 if needed and travels to the Pet Pavilion. Preview spends no energy.'}
           </small>
         )}
-        {partnerId && !p.partners && !choosing && (
+        {partnerId && !choosing && (
           <small className="trainingPreview">
-            Find Partner · {partnerName} × Sparkling Elf · No hatch
+            Find Partner · {partnerName} × Sparkling Elf · Auto-hatch a perfect match for{' '}
+            {p.guide.hatchGold.toLocaleString()} gold
           </small>
         )}
         {p.partners && (
@@ -609,7 +610,12 @@ function Guide({ p, photos, selected }) {
                 </span>
               </div>
             ))}
-            <small>{p.partners.top[0].reason} · No hatch made</small>
+            <small>
+              {p.partners.top[0].reason} ·{' '}
+              {p.partners.hatchGold
+                ? `Hatch submitted for ${p.partners.hatchGold.toLocaleString()} gold`
+                : 'No hatch made'}
+            </small>
           </div>
         )}
       </div>

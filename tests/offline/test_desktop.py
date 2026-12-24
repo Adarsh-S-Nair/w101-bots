@@ -1058,15 +1058,19 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(pets_state(p)["searching"])
             worker = process.return_value
             args = worker.start.call_args.args[1]
-            self.assertEqual(json.loads(args[args.index("--partner")+1])["parent"]["name"], LEXIE.name)
+            request = json.loads(args[args.index("--partner")+1])
+            self.assertEqual(request["parent"]["name"], LEXIE.name)
+            self.assertEqual(request["hatchGold"], 45000)
+            self.assertEqual(step["hatchGold"], 45000)
             self.assertNotIn("--train", args)
             top = [dict(name="Young Leo", matches=5, verdict="Good hatch")]
-            result = dict(parent=LEXIE.name, checked=4, top=top)
+            result = dict(parent=LEXIE.name, checked=4, top=top, hatchGold=45000)
             worker.canReadLine.side_effect = [True, True, False]
             worker.readLine.side_effect = [json.dumps(dict(partners=result)).encode(), b'{"complete":true}']
             lib.finished(0)
             self.assertEqual(pets_state(p)["partners"], result)
             self.assertEqual(lib.search_result["level"], "success")
+            self.assertIn("Hatch submitted for 45,000 gold", lib.search_result["detail"])
             self.assertEqual(lib.report.name, "pet-kiosk-latest.jsonl")
             merge.assert_not_called()
 
