@@ -690,7 +690,9 @@ the live harvest routine, garden history and schedule alone.
 
 After the spellbook appears, the bot watches for the Crown Shop and checks
 again if the housing menu is missing. It verifies the shop title and red X
-before clicking and waits for the shop to close. If the housing menu is
+before holding the mouse button briefly and releasing it. If the shop stays
+open, the bot verifies the X again and tries Escape once. It sends a second
+Escape only if it confirms the Options menu opened. If the housing menu is
 already visible underneath, the bot continues without toggling it again.
 
 When starting at Red Barn Farm, the bot uses the outside starting point to

@@ -56,6 +56,8 @@ STEPS = {
     "Play button detected - clicking it": ("game.character", "Entering the selected wizard"),
     "Spellbook detected successfully": ("game.ready", "Confirmed the game is open"),
     "Closing verified Crown Shop": ("game.shop", "Closing the Crown Shop"),
+    "Using Escape for verified Crown Shop": ("game.shop_escape", "The shop stayed open. Trying Escape"),
+    "Closing verified Options after shop dismissal": ("game.shop_options", "Closing the Options menu"),
     "Crown Shop closed and verified": ("game.shop_clear", "Confirmed the Crown Shop closed"),
     "Reopening housing menu after Crown Shop": ("garden.menu_retry", "Reopening the housing menu"),
     "Starting housing navigation automation": ("garden.home", "Locating Red Barn Farm"),

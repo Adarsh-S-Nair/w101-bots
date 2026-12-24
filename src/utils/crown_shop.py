@@ -44,8 +44,39 @@ def shop_header(pixels):
     return False, None
 
 
+def _press_close(point, window, verify):
+    """Let the game sample the down state, as the Pets book does."""
+    import win32api
+    import win32con
+    import win32gui
+
+    check_pointer = mouse.move_to(*point)
+    time.sleep(.08)
+    verify()
+    check_pointer()
+    if (win32gui.WindowFromPoint(point) != window
+            or win32api.GetSystemMetrics(win32con.SM_SWAPBUTTON)):
+        raise ShopBlocked("Crown Shop close button unavailable")
+    win32api.mouse_event(win32con.MOUSEEVENTF_LEFTDOWN, 0, 0)
+    try:
+        time.sleep(.09)
+    finally:
+        win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
+    return check_pointer
+
+
+def _options_visible(frame):
+    # Recognize the paired Quit and Idle labels. Never click either control.
+    from src.utils.garden_exit import control
+
+    pixels = frame.capture((0, 0, frame.width, frame.height))
+    if pixels is None:
+        raise ShopBlocked("Crown Shop view unavailable")
+    return control(cv.cvtColor(pixels, cv.COLOR_BGR2GRAY), "quit") is not None
+
+
 def dismiss_crown_shop(check_cancel, *, session=None, polls=1):
-    """Return the cleared frame after one close, or None when no shop appeared."""
+    """Return the cleared frame after dismissal, or None when no shop appeared."""
     original = None
 
     def read():
@@ -80,19 +111,56 @@ def dismiss_crown_shop(check_cancel, *, session=None, polls=1):
     if not target:
         raise ShopBlocked("Crown Shop close button unverified")
 
-    def guard():
+    def verify_close():
         current, _, point = read()
         if not point or max(abs(a-b) for a, b in zip(point, target)) > 3 or not current.current():
             raise ShopBlocked("Crown Shop close button changed")
+        return current
 
     log.info("Closing verified Crown Shop")
-    mouse.click(frame.area[0]+target[0], frame.area[1]+target[1], guard=guard)
-    clear = 0
-    for _ in range(15):
-        time.sleep(.15)
-        frame, visible, _ = read()
-        clear = 0 if visible else clear + 1
-        if clear == 2:
-            log.info("Crown Shop closed and verified")
-            return frame
-    raise ShopBlocked("Crown Shop still open")
+    point = frame.area[0]+target[0], frame.area[1]+target[1]
+    check_pointer = _press_close(point, frame.window, verify_close)
+
+    def escape(current):
+        import pyautogui
+
+        check_cancel()
+        check_pointer()
+        if not current.current():
+            raise ShopBlocked("Wizard101 window unavailable")
+        pyautogui.press("esc")
+
+    def wait_for_close():
+        clear = 0
+        for _ in range(15):
+            time.sleep(.15)
+            frame, visible, _ = read()
+            clear = 0 if visible else clear + 1
+            if clear == 2:
+                return frame
+        return None
+
+    frame = wait_for_close()
+    if frame is None:
+        # The game may ignore the press. Never click through a closing shop.
+        current = verify_close()
+        log.info("Using Escape for verified Crown Shop")
+        escape(current)
+        frame = wait_for_close()
+        if frame is None:
+            raise ShopBlocked("Crown Shop still open")
+        # Escape can open Options as it dismisses the shop. Only send a
+        # second Escape if that menu is actually present and stable.
+        if _options_visible(frame):
+            time.sleep(.15)
+            frame, visible, _ = read()
+            if visible or not _options_visible(frame):
+                raise ShopBlocked("Crown Shop recovery screen changed")
+            log.info("Closing verified Options after shop dismissal")
+            escape(frame)
+            time.sleep(.5)
+            frame, visible, _ = read()
+            if visible or _options_visible(frame):
+                raise ShopBlocked("Crown Shop recovery did not clear Options")
+    log.info("Crown Shop closed and verified")
+    return frame
