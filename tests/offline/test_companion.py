@@ -240,11 +240,11 @@ class CompanionTests(TempPairing):
         self.assertEqual(state["hatchGold"], 45000)
         with patch("src.launcher_collection.QProcess") as process, \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True):
-            for stale in (partner, dict(id=partner, gold=1), dict(id="changed", gold=45000)):
+            for stale in (partner, dict(id=partner, gold=45000), dict(id=partner, gold=1), dict(id="changed", gold=45000)):
                 with self.assertRaisesRegex(api.Unavailable, "hatch price"):
                     c.action(dict(ticket=c.state()["ticket"], name="kiosk", value=stale))
             process.assert_not_called()
-            c.action(dict(ticket=c.state()["ticket"], name="kiosk", value=dict(id=partner, gold=45000)))
+            c.action(dict(ticket=c.state()["ticket"], name="kiosk", value=dict(id=partner, gold=45000, earlyLimit=state['earlyLimit'])))
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertEqual(json.loads(args[args.index("--partner")+1])["hatchGold"], 45000)
@@ -252,6 +252,40 @@ class CompanionTests(TempPairing):
             worker.readLine.return_value = b'{"search":{"hatch":"confirming","gold":45000}}'
             lib.finished(1)
             self.assertEqual(lib.search_result["title"], "Check the hatch")
+
+    def test_phone_saved_egg_action_never_restarts_partner_search(self):
+        import time
+        from src.pet_eggs import Egg, save_egg
+        from tests.offline.test_pet_strategy import EPIC_LEXIE
+        self.game.return_value = Mock(kind="client")
+        self.w.select("Pets")
+        self.w.pets.switch("Goal")
+        self.w.pets.save_current()
+        self.w.pets.switch("Guide")
+        lib = self.w.pets.library
+        lib.pets = [EPIC_LEXIE]
+        now = int(time.time())
+        egg = Egg("Lil' Tyson", "Otherworldly Egg", EPIC_LEXIE.name, "Young Leo", now, now+3600,
+                  goal=lib.goal.name, body=lib.goal.body)
+        save_egg(lib.path.with_name("pet-eggs.json"), egg)
+        c = self.controls
+        p = c.state()["pets"]
+        self.assertEqual((p["route"], p["name"], p["egg"]["limit"]), ("egg", egg.name, 24000))
+        self.assertIsNone(p["partner"])
+        self.assertIsNone(p["train"])
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            with self.assertRaisesRegex(api.Unavailable, "saved egg"):
+                c.action(dict(ticket=c.state()["ticket"], name="hatchEgg", value="invalid"))
+            process.assert_not_called()
+            c.action(dict(ticket=c.state()["ticket"], name="hatchEgg", value=p["egg"]["eggId"]))
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertNotIn("--partner", args)
+            self.assertEqual(json.loads(args[args.index("--egg")+1])["name"], egg.name)
+            worker.canReadLine.return_value = False
+            lib.finished(1)
+            self.assertNotIn("partnerId", lib.step)
 
     def test_phone_check_only_starts_for_the_current_pending_pet(self):
         from tests.offline.test_level_up import EPIC

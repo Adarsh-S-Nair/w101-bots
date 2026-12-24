@@ -59,6 +59,7 @@ class PetMonitor(QObject):
         added = not any(p.key == pet.key for p in lib.pets)
         if changed:
             lib.pets = merged
+            lib.sync_hatches()
             if lib.selected:
                 lib.selected = next((p for p in merged if p.key == lib.selected.key), None)
         detail = confirmed or f"{pet.name} · {pet.experience_label}"

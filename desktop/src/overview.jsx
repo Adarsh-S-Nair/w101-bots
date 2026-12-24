@@ -130,6 +130,7 @@ const actions = {
   train: 'Rescan for XP',
   pair: 'Hatch pets',
   kiosk: 'Kiosk hatch',
+  egg: 'Check saved egg',
   complete: 'Goal complete',
   verify: 'Check talents',
   fresh: 'Find a base',

@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
-from src.energy import Energy, Gear
+from src.energy import Energy, Gear, training
 from src.pet_builds import pet_energy
 from src.training_forecast import milestones, recent_gains
 from src.utils.character_stats import Balances
@@ -110,6 +110,14 @@ class EnergyMonitor(QObject):
                                         short=forecast.get("short", 0))
                 if "spendable" in forecast:
                     projected["spendable"] = forecast["spendable"]
+        # Forecast all the way to the Guide goal, but an executable batch
+        # always ends at the next reveal, where price and eligibility change.
+        plan = projected["pet"]
+        if plan and plan["target"] != plan["nextStage"] and "spendable" in forecast:
+            batch = training(pet, state.snack, xp, budget=forecast["spendable"])
+            plan["atVisit"] = min(forecast["cap"], plan["atVisit"] + plan["spendNow"] - batch["spendNow"])
+            for key in ("perFeed", "runsNow", "spendNow", "gainNow"):
+                plan[key] = batch[key]
         if self.skip_pending:
             projected["live"] = False
         elif projected["pet"] and not warning:

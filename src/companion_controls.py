@@ -16,6 +16,7 @@ from src.garden_status import readings
 from src.launcher import OPTIONS
 from src.launcher_exit import ExitWorker
 from src.pet_strategy import HATCH_GOLD
+from src.pet_eggs import EARLY_HATCH_LIMIT
 from src.trivia_history import launcher_recent, DAILY_LIMIT
 from src.utils.game_session import detect_game
 
@@ -142,6 +143,9 @@ class Controls(QObject):
         goal = w.pets.original if w.pets.original in w.pets.builds else None
         plan = lib.breeding_plan(project=goal) if goal and not w.pets.read_error else None
         target = plan.parent.pet.name if plan and plan.parent else None
+        egg = lib.egg_action(plan)
+        if egg:
+            target = egg["name"]
         training = lib._training_id(plan) if plan and plan.route == "train" and not lib.error else None
         garden = w.dashboard.rows["Gardening"]
         game = w.observer.kind or detect_game().kind
@@ -166,7 +170,7 @@ class Controls(QObject):
                               checkId=lib._check_id(plan),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan) if plan else None, hatchGold=HATCH_GOLD,
-                              eggs=lib.egg_inventory(),
+                              eggs=lib.egg_inventory(), egg=egg, earlyLimit=EARLY_HATCH_LIMIT,
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,
                                                talents=p.talents) for p in lib.pets]))
@@ -247,7 +251,7 @@ class Controls(QObject):
         game = session.kind
         if game in ("unknown", "multiple"):
             raise Unavailable("Check the open Wizard101 windows first.")
-        if name in ("exit", "scan", "kiosk", "gear") and game != "client":
+        if name in ("exit", "scan", "kiosk", "hatchEgg", "gear") and game != "client":
             raise Unavailable("Open Wizard101 first.")
         if name == "exit":
             if session != w.observer.world_session:
@@ -262,13 +266,18 @@ class Controls(QObject):
         elif name == "gear":
             w.select("Gear")
             w.gear.start()
-        elif name in ("scan", "train", "preview", "skip", "kiosk", "checkTalents"):
+        elif name in ("scan", "train", "preview", "skip", "kiosk", "hatchEgg", "checkTalents"):
             w.select("Pets")
             lib = w.pets.library
             lib.selected = None
             w.pets.switch("Collection" if name == "scan" else "Guide")
             if name == "scan":
                 lib.start()
+                return
+            if name == "hatchEgg":
+                if not arg or arg != lib.step.get("eggId"):
+                    raise Unavailable("Refresh the Guide and check the saved egg.")
+                lib.start(egg_id=arg)
                 return
             if name == "checkTalents":
                 if not arg or arg != lib.step.get("checkId"):
@@ -278,7 +287,7 @@ class Controls(QObject):
             if name == "kiosk":
                 # Older phone pages explicitly promised a search without hatching.
                 if (not isinstance(arg, dict) or arg.get("gold") != HATCH_GOLD or not arg.get("id")
-                        or arg["id"] != lib.step.get("partnerId")):
+                        or arg.get("earlyLimit") != EARLY_HATCH_LIMIT or arg["id"] != lib.step.get("partnerId")):
                     raise Unavailable("Refresh the Guide and check the hatch price.")
                 lib.start(partner_id=arg["id"])
                 return

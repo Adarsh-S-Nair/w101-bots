@@ -118,7 +118,7 @@ class Family:
             key = uuid4().hex
             kiosk[key] = second
             second = key
-        hatch = Hatch(goal.name, first, second, child, day, gold, screenshot)
+        hatch = Hatch(goal if isinstance(goal, str) else goal.name, first, second, child, day, gold, screenshot)
         return Family(kiosk, (*self.hatches, hatch))
 
     @classmethod

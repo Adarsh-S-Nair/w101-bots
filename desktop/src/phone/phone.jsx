@@ -462,10 +462,31 @@ function Pets({ d, ask, locked }) {
                 ? 'Check talents'
                 : t
                   ? 'Training to ' + t.target
-                  : p.route || 'Scan your collection'}
+                  : p.egg
+                    ? p.egg.parent + ' × ' + p.egg.donor
+                    : p.route || 'Scan your collection'}
             </small>
           </div>
         </div>
+        {p.egg && (
+          <Run
+            disabled={locked || d.game !== 'client'}
+            onClick={() =>
+              ask(
+                'hatchEgg',
+                p.egg.eggId,
+                p.egg.limit ? 'Hatch ' + p.name + '?' : 'Check ' + p.name + '?',
+                p.egg.limit
+                  ? 'Spend up to ' +
+                      p.egg.limit.toLocaleString() +
+                      ' gold to hatch this egg and scan the baby.'
+                  : 'Read both talent views. No gold spent.',
+              )
+            }
+          >
+            {p.egg.limit ? 'Hatch egg' : 'Check pet'}
+          </Run>
+        )}
         {p.checkId && (
           <Run
             disabled={locked}
@@ -541,9 +562,9 @@ function Pets({ d, ask, locked }) {
           onClick={() =>
             ask(
               'kiosk',
-              { id: p.partner, gold: p.hatchGold },
+              { id: p.partner, gold: p.hatchGold, earlyLimit: p.earlyLimit },
               'Find a partner and hatch?',
-              `A perfect match for ${p.name} will automatically hatch for ${p.hatchGold.toLocaleString()} gold.`,
+              `A perfect match for ${p.name} will automatically hatch for ${p.hatchGold.toLocaleString()} gold plus up to ${p.earlyLimit.toLocaleString()} for the early hatch.`,
             )
           }
         >
@@ -589,7 +610,8 @@ function Pets({ d, ask, locked }) {
         {p.eggs?.map((egg) => (
           <details key={egg.observed}>
             <summary>
-              {egg.name} · {egg.ready * 1000 > Date.now() ? 'Unhatched' : 'Scan to verify'}
+              {egg.name} ·{' '}
+              {!egg.submitted && egg.ready * 1000 > Date.now() ? 'Unhatched' : 'Scan to verify'}
             </summary>
             <p>
               {egg.kind} · {egg.parent} × {egg.donor}

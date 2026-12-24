@@ -128,6 +128,8 @@ def pets_state(p):
     if lib.guide:
         state["guide"] = lib.step
         state["searching"] = bool(lib.worker and lib.searching)
+        if lib.step.get("eggId") and lib.saved_egg and lib.search_result:
+            state["searchResult"] = lib.search_result
         if lib.search_id and lib.search_id == lib.step.get("partnerId"):
             state["searchResult"] = lib.search_result
             if (lib.search_result and lib.search_result["level"] != "error"
@@ -412,9 +414,11 @@ class Bridge(QObject):
             lib.render()
         elif action == "back":
             lib.list_pets()
+        elif action == "hatchEgg" and lib.guide and p.page == "Guide" and isinstance(arg, str):
+            lib.start(egg_id=arg)
         elif action == "checkTalents" and lib.guide and p.page == "Guide" and isinstance(arg, str):
             lib.start(check_id=arg)
-        elif action == "guide" and lib.guide and p.page == "Guide":
+        elif action == "guide" and lib.guide and p.page == "Guide" and not lib.step.get("eggId"):
             lib.primary_action()
         elif action in ("train", "skipOnce", "trainBatch") and p.page == "Guide" and isinstance(arg, str):
             paid = action != "train"

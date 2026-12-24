@@ -1,4 +1,5 @@
 """Record a verified egg before dismissing its creation notice."""
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 import re
@@ -8,13 +9,13 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.vision import _ink, _near
-from src.pet_collection import load_collection
+from src.pet_collection import RARITIES, load_collection
 from src.pet_eggs import Egg, save_egg
 from src.utils import kiosk_screen as screen
 from src.utils.kiosk_hatch import _move, _panel
-from src.utils.pet_menu import Unreadable
+from src.utils.pet_menu import Unreadable, _lines, _talent
 from src.utils.pet_reader import _text
-from src.utils.backpack import backpack_open
+from src.utils.backpack_egg import backpack_open
 from src.utils.character_stats import hud_energy
 
 
@@ -61,7 +62,25 @@ def parse_egg(message, timer, parent, donor, observed):
     return Egg(match[2], match[1], parent, donor, observed, observed + hours*3600 + minutes*60 + seconds)
 
 
-def record_result(game, page, parent, donor, path, report, trace):
+def donor_pool(panel, donor):
+    """Keep same-name kiosk pets distinct. Never copy a different donor’s hidden slots."""
+    gold = cv.inRange(panel, (0, 205, 205), (85, 255, 255))
+    dark = cv.inRange(panel, (0,)*3, (68,)*3)
+    rows = range(386, 1000, 66)
+    hidden = [y for y in rows if gold[y:y+40, 23:463].mean() <= 2]
+    try:
+        labels = [_talent(s) for s in _lines([dark[y:y+40, 23:463] for y in hidden])]
+    except Unreadable:
+        return ()
+    if (len(labels) != len(hidden) or len(hidden) + len(donor.talents) != 10
+            or not all(s in RARITIES for s in labels)):
+        return ()
+    slots = dict(zip(hidden, labels))
+    active = iter(donor.talents)
+    return tuple(slots[y] if y in slots else next(active) for y in rows)
+
+
+def record_result(game, page, parent, donor, path, report, trace, *, goal=None, partner=None):
     report("Reading the new egg…")
     for _ in range(24):
         game.wait(.2)
@@ -73,6 +92,9 @@ def record_result(game, page, parent, donor, path, report, trace):
     observed = int(time.time())
     label = ink[251:361, 185:982]
     egg = parse_egg(_text(label), _text(ink[852:910, 170:1000]), parent, donor, observed)
+    if goal and partner:
+        egg = replace(egg, goal=goal.name, body=goal.body, donor_caps=partner.displayed_stats,
+                      donor_pool=donor_pool(page.comparison.panels[1], partner))
     live = _result(game.frame(), page)
     if live is None or not np.array_equal(label, live[251:361, 185:982]):
         raise Unreadable("The egg notice changed before saving.")

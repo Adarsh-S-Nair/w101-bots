@@ -9,6 +9,7 @@ from src.pet_eggs import load_eggs
 from src.pet_family import Family
 from src.pet_strategy import HATCH_GOLD, rank_partner, search_body
 from src.utils.egg_result import record_result, open_backpack
+from src.utils.backpack_egg import hatch_and_read
 from src.utils.kiosk_hatch import submit_hatch
 from src.utils import kiosk_screen as screen
 from src.utils.pet_kiosk import Comparison
@@ -263,9 +264,12 @@ def _scan(game, page, own, goal, donors, report, trace, limit=200, *, hatch_gold
         submit_hatch(game, current, report, trace)
         result["hatchGold"] = HATCH_GOLD
         if egg_path is not None:
-            egg = record_result(game, current, own.name, winner.name, egg_path, report, trace)
+            egg = record_result(game, current, own.name, winner.name, egg_path, report, trace,
+                                goal=goal, partner=winner)
             open_backpack(game, current, report)
-            result["eggStatus"] = f"{egg.name} · {egg.kind} saved"
+            child, _ = hatch_and_read(game, egg, egg_path, report)
+            result["child"] = asdict(child)
+            result["eggStatus"] = f"{egg.name} · Baby verified"
     return result
 
 

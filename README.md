@@ -418,12 +418,23 @@ run. A partial match stays on screen.
 
 After submission, Find Partner waits for the egg creation notice. It saves the
 name, egg type, parents and natural hatch time to `pet-eggs.json` before
-closing the notice and kiosk and opening the Backpack. Check **Pets → Collection**
-on desktop or **Pets** on the phone for pending eggs. A timer alone never adds a
-pet to training or the family tree. Scan the collection after hatching to read
-the baby's actual stats. If the notice is unclear, verify the egg in Wizard101
-before starting another search. Another perfect match can spend another 45,000 gold.
-The search leaves Wizard101 open.
+closing the notice and kiosk and opening the Backpack. On the 3440 × 1440 layout
+the bot selects Backpack → Pets, looks for one matching name on the visible
+page and checks the green egg button. **Hatch Egg Now costs up to 24,000
+additional gold.** The bot checks the question, currency and fee before
+clicking Yes once. It stops for ambiguous names, unexpected prompts or higher fees.
+If the name is on a different page, show that Backpack page and use the Guide.
+
+A saved egg replaces Find Partner in its project. **Hatch egg** on desktop or
+phone resumes from the open game without paying for another kiosk pairing.
+If a confirmation is already open, the bot cancels it to check the hidden name.
+After a payment attempt or an expired timer, **Check pet** only scans.
+If verification fails, leave the game open and use Check pet or Scan collection.
+
+The bot reads both talent views before saving the baby. The Guide links the
+child to the recorded pair, keeps the parent as backup, and recommends training
+a suitable child toward Epic. Each batch stops at a level-up to recheck talents
+and energy. The search leaves Wizard101 open.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 
 ### Scan a pet collection

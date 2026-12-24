@@ -5,11 +5,11 @@ from typing import Optional
 
 from src.pet_builds import BOOSTS, MAX_CAPS, RULES, bonuses
 from src.pet_collection import AGES, Assessment, Pet, assess
+from src.pet_eggs import Egg, HATCH_GOLD, name_key, parent_for
 from src.pet_family import Kiosk
 from src.pet_pool import check_pool
 
 
-HATCH_GOLD = 45_000
 STAGES = ("Baby", "Teen", "Adult", "Ancient", "Epic", "Mega")
 
 
@@ -145,6 +145,33 @@ class Plan:
     target: str = ""
     backups: tuple = ()
     donor: Optional[Kiosk] = None
+    egg: Optional[Egg] = None
+
+
+def egg_plan(eggs, pets, goal):
+    """Finish the current kiosk hatch before proposing another paid match."""
+    project = [egg for egg in eggs if egg.goal.casefold() == goal.name.casefold()
+               and egg.body.casefold() == goal.body.casefold()]
+    for egg in sorted(project, key=lambda e: e.observed, reverse=True):
+        parent = parent_for(egg, pets)
+        if not parent:
+            continue
+        backup = assess(parent, goal, include_jewel=True)
+        children = [p for p in pets if name_key(p.name) == name_key(egg.name)]
+        if egg.existing or len(children) > 1:
+            return Plan("verify", backup, egg=egg)
+        if not children:
+            return Plan("egg", backup, target="Epic", egg=egg)
+        child = children[0]
+        entry = assess(child, goal, include_jewel=True,
+                       allow_hidden=child.age == "Ancient" and bool(child.pool))
+        if child.age in ("Epic", "Mega", "Ultra") or entry.outside or entry.short or not entry.same_body:
+            continue
+        if entry.uncertain or not child.has_xp:
+            return Plan("verify", entry, egg=egg)
+        if _trainable(entry, AGES["Epic"]):
+            return Plan("train", entry, target="Epic", backups=(backup,), egg=egg)
+
 
 
 def _pairs(parents, goal):

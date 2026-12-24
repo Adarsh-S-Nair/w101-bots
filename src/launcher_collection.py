@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import time
 
 from PySide6.QtCore import QProcess, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -22,9 +23,9 @@ from src.pet_builds import ATTRIBUTES, bonuses, summary
 from src.pet_collection import (AGES, RARITIES, Pet, assess, check_talent_reading, learned_talent,
                                 load_collection, merge_collection, portrait_path, rank, rank_collection,
                                 save_portrait)
-from src.pet_strategy import HATCH_GOLD, recommend, search_body
+from src.pet_strategy import HATCH_GOLD, egg_plan, recommend, search_body
 from src.pet_family import Family
-from src.pet_eggs import pending_eggs
+from src.pet_eggs import EARLY_HATCH_LIMIT, link_hatches, load_eggs, pending_eggs
 from src.training_forecast import recent_gains, save_gains
 from src.utils.game_session import GameSession, detect_game
 
@@ -206,6 +207,8 @@ class PetLibrary(QWidget):
             self.pets = []
             self.error = "Couldn’t read pet-collection.json. The saved file is protected."
 
+        self.egg_target = None
+        self.sync_hatches()
         self.talent_checks = {p.key for p in self.pets if self._check_path(p).exists()}
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -261,6 +264,8 @@ class PetLibrary(QWidget):
             self.parentWidget().switch("Guide")
         elif self.guide and not self.goal:
             self.parentWidget().switch("Goal")
+        elif self.guide and self.step.get("eggId"):
+            self.start(egg_id=self.step["eggId"])
         elif self.guide and self.step.get("checkId"):
             self.start(check_id=self.step["checkId"])
         elif self.guide:
@@ -458,10 +463,29 @@ class PetLibrary(QWidget):
         record_task(self.path.parent, "Pets", "New talent" if learned else "Talents checked", "Done", detail)
         return detail
 
+    def sync_hatches(self):
+        if self.error or self.family_error:
+            return
+        try:
+            updated = link_hatches(self.family, load_eggs(self.path.with_name("pet-eggs.json")), self.pets)
+            if updated is not self.family:
+                updated.save(self.family_path)
+                self.family = updated
+        except (OSError, ValueError):
+            self.family_error = "Couldn’t link the saved egg. Check the egg inventory and family tree."
+
     def breeding_plan(self, *, project=None):
         goal = project or self.goal
         if not goal or self.family_error:
             return None
+        try:
+            current = egg_plan(load_eggs(self.path.with_name("pet-eggs.json")), self.pets, goal)
+        except (OSError, ValueError):
+            return None
+        if current:
+            if current.route == "train" and current.parent.pet.key in self.talent_checks:
+                return replace(current, route="verify", target="")
+            return current
         ranked = rank(self.pets, goal)
         members = self.family.members(goal)
         if members:
@@ -491,8 +515,17 @@ class PetLibrary(QWidget):
             # A damaged egg file must not disable normal pet scans.
             return []
 
+    def egg_action(self, plan):
+        if not plan or plan.route != "egg" or self.error:
+            return None
+        egg = plan.egg
+        verify = bool(egg.submitted or time.time() >= egg.ready)
+        token = sha256(repr((egg, verify, EARLY_HATCH_LIMIT)).encode()).hexdigest()
+        return dict(eggId=token, name=egg.name, parent=egg.parent, donor=egg.donor,
+                    limit=0 if verify else EARLY_HATCH_LIMIT)
+
     def _partner_id(self, plan):
-        if (not plan or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
+        if (not plan or plan.egg or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
                 or self.goal not in getattr(self.parentWidget(), "builds", ())):
             return None
         parent = plan.parent.pet
@@ -518,7 +551,25 @@ class PetLibrary(QWidget):
             self._step(box, "Rescan your project pets", "No saved family members are in this collection.")
             return
         members = self.family.members(goal)
-        if self.selected and plan.parent.pet != self.selected:
+        if plan.route == "egg":
+            egg = plan.egg
+            action = self.egg_action(plan)
+            if not action:
+                self._step(box, "Check your egg inventory", self.error)
+                return
+            verify = not action["limit"]
+            heading = f"Check {egg.name}" if verify else f"Hatch {egg.name}"
+            detail = f"{egg.parent} × {egg.donor} · {egg.kind}. "
+            detail += ("Read both talent views. No gold spent." if verify else
+                       f"Find this egg in the Backpack and hatch for up to {EARLY_HATCH_LIMIT:,} gold.")
+            self._step(box, heading, detail + " Next, train toward Epic if the baby matches.")
+            self.step.update(action)
+            self.primary.setText("Check pet" if verify else "Hatch egg")
+            return
+        if plan.egg and plan.route == "verify" and plan.parent.pet.name == plan.egg.parent:
+            self._step(box, "Check duplicate names", "Verify the new pet in Collection before continuing.")
+            return
+        if self.selected and not plan.egg and plan.parent.pet != self.selected:
             self._step(box, f"{self.selected.name} is outside this project",
                        "Return to the project plan to see the recommended pet.", (self.selected,))
             return
@@ -556,6 +607,8 @@ class PetLibrary(QWidget):
                 self.primary.setToolTip("Check both talent views in Wizard101. F8 stops the check.")
         elif plan.route == "train":
             detail = "Training checks new talents automatically. Stop on a mismatch."
+            if plan.egg:
+                detail = f"{plan.egg.parent} × {plan.egg.donor}. Check each new talent before continuing."
             if plan.donor:
                 fit = plan.parent.fit
                 options = [name for name, slots in fit.slots if slots] if fit else plan.parent.missing
@@ -587,7 +640,8 @@ class PetLibrary(QWidget):
             self.step["partnerId"] = partner_id
             self.step["partnerName"] = pet.name
             self.step["hatchGold"] = HATCH_GOLD
-            self.partner.setToolTip(f"Auto-hatch {pet.name} with a perfect Sparkling Elf for {HATCH_GOLD:,} gold. F8 stops.")
+            self.step["earlyLimit"] = EARLY_HATCH_LIMIT
+            self.partner.setToolTip(f"Perfect match · {HATCH_GOLD:,} gold plus up to {EARLY_HATCH_LIMIT:,} to hatch early.")
             self.partner.show()
 
     @staticmethod
@@ -625,7 +679,7 @@ class PetLibrary(QWidget):
         self.progress.emit(message)
 
     def start(self, *, training_id=None, partner_id=None, check_id=None, budget=None, skip_once=False, batch=False,
-              requested_runs=None, garden_session=None, owned=False):
+              requested_runs=None, garden_session=None, owned=False, egg_id=None):
         if self.worker or self.error:
             return
         train = training_id is not None
@@ -640,7 +694,16 @@ class PetLibrary(QWidget):
         search = partner_id is not None
         self.check_target = None
         self.exit_session = None
-        if check_id is not None:
+        self.egg_target = None
+        if egg_id is not None:
+            if train or search or check_id or not self.guide or self.step.get("eggId") != egg_id:
+                return
+            plan = self.breeding_plan()
+            if (self.egg_action(plan) or {}).get("eggId") != egg_id:
+                self.render()
+                return
+            self.egg_target = plan.egg
+        elif check_id is not None:
             if train or search or not self.guide or check_id != self.step.get("checkId"):
                 return
             plan = self.breeding_plan()
@@ -731,6 +794,8 @@ class PetLibrary(QWidget):
                 args.append("--start-game")
         elif search:
             args.extend(("--partner", json.dumps(request)))
+        elif self.egg_target:
+            args.extend(("--egg", json.dumps(asdict(self.egg_target))))
         worker.start(str(python), args)
 
     def cancel(self):
@@ -881,6 +946,18 @@ class PetLibrary(QWidget):
             if self.saved_egg:
                 title = f"{self.saved_egg} · Egg saved"
                 detail = self.problem or "Check the Backpack before continuing."
+        if self.saved_egg:
+            self.selected = None
+            if self.partners and self.partners.get("child"):
+                try:
+                    child = Pet.decode(self.partners["child"])
+                    if child.name.casefold() != self.saved_egg.casefold() or child.age != "Baby":
+                        raise ValueError("Unexpected hatch result.")
+                    self.pets = merge_collection(self.path, [child])
+                    self.sync_hatches()
+                except (ValueError, OSError):
+                    level, detail = "warning", "Check the baby in Collection before training."
+            self.render()
         self.search_result = dict(level=level, title=title, detail=detail)
         self.message(f"{title} · {detail}")
         self.record("finish", exit_code=code, **self.search_result)
@@ -1015,6 +1092,8 @@ class PetLibrary(QWidget):
                         except OSError:
                             self.problem = "Couldn’t save all portraits."
                             stopped = False
+        if count:
+            self.sync_hatches()
         self.portraits.clear()
         saved = f"{count} pet{'s' if count != 1 else ''} saved."
         missing = [p.name for p in self.pending if not p.has_xp and p.key not in conflicts] if count else []

@@ -104,6 +104,7 @@ def main():
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
     paid.add_argument("--batch", action="store_true", help="Skip and feed within the Guide allowance")
     parser.add_argument("--quit-after-batch", action="store_true", help="Exit only after a full, saved batch")
+    travel.add_argument("--egg", metavar="EGG", help="Hatch or verify one saved egg without visiting the kiosk")
     travel.add_argument("--partner", metavar="SEARCH", help="Search the kiosk with the Guide’s hatch budget")
     args = parser.parse_args()
     if args.dance and not args.live:
@@ -120,6 +121,8 @@ def main():
         parser.error("--start-game requires --train or --check-talents")
     if args.quit_after_batch and not (args.batch and args.start_game):
         parser.error("--quit-after-batch requires --batch and --start-game")
+    if args.egg is not None and not (args.live and args.launcher):
+        parser.error("--egg requires --live and --launcher")
     if args.partner is not None and not (args.live and args.launcher):
         parser.error("--partner requires --live and --launcher")
     preparing = False
@@ -156,6 +159,18 @@ def main():
                                   hatch_gold=request.get("hatchGold"),
                                   egg_path=builds_path().with_name("pet-eggs.json"))
             emit(partners=result)
+        elif args.egg is not None:
+            from src.pet_eggs import load_eggs, name_key
+            from src.utils.backpack_egg import hatch_and_read
+            from src.utils.pet_training import PavilionGame
+            path = builds_path().with_name("pet-eggs.json")
+            matches = [e for e in load_eggs(path) if json.dumps(asdict(e)) == args.egg]
+            if len(matches) != 1 or any(name_key(p.name) == name_key(matches[0].name)
+                                         for p in load_collection(path.with_name("pet-collection.json"))):
+                raise Unreadable("Egg changed. Refresh the Guide before trying again.")
+            game = PavilionGame(stopped.is_set, report=report)
+            child, menu = hatch_and_read(game, matches[0], path, report)
+            emit(pet=asdict(child), portrait=b64encode(portrait_png(menu)).decode("ascii"))
         elif args.check_talents is not None:
             import cv2
             from src.utils.pet_training import TrainingGame, check_talents, saved_target

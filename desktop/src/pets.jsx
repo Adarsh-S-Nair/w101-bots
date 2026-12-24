@@ -185,13 +185,15 @@ function Collection({ p, photos }) {
               </small>
             </div>
             <small>
-              {egg.ready * 1000 > Date.now()
-                ? 'Unhatched · ' +
-                  new Date(egg.ready * 1000).toLocaleTimeString([], {
-                    hour: 'numeric',
-                    minute: '2-digit',
-                  })
-                : 'Timer ended · Scan to verify'}
+              {egg.submitted
+                ? 'Payment attempted · Check pet'
+                : egg.ready * 1000 > Date.now()
+                  ? 'Unhatched · ' +
+                    new Date(egg.ready * 1000).toLocaleTimeString([], {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })
+                  : 'Timer ended · Scan to verify'}
             </small>
           </div>
         ))}
@@ -498,6 +500,8 @@ function Guide({ p, photos, selected }) {
                 </button>
               )
             })
+          ) : p.guide.eggId ? (
+            <Egg size={52} className="warning" />
           ) : (
             <PawPrint size={44} />
           )}
@@ -563,7 +567,15 @@ function Guide({ p, photos, selected }) {
             )}
             <button
               className={trainingId || partnerId ? 'link' : 'primary'}
-              onClick={() => (p.guide.checkId ? send('checkTalents', p.guide.checkId) : send('guide'))}
+              onClick={() =>
+                p.scan
+                  ? send('scanStop')
+                  : p.guide.eggId
+                    ? send('hatchEgg', p.guide.eggId)
+                    : p.guide.checkId
+                      ? send('checkTalents', p.guide.checkId)
+                      : send('guide')
+              }
             >
               {p.button}
             </button>
@@ -571,7 +583,7 @@ function Guide({ p, photos, selected }) {
               <button
                 className={trainingId ? 'link' : 'primary'}
                 disabled={p.scan && !p.searching}
-                aria-description={`Auto-hatch ${partnerName} with a perfect Sparkling Elf for ${p.guide.hatchGold.toLocaleString()} gold. F8 stops.`}
+                aria-description={`Auto-hatch ${partnerName} with a perfect Sparkling Elf for ${p.guide.hatchGold.toLocaleString()} gold plus up to ${p.guide.earlyLimit.toLocaleString()} to hatch early. F8 stops.`}
                 onClick={() => (p.searching ? send('scanStop') : send('findPartner', partnerId))}
               >
                 {p.searching ? <CircleStop size={15} /> : <Search size={15} />}
@@ -614,7 +626,8 @@ function Guide({ p, photos, selected }) {
         {partnerId && !choosing && (
           <small className="trainingPreview">
             Find Partner · {partnerName} × Sparkling Elf · Auto-hatch a perfect match for{' '}
-            {p.guide.hatchGold.toLocaleString()} gold
+            {p.guide.hatchGold.toLocaleString()} gold + up to {p.guide.earlyLimit.toLocaleString()} to
+            hatch early
           </small>
         )}
         {p.partners && (
@@ -688,6 +701,9 @@ export function Pets({ data, photos }) {
       />
       {p.trainResult?.level === 'error' && <ScanResult result={p.trainResult} />}
       {p.searchResult && !p.partners && <ScanResult result={p.searchResult} />}
+      {p.guide?.eggId && p.scanResult && !p.scan && !p.searchResult && (
+        <ScanResult result={p.scanResult} />
+      )}
       <div className="tabContent enter" key={p.tab}>
         {p.tab === 'Collection' ? (
           <Collection p={p} photos={photos} />

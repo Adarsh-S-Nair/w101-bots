@@ -1032,6 +1032,59 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].xp, 55)
             self.assertEqual(lib.train_result["level"], "success")
 
+    def test_egg_replaces_partner_and_verified_baby_gets_epic_plan(self):
+        from dataclasses import asdict, replace
+        from src.pet_collection import merge_collection
+        from src.pet_eggs import Egg, save_egg
+        from src.pet_family import Family
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, GIVER, LEO, pet
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = merge_collection(lib.path, [EPIC_LEXIE])
+        self.command("tab", "Guide")
+        stale = lib.step["partnerId"]
+        now = int(time.time())
+        egg = Egg("Lil' Tyson", "Otherworldly Egg", EPIC_LEXIE.name, LEO.name, now, now+3600,
+                  goal=lib.goal.name, body=lib.goal.body, donor_pool=LEO.pool)
+        path = lib.path.with_name("pet-eggs.json")
+        save_egg(path, egg)
+        child = replace(pet(egg.name), xp_max=125)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            self.command("findPartner", stale)
+            self.command("hatchEgg", "stale")
+            process.assert_not_called()
+            self.assertEqual(lib.step["heading"], "Hatch Lil' Tyson")
+            self.assertNotIn("partnerId", lib.step)
+            self.assertEqual(lib.breeding_plan(project=lib.goal).route, "egg")
+            token = lib.step["eggId"]
+            self.command("hatchEgg", token)
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertIn("--egg", args)
+            self.assertNotIn("--partner", args)
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(child))).encode(), b'{"complete":true}']
+            lib.finished(0)
+            self.command("hatchEgg", token)
+            self.assertEqual(worker.start.call_count, 1)
+        self.assertEqual(lib.step["heading"], "Train Lil' Tyson to Epic")
+        self.assertNotIn("partnerId", lib.step)
+        self.assertEqual(lib.step["skipCost"], 2)
+        self.assertEqual(lib.egg_inventory(), [])
+        lib.sync_hatches()
+        family = Family.load(lib.family_path)
+        self.assertEqual(len(family.hatches), 1)
+        hatch = family.hatches[0]
+        self.assertEqual((hatch.first, family.kiosk[hatch.second], hatch.child), (EPIC_LEXIE, LEO, child))
+        self.assertEqual(hatch.gold, 45000)
+        lib.pets = [EPIC_LEXIE, pet(egg.name, GIVER)]
+        self.assertEqual(lib.breeding_plan().target, "Epic")
+        lib.pets = [EPIC_LEXIE, pet(egg.name, "Fire-Boon")]
+        self.assertNotEqual(lib.breeding_plan().parent.pet.name, egg.name)
+
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state
         from tests.offline.test_pet_strategy import LEXIE, B, C
