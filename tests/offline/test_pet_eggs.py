@@ -187,6 +187,43 @@ class EggTests(TestCase):
             with patch.object(bag, "_text", return_value=text), self.assertRaises(Unreadable):
                 bag._price(prompt)
 
+    def test_clicks_verified_name_despite_hover_and_rechecks_after_parking(self):
+        from src.utils import backpack_egg as bag
+        from unittest.mock import call
+        game = Mock(area=(70, 20, 3440, 1440))
+        before = np.zeros((1440, 3440, 3), np.uint8)
+        before[725:761, 1785:2225] = (0, 0, 115)
+        before[732:752, 1980:2040] = (0, 255, 255)
+        hover = before.copy()
+        hover[725:761, 1785:2225] = 255  # Tooltip obscures the name.
+        selected = np.zeros_like(before)
+        selected[732:752, 1980:2040] = 100
+        game.frame.side_effect = [hover, selected]
+        with patch.object(bag, "_pets", return_value=True), \
+                patch.object(bag, "_text", side_effect=["LIL’ TYSON", "LIL' TYSON"]) as read:
+            frame, y, label = bag._select_egg(game, before, self.egg, Mock())
+            self.assertTrue(bag._same_selection(frame, y, label))
+            self.assertEqual(read.call_count, 2)
+        game._click_at_cursor.assert_called_once_with((2070, 763))
+        self.assertEqual(game.move.call_args_list,
+                         [call((2070, 763), seconds=.12), call((1760, 430), seconds=.1)])
+
+    def test_missing_backpack_or_changed_name_cannot_reach_hatch(self):
+        from src.utils import backpack_egg as bag
+        before = np.zeros((1440, 3440, 3), np.uint8)
+        before[732:752, 1980:2040] = 100
+        game = Mock(area=(0, 0, 3440, 1440))
+        game.frame.return_value = before
+        with patch.object(bag, "_pets", side_effect=[True, True, False]), \
+                patch.object(bag, "_icon", return_value=False), \
+                patch.object(bag, "_text", return_value=self.egg.name), self.assertRaises(Unreadable):
+            bag._select_egg(game, before, self.egg, Mock())
+        game._click_at_cursor.assert_not_called()
+        with patch.object(bag, "_pets", return_value=True), patch.object(bag, "_icon", return_value=False), \
+                patch.object(bag, "_text", side_effect=[self.egg.name, "Other"]), self.assertRaises(Unreadable):
+            bag._select_egg(game, before, self.egg, Mock())
+        game._click_at_cursor.assert_called_once_with((2000, 743))
+
     def test_only_one_matching_gray_row_can_authorize_egg_button(self):
         from src.utils import backpack_egg as bag
         frame = np.zeros((1440, 3440, 3), np.uint8)

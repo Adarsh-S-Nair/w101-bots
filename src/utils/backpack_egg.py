@@ -79,10 +79,33 @@ def egg_row(frame, egg):
     return matches[0]
 
 
-def _selected(frame, y, label):
-    return (_pets(frame) and _icon(frame, "green", HATCH)
-            and np.ptp(frame[y-18:y+18, 1785:2225], axis=2).mean() < 12
+def _same_selection(frame, y, label):
+    return (_pets(frame) and np.ptp(frame[y-18:y+18, 1785:2225], axis=2).mean() < 12
             and np.array_equal(_row_mask(frame, y), label))
+
+
+def _park(game):
+    # Read the list away from hover highlights and tooltips, including on retry.
+    game.move((game.area[0]+1690, game.area[1]+410), seconds=.1)
+    game.wait(.25)
+
+
+def _select_egg(game, frame, egg, report):
+    y = egg_row(frame, egg)
+    label = _row_mask(frame, y)
+    if _same_selection(frame, y, label) and _icon(frame, "green", HATCH):
+        return frame, y, label
+
+    # Selection is reversible. The name can change color or disappear under
+    # the pointer, so guard the page during the click and verify the result.
+    report(f"Selecting {egg.name} in the Backpack…")
+    _click(game, (2000, y), egg.name, verify=_pets)
+    _park(game)
+    game.wait(.15)
+    selected = game.frame()
+    if egg_row(selected, egg) != y:
+        raise Unreadable("The selected egg changed. No payment sent.")
+    return selected, y, _row_mask(selected, y)
 
 
 def _prompt(frame):
@@ -145,19 +168,17 @@ def _open_bag(game):
     if _prompt(frame):
         # An inherited modal hides the target name. Cancel and reselect it.
         _click(game, NO, "No", verify=_prompt)
-        game.move((game.area[0]+1690, game.area[1]+410), seconds=.1)
     elif not backpack_open(frame):
         if hud_energy(frame) is None:
             raise Unreadable("Enter the world or open Backpack → Pets.")
         game._tap("b")
+    _park(game)
     frame = _wait(game, backpack_open, "Open Backpack → Pets and try again.")
     if not _pets(frame):
-        def tab(image):
-            return backpack_open(image) and _icon(image, "pig", PETS)
-        if not tab(frame):
+        if not _icon(frame, "pig", PETS):
             raise Unreadable("Show the Backpack tab with the flying pig.")
-        _click(game, PETS, "Backpack pets", verify=tab)
-        game.move((game.area[0]+1690, game.area[1]+410), seconds=.1)
+        _click(game, PETS, "Backpack pets", verify=backpack_open)
+        _park(game)
         frame = _wait(game, _pets, "Couldn’t confirm Backpack → Pets.")
     return frame
 
@@ -173,22 +194,13 @@ def hatch_and_read(game, egg, path, report):
         report(f"Looking for {egg.name} in the Backpack…")
         frame = _open_bag(game)
         if not verify_only:
-            y = egg_row(frame, egg)
-            label = _row_mask(frame, y)
-            if not _selected(frame, y, label):
-                _click(game, (2000, y), egg.name, verify=lambda f: _pets(f)
-                       and np.array_equal(_row_mask(f, y), label))
-                game.move((game.area[0]+1690, game.area[1]+410), seconds=.1)
-                game.wait(.4)
-                frame = game.frame()
-                if egg_row(frame, egg) != y:
-                    raise Unreadable("The selected egg changed.")
-                label = _row_mask(frame, y)
-            if _selected(frame, y, label):
-                _click(game, HATCH, "Hatch Egg Now", verify=lambda f: _selected(f, y, label))
+            frame, y, label = _select_egg(game, frame, egg, report)
+            if _icon(frame, "green", HATCH):
+                if not _same_selection(frame, y, label):
+                    raise Unreadable("Couldn’t confirm the selected egg. No payment sent.")
+                # The button can grow on hover. Check the selected row instead.
+                _click(game, HATCH, "Hatch Egg Now", verify=lambda f: _same_selection(f, y, label))
                 _confirm(game, egg, path, frame, report)
-            elif _icon(frame, "green", HATCH):
-                raise Unreadable("Couldn’t confirm the selected egg. No payment sent.")
         if not _pets(game.frame()):
             raise Unreadable("The Backpack changed. Check the pet before continuing.")
         game._tap("b")
