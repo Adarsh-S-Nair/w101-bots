@@ -11,7 +11,7 @@ from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.game_session import detect_game, game_area
-from src.utils import mouse
+from src.utils.crown_shop import ShopBlocked, dismiss_crown_shop
 from src.utils.logger import logger
 from src.constants import AssetPaths
 from config import config
@@ -42,6 +42,7 @@ class EnterGameAutomation(AutomationBase):
     
     def resume_game(self, session) -> ActionResult:
         """An open client may be loading, at the title, selecting a wizard, or in game."""
+        self.startup_session = session
         templates = AssetPaths.GameTemplates
 
         def marker(name, image):
@@ -94,8 +95,7 @@ class EnterGameAutomation(AutomationBase):
             # Check for crown shop and close it if present (only after confirming we're in the game)
             result = self._check_and_close_crown_shop()
             if not result.success:
-                logger.warning(f"Crown shop handling failed: {result.message}")
-                # Continue anyway, don't fail the entire process
+                return result
             
             logger.info("Successfully entered already running game")
             return ActionResult.success_result("Successfully entered already running game")
@@ -117,74 +117,23 @@ class EnterGameAutomation(AutomationBase):
             # Check for crown shop and close it if present (only after confirming we're in the game)
             result = self._check_and_close_crown_shop()
             if not result.success:
-                logger.warning(f"Crown shop handling failed: {result.message}")
-                # Continue anyway, don't fail the entire process
+                return result
             
             logger.info("Successfully completed fresh game startup")
-            return ActionResult.success_result("Successfully completed fresh game startup",
-                                               data={"shop_unconfirmed": True} if not result.success else None)
+            return ActionResult.success_result("Successfully completed fresh game startup")
             
         except Exception as e:
             return ActionResult.failure_result("Failed to handle fresh startup", error=e)
     
     def _check_and_close_crown_shop(self) -> ActionResult:
-        """Check for crown shop and close it if present using Escape key"""
+        """Allow the startup overlay to arrive after the spellbook."""
         try:
-            logger.info("Checking for crown shop...")
-            
-            # Define search criteria for crown shop window
-            crown_shop_criteria = ElementSearchCriteria(
-                name="crown_shop",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.CROWN_SHOP),
-                confidence_threshold=0.7,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Crown shop window"}
-            )
-            
-            # Check if crown shop is present
-            crown_shop_present = self.ui_detector.is_element_present(crown_shop_criteria)
-            logger.info(f"Crown shop window present: {crown_shop_present}")
-            
-            if crown_shop_present:
-                logger.info("Crown shop detected - closing it with Escape key")
-                
-                # Click on the crown shop window to focus it
-                element = self.ui_detector.find_element(crown_shop_criteria)
-                if element:
-                    logger.info(f"Clicking on crown shop window at {element.center} to focus it")
-                    mouse.click(element.center.x, element.center.y, delay=.2)
-                    time.sleep(0.5)  # Wait for window to be focused
-                else:
-                    logger.warning("Could not find crown shop element for clicking")
-                
-                # Press Escape key twice (first opens settings, second closes settings)
-                logger.info("Pressing Escape key (first press - opens settings)")
-                pyautogui.press('escape')
-                time.sleep(0.5)  # Wait for settings to open
-                
-                logger.info("Pressing Escape key (second press - closes settings)")
-                pyautogui.press('escape')
-                time.sleep(0.5)  # Wait for settings to close
-                
-                # Verify that the crown shop is actually closed
-                crown_shop_still_present = self.ui_detector.is_element_present(crown_shop_criteria)
-                logger.info(f"Crown shop window still present: {crown_shop_still_present}")
-                
-                if not crown_shop_still_present:
-                    logger.info("Crown shop closed successfully - verified")
-                    return ActionResult.success_result("Crown shop closed successfully - verified")
-                else:
-                    logger.warning("Crown shop still present after Escape key presses")
-                    return ActionResult.failure_result("Crown shop failed to close after Escape key presses")
-            else:
-                logger.info("Crown shop not present - proceeding normally")
-                return ActionResult.success_result("Crown shop not present - proceeding normally")
-                
-        except Exception as e:
-            logger.error(f"Failed to check and close crown shop: {e}")
-            return ActionResult.failure_result("Failed to check and close crown shop", error=e)
-    
+            dismiss_crown_shop(self.check_cancel, session=self.startup_session, polls=6)
+            return ActionResult.success_result("Crown Shop clear")
+        except ShopBlocked as error:
+            logger.warning("%s", error)
+            return ActionResult.failure_result(str(error))
+
     def press_spacebar(self) -> ActionResult:
         """Press spacebar to proceed from title screen"""
         try:

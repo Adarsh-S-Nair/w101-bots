@@ -688,6 +688,11 @@ the live harvest routine, garden history and schedule alone.
 
 ### Check Couch Potatoes
 
+After the spellbook appears, the bot watches for the Crown Shop and checks
+again if the housing menu is missing. It verifies the shop title and red X
+before clicking and waits for the shop to close. If the housing menu is
+already visible underneath, the bot continues without toggling it again.
+
 When starting at Red Barn Farm, the bot uses the outside starting point to
 line up its route to the garden. It clicks House Start and Outside as soon
 as each button is detected. On the 3440×1440 primary display it searches

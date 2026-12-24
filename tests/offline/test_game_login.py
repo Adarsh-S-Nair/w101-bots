@@ -51,6 +51,9 @@ class GameLoginTests(unittest.TestCase):
         self.addCleanup(modules.stop)
         from src.core.bot_framework import BotFramework
         self.framework = BotFramework
+        shop = patch("src.automation.enter_game_automation.dismiss_crown_shop", return_value=None)
+        self.shop = shop.start()
+        self.addCleanup(shop.stop)
         sleep = patch("src.utils.game_login.time.sleep")
         sleep.start()
         self.addCleanup(sleep.stop)
@@ -353,13 +356,27 @@ class GameLoginTests(unittest.TestCase):
         enter = framework.core_modules[-1]
         enter.wait_and_click_play_button = Mock(return_value=ActionResult.success_result(
             "entered", data={"book_visible": True}))
-        enter._check_and_close_crown_shop = Mock(return_value=ActionResult.failure_result("shop"))
+        from src.utils.crown_shop import ShopBlocked
+        self.shop.side_effect = ShopBlocked("Crown Shop still open")
         enter.execute.side_effect = enter._handle_fresh_startup
         with patch("src.core.bot_framework.detect_game", return_value=GameSession("closed")):
             result = framework.run_complete_workflow()
-            self.assertTrue(result.success)
+            self.assertFalse(result.success)
             self.assertIsNone(framework.started_client)
-            self.assertIsNone(result.data)
+            framework.custom_modules[0].execute.assert_not_called()
+            self.assertEqual(parse_event("Crown Shop still open").code, "game.shop_blocked")
+
+    def test_open_client_stops_before_housing_if_shop_did_not_close(self):
+        from src.utils.crown_shop import ShopBlocked
+        self.processes("WizardGraphicalClient.exe")
+        framework = self.framework("gardening")
+        framework.custom_modules = [Mock()]
+        self.detector.find_element.side_effect = lambda criteria, silent: criteria.name == "spellbook"
+        self.shop.side_effect = ShopBlocked("Crown Shop still open")
+        self.assertFalse(framework.run_complete_workflow().success)
+        self.assertEqual(self.shop.call_args.kwargs["session"], GameSession("client", 10))
+        framework.custom_modules[0].execute.assert_not_called()
+        self.gui.press.assert_not_called()
 
     def test_only_newly_launched_garden_client_gets_auto_exit_permission(self):
         for opt_in, initial, spawned, expected in [

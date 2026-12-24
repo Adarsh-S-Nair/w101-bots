@@ -8,6 +8,7 @@ from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.game_capture import observe_window
+from src.utils.crown_shop import ShopBlocked, dismiss_crown_shop
 from src.utils import mouse
 from src.utils.logger import logger
 from src.constants import AssetPaths
@@ -138,6 +139,31 @@ class HousingNavigationAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Failed to press 'b' key", error=e)
     
+    def _wait_for_housing_menu(self, criteria, key, timeout, interval):
+        """Recover a menu key swallowed by a late shop, without toggling an open menu."""
+        deadline = time.monotonic() + timeout
+        cleared = retry_at = None
+        while time.monotonic() < deadline:
+            self.check_cancel()
+            element = self.ui_detector.find_element(criteria, silent=True)
+            if element:
+                return ActionResult.success_result("Housing menu ready", data={"element": element})
+            if cleared is None:
+                cleared = dismiss_crown_shop(self.check_cancel)
+                if cleared is not None:
+                    # The Backpack may already have opened underneath the shop.
+                    retry_at = time.monotonic() + .6
+                    deadline = max(deadline, retry_at + 2)
+            elif retry_at is not None and time.monotonic() >= retry_at:
+                self.check_cancel()
+                if not cleared.current():
+                    raise ShopBlocked("Wizard101 window unavailable")
+                logger.info("Reopening housing menu after Crown Shop")
+                pyautogui.press(key)
+                retry_at = None
+            time.sleep(interval)
+        return ActionResult.failure_result("Housing menu not found within timeout")
+
     def wait_and_click_housing_nav(self, timeout: float = 30.0) -> ActionResult:
         """Wait for housing navigation to appear and click it"""
         try:
@@ -154,7 +180,7 @@ class HousingNavigationAutomation(AutomationBase):
             )
             
             # Wait for the housing navigation to appear
-            result = self.wait_for_element(housing_nav_criteria, timeout=timeout, check_interval=.12)
+            result = self._wait_for_housing_menu(housing_nav_criteria, "b", timeout, .12)
             
             if not result.success:
                 logger.warning("Housing navigation not found within timeout")
@@ -172,6 +198,9 @@ class HousingNavigationAutomation(AutomationBase):
                 logger.error("Failed to click housing navigation")
                 return ActionResult.failure_result("Failed to click housing navigation")
                 
+        except ShopBlocked as error:
+            logger.warning("%s", error)
+            return ActionResult.failure_result(str(error))
         except Exception as e:
             return ActionResult.failure_result("Failed to wait for and click housing navigation", error=e)
     
@@ -566,7 +595,11 @@ class HousingNavigationAutomation(AutomationBase):
         for attempt in range(1, 6):
             logger.info("Opening housing menu (attempt %d)", attempt)
             pyautogui.press("h")
-            result = self.wait_for_element(start, timeout=2, check_interval=.06)
+            try:
+                result = self._wait_for_housing_menu(start, "h", 2, .06)
+            except ShopBlocked as error:
+                logger.warning("%s", error)
+                return ActionResult.failure_result(str(error))
             if result.success:
                 return self._click_house_start_with_retry(result.data["element"], start, outside)
         return ActionResult.failure_result("House start button not found after five tries")

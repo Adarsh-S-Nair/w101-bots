@@ -23,6 +23,7 @@ class HousingTests(unittest.TestCase):
         import src.core.automation_base as base
         self.gui = self.stub(patch.object(housing, "pyautogui"))
         self.observe = self.stub(patch.object(housing, "observe_window", return_value=("focused", None)))
+        self.shop = self.stub(patch.object(housing, "dismiss_crown_shop", return_value=None))
         self.gui.position.return_value = (200, 200)
         self.click = self.stub(patch.object(base.mouse, "click"))
         self.move = self.stub(patch.object(housing.mouse, "move_to"))
@@ -114,3 +115,32 @@ class HousingTests(unittest.TestCase):
                                       "equip", "go_home", "spellbook", "spellbook"])
         self.assertEqual(self.click.call_count, 4)
         self.assertAlmostEqual(self.now, 3 * .12 + 1.5)
+
+    def test_late_shop_swallows_backpack_key_then_reopens_once(self):
+        self.shop.return_value = Mock()
+        self.misses = {"housing_nav": 100}
+        self.gui.press.side_effect = lambda key: self.misses.clear()
+        self.assertTrue(self.nav.wait_and_click_housing_nav().success)
+        self.gui.press.assert_called_once_with("b")
+        self.shop.assert_called_once()
+        self.click.assert_called_once()
+
+    def test_backpack_already_under_shop_does_not_toggle_closed(self):
+        self.shop.return_value = Mock()
+        self.misses = {"housing_nav": 2}
+        self.assertTrue(self.nav.wait_and_click_housing_nav().success)
+        self.gui.press.assert_not_called()
+        self.click.assert_called_once()
+
+    def test_lost_focus_after_shop_does_not_reopen(self):
+        self.shop.return_value = Mock(current=Mock(return_value=False))
+        self.misses = {"housing_nav": 100}
+        self.assertFalse(self.nav.wait_and_click_housing_nav().success)
+        self.gui.press.assert_not_called()
+        self.click.assert_not_called()
+
+    def test_missing_housing_without_shop_never_replays_backpack_key(self):
+        self.misses = {"housing_nav": 100}
+        self.assertFalse(self.nav.wait_and_click_housing_nav(timeout=1).success)
+        self.gui.press.assert_not_called()
+        self.click.assert_not_called()
