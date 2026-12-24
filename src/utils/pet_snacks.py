@@ -136,6 +136,22 @@ def reveal_close(frame, panel):
         return x, y
 
 
+def find_reveal(frame):
+    """Recover the tray coordinates from the X on a centered level-up popup."""
+    h, w = frame.shape[:2]
+    # The red cross is 470 UI units right and 420 down from the game center.
+    red = cv.inRange(frame[h//2:, w//2:], (0, 0, 160), (50, 70, 255))
+    for x, y, width, height, _ in cv.connectedComponentsWithStats(red)[2][1:]:
+        dx, dy = x + width/2, y + height/2
+        scale = (dx + dy) / 890
+        if (scale < .3 or abs(dx - 470*scale) > 5*scale
+                or not 44*scale < width < 74*scale or not 34*scale < height < 60*scale):
+            continue
+        panel = Panel(None, w//2 - 560*scale, h//2 - 520*scale, scale)
+        if reveal_close(frame, panel):
+            return panel
+
+
 def read_reveal(frame, panel, pet):
     """Preview a named level-up using the verified tray's position and UI scale."""
     if frame is None or panel is None or AGES[pet.age] >= AGES["Mega"]:

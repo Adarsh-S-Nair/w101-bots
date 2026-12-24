@@ -19,8 +19,9 @@ from src.launcher_pet_watch import PetMonitor
 from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
 from src.pet_builds import ATTRIBUTES, bonuses, summary
-from src.pet_collection import (AGES, RARITIES, Pet, assess, learned_talent, load_collection, merge_collection,
-                                portrait_path, rank, rank_collection, save_portrait)
+from src.pet_collection import (AGES, RARITIES, Pet, assess, check_talent_reading, learned_talent,
+                                load_collection, merge_collection, portrait_path, rank, rank_collection,
+                                save_portrait)
 from src.pet_strategy import recommend, search_body
 from src.pet_family import Family
 from src.training_forecast import recent_gains, save_gains
@@ -174,6 +175,7 @@ class PetLibrary(QWidget):
         self.pending = []
         self.result = None
         self.training = False
+        self.check_target = None
         self.batch_limit = 0
         self.leveled_up = False
         self.exit_session = None
@@ -256,6 +258,8 @@ class PetLibrary(QWidget):
             self.parentWidget().switch("Guide")
         elif self.guide and not self.goal:
             self.parentWidget().switch("Goal")
+        elif self.guide and self.step.get("checkId"):
+            self.start(check_id=self.step["checkId"])
         elif self.guide:
             pet = self.review
             self.list_pets()
@@ -472,6 +476,11 @@ class PetLibrary(QWidget):
         # Bind the rendered action to the specific goal, pet reading and destination age.
         return sha256(repr((self.goal, plan.parent.pet, plan.target)).encode()).hexdigest()
 
+    def _check_id(self, plan):
+        if (not self.error and plan and plan.route == "verify" and plan.parent
+                and plan.parent.pet.key in self.talent_checks):
+            return sha256(repr(("check", self.goal, plan.parent.pet)).encode()).hexdigest()
+
     def _partner_id(self, plan):
         if (not plan or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
                 or self.goal not in getattr(self.parentWidget(), "builds", ())):
@@ -528,11 +537,15 @@ class PetLibrary(QWidget):
                           "donor whose body you can’t receive. Train the baby to Adult.")
             self._step(box, f"Hatch with {pet.name}", detail, (pet,))
         elif plan.route == "verify":
-            detail = ("Possible level-up. Open Pets → Talents for this pet or scan the collection."
-                      if pet.key in self.talent_checks else "Verify the socket, stat caps and talent names.")
+            check_id = self._check_id(plan)
+            detail = ("Possible level-up. View pet opens Wizard101 and checks both talent views. No energy spent."
+                      if check_id else "Verify the socket, stat caps and talent names.")
             self._step(box, f"Check {pet.name}", detail, (pet,))
+            if check_id:
+                self.step["checkId"] = check_id
+                self.primary.setToolTip("Check both talent views in Wizard101. F8 stops the check.")
         elif plan.route == "train":
-            detail = "Rescan after each talent. Stop on a mismatch."
+            detail = "Training checks new talents automatically. Stop on a mismatch."
             if plan.donor:
                 fit = plan.parent.fit
                 options = [name for name, slots in fit.slots if slots] if fit else plan.parent.missing
@@ -600,7 +613,7 @@ class PetLibrary(QWidget):
         self.record("step", message=message)
         self.progress.emit(message)
 
-    def start(self, *, training_id=None, partner_id=None, budget=None, skip_once=False, batch=False,
+    def start(self, *, training_id=None, partner_id=None, check_id=None, budget=None, skip_once=False, batch=False,
               requested_runs=None, garden_session=None, owned=False):
         if self.worker or self.error:
             return
@@ -614,7 +627,18 @@ class PetLibrary(QWidget):
         if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
         search = partner_id is not None
-        if search:
+        self.check_target = None
+        self.exit_session = None
+        if check_id is not None:
+            if train or search or not self.guide or check_id != self.step.get("checkId"):
+                return
+            plan = self.breeding_plan()
+            if self._check_id(plan) != check_id:
+                self.render()
+                return
+            self.check_target = plan.parent.pet
+            self.check_initial = detect_game().kind
+        elif search:
             if train or not self.guide or self.step.get("partnerId") != partner_id:
                 return
             plan = self.breeding_plan()
@@ -641,7 +665,6 @@ class PetLibrary(QWidget):
                                          (owned if garden_session else detect_game().kind == "closed"))
             self.garden_session = garden_session
             self.training_saved = False
-            self.exit_session = None
             self.skips = self.feeds = 0
             self.updated_pet = None
             self.train.setText("Stop   F8")
@@ -689,6 +712,10 @@ class PetLibrary(QWidget):
                 if self.quit_after_batch:
                     args.append("--quit-after-batch")
                 self.record("batch_requested" if batch else "skip_requested", **asdict(budget))
+        elif self.check_target:
+            args.extend(("--check-talents", json.dumps(asdict(self.check_target))))
+            if self.check_initial in ("closed", "launcher"):
+                args.append("--start-game")
         elif search:
             args.extend(("--partner", json.dumps(request)))
         worker.start(str(python), args)
@@ -796,9 +823,11 @@ class PetLibrary(QWidget):
                 if line.get("complete") is True:
                     self.complete = True
                     pid = line.get("saveExitPid")
-                    if self.training and self.quit_after_batch and type(pid) is int and 0 < pid < 2**32:
+                    can_exit = ((self.training and self.quit_after_batch) or
+                                (self.check_target and self.check_initial == "closed"))
+                    if can_exit and type(pid) is int and 0 < pid < 2**32:
                         session = GameSession("client", pid)
-                        if self.garden_session and session != self.garden_session:
+                        if self.training and self.garden_session and session != self.garden_session:
                             self.problem = "Wizard101 changed after gardening."
                         else:
                             self.exit_session = session
@@ -832,6 +861,35 @@ class PetLibrary(QWidget):
         self.busy.emit(False)
         self.searching = False
 
+    def _finish_check(self, code):
+        """A targeted check cannot commit a partial scan or a different pet."""
+        previous = self.check_target
+        level, title = "warning", "Talent check stopped"
+        detail = "Check Wizard101 and retry from the Guide."
+        if not self.canceling and self.problem not in ("Scan stopped.", "Training stopped."):
+            try:
+                if self.problem or code or not self.complete or len(self.pending) != 1:
+                    raise ValueError(self.problem or "Couldn’t confirm both talent views.")
+                current, = self.pending
+                check_talent_reading(previous, current)
+                self.pets = merge_collection(self.path, [current])
+                if self.selected and self.selected.key == previous.key:
+                    self.selected = next(p for p in self.pets if p.key == previous.key)
+                detail = self.confirm_talents(previous, current)
+                if not detail:
+                    raise ValueError("Couldn’t clear the talent reminder. Check this pet again.")
+                level, title = "success", "Talents verified"
+            except (OSError, ValueError) as exc:
+                level, title = "error", "Talent check failed"
+                detail = str(exc) if isinstance(exc, ValueError) else "Couldn’t save the pet. Retry from the Guide."
+                self.problem = detail
+        if level != "success":
+            self.exit_session = None
+        self.result = dict(level=level, title=title, detail=detail)
+        self.record("finish", exit_code=code, **self.result)
+        self.render()
+        self.busy.emit(False)
+
     def finished(self, code):
         if self.worker is None:
             return
@@ -841,6 +899,9 @@ class PetLibrary(QWidget):
         self.view.setEnabled(True)
         self.train.setEnabled(True)
         self.partner.setEnabled(True)
+        if self.check_target:
+            self._finish_check(code)
+            return
         if self.searching:
             self._finish_search(code)
             return

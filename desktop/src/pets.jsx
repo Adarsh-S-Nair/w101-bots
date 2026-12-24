@@ -540,7 +540,7 @@ function Guide({ p, photos, selected }) {
             )}
             <button
               className={trainingId || partnerId ? 'link' : 'primary'}
-              onClick={() => send('guide')}
+              onClick={() => (p.guide.checkId ? send('checkTalents', p.guide.checkId) : send('guide'))}
             >
               {p.button}
             </button>

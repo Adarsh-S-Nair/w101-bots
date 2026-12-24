@@ -865,6 +865,71 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
             self.assertNotEqual(lib.step["trainingId"], token)
 
+    def test_pending_view_pet_preserves_open_game_and_updates_guide(self):
+        self._pending_view_pet(owned=False)
+
+    def test_pending_view_pet_uses_save_exit_for_its_own_game(self):
+        self._pending_view_pet(owned=True)
+
+    def test_pending_view_pet_rejects_another_pet(self):
+        self._pending_view_pet(owned=True, wrong=True)
+
+    def _pending_view_pet(self, owned, wrong=False):
+        from dataclasses import asdict
+        from src.pet_collection import merge_collection, load_collection
+        from src.utils.game_session import GameSession
+        from tests.offline.test_level_up import EPIC, MEGA
+        from tests.offline.test_pet_strategy import LEXIE
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [EPIC])
+        lib.talent_checks.add(EPIC.key)
+        lib._check_path(EPIC).touch()
+        self.command("tab", "Guide")
+        token = lib.step["checkId"]
+        client = GameSession("client", 42)
+        initial = GameSession("closed") if owned else client
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_collection.detect_game", return_value=initial), \
+                patch("src.launcher_exit.ExitWorker.start") as save, patch.object(w, "reveal"):
+            self.command("checkTalents", "stale")
+            process.assert_not_called()
+            if owned:
+                self.command("checkTalents", token)
+            else:
+                lib.primary_action()
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertIn("--check-talents", args)
+            self.assertEqual("--start-game" in args, owned)
+            self.assertNotIn("--train", args)
+            self.assertEqual(json.loads(args[args.index("--check-talents")+1])["name"], EPIC.name)
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(LEXIE if wrong else MEGA))).encode(),
+                                           b'{"complete":true,"saveExitPid":42}']
+            lib.finished(0)
+            self.assertEqual(lib._check_path(EPIC).exists(), wrong)
+            self.assertEqual(load_collection(lib.path), [EPIC if wrong else MEGA])
+            if wrong:
+                self.assertEqual(lib.result["level"], "error")
+                self.assertEqual(lib.step.get("checkId"), token)
+                save.assert_not_called()
+                return
+            self.assertEqual(lib.result["level"], "success")
+            self.assertIn("Armor Piercer", lib.result["detail"])
+            self.assertNotIn("checkId", lib.step)
+            if owned:
+                save.assert_called_once()
+                self.assertEqual(w.process.expected_session, client)
+                w.process.saved = True
+                w.exit_finished()
+            else:
+                save.assert_not_called()
+
     def test_talent_pause_keeps_verified_feeds_and_releases_after_fresh_read(self):
         from dataclasses import replace
         from src.energy import Energy, Gear

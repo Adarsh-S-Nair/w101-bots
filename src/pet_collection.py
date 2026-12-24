@@ -168,6 +168,16 @@ def learned_talent(old, pet):
     return f"{pet.age} · {talent}"
 
 
+def check_talent_reading(old, pet):
+    """The last feed may have ended short of the next age."""
+    if old.age != pet.age:
+        return learned_talent(old, pet)
+    if (old.key != pet.key or not pet.pool or not pet.has_xp or _conflict(old, pet)
+            or (old.socket not in ("Unknown", "Locked") and pet.socket not in ("Unknown", old.socket))):
+        raise ValueError("Couldn’t confirm the saved pet against both talent views.")
+    return f"{pet.age} · {pet.experience_label}"
+
+
 def _merge_reading(old, pet):
     if old.age == pet.age and not pet.has_xp and old.has_xp:
         pet = replace(pet, xp=old.xp, xp_max=old.xp_max, xp_maxed=old.xp_maxed)

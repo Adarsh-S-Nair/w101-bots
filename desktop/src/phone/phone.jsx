@@ -466,12 +466,29 @@ function Pets({ d, ask, locked }) {
             </small>
           </div>
         </div>
-        {p.talentChecks?.map((name, i) => (
-          <p key={i}>
-            Training paused for {name}. Finish the reveal in Wizard101, then{' '}
-            {p.watch ? 'open Pets → Talents for this pet.' : 'scan your collection.'}
-          </p>
-        ))}
+        {p.checkId && (
+          <Run
+            disabled={locked}
+            onClick={() =>
+              ask(
+                'checkTalents',
+                p.checkId,
+                'Check ' + p.name + ' in Wizard101?',
+                'Open the game if needed and read both talent views. No energy spent.',
+              )
+            }
+          >
+            View pet
+          </Run>
+        )}
+        {p.talentChecks?.map((name, i) =>
+          p.checkId && name === p.name ? null : (
+            <p key={i}>
+              Training paused for {name}. Finish the reveal in Wizard101, then{' '}
+              {p.watch ? 'open Pets → Talents for this pet.' : 'scan your collection.'}
+            </p>
+          ),
+        )}
         {t && (
           <>
             <div className="fill">

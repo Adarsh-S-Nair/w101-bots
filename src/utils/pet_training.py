@@ -11,12 +11,12 @@ from src.navigation.pavilion import GRUMPY_GOBBLERS
 from src.navigation.pavilion_travel import reach_pavilion
 from src.navigation.vision import _candidates, _ink, _near
 from src.pet_builds import ATTRIBUTES
-from src.pet_collection import AGES, Pet, _conflict, learned_talent, load_collection
+from src.pet_collection import AGES, Pet, _conflict, check_talent_reading, learned_talent, load_collection
 from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import (Unreadable, _lines, _number_mask, _read_number, find_panel,
                                 read_key, training_icons)
 from src.utils.pet_scan import GameBook, _read_views
-from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, locate, read_reveal, reveal_close
+from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, find_reveal, locate, read_reveal, reveal_close
 
 
 class TalentCheck(Unreadable):
@@ -102,9 +102,9 @@ class TrainingGame(PavilionGame):
                 fresh_page()
 
 
-def saved_target(path, data):
+def saved_target(path, data, *, checking=False):
     target = Pet.decode(data)
-    if (AGES[target.age] >= 5 or
+    if ((not checking and AGES[target.age] >= 5) or
             [p for p in load_collection(path) if p.key == target.key] != [target]):
         raise Unreadable("The training target changed. Reopen the Guide and try again.")
     return target
@@ -313,10 +313,38 @@ def _click(game, point, action, *, verify=None):
     game._confirm_release(action)
 
 
-def verify_level_up(game, pet, panel, report, preview):
-    """Dismiss only a matching live reveal, then reconcile the equipped pet in both views."""
+def _in_world(frame):
     from src.utils.character_stats import hud_energy
 
+    if hud_energy(frame) is not None and locate(frame, REWARD) is None and find_panel(frame) is None:
+        return True
+
+
+def _close_pet_book(game):
+    game.press_pets()
+    _wait_for(game, _in_world, "Couldn’t confirm Pets closed after the scan.", attempts=30)
+
+
+def check_talents(game, pet, report, *, close_book=False):
+    """Resolve a pending Guide check without a skip, feed or equipment change."""
+    panel = find_reveal(game.frame())
+    if panel is not None:
+        return verify_level_up(game, pet, panel, report, report, close_book=close_book)
+    menu, first = _find_pet(game, pet, report)
+    if first.key != pet.key:
+        raise Unreadable(f"Couldn’t verify {pet.name} in Pets.")
+    current, _, _ = _read_views(game, report, menu, first, None, require_both=True)
+    try:
+        check_talent_reading(pet, current)
+    except ValueError as exc:
+        raise Unreadable(str(exc)) from exc
+    if close_book:
+        _close_pet_book(game)
+    return current
+
+
+def verify_level_up(game, pet, panel, report, preview, *, close_book=True):
+    """Dismiss only a matching live reveal, then reconcile the equipped pet in both views."""
     frame = game.frame()
     result = read_reveal(frame, panel, pet)
     if not result:
@@ -333,11 +361,7 @@ def verify_level_up(game, pet, panel, report, preview):
     point = _wait_for(game, finish, "Couldn’t confirm Finish after the level-up.", attempts=30)
     _click(game, point, "Finish", verify=lambda live: finish(live) == point)
 
-    def in_world(frame):
-        if hud_energy(frame) is not None and locate(frame, REWARD) is None and find_panel(frame) is None:
-            return True
-
-    _wait_for(game, in_world, "Couldn’t verify the return from feeding.", attempts=30)
+    _wait_for(game, _in_world, "Couldn’t verify the return from feeding.", attempts=30)
     menu, first = _find_pet(game, pet, report)
     if first.key != pet.key or first.age != tuple(AGES)[AGES[pet.age]+1] or not menu.equipped():
         raise Unreadable("Couldn’t verify the equipped pet and its new age.")
@@ -349,8 +373,8 @@ def verify_level_up(game, pet, panel, report, preview):
     if not other.equipped() or learned != result:
         raise Unreadable("The talent views didn’t confirm the level-up reward.")
     report(f"Verified {pet.name} · {result} · {updated.experience_label}")
-    game.press_pets()
-    _wait_for(game, in_world, "Couldn’t confirm Pets closed after the scan.", attempts=30)
+    if close_book:
+        _close_pet_book(game)
     return updated
 
 

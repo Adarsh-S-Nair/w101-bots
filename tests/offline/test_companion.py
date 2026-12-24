@@ -225,6 +225,31 @@ class CompanionTests(TempPairing):
         self.w.stop.assert_not_called()
         self.w.toggle_run.assert_not_called()
 
+    def test_phone_check_only_starts_for_the_current_pending_pet(self):
+        from tests.offline.test_level_up import EPIC
+        self.w.select("Pets")
+        self.w.pets.switch("Goal")
+        self.w.pets.save_current()
+        lib = self.w.pets.library
+        lib.pets = [EPIC]
+        lib.talent_checks.add(EPIC.key)
+        c = self.controls
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            with self.assertRaisesRegex(api.Unavailable, "pending pet check changed"):
+                c.action(dict(ticket=c.state()["ticket"], name="checkTalents", value="stale"))
+            process.assert_not_called()
+            state = c.state()
+            token = state["pets"]["checkId"]
+            self.assertTrue(token)
+            self.assertIsNone(state["pets"]["train"])
+            c.action(dict(ticket=state["ticket"], name="checkTalents", value=token))
+            self.assertIn("--check-talents", process.return_value.start.call_args.args[1])
+            self.assertEqual(lib.check_target, EPIC)
+            process.return_value.canReadLine.return_value = False
+            lib.finished(1)
+            self.assertIn(EPIC.key, lib.talent_checks)
+
     def test_play_all_uses_phone_ticket_and_rechecks_what_is_due(self):
         import time
         self.w.schedule.due = time.time() + 3600

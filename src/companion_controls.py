@@ -162,6 +162,7 @@ class Controls(QObject):
                     gear=[row["name"] for row in w.gear.saved["sets"]],
                     pets=dict(goal=goal.name if goal else "", goals=[b.name for b in w.pets.builds],
                               route=plan.route if plan else "", name=target, train=training,
+                              checkId=lib._check_id(plan),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan) if plan else None,
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
@@ -259,13 +260,18 @@ class Controls(QObject):
         elif name == "gear":
             w.select("Gear")
             w.gear.start()
-        elif name in ("scan", "train", "preview", "skip", "kiosk"):
+        elif name in ("scan", "train", "preview", "skip", "kiosk", "checkTalents"):
             w.select("Pets")
             lib = w.pets.library
             lib.selected = None
             w.pets.switch("Collection" if name == "scan" else "Guide")
             if name == "scan":
                 lib.start()
+                return
+            if name == "checkTalents":
+                if not arg or arg != lib.step.get("checkId"):
+                    raise Unavailable("The pending pet check changed. Refresh the Guide.")
+                lib.start(check_id=arg)
                 return
             if name == "kiosk":
                 if not arg or arg != lib.step.get("partnerId"):

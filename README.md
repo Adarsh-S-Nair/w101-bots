@@ -363,9 +363,13 @@ The next training decision uses the updated Guide.
 
 If verification fails, the game stays open. The launcher keeps the skip
 charge, earlier verified rewards and a reminder that survives restarts.
-Check the game, finish any open reward and leave the pet on **Pets → Talents**
-for auto-update, or choose **Scan collection**. Full Talent View shows the
-new slot. The launcher keeps up to three game-only images locally in
+Choose **View pet** on the pending Guide step on desktop or phone to
+check that pet again. It can finish a matching level-up popup or open Pets
+and read both talent views. It spends no energy and never changes which
+pet is equipped during the check. It leaves your existing game open. If
+it starts a closed game, it uses **Save & Exit** after a successful save.
+You can also use **Scan collection**. The launcher keeps up to three
+game-only images locally in
 `%LOCALAPPDATA%\W101 Bot Launcher\pet-level-up` for troubleshooting.
 Use **Save & Exit** on Home to restore the energy set and its pet before
 closing Wizard101.

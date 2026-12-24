@@ -116,12 +116,65 @@ class LevelUpTests(unittest.TestCase):
         self.game._click_at_cursor.assert_called_once_with((2198, 1150))
         self.game.open_talents.assert_not_called()
 
+    def test_guide_check_reads_both_views_without_equipping_or_feeding(self):
+        from src.utils.pet_training import check_talents
+        with patch("src.utils.pet_training.find_reveal", return_value=None):
+            self.assertEqual(check_talents(self.game, EPIC, Mock()), MEGA)
+        self.game.click.assert_called_once_with(self.normal, "toggle")
+        self.game._click_at_cursor.assert_not_called()
+        self.game.press_pets.assert_not_called()
+
+    def test_guide_check_resumes_matching_popup_only(self):
+        from src.utils.pet_training import check_talents
+        with patch("src.utils.pet_training.find_reveal", return_value=self.panel):
+            self.read.return_value = None
+            with self.assertRaises(Unreadable):
+                check_talents(self.game, EPIC, Mock())
+            self.game._click_at_cursor.assert_not_called()
+            self.read.return_value = RESULT
+            self.assertEqual(check_talents(self.game, EPIC, Mock()), MEGA)
+        self.assertEqual(self.game._click_at_cursor.call_count, 2)
+        self.game.press_pets.assert_not_called()
+
+    def test_recover_reveal_position_without_the_original_feed_tray(self):
+        from src.utils.pet_snacks import find_reveal
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        for sign in (-1, 1):
+            cv2.line(frame, (2169, 1140+18*sign), (2211, 1140-18*sign), (0, 0, 220), 12)
+        for scale in (1, .75, .6):
+            image = cv2.resize(frame, None, fx=scale, fy=scale)
+            panel = find_reveal(image)
+            self.assertIsNotNone(panel)
+            x, y = reveal_close(image, panel)
+            self.assertAlmostEqual(x, 2190*scale, delta=2)
+            self.assertAlmostEqual(y, 1140*scale, delta=2)
+        self.assertIsNone(find_reveal(frame[:, 250:]))
+
     def test_two_views_must_agree(self):
         self.game.read.side_effect = [(self.normal, EPIC.key), (self.normal, self.compact),
                                       (self.expanded, replace(self.full, xp=100))]
         with self.assertRaises(Unreadable):
             self.scan()
         self.game.press_pets.assert_not_called()
+
+    def test_pending_worker_never_trains_and_only_offers_its_own_game_for_exit(self):
+        args = ["worker", "--live", "--launcher", "--check-talents", json.dumps(asdict(EPIC))]
+        self.mock("pet_training.saved_target", EPIC)
+        self.mock("pet_training.TrainingGame", self.game)
+        train = self.mock("pet_training.prepare_training", None)
+        check = self.mock("pet_training.check_talents", MEGA)
+        for owned in (True, False):
+            with patch("sys.argv", args + (["--start-game"] if owned else [])), \
+                    patch.object(worker, "Thread"), patch.object(worker, "emit") as emit, \
+                    patch.object(worker, "start_training_game", return_value=self.client) as startup, \
+                    patch.object(worker, "detect_game", return_value=self.client), patch("cv2.setNumThreads"):
+                self.assertEqual(worker.main(), 0)
+                self.assertEqual(startup.called, owned)
+                self.assertEqual(check.call_args.kwargs["close_book"], owned)
+                train.assert_not_called()
+                emit.assert_any_call(pet=asdict(MEGA))
+                self.assertEqual(emit.call_args.kwargs, dict(complete=True, saveExitPid=42)
+                                 if owned else dict(complete=True))
 
     def test_worker_ends_current_batch_on_verified_level_up(self):
         args = ["worker", "--live", "--launcher", "--start-game", "--train", json.dumps(asdict(EPIC)),

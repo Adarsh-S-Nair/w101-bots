@@ -528,12 +528,14 @@ class Launcher(QWidget):
             self.finish("Completed", "warning" if worker.error else "success", detail=detail)
             return
         if self.exit_source == "pets":
-            result = self.pets.library.train_result
+            library = self.pets.library
+            result = library.result if library.check_target else library.train_result
             if worker.error:
                 result.update(level="warning", detail=f"{result['detail']} · Save & Exit stopped. {worker.error}")
             if self.repairs:
-                self.repairs.finished("train", "error" if worker.error else result["level"],
-                                      "Save & Exit after training did not finish.")
+                self.repairs.finished("scan" if library.check_target else "train",
+                                      "error" if worker.error else result["level"],
+                                      "Save & Exit after the pet task did not finish.")
             self._show_pet_result(result, minimize=not worker.error, exited=not worker.error)
             return
         if self.play_all.stage == "saving":
@@ -553,7 +555,7 @@ class Launcher(QWidget):
         library = self.pets.library
         if self.repairs and busy:
             self.repairs.started()
-        if (not busy and library.training and library.exit_session and not self.closing
+        if (not busy and (library.training or library.check_target) and library.exit_session and not self.closing
                 and not (self.play_all.active and self.play_all.cancelled)):
             session, library.exit_session = library.exit_session, None
             self._start_save_exit("pets", session)

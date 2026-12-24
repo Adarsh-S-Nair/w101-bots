@@ -411,6 +411,8 @@ class Bridge(QObject):
             lib.render()
         elif action == "back":
             lib.list_pets()
+        elif action == "checkTalents" and lib.guide and p.page == "Guide" and isinstance(arg, str):
+            lib.start(check_id=arg)
         elif action == "guide" and lib.guide and p.page == "Guide":
             lib.primary_action()
         elif action in ("train", "skipOnce", "trainBatch") and p.page == "Guide" and isinstance(arg, str):

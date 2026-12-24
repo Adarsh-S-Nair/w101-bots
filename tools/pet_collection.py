@@ -95,6 +95,7 @@ def main():
     parser.add_argument("--launcher", action="store_true")
     travel = parser.add_mutually_exclusive_group()
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
+    travel.add_argument("--check-talents", metavar="PET", help="Read both talent views for one pending pet")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
     parser.add_argument("--start-game", action="store_true", help="Start Wizard101 for Guide training if needed")
     parser.add_argument("--garden-client", type=int, help="Require this client from the preceding visit")
@@ -113,8 +114,10 @@ def main():
         parser.error("--budget requires --train")
     if (args.skip_once or args.batch) and not args.budget:
         parser.error("Paid training requires --train and --budget")
-    if args.start_game and args.train is None:
-        parser.error("--start-game requires --train")
+    if args.check_talents is not None and not (args.live and args.launcher):
+        parser.error("--check-talents requires --live and --launcher")
+    if args.start_game and args.train is None and args.check_talents is None:
+        parser.error("--start-game requires --train or --check-talents")
     if args.quit_after_batch and not (args.batch and args.start_game):
         parser.error("--quit-after-batch requires --batch and --start-game")
     if args.partner is not None and not (args.live and args.launcher):
@@ -150,6 +153,25 @@ def main():
             game = KioskGame(stopped.is_set, report=report)
             result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step))
             emit(partners=result)
+        elif args.check_talents is not None:
+            import cv2
+            from src.utils.pet_training import TrainingGame, check_talents, saved_target
+
+            cv2.setNumThreads(2)
+            target = saved_target(builds_path().with_name("pet-collection.json"),
+                                  json.loads(args.check_talents), checking=True)
+            started = start_training_game(stopped, report) if args.start_game else None
+            game = TrainingGame(stopped.is_set, report=report)
+            if started and game.session != started:
+                raise RuntimeError("Wizard101 changed before the talent check.")
+            report(f"Checking {target.name} in Wizard101…")
+            current = check_talents(game, target, report, close_book=bool(started))
+            game.wait(0)
+            if started:
+                if detect_game() != started:
+                    raise RuntimeError("Wizard101 changed during the talent check.")
+                exit_pid = started.pid
+            emit(pet=asdict(current))
         elif args.train is not None:
             import cv2
             from src.energy import TrainingBudget
