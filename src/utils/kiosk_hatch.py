@@ -1,4 +1,4 @@
-"""One paid kiosk confirmation, anchored to the verified comparison."""
+"""Confirm one kiosk hatch, including the optional Exclusive Pet Alert."""
 from functools import lru_cache
 from pathlib import Path
 
@@ -49,11 +49,15 @@ def _prompt(image, page):
             and _has(dark, "amount", 611, 582) and _has(dark, "gold", 717, 583)
             and _has(buttons, "yes", 601, 714) and _has(buttons, "no", 850, 714)):
         return False
-    # The modal dims the comparison. Check the unobscured names, bodies and
-    # lower talents as different listings can share a name.
+    return _same_pair(image, page, 760)
+
+
+def _same_pair(image, page, talent_top):
+    # The taller Exclusive Pet Alert covers more of the lower talents. Compare
+    # only visible rows along with the names and bodies behind each prompt.
     for panel, x in zip(page.comparison.panels, (0, 638)):
         behind = image[:, x:x+540]
-        for region in (np.s_[2:44, 82:455], np.s_[80:137, 65:524], np.s_[760:1019, 23:463]):
+        for region in (np.s_[2:44, 82:455], np.s_[80:137, 65:524], np.s_[talent_top:1019, 23:463]):
             if cv.matchTemplate(screen._gray(behind[region]), screen._gray(panel[region]),
                                 cv.TM_CCOEFF_NORMED)[0, 0] < .94:
                 return False
@@ -67,8 +71,52 @@ def _move(game, page, x, y):
     return target
 
 
+def _follow_up(image, page, price):
+    dark = _ink(image)
+    if _has(dark, "title", 586, 429):
+        return "gold"
+    title = _has(dark, "exclusive_title", 584, 380, .85)
+    warning = _has(dark, "exclusive_warning", 586, 558, .85)
+    buttons = screen._button_text(image)
+    yes = _has(buttons, "yes", 601, 762)
+    no = _has(buttons, "no", 850, 762)
+    if title and warning and yes and no:
+        # Compare the dimmed digits against the actual price read before Hatch.
+        dimmed = cv.inRange(image[1048:1092, 190:376], (0, 118, 135), (96, 195, 195))
+        if cv.matchTemplate(dimmed, price, cv.TM_CCOEFF_NORMED)[0, 0] >= .97 and _same_pair(image, page, 805):
+            return "exclusive"
+    if title or warning or yes or no or _has(buttons, "yes", 601, 714) or _has(buttons, "no", 850, 714):
+        return "unclear"
+    return None
+
+
+def _finish_hatch(game, page, price, report, trace):
+    # The first dialog can disappear briefly before the exclusive warning.
+    # Give each dialog its own timeout and never click either one twice.
+    for confirmed in (False, True):
+        clear = 0
+        for _ in range(20):
+            game.wait(.15)
+            prompt = _follow_up(_panel(game.frame(), page), page, price)
+            if prompt == "exclusive" and not confirmed:
+                report("Exclusive Pet Alert · Confirming the same pair…")
+                target = _move(game, page, 601, 762)
+                if _follow_up(_panel(game.frame(), page), page, price) != "exclusive":
+                    raise Unreadable("The Exclusive Pet Alert changed. Check the hatch in Wizard101.")
+                trace(hatch="exclusive_confirming", gold=HATCH_GOLD)
+                game._click_at_cursor(target)
+                game._confirm_release("Exclusive Pet Alert")
+                trace(hatch="exclusive_confirmed", gold=HATCH_GOLD)
+                break
+            clear = clear + 1 if prompt is None else 0
+            if clear >= (3 if confirmed else 10):
+                return
+        else:
+            raise Unreadable("Yes was clicked once per verified prompt. Check the hatch in Wizard101.")
+
+
 def submit_hatch(game, page, report, trace):
-    """Only the matching gold question may receive Yes. Neither click is retried."""
+    """Verify the price before handling any follow-up warning."""
     report("Perfect match · Checking the kiosk price…")
     price = _offer(game.frame(), page)
     if _text(price) != str(HATCH_GOLD):
@@ -97,10 +145,6 @@ def submit_hatch(game, page, report, trace):
     trace(hatch="confirming", gold=HATCH_GOLD)
     game._click_at_cursor(target)
     game._confirm_release("Yes")
+    report("Checking for an Exclusive Pet Alert…")
+    _finish_hatch(game, page, price, report, trace)
     trace(hatch="submitted", gold=HATCH_GOLD)
-    report("Hatch submitted · Checking that the prompt closed…")
-    for _ in range(20):
-        game.wait(.15)
-        if not _has(_ink(_panel(game.frame(), page)), "title", 586, 429):
-            return
-    raise Unreadable("Yes was clicked once. Check the hatch in Wizard101 before trying again.")

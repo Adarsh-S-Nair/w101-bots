@@ -26,6 +26,7 @@ def screens():
         stamp(image, screen.masks()[name], x, 272, 255)
     for dx in (0, 638):
         image[12:30, dx+100:dx+350] = 200
+        image[920:945, dx+110:dx+340] = (0, 255, 255)
     for name, x, y in (("cost", 88, 1070), ("price", 268, 1070), ("hatch", 478, 1071)):
         stamp(image, hatch.masks()[name], x, y, (0, 255, 255))
     prompt = (offer*.65).astype(np.uint8)
@@ -36,12 +37,19 @@ def screens():
         stamp(image, hatch.masks()[name], x, y, 0)
     for name, x in (("yes", 601), ("no", 850)):
         stamp(image, hatch.masks()[name], x, 714, (0, 255, 255))
-    return offer, prompt
+    alert = (offer*.65).astype(np.uint8)
+    image = alert[76:, 211:]
+    image[326:780, 170:1000] = 170
+    stamp(image, hatch.masks()["exclusive_title"], 584, 380, 0)
+    stamp(image, hatch.masks()["exclusive_warning"], 586, 558, 0)
+    for name, x in (("yes", 601), ("no", 850)):
+        stamp(image, hatch.masks()[name], x, 762, (0, 255, 255))
+    return offer, prompt, alert
 
 
 class HatchTests(TestCase):
     def setUp(self):
-        self.offer, self.prompt = screens()
+        self.offer, self.prompt, self.alert = screens()
         self.page = screen.comparison(self.offer)
         self.game = Mock(area=(100, 50, 1600, 1200))
         self.trace = Mock()
@@ -59,9 +67,53 @@ class HatchTests(TestCase):
             region = hover[76+y-22:76+y+22, 211+x-75:211+x+75]
             region[region[:, :, 1] == 255] = 255
             highlights.append(hover)
-        self.submit([a, highlights[0], a, b, highlights[1], b, a])
+        self.submit([a, highlights[0], a, b, highlights[1], b] + [a]*10)
         self.assertEqual(self.game._click_at_cursor.call_args_list, [call((789, 1197)), call((912, 840))])
         self.trace.assert_called_with(hatch="submitted", gold=45000)
+
+    def test_delayed_exclusive_alert_clicks_lower_yes_once_then_waits_for_close(self):
+        a, b, c = self.offer, self.prompt, self.alert
+        hover = c.copy()
+        region = hover[76+742:76+782, 211+565:211+635]
+        region[region[:, :, 1] == 255] = 255
+        self.submit([a, a, b, b, b] + [a]*5 + [c, hover, c, c, a, a, a])
+        self.assertEqual(self.game._click_at_cursor.call_args_list,
+                         [call((789, 1197)), call((912, 840)), call((912, 888))])
+        self.assertEqual([c.kwargs["hatch"] for c in self.trace.call_args_list],
+                         ["confirming", "exclusive_confirming", "exclusive_confirmed", "submitted"])
+
+    def test_exclusive_alert_needs_original_gold_prompt_first(self):
+        with self.assertRaisesRegex(Unreadable, "Hatchmaking prompt"):
+            self.submit([self.offer]*2 + [self.alert]*18)
+        self.game._click_at_cursor.assert_called_once()
+        self.trace.assert_not_called()
+
+    def test_changed_exclusive_alert_blocks_second_yes(self):
+        a, b, c = self.offer, self.prompt, self.alert
+        for area in (np.s_[345:415, 325:845], np.s_[450:665, 205:965], np.s_[740:782, 560:640],
+                     np.s_[740:782, 810:890], np.s_[1050:1092, 303:322], np.s_[10:33, 735:995],
+                     np.s_[805:1019, 661:1101]):
+            with self.subTest(area=area):
+                changed = c.copy()
+                changed[76:, 211:][area] = 0
+                self.game.reset_mock()
+                with self.assertRaisesRegex(Unreadable, "Alert changed"):
+                    self.submit([a, a, b, b, c, changed])
+                self.assertEqual(self.game._click_at_cursor.call_count, 2)
+                self.trace.assert_called_once_with(hatch="confirming", gold=45000)
+                self.trace.reset_mock()
+
+    def test_unclear_or_stuck_exclusive_alert_never_retries_or_reports_submission(self):
+        a, b, c = self.offer, self.prompt, self.alert
+        unknown = c.copy()
+        unknown[76+345:76+665, 211+205:211+965] = 170
+        for frames, clicks in (([unknown]*20, 2), ([c]*22, 3)):
+            self.game.reset_mock()
+            self.trace.reset_mock()
+            with self.assertRaises(Unreadable):
+                self.submit([a, a, b, b] + frames)
+            self.assertEqual(self.game._click_at_cursor.call_count, clicks)
+            self.assertNotIn(call(hatch="submitted", gold=45000), self.trace.call_args_list)
 
     def test_wrong_price_changed_donor_or_disabled_button_blocks_hatch(self):
         a = self.offer

@@ -411,8 +411,11 @@ occurrence of the best match and verifies the pair, even for a **Skip** verdict.
 a **Good hatch** verdict, five matches, max base stats and full combined coverage.
 It verifies the final pair and price, clicks **Hatch** once, then checks the
 Hatchmaking question, gold amount and both pets before clicking **Yes** once.
-A different price or unclear prompt stops the run. A partial match stays on screen.
-**Hatch submitted** means the confirmation closed. Check the game for the egg.
+If the **Exclusive Pet Alert** follows, the bot rechecks the warning, pair and
+price before clicking the second **Yes** once. The warning means the egg cannot
+give you the exclusive pet type. A different price or unclear prompt stops the
+run. A partial match stays on screen. **Hatch submitted** means the prompts
+closed. Check the game for the egg.
 The search leaves Wizard101 open and does not edit the collection or family tree.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 
