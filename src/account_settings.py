@@ -4,6 +4,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBox
 
 from src import account
 from src.launcher import OPTIONS
+from src.launcher_companion import PhonePanel
 from src.launcher_quick_sell import KeepEditor
 from src.launcher_widgets import RingButton, Selector, button
 from src.quick_sell_settings import load_keep
@@ -34,6 +35,9 @@ class AccountSettings(QWidget):
         self.editor.done.connect(self.show_settings)
         self.editor.hide()
         outer.addWidget(self.editor)
+        self.phone = PhonePanel()
+        self.phone.hide()
+        outer.addWidget(self.phone)
         layout = QVBoxLayout(form)
         layout.setContentsMargins(0, 0, 10, 6)
         layout.setSpacing(8)
@@ -57,6 +61,13 @@ class AccountSettings(QWidget):
         placement.addSpacing(10)
         placement.addWidget(self.move_widget)
         layout.addLayout(placement)
+        mobile = QHBoxLayout()
+        mobile.addWidget(QLabel("Wizard Companion", objectName="caption"))
+        mobile.addStretch()
+        self.mobile = button("field", "Phone access", self.show_phone)
+        self.mobile.setFixedSize(110, 32)
+        mobile.addWidget(self.mobile)
+        layout.addLayout(mobile)
         layout.addSpacing(9)
         section = QHBoxLayout()
         section.addWidget(QLabel("Quick Sell", objectName="settingsTitle"))
@@ -101,12 +112,13 @@ class AccountSettings(QWidget):
         self.confirming = False
 
     def go_back(self):
-        if self.editor.isHidden():
+        if self.editor.isHidden() and self.phone.isHidden():
             self.window().toggle_settings()
         else:
             self.show_settings()
 
     def show_settings(self):
+        self.phone.hide()
         self.editor.hide()
         self.scroll.show()
         self.heading.setText("Settings")
@@ -117,6 +129,11 @@ class AccountSettings(QWidget):
         else:
             more = f" and {len(names)-3} more" if len(names) > 3 else ""
             self.keep_summary.setText("Keep " + ", ".join(names[:3]) + more)
+
+    def show_phone(self):
+        self.heading.setText("Wizard Companion")
+        self.scroll.hide()
+        self.phone.show()
 
     def edit_seeds(self):
         self.heading.setText("Quick Sell")

@@ -2,8 +2,10 @@
   "name": "w101-desktop",
   "private": true,
   "scripts": {
-    "build": "esbuild src/main.jsx --bundle --outdir=dist --loader:.woff2=dataurl --loader:.ttf=dataurl --loader:.svg=dataurl --minify --legal-comments=linked --target=chrome110",
-    "watch": "npm run build -- --watch",
+    "build": "npm run phone && npm run launcher",
+    "launcher": "esbuild src/main.jsx --bundle --outdir=dist --loader:.woff2=dataurl --loader:.ttf=dataurl --loader:.svg=dataurl --minify --legal-comments=linked --target=chrome110",
+    "phone": "esbuild src/phone/phone.jsx --bundle --outdir=dist/phone --loader:.woff2=dataurl --loader:.ttf=dataurl --minify --legal-comments=linked --target=safari16,chrome110 && node -e \"require('fs').cpSync('src/phone/static','dist/phone',{recursive:true})\"",
+    "watch": "npm run launcher -- --watch",
     "format": "prettier --write src"
   },
   "prettier": {

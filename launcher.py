@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, 
                                QLabel, QVBoxLayout, QWidget)
 
 from src.account_settings import AccountSettings
+from src.launcher_companion import Companion
 from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
                           start_process)
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
@@ -131,6 +132,8 @@ class Launcher(QWidget):
         self.bar = TitleBar(self)
         layout.addWidget(self.bar)
         self.account = AccountSettings(self.settings["theme"], self.change_theme, self.schedule.folder)
+        self.companion = Companion(self, self.schedule.folder.parent) if self.schedule.folder else None
+        self.account.mobile.setEnabled(self.companion is not None)
         self.escape = QShortcut("Escape", self, activated=self.escape_panel)
         self.escape.setEnabled(False)
         self.account.hide()
@@ -490,6 +493,8 @@ class Launcher(QWidget):
 
     def exit_finished(self):
         worker, self.process = self.process, None
+        if self.companion and self.exit_source == "home":
+            self.companion.notify("Save & Exit stopped." if worker.error else "Balances saved. Game closed.")
         if self.schedule.folder and self.exit_source != "pets":
             record_task(self.schedule.folder.parent, "Home", "Save & Exit",
                         "Check" if worker.error else "Done",
@@ -550,6 +555,8 @@ class Launcher(QWidget):
             self._show_pet_result(result, minimize=minimize)
 
     def _show_pet_result(self, result, *, minimize):
+        if self.companion:
+            self.companion.notify("Pet task complete." if result["level"] == "success" else "Check your pet task.")
         if minimize:
             self.showMinimized()
         else:
@@ -1348,6 +1355,8 @@ class Launcher(QWidget):
             detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
         bot = section_label(self.bot.title())
+        if self.companion:
+            self.companion.notify(f"{bot} · {summary}")
         report = f"{status} · {detail}" if status.startswith("Failed") else detail
         self.log.add(Event(color, f"{bot} · {summary}", "run.end", detail=report))
         self.log.recording = False
@@ -1427,6 +1436,7 @@ def main():
         records = readings()
         schedule.refresh_mature_visit(records[0] if records else None)
     window = Launcher(schedule)
+    app.aboutToQuit.connect(window.companion.stop)
     if "--native" not in sys.argv:
         try:
             window.enable_desktop()

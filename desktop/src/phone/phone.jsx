@@ -1,0 +1,1089 @@
+import React, { useEffect, useState, useRef } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  House,
+  BookOpen,
+  Settings,
+  Monitor,
+  ChevronRight,
+  ChevronLeft,
+  Play,
+  Square,
+  Check,
+  RefreshCw,
+  Sun,
+  Moon,
+  ShieldCheck,
+  Zap,
+  Minus,
+  Plus,
+  LogOut,
+  Bell,
+  ArrowRight,
+  WifiOff,
+  Camera,
+} from 'lucide-react'
+import { Skyline, Sigil } from './art'
+import { Emblem } from '../emblems'
+import { CurrencyIcon } from '../currency'
+import { GardenArt } from '../garden-art'
+import { Entry, Journal } from '../timeline'
+import './phone.css'
+
+const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') || ''
+if (location.hash) history.replaceState(null, '', '/')
+const tabs = { Home: House, Activity: BookOpen, Game: Monitor, Settings }
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })
+const stamp = (t) => (t ? day(t * 1000) + ' · ' + clock(t * 1000) : 'No estimate yet')
+const wait = (t) => {
+  if (!t) return '—'
+  const m = Math.max(0, Math.ceil((t * 1000 - Date.now()) / 60000))
+  return (
+    [
+      m >= 1440 && Math.floor(m / 1440) + 'd',
+      m >= 60 && Math.floor((m % 1440) / 60) + 'h',
+      m < 1440 && (m % 60) + 'm',
+    ]
+      .filter(Boolean)
+      .join(' ') || 'Now'
+  )
+}
+const gameLabel = {
+  closed: 'Game closed',
+  client: 'Game open',
+  multiple: 'Multiple games',
+  launcher: 'Launcher open',
+  unknown: 'Game unknown',
+  background: 'Game open',
+  focused: 'Game open',
+}
+async function api(route, data = {}) {
+  const res = await fetch('/' + route, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Wizard': '1' },
+    body: JSON.stringify(data),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(10000),
+  })
+  if (res.ok && route === 'image') return res.blob()
+  const json = await res.json()
+  if (!res.ok)
+    throw Object.assign(new Error(json.error || 'Check your PC connection.'), { status: res.status })
+  return json
+}
+async function preview(id, show) {
+  try {
+    const blob = await api('image', { id })
+    const reader = new FileReader()
+    reader.onload = () => show(reader.result)
+    reader.readAsDataURL(blob)
+  } catch {
+    show('')
+  }
+}
+const Sheet = ({ children }) => <section className="sheet">{children}</section>
+function Row({ label, children }) {
+  return (
+    <div className="row">
+      <span>{label}</span>
+      <b>{children}</b>
+    </div>
+  )
+}
+function Switch({ label, checked, change, disabled }) {
+  return (
+    <button
+      className="row"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => change(!checked)}
+    >
+      {label}
+      <span className="switch" />
+    </button>
+  )
+}
+function Select({ label, value, options, change, disabled }) {
+  return (
+    <label className="row">
+      {label}
+      <select value={value} disabled={disabled} onChange={(e) => change(e.target.value)}>
+        {options.map((o) => (
+          <option key={o} value={o}>
+            {o}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+function Run({ children, disabled, onClick }) {
+  return (
+    <button className="ruby" disabled={disabled} onClick={onClick}>
+      <Play fill="currentColor" size={15} />
+      {children}
+    </button>
+  )
+}
+function Pair({ pair, connecting, error }) {
+  const [code, set] = useState(initialCode)
+  return (
+    <div className="pair">
+      <Skyline />
+      <Sigil />
+      <h1>Wizard Companion</h1>
+      <Sheet>
+        <h2>Pair your phone</h2>
+        <p>
+          In the PC launcher, open Settings → Phone access. Enter the 10-digit code to link this browser.
+        </p>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            pair(code)
+          }}
+        >
+          <input
+            aria-label="Pairing code"
+            placeholder="00000 00000"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            value={code}
+            onChange={(e) => set(e.target.value.replace(/\D/g, '').slice(0, 10))}
+          />
+          <button className="ruby" disabled={connecting || !/^\d{10}$/.test(code)}>
+            Pair this phone <ArrowRight size={18} />
+          </button>
+        </form>
+        {error && <p role="alert">{error}</p>}
+      </Sheet>
+      <p>
+        <ShieldCheck size={16} /> Only one browser can be paired at a time.
+      </p>
+    </div>
+  )
+}
+function Hero({ d, go }) {
+  const e = d.energy,
+    amount = e.current == null ? '—' : e.cap ? e.current : e.value
+  const note =
+    e.warning ||
+    (e.current == null
+      ? 'Waiting for a reading'
+      : !e.cap
+        ? 'Last reading'
+        : e.fullAt
+          ? 'Full in ' + wait(e.fullAt)
+          : 'Energy full')
+  return (
+    <button className="vista" onClick={() => go('Energy')}>
+      <Skyline />
+      <div className="power">
+        <div className="orb">
+          <Zap size={36} fill="#ffea74" color="#633900" />
+        </div>
+        <div>
+          <div className="label">{e.live ? 'Energy' : 'Est. energy'}</div>
+          <strong>{amount}</strong>
+          {!!e.cap && <span> / {e.cap}</span>}
+        </div>
+      </div>
+      <div className="fill">
+        <div style={{ width: (e.cap ? Math.min(100, (100 * (e.current || 0)) / e.cap) : 0) + '%' }} />
+      </div>
+      <small>{note}</small>
+      <div className="coins">
+        {['gold', 'crowns'].map((c) => (
+          <span key={c}>
+            <CurrencyIcon currency={c} />
+            {d.balances?.[c]?.toLocaleString() ?? '—'}
+          </span>
+        ))}
+        <ChevronRight size={16} />
+      </div>
+    </button>
+  )
+}
+function Home({ d, go, ask, locked }) {
+  const { garden: g, trivia: q, energy: e, pets: p } = d
+  const train = e.pet,
+    latest = d.timeline[0]
+  const bots = [
+    [
+      'Gardening',
+      'Gardening',
+      g.plant?.stage || 'No scan',
+      g.urgent ? 'Check now' : g.due ? 'Check in ' + wait(g.due) : 'Open garden',
+      () =>
+        ask(
+          'gardening',
+          null,
+          'Run gardening?',
+          'Check plants and tend the garden. This can spend energy.',
+        ),
+    ],
+    [
+      'Pets',
+      'Pet training',
+      train?.name || p.name || p.collection.length + ' pets',
+      train?.runsNow != null ? train.runsNow + ' runs available' : 'Open guide',
+      null,
+    ],
+    [
+      'Trivia',
+      'Trivia',
+      q ? q.done + ' / ' + q.total + ' quizzes' : 'Check progress',
+      q?.reset ? 'Reset in ' + wait(q.reset) : 'Daily rewards',
+      q && !q.reset ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.') : null,
+    ],
+    [
+      'Farming',
+      'PvE',
+      d.mode,
+      gameLabel[d.game],
+      () => ask('farming', null, 'Launch PvE?', d.mode + ' will use your PC controls.'),
+    ],
+  ]
+  return (
+    <>
+      <Hero d={d} go={go} />
+      <div className="caption">
+        <h2>My bots</h2>
+        <small>{gameLabel[d.game]}</small>
+      </div>
+      <Sheet>
+        {bots.map(([bot, title, a, b, play]) => (
+          <div className="bot" key={bot}>
+            <button onClick={() => go(bot)}>
+              <Emblem name={bot} />
+              <span>
+                <b>{title}</b>
+                <small>
+                  {a} · {b}
+                </small>
+              </span>
+              {!play && <ChevronRight size={17} />}
+            </button>
+            {play && (
+              <button className="play" aria-label={'Run ' + title} onClick={play} disabled={locked}>
+                <Play size={15} fill="currentColor" />
+              </button>
+            )}
+          </div>
+        ))}
+      </Sheet>
+      <button className="recent" onClick={() => go('Activity')}>
+        <Journal />
+        <span>
+          <b>Recent activity</b>
+          <small>
+            {latest
+              ? latest.title + ' · ' + latest.status + ' · ' + day(latest.at) + ' ' + clock(latest.at)
+              : 'View journal'}
+          </small>
+        </span>
+        <ChevronRight size={18} />
+      </button>
+      <button
+        className="quiet"
+        disabled={locked || d.game !== 'client'}
+        onClick={() =>
+          ask(
+            'exit',
+            null,
+            'Save & Exit?',
+            'Save balances and close Wizard101 through the standard exit route.',
+          )
+        }
+      >
+        <LogOut size={16} /> Save & Exit
+      </button>
+    </>
+  )
+}
+
+function Garden({ d, ask, locked }) {
+  const g = d.garden,
+    p = g.plant,
+    e = d.energy
+  return (
+    <>
+      <div className="gardenHero">
+        <GardenArt stage={p?.stage} percent={100 * g.progress} needsCare={g.urgent} />
+        <div>
+          <div className="label">Couch Potatoes</div>
+          <h2>{p?.stage || 'No scan'}</h2>
+          <small>{p ? Math.round(g.progress * 100) + '% to Elder' : 'Waiting for a scan'}</small>
+        </div>
+      </div>
+      <Sheet>
+        <Row label={g.urgent ? 'Attention' : 'Next visit'}>{g.urgent ? g.label : stamp(g.due)}</Row>
+        <Row label="Needs">{p?.condition || p?.needs?.join(', ') || 'Unknown'}</Row>
+        <Row label="Pests">{p?.pests || 'Unknown'}</Row>
+        <Row label={e.gardenAction === 'replant' ? 'Replant budget' : 'Care budget'}>
+          {e.reserve} energy
+        </Row>
+        <Row label="Last scan">{stamp(p?.observed_at)}</Row>
+      </Sheet>
+      <Sheet>
+        <Switch
+          label="Automatic visits"
+          checked={g.auto}
+          disabled={locked}
+          change={(v) =>
+            ask(
+              'auto',
+              v,
+              (v ? 'Enable' : 'Pause') + ' automatic visits?',
+              'Changes the schedule on your PC.',
+            )
+          }
+        />
+        {g.auto && (
+          <>
+            <Row label="Schedule">{g.reason}</Row>
+            <Switch
+              label="Quit after success"
+              checked={g.quit}
+              disabled={locked}
+              change={(v) =>
+                ask(
+                  'quit',
+                  v,
+                  'Change auto-quit?',
+                  'Only after successful scheduled runs that opened the game.',
+                )
+              }
+            />
+          </>
+        )}
+      </Sheet>
+      <Run
+        disabled={locked}
+        onClick={() =>
+          ask(
+            'gardening',
+            null,
+            'Check now?',
+            'Care spells or replanting may spend energy. The launcher will review the current plot.',
+          )
+        }
+      >
+        Check now
+      </Run>
+    </>
+  )
+}
+
+function Pets({ d, ask, locked }) {
+  const { energy: e, pets: p } = d,
+    t = e.pet,
+    limit = (e.enabled && !e.warning && !d.garden.warning && p.train && t?.runsNow) || 0
+  const [chosen, set] = useState(null)
+  const n = Math.min(limit, chosen ?? limit)
+  const eta = t?.milestones?.[t.nextStage]
+  const payload = { id: p.train, runs: n }
+  return (
+    <>
+      {p.goals.length > 0 && (
+        <Sheet>
+          <Select
+            label="Goal"
+            value={p.goal}
+            options={p.goals}
+            disabled={locked}
+            change={(x) => ask('goal', x, 'Switch pet goal?', x)}
+          />
+        </Sheet>
+      )}
+      <Sheet>
+        <div className="pet">
+          <Emblem name="Pets" />
+          <div>
+            <h2>{t?.name || p.name || 'Pet Guide'}</h2>
+            <small>{t ? 'Training to ' + t.target : p.route || 'Scan your collection'}</small>
+          </div>
+        </div>
+        {t && (
+          <>
+            <div className="fill">
+              <div style={{ width: (100 * t.xp) / t.total + '%' }} />
+            </div>
+            <Row label={t.nextStage}>
+              {t.xp.toLocaleString()} / {t.total.toLocaleString()} XP
+            </Row>
+            <Row label="Est. ready">{eta ? stamp(eta.at) : 'Waiting for readings'}</Row>
+            <Row label="Garden reserve">{e.reserve} energy</Row>
+          </>
+        )}
+      </Sheet>
+      {p.train && t && (
+        <Sheet>
+          <div className="row">
+            <b>Training runs</b>
+            <div className="stepper">
+              <button aria-label="Fewer" disabled={n <= 1} onClick={() => set(n - 1)}>
+                <Minus />
+              </button>
+              {n}
+              <button aria-label="More" disabled={n >= limit} onClick={() => set(n + 1)}>
+                <Plus />
+              </button>
+            </div>
+          </div>
+          <Run
+            disabled={locked || !n}
+            onClick={() =>
+              ask(
+                'train',
+                payload,
+                'Train ' + t.name + '?',
+                n +
+                  ' runs · Up to ' +
+                  n * t.perFeed +
+                  ' energy. The launcher checks the budget again before training.',
+              )
+            }
+          >
+            Train · {n * t.perFeed} energy
+          </Run>
+          {!limit && <p>{e.warning || 'No runs available. Check energy and garden readings.'}</p>}
+          <div className="duo">
+            <button
+              disabled={locked}
+              onClick={() =>
+                ask(
+                  'preview',
+                  payload,
+                  'Preview training?',
+                  'Equip this pet and stop at game selection.',
+                )
+              }
+            >
+              Preview
+            </button>
+            <button
+              disabled={locked || !limit}
+              onClick={() =>
+                ask('skip', payload, 'Skip once?', t.perFeed + ' energy. Stops before feeding.')
+              }
+            >
+              Skip once
+            </button>
+          </div>
+        </Sheet>
+      )}
+      {p.partner && (
+        <Run
+          disabled={locked || d.game !== 'client'}
+          onClick={() =>
+            ask('kiosk', p.partner, 'Find a partner?', 'Compare kiosk pets without hatching.')
+          }
+        >
+          Search kiosk
+        </Run>
+      )}
+      {p.snacks && (
+        <>
+          <h2>Mega snacks</h2>
+          <Sheet>
+            {Object.entries(p.snacks.counts).map(([s, c]) => (
+              <Row key={s} label={s}>
+                {c}
+              </Row>
+            ))}
+            <p>
+              {p.snacks.verified ? 'After verified feed' : 'Last tray before feeding'} ·{' '}
+              {day(p.snacks.when)} {clock(p.snacks.when)}
+            </p>
+          </Sheet>
+        </>
+      )}
+      <h2>Collection · {p.collection.length}</h2>
+      <Sheet>
+        <Switch
+          label="Auto-update pets"
+          checked={p.watch}
+          disabled={locked}
+          change={(v) => ask('watch', v, 'Change auto-update?', 'Applies to pet readings on the PC.')}
+        />
+        <button
+          className="quiet"
+          disabled={locked || d.game !== 'client'}
+          onClick={() =>
+            ask('scan', null, 'Scan pets?', 'The Pets menu needs to be available in Wizard101.')
+          }
+        >
+          <RefreshCw size={16} /> Scan collection
+        </button>
+        {p.collection.map((pet, i) => (
+          <details key={i}>
+            <summary>
+              {pet.name} · {pet.age}
+            </summary>
+            <p>
+              {pet.body} · {pet.xp}
+            </p>
+            <p>{pet.talents.join(' · ')}</p>
+          </details>
+        ))}
+      </Sheet>
+    </>
+  )
+}
+function History({ d, go }) {
+  const [issues, set] = useState(false),
+    [active, open] = useState(null),
+    [count, more] = useState(10)
+  const list = d.timeline.filter((r) => !issues || r.status !== 'Done')
+  return (
+    <div className="timeline">
+      {!issues && (
+        <Sheet>
+          <div className="label">Coming up</div>
+          {[
+            [d.garden.due, 'Gardening', 'Garden visit'],
+            [d.trivia?.reset, 'Trivia', 'Trivia reset'],
+            [
+              d.energy.pet?.milestones?.[d.energy.pet.nextStage]?.at,
+              'Pets',
+              'Est. ' + d.energy.pet?.nextStage,
+            ],
+          ]
+            .filter(([at]) => at)
+            .sort((a, b) => a[0] - b[0])
+            .map(([at, k, label]) => (
+              <button key={k} className="row" onClick={() => go(k)}>
+                {label}
+                <b>{stamp(at)}</b>
+              </button>
+            ))}
+          {d.garden.urgent && (
+            <button className="row" onClick={() => go('Gardening')}>
+              Garden check <b>Now</b>
+            </button>
+          )}
+        </Sheet>
+      )}
+      <div className="runFilters">
+        {['All runs', 'Issues'].map((s, i) => (
+          <button
+            key={s}
+            aria-pressed={issues === !!i}
+            onClick={() => {
+              set(!!i)
+              more(10)
+              open(null)
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {list.slice(0, count).map((run, i) => (
+        <React.Fragment key={run.id}>
+          {(!i || new Date(list[i - 1].at).toDateString() !== new Date(run.at).toDateString()) && (
+            <h3 className="dayLabel label">
+              {new Date(run.at).toLocaleDateString([], {
+                weekday: 'long',
+                month: 'short',
+                day: 'numeric',
+              })}
+            </h3>
+          )}
+          <Entry
+            run={run}
+            open={active === run.id}
+            toggle={() => open(active === run.id ? null : run.id)}
+            preview={preview}
+          />
+          {active === run.id && run.status !== 'Done' && (
+            <button
+              className="quiet"
+              onClick={() => go(['Gear', 'Home'].includes(run.bot) ? 'Game' : run.bot)}
+            >
+              Review before retrying
+            </button>
+          )}
+        </React.Fragment>
+      ))}
+      {!list.length && (
+        <p>{issues ? 'No issues in recent runs.' : 'Completed runs will appear here.'}</p>
+      )}
+      {count < list.length && (
+        <button className="olderRuns" onClick={() => more(count + 10)}>
+          Show older runs
+        </button>
+      )}
+    </div>
+  )
+}
+function Game({ d, ask, locked }) {
+  const [on, toggle] = useState(false),
+    [image, set] = useState(''),
+    [message, note] = useState('')
+  useEffect(() => {
+    if (!on) return
+    let timer,
+      last,
+      closed = false
+    async function tick() {
+      try {
+        if (document.hidden) return
+        const blob = await api('image')
+        if (closed) return
+        if (last) URL.revokeObjectURL(last)
+        last = URL.createObjectURL(blob)
+        set(last)
+        note('')
+      } catch (e) {
+        set('')
+        note(e.message)
+      } finally {
+        if (!closed) timer = setTimeout(tick, 3000)
+      }
+    }
+    tick()
+    return () => {
+      closed = true
+      clearTimeout(timer)
+      if (last) URL.revokeObjectURL(last)
+    }
+  }, [on])
+  return (
+    <>
+      <Sheet>
+        <Row label="Wizard101">{gameLabel[d.game]}</Row>
+        {on && image ? (
+          <img className="preview" alt="Wizard101 game window" src={image} />
+        ) : (
+          <div className="screen">
+            <Camera size={37} />
+            <p>{on ? message || 'Checking the game…' : 'See the active game window here.'}</p>
+          </div>
+        )}
+        <button
+          className="quiet"
+          onClick={() => {
+            toggle(!on)
+            set('')
+          }}
+        >
+          {on ? 'Hide preview' : 'Show game preview'}
+        </button>
+        <p>
+          Refreshes every three seconds while visible. Only the foreground game window can be viewed.
+        </p>
+      </Sheet>
+      <Run
+        disabled={locked || d.game !== 'client'}
+        onClick={() => ask('exit', null, 'Save & Exit?', 'Save your balances and close Wizard101.')}
+      >
+        Save & Exit
+      </Run>
+      <h2>Equipment sets</h2>
+      <Sheet>
+        {d.gear.map((s, i) => (
+          <Row key={i} label={'Ctrl + ' + (i + 1)}>
+            {s}
+          </Row>
+        ))}
+        <button
+          className="quiet"
+          disabled={locked || d.game !== 'client'}
+          onClick={() =>
+            ask(
+              'gear',
+              null,
+              'Scan gear?',
+              'You’ll need to hover each set on the PC, then review the scan there.',
+            )
+          }
+        >
+          Scan gear on PC
+        </button>
+      </Sheet>
+    </>
+  )
+}
+function SettingsPage({ d, ask, locked, alerts, light, theme }) {
+  return (
+    <>
+      <Sheet>
+        <Switch label="Parchment theme" checked={light} change={theme} />
+        <button className="row" onClick={alerts}>
+          <Bell size={18} /> Run alerts <b>{d.alerts ? 'Turn off' : 'Enable'}</b>
+        </button>
+        {d.pushError && <p>Notification delivery failed. Turn alerts off and back on.</p>}
+        <p>
+          For alerts on iPhone, add this page to your Home Screen and open it from there before enabling.
+        </p>
+      </Sheet>
+      <h2>Energy</h2>
+      <Energy d={d} ask={ask} locked={locked} />
+      <Sheet>
+        <p>
+          To disconnect your phone, open Settings → Phone access → Turn off & unpair on your PC. Pairing
+          lasts 30 days.
+        </p>
+      </Sheet>
+    </>
+  )
+}
+function Energy({ d, ask, locked }) {
+  const e = d.energy
+  const update = (k, v) =>
+    ask(
+      'energy',
+      { [k]: v },
+      'Update energy settings?',
+      'This changes the PC’s training allowance and forecasts.',
+    )
+  return (
+    <>
+      <Sheet>
+        <Row label={e.live ? 'Live energy' : 'Estimated energy'}>
+          {e.current == null ? '—' : e.cap ? e.current + ' / ' + e.cap : e.value + ' last seen'}
+        </Row>
+        <Row label="Full by">
+          {e.fullAt ? stamp(e.fullAt) : e.cap && e.current != null ? 'Full' : 'Unknown'}
+        </Row>
+        <Row label="Available to train">{e.spendable ?? '—'}</Row>
+        <Row label="Garden budget">{e.reserve} energy</Row>
+        {e.warning && <p>{e.warning}</p>}
+      </Sheet>
+      <Sheet>
+        <Switch
+          label="Energy tracking"
+          checked={e.enabled}
+          disabled={locked}
+          change={(v) => update('enabled', v)}
+        />
+        <Select
+          label="Regeneration"
+          options={['10 min', '7.5 min']}
+          value={e.rate === 600 ? '10 min' : '7.5 min'}
+          change={(s) => update('rate', s === '10 min' ? 600 : 450)}
+          disabled={locked}
+        />
+        <Select
+          label="Active gear"
+          options={['regular', 'energy']}
+          value={e.gear}
+          change={(s) => update('gear', s)}
+          disabled={locked}
+        />
+        {['cap', 'plants', 'reserve', 'snack'].map((k, i) => {
+          const v = [e.maximum, e.plants, e.careBudget, e.snack][i]
+          return (
+            <form
+              key={k + '-' + v}
+              className="row"
+              onSubmit={(event) => {
+                event.preventDefault()
+                update(k, Number(event.target.elements.value.value))
+              }}
+            >
+              <label htmlFor={k}>
+                {['Gear maximum', 'Plant count', 'Care reserve', 'XP per snack'][i]}
+              </label>
+              <input
+                id={k}
+                name="value"
+                type="number"
+                defaultValue={v}
+                required
+                min={[0, 1, 0, 40][i]}
+                max={i === 3 ? 50 : 999}
+                step={i === 3 ? 5 : 1}
+                inputMode="numeric"
+              />
+              <button aria-label={'Save ' + k} disabled={locked}>
+                <Check size={18} />
+              </button>
+            </form>
+          )
+        })}
+      </Sheet>
+    </>
+  )
+}
+
+function Screen({ page, ...props }) {
+  const { d, ask, locked } = props
+  if (page === 'Farming')
+    return (
+      <>
+        <Sheet>
+          <Select
+            label="Mode"
+            value={d.mode}
+            options={d.modes}
+            change={(v) => ask('mode', v, 'Change PvE mode?', v)}
+            disabled={locked}
+          />
+          <Row label="Wizard101">{gameLabel[d.game]}</Row>
+        </Sheet>
+        <Run disabled={locked} onClick={() => ask('farming', null, 'Launch PvE?', d.mode)}>
+          Launch PvE
+        </Run>
+      </>
+    )
+  if (page === 'Trivia')
+    return (
+      <>
+        <Sheet>
+          <Row label="Quizzes completed">
+            {d.trivia ? d.trivia.done + ' / ' + d.trivia.total : 'Unknown'}
+          </Row>
+          <Row label="Estimated reset">{d.trivia?.reset ? stamp(d.trivia.reset) : '—'}</Row>
+          <p>
+            Keep Chrome available on the PC. Sign-in and CAPTCHA prompts may require your attention
+            there.
+          </p>
+        </Sheet>
+        <Run
+          disabled={locked || !d.trivia || !!d.trivia.reset}
+          onClick={() => ask('trivia', null, 'Start trivia?', 'This will use Chrome on your PC.')}
+        >
+          {d.trivia?.reset ? 'Complete' : d.trivia?.done ? 'Resume trivia' : 'Start trivia'}
+        </Run>
+      </>
+    )
+  const View = {
+    Home,
+    Activity: History,
+    Game,
+    Settings: SettingsPage,
+    Pets,
+    Gardening: Garden,
+    Energy,
+  }[page]
+  return <View {...props} />
+}
+function App() {
+  const [d, set] = useState(null),
+    [page, change] = useState('Home'),
+    [pending, request] = useState(null),
+    [offline, fail] = useState(false),
+    [pairing, unpaired] = useState(false),
+    [busy, working] = useState(false),
+    [error, report] = useState(''),
+    [light, theme] = useState(localStorage.theme === 'light')
+  const generation = useRef(0),
+    refreshing = useRef(false),
+    sending = useRef(false)
+  const go = (name) => {
+    change(name)
+    window.scrollTo(0, 0)
+  }
+  async function refresh() {
+    const id = ++generation.current
+    refreshing.current = true
+    try {
+      const state = await api('state')
+      if (id !== generation.current) return
+      request((pending) => (pending?.ticket === state.ticket ? pending : null))
+      set(state)
+      fail(false)
+      unpaired(false)
+    } catch (e) {
+      if (id !== generation.current) return
+      if (e.status === 401) {
+        set(null)
+        request(null)
+        unpaired(true)
+        fail(false)
+      } else {
+        request(null)
+        fail(true)
+      }
+    } finally {
+      if (id === generation.current) refreshing.current = false
+    }
+  }
+  useEffect(() => {
+    refresh()
+    const interval = setInterval(() => {
+      if (!document.hidden && !sending.current && !refreshing.current) refresh()
+    }, 3500)
+    const resume = () => {
+      if (!document.hidden) refresh()
+    }
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [])
+  useEffect(() => {
+    if (error && !pairing) {
+      const id = setTimeout(() => report(''), 4700)
+      return () => clearTimeout(id)
+    }
+  }, [error, pairing])
+  useEffect(() => {
+    localStorage.theme = light ? 'light' : 'dark'
+  }, [light])
+  async function submit(fn) {
+    if (sending.current) return
+    sending.current = true
+    working(true)
+    report('')
+    request(null)
+    try {
+      const result = await fn()
+      report(result?.message || '')
+    } catch (e) {
+      report(e.status ? e.message : 'Connection interrupted. Check activity before retrying.')
+    } finally {
+      await refresh()
+      sending.current = false
+      working(false)
+    }
+  }
+  const ask = (name, value, title, detail) => request({ name, value, title, detail, ticket: d.ticket })
+  const send = ({ ticket, name, value }) => submit(() => api('action', { ticket, name, value }))
+  const alerts = () =>
+    submit(async () => {
+      if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window))
+        throw Object.assign(new Error('Install the web app on your Home Screen to use notifications.'), {
+          status: 1,
+        })
+      if (!d.alerts && (await Notification.requestPermission()) !== 'granted')
+        throw Object.assign(new Error('Allow notifications in your browser settings.'), { status: 1 })
+      await navigator.serviceWorker.register('/worker.js')
+      const worker = await navigator.serviceWorker.ready
+      const old = await worker.pushManager.getSubscription()
+      if (old) await old.unsubscribe()
+      const subscription = d.alerts
+        ? null
+        : await worker.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: d.publicKey,
+          })
+      await api('alerts', { subscription })
+      return { message: d.alerts ? 'Alerts off' : 'Alerts on' }
+    })
+  const locked = busy || offline || !!d?.job || !!d?.blocked
+  return (
+    <div className={'phone' + (light ? ' light' : '')}>
+      {pairing ? (
+        <Pair pair={(code) => submit(() => api('pair', { code }))} connecting={busy} error={error} />
+      ) : !d ? (
+        <div className="pair">
+          <Sigil />
+          <h1>Wizard Companion</h1>
+          <p>
+            {offline
+              ? 'Check that your PC is awake and phone access is enabled.'
+              : 'Connecting to the launcher…'}
+          </p>
+          <button className="quiet" onClick={refresh}>
+            Reconnect
+          </button>
+        </div>
+      ) : (
+        <>
+          <header>
+            <Sigil />
+            <b>Wizard Companion</b>
+            <small className={offline ? 'lost' : 'online'}>{offline ? 'Offline' : 'Connected'}</small>
+          </header>
+          <main>
+            {offline ? (
+              <button className="warning" onClick={refresh}>
+                <WifiOff /> Offline · Last known state · Retry
+              </button>
+            ) : d.job ? (
+              <section className="running">
+                <div>
+                  <div className="label">Running · {d.job}</div>
+                  <span>{d.step || 'Starting…'}</span>
+                </div>
+                <button
+                  className="stop"
+                  disabled={busy}
+                  onClick={() => send({ ticket: d.ticket, name: 'stop' })}
+                >
+                  <Square size={14} fill="currentColor" /> Stop
+                </button>
+                {d.prompt && (
+                  <button
+                    className="quiet"
+                    onClick={() =>
+                      ask(
+                        'ready',
+                        null,
+                        d.prompt + '?',
+                        'Only confirm after completing the prompt on the PC.',
+                      )
+                    }
+                  >
+                    {d.prompt}
+                  </button>
+                )}
+              </section>
+            ) : d.blocked ? (
+              <p className="warning">{d.blocked}</p>
+            ) : null}
+            {page !== 'Home' && (
+              <div className="sub">
+                <button aria-label="Back home" onClick={() => go('Home')}>
+                  <ChevronLeft />
+                </button>
+                <h1>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
+              </div>
+            )}
+            <Screen key={page} {...{ page, d, go, locked, ask, alerts, light, theme }} />
+          </main>
+          <nav>
+            {Object.entries(tabs).map(([name, Icon]) => (
+              <button
+                key={name}
+                onClick={() => go(name)}
+                aria-current={(page in tabs ? page : 'Home') === name ? 'page' : undefined}
+              >
+                <Icon size={22} />
+                {name}
+              </button>
+            ))}
+          </nav>
+          {pending && (
+            <div className="shade" onClick={() => request(null)}>
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-label={pending.title}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Sigil />
+                <h2>{pending.title}</h2>
+                <p>{pending.detail}</p>
+                <button
+                  autoFocus
+                  className="ruby"
+                  disabled={busy || offline}
+                  onClick={() => send(pending)}
+                >
+                  Confirm
+                </button>
+                <button className="quiet" onClick={() => request(null)}>
+                  Cancel
+                </button>
+              </section>
+            </div>
+          )}
+          {error && (
+            <div className="toast" role="status">
+              {error}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+createRoot(document.querySelector('#root')).render(<App />)

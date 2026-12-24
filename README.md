@@ -37,6 +37,50 @@ the launcher opens normally. A regular launch still opens on Home.
 Reload leaves running bots and debug sessions alone. Save or
 clear account edits first. The shortcut does not pull changes from GitHub.
 
+## Wizard Companion
+
+Use Safari or Chrome on your phone to check energy, upcoming garden visits,
+pet training forecasts, the last verified snack tray, Trivia and the activity
+journal. You can launch or stop tasks, adjust energy settings, switch pet goals,
+manage garden Auto-run and use the launcher's regular **Save & Exit**. Opening
+a failed entry lets you review the task before starting another run.
+
+1. Install the updated launcher requirements and run the React build once
+   using [Setup and command line](#setup-and-command-line). Sign in to
+   [Tailscale for Windows](https://tailscale.com/download/windows) on the PC.
+   Your phone only needs a browser.
+2. In the idle launcher, open **Settings → Phone access → Enable**. If prompted,
+   choose **Allow HTTPS** and approve [Tailscale Funnel](https://tailscale.com/kb/1223/funnel)
+   for this PC. The launcher leaves existing Tailscale web services alone.
+3. Scan the QR code with the phone camera and tap **Pair this phone**.
+   You can also open the displayed HTTPS address and type the ten digits.
+   Choose **Pair phone** or **New code** for a fresh code. Each code expires
+   after five minutes or five attempts. Keep the QR and code private.
+4. Close Settings on the PC. Leave the launcher running, Windows awake and
+   the desktop unlocked for game controls. Anyone physically at an unlocked
+   PC can use it. Try the phone on cellular data before heading out.
+
+**Access and privacy.** Phone access starts off. Enabling it publishes the
+pairing page on the internet. The local server listens only on loopback.
+Status, history, game images and commands require a paired browser. Pairing
+lasts 30 days and replaces the previous browser. Windows protects the saved
+pairing on the PC. Use **Turn off & unpair** on the PC to revoke it and stop
+the connection. Closing the launcher stops the connection until the next
+launch. If Tailscale is signed out, reconnect it and try again in Phone access.
+
+**Game** shows a preview of the foreground Wizard101 client on request,
+refreshed every three seconds while visible. There is no general remote
+desktop or credential editor. Sign-in prompts, CAPTCHA, hovering over gear
+sets and reviewing scans can still require the PC. Manual runs can take over
+the mouse and keyboard and spend energy. Stop requests cannot undo actions
+already taken. If a connection drops, check Activity before retrying.
+
+**Optional notifications.** Enable **Settings → Run alerts** on the phone
+for task results and upcoming scheduled garden visits. On iPhone, use
+**Add to Home Screen** and open the installed app before enabling alerts.
+If it asks to pair, use a new code from the PC. Notification delivery
+depends on browser support, permissions and a connected launcher.
+
 ## Save & exit
 
 Every game exit uses the same sequence, including scheduled Gardening and
@@ -934,8 +978,10 @@ Pop-Location
 .\venv\Scripts\python.exe launcher.py
 ```
 
-During UI development, run `npm.cmd run watch` in `desktop` and use Ctrl+R
-after the bundle updates. Normal launches do not require Node.js. If the bundle
+The build produces both desktop and phone bundles. During UI development,
+run `npm.cmd run watch` in `desktop` for the launcher and `npm.cmd run phone`
+after mobile changes. Use Ctrl+R after the bundle updates.
+Normal launches do not require Node.js. If the bundle
 or Qt WebEngine is missing, the native launcher remains available. You can
 also start it explicitly with `.\venv\Scripts\python.exe launcher.py --native`.
 For an offscreen React smoke test, run `.\venv\Scripts\python.exe -m tools.preview_desktop`.

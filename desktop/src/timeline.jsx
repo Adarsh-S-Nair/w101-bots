@@ -5,7 +5,7 @@ import { Emblem } from './emblems'
 import { date, nav, Spark } from './ui'
 import './timeline.css'
 
-function Journal() {
+export function Journal() {
   return (
     <svg className="journalArt" viewBox="0 0 82 70" aria-hidden="true">
       <defs>
@@ -135,7 +135,7 @@ function Upcoming({ home }) {
   )
 }
 
-function Entry({ run, open, toggle }) {
+export function Entry({ run, open, toggle, preview = (id, show) => backend.gardenPreview(id, show) }) {
   const [image, setImage] = useState(null)
   const Icon = tones[run.status] || CircleAlert
   const seconds = run.seconds
@@ -169,7 +169,7 @@ function Entry({ run, open, toggle }) {
           ))}
           {run.preview &&
             (image === null ? (
-              <button onClick={() => backend.gardenPreview(run.id, setImage)}>
+              <button onClick={() => preview(run.id, setImage)}>
                 <Image size={15} />
                 View targeting image
               </button>
