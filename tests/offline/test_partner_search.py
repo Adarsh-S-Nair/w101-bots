@@ -241,13 +241,65 @@ class SearchTests(TestCase):
             _wait(game, Mock(return_value=page), "next donor", page)
         game.choose.assert_not_called()
 
-    def test_scan_wraps_ranks_returns_and_verifies(self):
+    def test_identical_young_leos_before_perfect_match(self):
+        own = replace(PAIR.owned, talents=("Fire-Giver", "Spell-Proof", "Fire-Dealer", "Armor Breaker"))
+        leo = replace(PAIR.donor, talents=("Pain-Giver", "Fire-Dealer", "Mighty", "Armor Breaker",
+                                          "Armor Piercer"))
+        duplicate = comparison(leo, own)
+        better = comparison(PAIR.donor, own)
+        other = comparison(replace(leo, name="Other"), own)
+        # The first listing can reappear before a run of lookalikes. A late
+        # change after two identical frames should still beat the old page.
+        game, trace = Mock(), Mock()
+        pages = [duplicate, other] + [duplicate]*10 + [better]
+        game.frame.side_effect = ([other]*2 + [duplicate]*2 + [duplicate]*4*9 +
+                                  [duplicate]*2 + [better]*4)
+        with patch.object(screen, "comparison", side_effect=lambda frame: frame):
+            result = _scan(game, pages[0], own, EXAMPLE, (LEO,), Mock(), trace)
+        self.assertEqual(result["checked"], len(pages))
+        self.assertEqual(result["end"], "full coverage and max stats")
+        self.assertEqual([r["matches"] for r in result["top"]], [5, 4, 4])
+        self.assertEqual(trace.call_count, len(pages))
+        self.assertEqual([c.args[1] for c in game.choose.call_args_list], ["next donor"]*(len(pages)-1))
+
+    def test_identical_donors_stop_at_200_positions_and_rank_once(self):
+        game = Mock()
+        page = comparison(PAIR.donor)
+        with patch.object(screen, "comparison", return_value=page):
+            result = _scan(game, page, PAIR.owned, EXAMPLE, (), Mock(), Mock())
+        self.assertEqual((result["checked"], result["end"]), (200, "scan limit"))
+        self.assertEqual(len(result["top"]), 1)
+        self.assertEqual([c.args[1] for c in game.choose.call_args_list], ["next donor"]*199)
+
+    def test_return_across_duplicates_to_nearest_best(self):
+        game = Mock()
+        best = comparison(PAIR.donor)
+        bad = comparison(replace(PAIR.donor, talents=("Gold Miner", "Huge Energy")))
+        last = replace(bad, controls={"previous donor": (5, 40)})
+        game.frame.side_effect = [best]*4 + [bad]*2 + [last]*4 + [bad]*4 + [best]*4
+        with patch.object(screen, "comparison", side_effect=lambda frame: frame):
+            result = _scan(game, best, PAIR.owned, EXAMPLE, (), Mock(), Mock())
+        self.assertEqual((result["checked"], result["end"]), (4, "no next arrow"))
+        self.assertEqual([c.args[1] for c in game.choose.call_args_list],
+                         ["next donor"]*3 + ["previous donor"]*2)
+
+    def test_repeated_donor_still_requires_clear_panel_and_same_parent(self):
+        page = comparison(PAIR.donor)
+        changed = comparison(PAIR.donor, replace(PAIR.owned, name="Other"))
+        for live, reason in ((None, "next kiosk listing"), (replace(page, tooltip="next donor"),
+                              "next kiosk listing"), (changed, "parent changed")):
+            game = Mock()
+            with patch.object(screen, "comparison", return_value=live), self.assertRaisesRegex(Unreadable, reason):
+                _scan(game, page, PAIR.owned, EXAMPLE, (), Mock(), Mock())
+            game.choose.assert_called_once_with(page, "next donor")
+
+    def test_repeated_first_listing_does_not_end_scan(self):
         good = comparison(PAIR.donor)
         bad = comparison(replace(PAIR.donor, name="Other", talents=("Gold Miner", "Huge Energy")))
         game = Mock()
         with patch("src.utils.partner_search._wait", side_effect=[good, bad, good, good]):
-            result = _scan(game, bad, PAIR.owned, EXAMPLE, (LEO,), Mock(), Mock())
-        self.assertEqual(result["checked"], 2)
+            result = _scan(game, bad, PAIR.owned, EXAMPLE, (LEO,), Mock(), Mock(), limit=3)
+        self.assertEqual(result["checked"], 3)
         self.assertEqual(result["top"][0]["name"], LEO.name)
         self.assertEqual([c.args[1] for c in game.choose.call_args_list],
                          ["next donor", "next donor", "previous donor"])
@@ -263,11 +315,11 @@ class SearchTests(TestCase):
             with self.assertRaisesRegex(Unreadable, "final comparison"):
                 _scan(game, good, PAIR.owned, EXAMPLE, (), Mock(), Mock(), limit=1)
 
-    def test_wrapped_first_place_needs_no_return_clicks(self):
+    def test_best_match_repeated_at_limit_needs_no_return_clicks(self):
         good = comparison(PAIR.donor)
         bad = comparison(replace(PAIR.donor, name="Other", talents=("Gold Miner", "Huge Energy")))
         game = Mock()
         with patch("src.utils.partner_search._wait", side_effect=[bad, good, good]):
-            result = _scan(game, good, PAIR.owned, EXAMPLE, (), Mock(), Mock())
+            result = _scan(game, good, PAIR.owned, EXAMPLE, (), Mock(), Mock(), limit=3)
         self.assertEqual(result["top"][0]["name"], LEO.name)
         self.assertEqual([c.args[1] for c in game.choose.call_args_list], ["next donor", "next donor"])

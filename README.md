@@ -399,12 +399,13 @@ pressing **X**, browses Exclusive Pets by type, and requires **In Pet Tome? No**
 for Sparkling Elf. It uses the left panel to select the parent and checks its
 name, body, displayed stats and talents before paging through donors on the right.
 
-The Guide shows up to three matches for the selected goal. The search can
-stop early at five matching talents with max base stats and full combined
-coverage including the planned jewel. Otherwise it checks up to 150 listings,
-stopping when the first listing repeats or the forward arrow is unavailable.
-Unreadable listings are excluded. Identical listings can look like a repeat.
-It verifies the highest-ranked pair on screen, even if the verdict is **Skip**.
+The Guide shows up to three distinct matches for the selected goal. The search
+checks up to 200 listing positions, including the first. It can stop early at
+five matching talents with max base stats and full combined coverage including
+the planned jewel, or when the forward arrow is unavailable. Identical listings
+count toward the limit even if they look like the first pet again. Unreadable
+listings are excluded from the ranking. The bot returns to the most recent
+occurrence of the best match and verifies the pair, even for a **Skip** verdict.
 The search never equips a pet, clicks Hatch, or changes the collection or family tree.
 The latest log is in `%LOCALAPPDATA%\W101 Bot Launcher\pet-kiosk-latest.jsonl`.
 

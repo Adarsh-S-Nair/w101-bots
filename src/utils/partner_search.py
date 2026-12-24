@@ -76,18 +76,23 @@ class KioskGame(PavilionGame):
         self.move(park, seconds=.06)
 
 
-def _wait(game, detect, label, previous=None):
-    last = None
+def _wait(game, detect, label, previous=None, *, allow_repeat=False):
+    last, stable = None, 0
     for _ in range(18):
         game.wait(.09)
         page = detect(game.frame())
-        # A lingering tooltip is neither a new pet nor a clean OCR frame.
-        if page and not page.tooltip and (previous is None or page.state != previous.state):
-            if last == page.state:
+        if not page or page.tooltip:
+            last, stable = None, 0
+            continue
+        stable = stable + 1 if last == page.state else 1
+        last = page.state
+        if previous is None or page.state != previous.state:
+            if stable >= 2:
                 return page
-            last = page.state
-        else:
-            last = None
+        elif allow_repeat and stable >= 4:
+            # Different kiosk listings may be visually identical. Give the old
+            # frame extra time to clear after a verified donor arrow click.
+            return page
     raise Unreadable(f"Couldn’t confirm {label}. Check the kiosk and try again.")
 
 
@@ -159,9 +164,9 @@ def _select_parent(game, page, parent, report):
     raise Unreadable(f"Couldn’t find {parent.name} in My Pet.")
 
 
-def _scan(game, page, own, goal, donors, report, trace, limit=150):
+def _scan(game, page, own, goal, donors, report, trace, limit=200):
     owned = page.comparison.signature(0)
-    order, results = [], []
+    order, results = [], {}
     skipped = 0
     end = "scan limit"
     for index in range(limit):
@@ -171,25 +176,26 @@ def _scan(game, page, own, goal, donors, report, trace, limit=150):
             if page.comparison.owned() != own:
                 raise Unreadable("The selected parent changed during the search.")
             owned = signature
-        key = page.comparison.signature(1)
-        if order and order[0] == key:
-            end = "first listing repeated"
-            break
-        order.append(key)
+        # A repeated first pet isn't proof of wraparound. Keep every position
+        # for the return trip, even when the visible donor details repeat.
+        order.append(page.comparison.signature(1))
         try:
             donor = page.comparison.donor()
         except Unreadable:
             skipped += 1
-            report(f"Listing {index+1} unreadable · Skipping")
+            report(f"Listing {index+1}/{limit} unreadable · Skipping")
             if skipped >= 3 and not results:
                 raise Unreadable("Couldn’t verify Sparkling Elf listings. Check the Talents panels.")
         else:
             if donor.body != "Sparkling Elf":
                 raise Unreadable("The kiosk left Sparkling Elf. Search stopped.")
             priority, perfect, row = rank_partner(Comparison(own, donor), goal, donors)
-            results.append((priority, index, donor, row))
-            trace(listing=index+1, **row)
-            report(f"{index+1} · {donor.name} · {row['matches']}/5 · {row['verdict']}")
+            # Keep the nearest occurrence of each distinct visible candidate.
+            repeated = donor in results
+            results[donor] = (priority, index, donor, row)
+            trace(listing=index+1, repeated=repeated, **row)
+            report(f"{index+1}/{limit} · {donor.name} · {row['matches']}/5 · {row['verdict']}"
+                   + (" · Same details" if repeated else ""))
             if perfect:
                 end = "full coverage and max stats"
                 break
@@ -198,20 +204,18 @@ def _scan(game, page, own, goal, donors, report, trace, limit=150):
             break
         if index + 1 < limit:
             game.choose(page, "next donor")
-            page = _wait(game, screen.comparison, "a different kiosk pet", page)
+            page = _wait(game, screen.comparison, "the next kiosk listing", page, allow_repeat=True)
     if not results:
         raise Unreadable("No readable kiosk pets found.")
-    results.sort(key=lambda item: item[0], reverse=True)
-    _, best, winner, row = results[0]
+    ranked = sorted(results.values(), key=lambda item: item[:2], reverse=True)
+    _, best, winner, _ = ranked[0]
     if index != best:
         report(f"Returning to {winner.name}…")
-    # Once the list wraps we're already at position zero. Take the shorter
-    # way back, but verify each listing in case the kiosk refreshed.
-    forward = index == len(order) and best < index-best
-    steps = range(1, best+1) if forward else range(index-1, best-1, -1)
-    for step in steps:
-        game.choose(page, "next donor" if forward else "previous donor")
-        page = _wait(game, screen.comparison, "the expected donor", page)
+    # Only accept an unchanged frame on the way back where we saw a duplicate.
+    for step in range(index-1, best-1, -1):
+        game.choose(page, "previous donor")
+        page = _wait(game, screen.comparison, "the expected donor", page,
+                     allow_repeat=order[step] == order[step+1])
         if ((page.comparison.signature(0) != owned and page.comparison.owned() != own)
                 or page.comparison.signature(1) != order[step]):
             raise Unreadable("Kiosk order changed while returning. Run Find Partner again.")
@@ -220,7 +224,7 @@ def _scan(game, page, own, goal, donors, report, trace, limit=150):
         raise Unreadable("The final comparison changed. Check both pets.")
     game.wait(0)
     return dict(parent=own.name, checked=len(order), skipped=skipped, end=end,
-                top=[entry[3] for entry in results[:3]])
+                top=[entry[3] for entry in ranked[:3]])
 
 
 def find_partner(game, goal, parent, donors, report, trace):
