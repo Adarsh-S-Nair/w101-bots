@@ -81,6 +81,36 @@ for task results and upcoming scheduled garden visits. On iPhone, use
 If it asks to pair, use a new code from the PC. Notification delivery
 depends on browser support, permissions and a connected launcher.
 
+### Codex repairs
+
+Open **Activity → Repairs** on a paired phone. The switch is off on a new
+installation. Turn it on to investigate future failures. The journal shows
+the last 12 reports, checks, retry outcomes and any published fix. It adds
+no push alerts. Normal run alerts keep their existing setting.
+
+Each eligible failure starts a separate read-only Codex CLI session using
+the PC's Codex sign-in and usage allowance. It gets filtered activity,
+short snippets of eligible waits and, when available, a temporary crop of
+the focused in-world game panel. The crop can include visible player names.
+The launcher never attaches the full desktop, browser or raw log. Recognized
+account and verification problems stay local.
+
+Codex can recommend review, a transient retry, or one of a fixed list of
+longer UI waits. The launcher tests changes in a temporary copy, requires
+a clean master branch, then restarts with a one-use handoff. It waits for
+one minute of inactivity on an unlocked PC and abandons recovery after
+15 minutes. Starting another task or disabling repairs cancels a pending
+retry. A normal restart never starts a recovery run.
+
+Only a confirmed pre-action failure can retry, once. The retry can use the
+mouse and keyboard and spend the original task's energy. Pet training
+rechecks the target and gardening reserve. Gardening retries use scheduled
+input checks and skip manual Quick Sell. A failed retry leaves the game
+open and restores the original wait if the file is still unchanged. After
+a successful retry the launcher commits only the tested file and pushes to
+origin/master when the branch is in sync. Check **Needs review** for
+unverified results, partial work or a Git problem.
+
 ## Save & exit
 
 Every game exit uses the same sequence, including scheduled Gardening and

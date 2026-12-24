@@ -1000,3 +1000,119 @@ details summary {
     transition: none;
   }
 }
+
+.repairJournal {
+  margin: 25px 0 0;
+  color: var(--ink);
+}
+.repairJournal > .label {
+  color: var(--accent);
+  margin-bottom: 10px;
+}
+.repairJournal > .row {
+  width: 100%;
+  padding-bottom: 18px;
+}
+.repairEmpty {
+  padding: 44px 14px;
+  text-align: center;
+}
+.repairEmpty span {
+  display: block;
+  color: var(--accent);
+  font-size: 38px;
+  margin-bottom: 15px;
+}
+.repairEmpty strong,
+.repairEntry button strong {
+  font:
+    600 20px Georgia,
+    serif;
+}
+.repairJournal p {
+  margin: 6px 0 0;
+  line-height: 1.55;
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.repairEntry {
+  border-top: 1px solid var(--edge);
+}
+.repairEntry button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  padding: 20px 0;
+}
+.repairEntry button span:first-child {
+  flex: 1;
+}
+.repairEntry button small {
+  display: block;
+  color: var(--muted);
+  margin-top: 6px;
+  font-size: 12px;
+}
+.repairEntry button b {
+  font-size: 12px;
+  color: var(--accent);
+}
+.repairEntry.Recovered button b {
+  color: var(--green);
+}
+.repairEntry ol {
+  margin: 2px 0 24px 6px;
+  list-style: none;
+  padding: 0;
+}
+.repairEntry li {
+  position: relative;
+  border-left: 1px solid var(--edge);
+  padding: 0 0 22px 20px;
+  font-size: 14px;
+}
+.repairEntry li:last-child {
+  padding-bottom: 0;
+  border-color: transparent;
+}
+.repairEntry li:before,
+.repairDot {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--accent);
+}
+.repairEntry li:before {
+  position: absolute;
+  top: 6px;
+  left: -4px;
+}
+.repairEntry time {
+  float: right;
+  font-size: 12px;
+  color: var(--muted);
+}
+.repairDot {
+  margin: 0 0 1px 9px;
+}
+.repairEntry.live li:last-child:before,
+.repairDot {
+  animation: repairPulse 1.65s ease-in-out infinite alternate;
+}
+@keyframes repairPulse {
+  to {
+    opacity: 0.55;
+    box-shadow: 0 0 10px var(--accent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .repairEntry.live li:last-child:before,
+  .repairDot {
+    animation: none;
+  }
+}

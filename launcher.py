@@ -83,6 +83,8 @@ class Launcher(QWidget):
         self.reward_request = None
         self.stopping = self.closing = False
         self.reloading = False
+        self.repairs = None
+        self.repair_safe = False
         self.reload_key = QShortcut("Ctrl+R", self, activated=self.reload_launcher)
         self.reload_key.setAutoRepeat(False)
         self.pinned = False
@@ -471,6 +473,8 @@ class Launcher(QWidget):
     def _start_save_exit(self, source, session=None):
         if self.process or self.closing or self.reloading or (source != "home" and session is None):
             return
+        if self.repairs and source == "home":
+            self.repairs.started()
         self.process = ExitWorker(self.energy, expected_session=session)
         self.exit_source = source
         self.process.step.connect(self.exit_step)
@@ -494,6 +498,8 @@ class Launcher(QWidget):
 
     def exit_finished(self):
         worker, self.process = self.process, None
+        if self.repairs and worker.error and self.exit_source == "home" and not worker.isInterruptionRequested():
+            self.repairs.finished("exit", "error", "Save & Exit did not finish.")
         if self.companion and self.exit_source == "home":
             self.companion.notify("Save & Exit stopped." if worker.error else "Balances saved. Game closed.")
         if self.schedule.folder and self.exit_source != "pets":
@@ -523,6 +529,9 @@ class Launcher(QWidget):
             result = self.pets.library.train_result
             if worker.error:
                 result.update(level="warning", detail=f"{result['detail']} · Save & Exit stopped. {worker.error}")
+            if self.repairs:
+                self.repairs.finished("train", "error" if worker.error else result["level"],
+                                      "Save & Exit after training did not finish.")
             self._show_pet_result(result, minimize=not worker.error)
             return
         self.refresh_game()
@@ -535,6 +544,8 @@ class Launcher(QWidget):
 
     def pet_scan_busy(self, busy):
         library = self.pets.library
+        if self.repairs and busy:
+            self.repairs.started()
         if not busy and library.training and library.exit_session and not self.closing:
             session, library.exit_session = library.exit_session, None
             self._start_save_exit("pets", session)
@@ -551,6 +562,15 @@ class Launcher(QWidget):
         else:
             result = (library.search_result if library.searching else
                       library.train_result if library.training else library.result)
+            if self.repairs:
+                from src.launcher_repair import pet_issue, SENSITIVE
+                task = "train" if library.training else "kiosk" if library.searching else "scan"
+                batch = library.training and library.batch_limit and not (library.skips or library.feeds)
+                arg = dict(id=library.repair_training_id, runs=library.batch_limit) if batch else None
+                issue = ("Sensitive account step" if SENSITIVE.search(library.problem or "") else
+                         pet_issue(library.problem or ""))
+                self.repairs.finished(task, result["level"], issue, arg=arg,
+                                      safe=bool(batch and library.repair_safe and not library.canceling))
             minimize = (library.training and result["level"] == "success" or
                         library.searching and library.partners and result["level"] != "error")
             self._show_pet_result(result, minimize=minimize)
@@ -1016,6 +1036,9 @@ class Launcher(QWidget):
             game_state = detect_game().kind
             self.schedule.record("game.detect", state=game_state)
         self.lock(True)
+        if self.repairs:
+            self.repairs.started()
+        self.repair_safe = False
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
@@ -1043,9 +1066,10 @@ class Launcher(QWidget):
             command = bot_command(self.bot, mode)
             if self.early_run:
                 command.append("--retry-completed")
-            if automatic:
+            # An unattended retry must never enable manual-only Quick Sell or Elder modes.
+            if automatic or (self.bot == "gardening" and self.repairs and self.repairs.phase == "Retrying"):
                 command.append("--garden-auto")
-                if self.bot == "gardening" and self.schedule.quit_after_auto and game_state == "closed":
+                if automatic and self.bot == "gardening" and self.schedule.quit_after_auto and game_state == "closed":
                     self.garden_exit_allowed = True
                     command.append("--garden-quit")
             self.process = start_process(command, self.output,
@@ -1125,7 +1149,9 @@ class Launcher(QWidget):
             if line is None:
                 self.eof = True
                 break
-            if line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
+            if line == "[W101:PRE_ACTION_FAILURE]":
+                self.repair_safe = True
+            elif line in (LOGIN_PROMPT, CAPTCHA_PROMPT):
                 if not self.stopping:
                     self.ask_login(captcha=line == CAPTCHA_PROMPT)
             elif line.startswith(SAVE_EXIT_PROMPT + " "):
@@ -1356,6 +1382,13 @@ class Launcher(QWidget):
             detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
         bot = section_label(self.bot.title())
+        if self.repairs:
+            from src.launcher_repair import safe_events
+            issue = self.run_problem.title if self.run_problem else summary
+            outcome = "warning" if status == "Stopped" or self.garden_review else color
+            self.repairs.finished(self.bot, outcome, issue, events=safe_events(self.log.history),
+                                  safe=self.repair_safe and not self.early_run and status == "Failed (exit 1)",
+                                  automatic=self.bot == "gardening" and getattr(self.schedule, "automatic", False))
         if self.companion:
             self.companion.notify(f"{bot} · {summary}")
         report = f"{status} · {detail}" if status.startswith("Failed") else detail
@@ -1383,6 +1416,8 @@ class Launcher(QWidget):
                 position = self.overlay.position if self.overlay.active else self.pos()
                 args = [str(ROOT / "launcher.py"), "--reload", self.bot.title(),
                         str(position.x()), str(position.y())]
+                if self.repairs and self.repairs.handoff:
+                    args.append("--repair=" + self.repairs.handoff)
                 if self.overlay.active:
                     handle, pid = self.overlay.game
                     args.extend(["--overlay", str(handle), str(pid), str(int(self.overlay.minimized))])
@@ -1437,6 +1472,11 @@ def main():
         records = readings()
         schedule.refresh_mature_visit(records[0] if records else None)
     window = Launcher(schedule)
+    from src.launcher_repair import Repairs
+    token = reload_args.pop(3)[9:] if len(reload_args) > 3 and reload_args[3].startswith("--repair=") else ""
+    window.repairs = Repairs(window, folder.parent, token)
+    window.gear.scan_started.connect(window.repairs.started)
+    window.gear.scan_failed.connect(lambda: window.repairs.finished("gear", "error", "Gear scan did not finish."))
     app.aboutToQuit.connect(window.companion.stop)
     if "--native" not in sys.argv:
         try:

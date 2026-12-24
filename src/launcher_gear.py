@@ -28,6 +28,8 @@ class GearPanel(QLabel):
     changed = Signal()
     notice = Signal(str, str, str, int)
     cleared = Signal()
+    scan_started = Signal()
+    scan_failed = Signal()
 
     def __init__(self, path):
         super().__init__()
@@ -68,6 +70,7 @@ class GearPanel(QLabel):
         if self.enabled or self.draft:
             return
         self.enabled = True
+        self.scan_started.emit()
         self.error = self.prompt = ""
         self.last_notice = None
         self.timer.start()
@@ -85,6 +88,7 @@ class GearPanel(QLabel):
         self.cleared.emit()
         self.changed.emit()
         if error:
+            self.scan_failed.emit()
             record_task(self.path.parent, "Gear", "Gear scan", "Failed", error)
             self.notice.emit("Gear scan stopped", error, "warning", 5000)
 

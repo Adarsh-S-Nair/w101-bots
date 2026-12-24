@@ -550,14 +550,78 @@ function Pets({ d, ask, locked }) {
     </>
   )
 }
-function History({ d, go }) {
+function RepairJournal({ repairs, ask, locked }) {
+  const [selected, select] = useState(null)
+  const latest = repairs.history[0]
+  return (
+    <section className="repairJournal">
+      <div className="label">✦ &nbsp; Codex repair journal</div>
+      <Switch
+        label="Automatic repairs"
+        checked={repairs.enabled}
+        disabled={locked || latest?.phase === 'Publishing'}
+        change={(v) =>
+          ask(
+            'repairs',
+            v,
+            v ? 'Enable automatic repairs?' : 'Turn off automatic repairs?',
+            v
+              ? 'Codex receives a filtered run report and, when available, a cropped game view. A tested wait adjustment can restart the launcher, retry once and publish a successful fix to GitHub.'
+              : 'Cancel pending repairs and leave new failures for you to review. A run already in progress will finish.',
+          )
+        }
+      />
+      {!latest && (
+        <div className="repairEmpty">
+          <span aria-hidden="true">✧</span>
+          <strong>No repairs yet</strong>
+          <p>
+            {repairs.enabled
+              ? 'If a run fails, follow the diagnosis, checks and outcome here.'
+              : 'Turn on automatic repairs to have Codex investigate failed runs.'}
+          </p>
+        </div>
+      )}
+      {repairs.history.map((item, i) => {
+        const expanded = (selected ?? latest?.id) === item.id
+        const live = !i && repairs.busy
+        const status = item.phase === 'Review' ? 'Needs review' : item.phase
+        return (
+          <article key={item.id} className={'repairEntry ' + (live ? 'live' : item.phase)}>
+            <button aria-expanded={expanded} onClick={() => select(expanded ? '' : item.id)}>
+              <span>
+                <strong>{item.task}</strong>
+                <small>{stamp(item.at)}</small>
+              </span>
+              <b>{status}</b>
+              <span aria-hidden="true">{expanded ? '−' : '+'}</span>
+            </button>
+            {expanded && (
+              <ol aria-live={live ? 'polite' : undefined}>
+                {item.steps.map((step, j) => (
+                  <li key={j}>
+                    <strong>{step.phase}</strong>
+                    <time>{clock(step.at * 1000)}</time>
+                    <p>{step.text}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+function History({ d, go, ask, locked }) {
+  const [repairs, showRepairs] = useState(false)
   const [issues, set] = useState(false),
     [active, open] = useState(null),
     [count, more] = useState(10)
   const list = d.timeline.filter((r) => !issues || r.status !== 'Done')
   return (
     <div className="timeline">
-      {!issues && (
+      {!issues && !repairs && (
         <Sheet>
           <div className="label">Coming up</div>
           {[
@@ -585,54 +649,64 @@ function History({ d, go }) {
         </Sheet>
       )}
       <div className="runFilters">
-        {['All runs', 'Issues'].map((s, i) => (
+        {(d.repairs ? ['All runs', 'Issues', 'Repairs'] : ['All runs', 'Issues']).map((s, i) => (
           <button
             key={s}
-            aria-pressed={issues === !!i}
+            aria-pressed={repairs ? i === 2 : i === Number(issues)}
             onClick={() => {
-              set(!!i)
+              showRepairs(i === 2)
+              set(i === 1)
               more(10)
               open(null)
             }}
           >
             {s}
+            {i === 2 && d.repairs?.busy && (
+              <span className="repairDot" aria-label="Repair in progress" />
+            )}
           </button>
         ))}
       </div>
-      {list.slice(0, count).map((run, i) => (
-        <React.Fragment key={run.id}>
-          {(!i || new Date(list[i - 1].at).toDateString() !== new Date(run.at).toDateString()) && (
-            <h3 className="dayLabel label">
-              {new Date(run.at).toLocaleDateString([], {
-                weekday: 'long',
-                month: 'short',
-                day: 'numeric',
-              })}
-            </h3>
+      {repairs && d.repairs ? (
+        <RepairJournal repairs={d.repairs} ask={ask} locked={locked} />
+      ) : (
+        <>
+          {list.slice(0, count).map((run, i) => (
+            <React.Fragment key={run.id}>
+              {(!i || new Date(list[i - 1].at).toDateString() !== new Date(run.at).toDateString()) && (
+                <h3 className="dayLabel label">
+                  {new Date(run.at).toLocaleDateString([], {
+                    weekday: 'long',
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+                </h3>
+              )}
+              <Entry
+                run={run}
+                open={active === run.id}
+                toggle={() => open(active === run.id ? null : run.id)}
+                preview={preview}
+              />
+              {active === run.id && run.status !== 'Done' && (
+                <button
+                  className="quiet"
+                  onClick={() => go(['Gear', 'Home'].includes(run.bot) ? 'Game' : run.bot)}
+                >
+                  Review before retrying
+                </button>
+              )}
+            </React.Fragment>
+          ))}
+          {!list.length && (
+            <p>{issues ? 'No issues in recent runs.' : 'Completed runs will appear here.'}</p>
           )}
-          <Entry
-            run={run}
-            open={active === run.id}
-            toggle={() => open(active === run.id ? null : run.id)}
-            preview={preview}
-          />
-          {active === run.id && run.status !== 'Done' && (
-            <button
-              className="quiet"
-              onClick={() => go(['Gear', 'Home'].includes(run.bot) ? 'Game' : run.bot)}
-            >
-              Review before retrying
+          {count < list.length && (
+            <button className="olderRuns" onClick={() => more(count + 10)}>
+              Show older runs
             </button>
           )}
-        </React.Fragment>
-      ))}
-      {!list.length && (
-        <p>{issues ? 'No issues in recent runs.' : 'Completed runs will appear here.'}</p>
-      )}
-      {count < list.length && (
-        <button className="olderRuns" onClick={() => more(count + 10)}>
-          Show older runs
-        </button>
+        </>
       )}
     </div>
   )

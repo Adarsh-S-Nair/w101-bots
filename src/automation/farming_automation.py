@@ -21,6 +21,7 @@ class FarmingAutomation(AutomationBase):
     def __init__(self, ui_detector, target_world=None):
         super().__init__(ui_detector)
         self.farming_config = self._load_farming_config()
+        self.actions_started = False
         self.spells_database = self._load_spells_database()
         self.movement_automation = MovementAutomation(ui_detector, config=self.farming_config)
         
@@ -40,6 +41,7 @@ class FarmingAutomation(AutomationBase):
     def execute(self) -> ActionResult:
         """Execute farming automation workflow in continuous loop"""
         try:
+            self.actions_started = True
             logger.info("Starting continuous farming automation")
             battle_count = 0
             

@@ -24,6 +24,19 @@ def safe_input(prompt="Press Enter to exit..."):
         print()  # Add a newline for clean output
         return None
 
+def before_actions(kind, modules):
+    expected = {"gardening": ["HousingNavigationAutomation", "GardeningAutomation"],
+                "trivia": ["TriviaAutomation"], "farming": ["FarmingAutomation"]}
+    if [type(m).__name__ for m in modules] != expected.get(kind):
+        return False
+    last = modules[-1]
+    if kind == "gardening":
+        actions = last.garden_config.get("garden_actions", {})
+        if actions.get("manual_elder_mode") or actions.get("elder_route_preview"):
+            return False
+    return getattr(last, "actions_started", None) is False
+
+
 def main():
     """Main function to run the bot"""
     # Config has already resolved legacy environment settings for this worker.
@@ -140,6 +153,12 @@ def main():
             logger.error(f"Bot execution failed: {result.message}")
             if result.error:
                 logger.error(f"Error details: {result.error}")
+            # Only a controlled pre-action failure can authorize a replay.
+            # Crashes, missing workers and unknown workflows fail closed.
+            if (args.desktop and not args.core_only and not args.manual_login and not args.retry_completed
+                    and (not args.custom_only or args.type == "trivia")
+                    and before_actions(args.type, bot.framework.custom_modules)):
+                print("[W101:PRE_ACTION_FAILURE]", flush=True)
             safe_input("Press Enter to exit...")
             return 1
         

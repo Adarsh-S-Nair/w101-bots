@@ -117,6 +117,7 @@ def main():
         parser.error("--quit-after-batch requires --batch and --start-game")
     if args.partner is not None and not (args.live and args.launcher):
         parser.error("--partner requires --live and --launcher")
+    preparing = False
     try:
         stopped = Event()
         exit_pid = None
@@ -159,7 +160,9 @@ def main():
             game = TrainingGame(stopped.is_set, report=report)
             if started is not None and game.session != started:
                 raise RuntimeError("Wizard101 session changed before training.")
+            preparing = True
             pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
+            preparing = False
             verified_runs = 0
             def charged(before, cost):
                 emit(skip=dict(before=before, cost=cost))
@@ -214,7 +217,7 @@ def main():
             reason = exc.reason if isinstance(exc, InputStop) else stop_reason
             emit(error="Training stopped.", reason=reason)
         else:
-            emit(error=message)
+            emit(error=message, **({"beforeTraining": True} if preparing else {}))
     except Exception as exc:
         emit(error=f"Partner search failed ({type(exc).__name__})." if args.partner is not None else
              f"Training setup failed ({type(exc).__name__})." if args.train is not None else

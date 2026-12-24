@@ -29,6 +29,7 @@ class GardeningAutomation(AutomationBase):
         self.garden_config = self._load_garden_config()
         self.execution_tracker = GardeningBotTracker()
         self.manual_gardening = False
+        self.actions_started = False
     
     def execute(self) -> ActionResult:
         """Execute gardening automation workflow"""
@@ -103,6 +104,7 @@ class GardeningAutomation(AutomationBase):
             if not nav_result.success:
                 raise RuntimeError("Failed to navigate to garden area")
 
+            self.actions_started = True
             actions = self.garden_config.get("garden_actions", {})
             mode = actions.get("manual_elder_mode")
             # An already harvested bed has no prompt. Inspect before any approach

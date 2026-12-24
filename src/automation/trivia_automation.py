@@ -101,6 +101,7 @@ class TriviaAutomation(AutomationBase):
     def __init__(self, ui_detector):
         super().__init__(ui_detector)
         self.name = "Trivia Automation"
+        self.actions_started = False
         self.screenshot_manager = ScreenshotManager()
         self.trivia_database = self._load_trivia_database()
         self.execution_tracker = TriviaBotTracker()
@@ -211,6 +212,8 @@ class TriviaAutomation(AutomationBase):
             logger.info("Loaded %d trivia quizzes", total)
             self.startup = AdblockRecovery()
             for step in (self._open_chrome, self._wait_for_w101_logo, self._handle_login_if_needed):
+                if step == self._handle_login_if_needed:
+                    self.actions_started = True
                 outcome = step()
                 if not outcome.success:
                     return outcome

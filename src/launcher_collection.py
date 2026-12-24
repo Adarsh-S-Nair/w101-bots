@@ -576,6 +576,8 @@ class PetLibrary(QWidget):
         if self.worker or self.error:
             return
         train = training_id is not None
+        self.repair_safe = False
+        self.repair_training_id = training_id
         if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
         search = partner_id is not None
@@ -717,6 +719,7 @@ class PetLibrary(QWidget):
                     self.record("verified", name=pet.name, portrait=pet.key in self.portraits,
                                 xp_read=pet.has_xp, socket_read=pet.socket != "Unknown")
                 if "error" in line:
+                    self.repair_safe = line.get("beforeTraining") is True
                     self.problem = line["error"]
                     self.stop_reason = line.get("reason", "")
                     self.record("error", message=self.problem, reason=self.stop_reason)

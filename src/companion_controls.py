@@ -143,6 +143,7 @@ class Controls(QObject):
         garden = w.dashboard.rows["Gardening"]
         game = w.observer.kind or detect_game().kind
         return dict(ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
+                    repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
                     canExit=not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
                     prompt=w.confirm.text() if job == "Trivia" and w.confirm.isVisible() else "",
@@ -187,7 +188,9 @@ class Controls(QObject):
         reason = blocked(w)
         if reason:
             raise Unavailable(reason)
-        if name in ("auto", "quit", "watch") and type(arg) is bool:
+        if name == "repairs" and type(arg) is bool and getattr(w, "repairs", None):
+            w.repairs.configure(arg)
+        elif name in ("auto", "quit", "watch") and type(arg) is bool:
             if name == "watch":
                 lib.watch.configure(arg)
             elif name == "auto":
