@@ -104,16 +104,31 @@ def cast_once(view, menu, before, bed, ring, stable, *, folder=None):
     # Animated effects can spoil a single fit. Reacquire two consecutive
     # covering frames without moving the mouse or repeating a click.
     previous = ring
-    for attempt in range(1, 9):
-        menu.wait(.2)
+    # If every sample covers the bed but the fitted center keeps shifting,
+    # sample more often for up to three more seconds. Keep the same drift limit.
+    extra_until = None
+    covered_throughout = True
+    verified = False
+    for attempt in range(1, 21):
+        menu.wait(.05 if extra_until is not None else .2)
         frame = view.capture()
         final = measure_ring(before, frame, bed)
+        covered = covers_bed(final)
+        if extra_until is not None and (not covered or time.monotonic() >= extra_until):
+            break
         drift = math.dist(previous.ellipse[0], final.ellipse[0]) if previous and final else None
-        if covers_bed(final) and drift is not None and drift <= max(5, bed.width*.01):
+        if covered and drift is not None and drift <= max(5, bed.width*.01):
+            verified = True
             break
         log.info("Garden final aim check=%d drift=%s ring=%s", attempt, drift, final)
-        previous = final if covers_bed(final) else None
-    else:
+        previous = final if covered else None
+        covered_throughout = covered_throughout and covered
+        if attempt == 8:
+            if not covered_throughout:
+                break
+            extra_until = time.monotonic() + 3
+            log.info("Garden circle covers the bed. Waiting for steady aim")
+    if not verified:
         save_crop(folder, "before-selection.png", before)
         save_crop(folder, "unverified-ring.png", frame)
         raise RuntimeError("Garden aim changed before the click. No cast issued.")

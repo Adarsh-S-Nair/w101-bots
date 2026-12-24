@@ -195,6 +195,35 @@ class LiveCareTests(unittest.TestCase):
         self.menu.move.assert_not_called()
         self.input.click.assert_called_once()
 
+    def test_covered_but_shifting_ring_needs_two_consecutive_steady_samples(self):
+        (x, y), axes, angle = self.ring.ellipse
+        shifted = replace(self.ring, ellipse=((x, y+18), axes, angle))
+        noisy = [shifted, self.ring]*4
+        with patch.object(care, "measure_ring", side_effect=noisy+[shifted, shifted]):
+            care.cast_once(self.view, self.menu, self.plot, self.bed, self.ring, True)
+        self.assertEqual(self.view.capture.call_count, 10)
+        self.menu.move.assert_not_called()
+        self.menu.check_bed_pointer.assert_called_once_with(self.bed)
+        self.input.click.assert_called_once()
+
+    def test_extra_aim_checks_stop_on_lost_coverage_or_persistent_drift(self):
+        (x, y), axes, angle = self.ring.ellipse
+        shifted = replace(self.ring, ellipse=((x, y+18), axes, angle))
+        for tail in ([None], [replace(self.ring, outside=True)], [shifted, self.ring]*6):
+            with patch.object(care, "measure_ring", side_effect=[shifted, self.ring]*4 + tail):
+                with self.assertRaisesRegex(RuntimeError, "changed"):
+                    care.cast_once(self.view, self.menu, self.plot, self.bed, self.ring, True)
+        self.input.click.assert_not_called()
+
+    def test_slow_extra_frame_cannot_authorize_a_late_cast(self):
+        (x, y), axes, angle = self.ring.ellipse
+        shifted = replace(self.ring, ellipse=((x, y+18), axes, angle))
+        self.time.monotonic.side_effect = [0, 3.1]
+        with patch.object(care, "measure_ring", side_effect=[shifted, self.ring]*4+[self.ring]):
+            with self.assertRaisesRegex(RuntimeError, "changed"):
+                care.cast_once(self.view, self.menu, self.plot, self.bed, self.ring, True)
+        self.input.click.assert_not_called()
+
     def test_delayed_recovery_requires_sustained_new_frames(self):
         self.view.capture.side_effect = [self.glow]*10 + [self.plot]*200 + list(self.animation(self.plot))
         care.wait_for_recovery(self.view, self.menu, self.plot, self.glow, spell="flute_ensemble")
