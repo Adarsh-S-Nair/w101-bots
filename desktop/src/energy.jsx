@@ -117,43 +117,51 @@ function EnergyLevel({ e }) {
 }
 
 export function EnergyDial({ e, open }) {
-  const message = e.warning || status(e)
-  const known = e.current !== null && e.cap > 0
-  const detail = status(e)
-  const refill = e.fullAt ? 'Estimated full by ' + stamp(e.fullAt) : 'Energy full'
-  const description = [message, known && refill].filter(Boolean).join(' · ')
+  const known = e.current != null && e.cap > 0
+  const refill = known && (e.fullAt ? 'Full by ' + stamp(e.fullAt) : 'Energy full')
+  const description = [amount(e), e.warning || status(e), refill].filter(Boolean).join(' · ')
   return (
     <button
       className="energyDial"
       onClick={open}
       aria-label="Energy planner"
-      aria-description={amount(e) + ' · ' + description}
+      aria-description={description}
     >
-      <EnergyOrb e={e} mini />
+      <span className="orbFrame">
+        <svg viewBox="0 0 100 100" aria-hidden="true" fill="currentColor">
+          <g fill="none" stroke="currentColor">
+            <circle cx="50" cy="50" r="43" opacity=".48" />
+            <circle cx="50" cy="50" r="46" opacity=".6" strokeDasharray="1 5.02" strokeWidth="2" />
+          </g>
+          {[0, 90, 180, 270].map((angle) => (
+            <path key={angle} transform={'rotate(' + angle + ' 50 50)'} d="M50 0L52.6 6 50 11 47.4 6Z" />
+          ))}
+        </svg>
+        <EnergyOrb e={e} mini />
+      </span>
       <span className="dialHint">
+        <span className="energyLabel">{known && !e.live ? 'Est. energy' : 'Energy'}</span>
+        <strong>
+          {e.current == null ? '—' : known ? e.current : e.value}
+          {known && <span> / {e.cap}</span>}
+        </strong>
         <small>
-          Energy
           {e.warning ? (
-            <span className="warning"> · Check settings</span>
+            'Check settings'
           ) : !e.enabled ? (
-            ' · Tracking off'
+            'Tracking off'
+          ) : e.current == null ? (
+            'No reading'
+          ) : !known ? (
+            'Set maximum'
+          ) : e.fullAt ? (
+            <>
+              Full in <Countdown compact end={e.fullAt} />
+            </>
           ) : (
-            known && (
-              <span>
-                {' '}
-                ·{' '}
-                {e.fullAt ? (
-                  <>
-                    Full in <Countdown compact end={e.fullAt} />
-                  </>
-                ) : (
-                  'Full'
-                )}
-              </span>
-            )
+            'Energy full'
           )}
         </small>
-        {e.current !== null ? <strong>{amount(e)}</strong> : <span>{detail}</span>}
       </span>
     </button>
   )

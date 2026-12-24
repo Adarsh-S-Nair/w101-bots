@@ -129,7 +129,8 @@ def render(app, folder, theme, hover=False):
             const [gold, crowns] = [...home.querySelectorAll('.balances .currency')].map(el => el.getBoundingClientRect())
             return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
                 bounds('.eyebrow').bottom <= balances.top && balances.bottom <= bounds('.overview').top &&
-                bounds('.energyDial').right <= gold.left && gold.right <= crowns.left &&
+                bounds('.energyDial').right <= Math.min(gold.left, crowns.left) && gold.bottom <= crowns.top &&
+                bounds('.energyDial .smallOrb').width > 2 * bounds('.currency svg').width &&
                 !home.querySelector('.exitBar') && activity.bottom <= innerHeight
         })()""", layout.append)
         QTest.qWait(150)

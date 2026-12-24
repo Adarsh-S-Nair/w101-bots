@@ -19,7 +19,7 @@ import {
 } from 'lucide-react'
 import { Sigil } from './art'
 import { MoonTrail, Growth, QuizGems } from '../overview'
-import { EnergyOrb } from '../energy'
+import { EnergyDial } from '../energy'
 import { Emblem } from '../emblems'
 import { Balances, Medallion } from '../currency'
 import { GardenArt } from '../garden-art'
@@ -177,40 +177,10 @@ function Pair({ pair, connecting, error }) {
   )
 }
 function Hero({ d, go }) {
-  const e = d.energy
-  const note =
-    e.warning ||
-    (!e.enabled
-      ? 'Tracking off'
-      : e.current == null
-        ? 'No reading'
-        : !e.cap
-          ? 'Last reading'
-          : e.fullAt
-            ? 'Full in ' + wait(e.fullAt)
-            : 'Energy full')
   return (
     <div className="vista">
       <div className="resources">
-        <button
-          className="power"
-          aria-label={[
-            'Energy planner',
-            e.current != null &&
-              (e.live ? '' : 'estimated ') + (e.cap ? e.current + ' of ' + e.cap : e.value),
-            note,
-          ]
-            .filter(Boolean)
-            .join(', ')}
-          onClick={() => go('Energy')}
-        >
-          <EnergyOrb e={e} mini />
-          <span>
-            <small>{!e.live && e.cap && e.current != null ? 'Est. energy' : 'Energy'}</small>
-            <strong>{e.current == null ? '—' : e.cap ? e.current + ' / ' + e.cap : e.value}</strong>
-          </span>
-          <small className="refill">{e.warning ? 'Check settings' : note}</small>
-        </button>
+        <EnergyDial e={d.energy} open={() => go('Energy')} />
         <Balances saved={d.balances} />
       </div>
     </div>
@@ -231,7 +201,35 @@ function Readout({ bot, d }) {
   return null
 }
 
+function trainingLimit({ energy, garden, pets }) {
+  if (!energy.enabled || energy.warning || garden.warning || !pets.train || pets.route !== 'train')
+    return 0
+  return energy.pet?.runsNow || 0
+}
+
+function chooseTraining(d, ask, runs) {
+  ask('train', { id: d.pets.train, runs }, 'Train ' + d.energy.pet.name + '?')
+}
+
+function RunPicker({ n, limit, set }) {
+  return (
+    <div className="row">
+      <b>Training runs</b>
+      <div className="stepper">
+        <button aria-label="Fewer" disabled={n <= 1} onClick={() => set(n - 1)}>
+          <Minus />
+        </button>
+        <output aria-live="polite">{n}</output>
+        <button aria-label="More" disabled={n >= limit} onClick={() => set(n + 1)}>
+          <Plus />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function Home({ d, go, ask, locked }) {
+  const limit = trainingLimit(d)
   const { garden: g, trivia: q, energy: e, pets: p } = d
   const train = e.pet,
     latest = d.timeline[0]
@@ -255,10 +253,12 @@ function Home({ d, go, ask, locked }) {
       'Pets',
       'Pet training',
       train?.name || p.name || p.collection.length + ' pets',
-      train?.runsNow != null
-        ? train.runsNow + (train.runsNow === 1 ? ' run ready' : ' runs ready')
-        : 'Open guide',
-      null,
+      limit
+        ? limit + (limit === 1 ? ' run ready' : ' runs ready')
+        : train?.runsNow === 0
+          ? '0 runs ready'
+          : 'Open guide',
+      limit ? () => chooseTraining(d, ask, limit) : null,
     ],
     [
       'Trivia',
@@ -420,7 +420,7 @@ function Garden({ d, ask, locked }) {
 function Pets({ d, ask, locked }) {
   const { energy: e, pets: p } = d,
     t = e.pet,
-    limit = (e.enabled && !e.warning && !d.garden.warning && p.train && t?.runsNow) || 0
+    limit = trainingLimit(d)
   const [chosen, set] = useState(null)
   const n = Math.min(limit, chosen ?? limit)
   const eta = t?.milestones?.[t.nextStage]
@@ -461,32 +461,8 @@ function Pets({ d, ask, locked }) {
       </Sheet>
       {p.train && t && (
         <Sheet>
-          <div className="row">
-            <b>Training runs</b>
-            <div className="stepper">
-              <button aria-label="Fewer" disabled={n <= 1} onClick={() => set(n - 1)}>
-                <Minus />
-              </button>
-              {n}
-              <button aria-label="More" disabled={n >= limit} onClick={() => set(n + 1)}>
-                <Plus />
-              </button>
-            </div>
-          </div>
-          <Run
-            disabled={locked || !n}
-            onClick={() =>
-              ask(
-                'train',
-                payload,
-                'Train ' + t.name + '?',
-                n +
-                  ' runs · Up to ' +
-                  n * t.perFeed +
-                  ' energy. The launcher checks the budget again before training.',
-              )
-            }
-          >
+          <RunPicker n={n} limit={limit} set={set} />
+          <Run disabled={locked || !n} onClick={() => chooseTraining(d, ask, n)}>
             Train · {n * t.perFeed} energy
           </Run>
           {!limit && <p>{e.warning || 'No runs available. Check energy and garden readings.'}</p>}
@@ -945,7 +921,15 @@ function App() {
     try {
       const state = await api('state')
       if (id !== generation.current) return
-      request((pending) => (pending?.ticket === state.ticket ? pending : null))
+      request((pending) => {
+        if (pending?.ticket !== state.ticket) return null
+        if (
+          pending.name === 'train' &&
+          (pending.value.id !== state.pets.train || pending.value.runs > trainingLimit(state))
+        )
+          return null
+        return pending
+      })
       set(state)
       fail(false)
       unpaired(false)
@@ -1137,16 +1121,37 @@ function App() {
                 aria-label={pending.title}
                 onClick={(e) => e.stopPropagation()}
               >
-                <Sigil />
-                <h2>{pending.title}</h2>
-                <p>{pending.detail}</p>
+                {pending.name === 'train' ? (
+                  <>
+                    <Emblem name="Pets" />
+                    <h2>{pending.title}</h2>
+                    <RunPicker
+                      n={pending.value.runs}
+                      limit={trainingLimit(d)}
+                      set={(runs) => request({ ...pending, value: { ...pending.value, runs } })}
+                    />
+                    <p aria-live="polite">
+                      Up to <b>{pending.value.runs * d.energy.pet.perFeed} energy</b> ·{' '}
+                      {d.energy.pet.perFeed} per run
+                    </p>
+                    <small>The launcher checks your garden budget again before training.</small>
+                  </>
+                ) : (
+                  <>
+                    <Sigil />
+                    <h2>{pending.title}</h2>
+                    <p>{pending.detail}</p>
+                  </>
+                )}
                 <button
                   autoFocus
                   className="ruby"
-                  disabled={busy || offline}
+                  disabled={(locked && pending.name === 'train') || busy || offline}
                   onClick={() => send(pending)}
                 >
-                  Confirm
+                  {pending.name === 'train'
+                    ? 'Train ' + pending.value.runs + (pending.value.runs === 1 ? ' run' : ' runs')
+                    : 'Confirm'}
                 </button>
                 <button className="quiet" onClick={() => request(null)}>
                   Cancel

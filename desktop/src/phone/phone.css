@@ -321,7 +321,7 @@ nav button[aria-current] > svg {
 }
 nav button:active,
 .play:active,
-.power:active {
+.energyDial:active {
   transform: scale(0.92);
 }
 @media (max-width: 360px) {
@@ -355,46 +355,64 @@ nav button:active,
   opacity: 0.83;
   pointer-events: none;
 }
+
 .vista {
-  padding: 6px 0 18px;
+  padding: 0 0 16px;
 }
-.vista .resources {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
-}
-.vista .currency,
-.power {
-  display: flex;
-  flex-direction: column;
-  text-align: center;
-  gap: 6px;
-  min-width: 0;
-}
-.vista .currency svg {
-  width: 44px;
-  height: 44px;
-}
-.power {
-  position: relative;
+.energyDial {
+  gap: clamp(7px, 2.6vw, 14px);
   transition: transform 0.22s var(--spring);
 }
-.power .smallOrb {
-  --size: 42px;
-  margin-block: 1px;
+.orbFrame {
+  width: clamp(72px, 23vw, 98px);
 }
-.resources strong {
+.orbFrame .smallOrb {
+  --size: clamp(54px, 17.25vw, 73.5px);
+}
+.dialHint strong {
+  font-size: clamp(25px, 7.7vw, 32px);
+}
+.dialHint strong span {
+  font-size: 15px;
+}
+.dialHint small {
+  font-size: 12px;
+}
+.balances {
+  gap: 9px;
+}
+.currency div {
   display: block;
-  font-size: clamp(13px, 4.1vw, 17px);
-  margin-top: 2px;
 }
-.resources small {
-  font-weight: 650;
-}
-.power .refill {
-  margin-top: -4px;
+.currency small {
+  display: block;
   font-size: 11px;
-  color: var(--accent);
+}
+.currency strong {
+  display: block;
+  font-size: 13.5px;
+}
+@media (max-width: 360px) {
+  .currency strong {
+    font-size: 12px;
+  }
+  .currency svg {
+    width: 20px;
+    height: 20px;
+  }
+  .currency {
+    gap: 4px;
+  }
+  .energyLabel {
+    font-size: 10px;
+    letter-spacing: 1px;
+  }
+  .dialHint small {
+    font-size: 11px;
+  }
+  .resources {
+    gap: 6px;
+  }
 }
 .dateline,
 .label,
@@ -843,6 +861,30 @@ details summary {
   text-align: center;
   max-height: 95%;
   overflow: auto;
+}
+.shade .emblem {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 6px;
+}
+.shade .row {
+  margin: 18px 0 0;
+  border-block: 1px solid var(--edge);
+}
+.shade .row + p {
+  margin-bottom: 3px;
+}
+.shade section > small {
+  display: block;
+  margin-bottom: 22px;
+}
+.shade p b {
+  color: var(--accent);
+}
+.stepper output {
+  min-width: 2ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .shade p {
   margin: 12px auto 23px;

@@ -394,8 +394,8 @@ small {
   display: grid;
   grid-template-columns: 1fr auto;
   align-items: center;
-  padding: 10px 0 14px;
-  row-gap: 15px;
+  padding: 5px 0 7px;
+  row-gap: 4px;
   border-bottom: 1px solid var(--track);
 }
 .hero h1 {
@@ -407,7 +407,7 @@ small {
 .moonTrail {
   position: absolute;
   left: 44%;
-  top: 27px;
+  top: 22px;
   transform: translate(-50%, -50%);
   width: 26%;
   pointer-events: none;
@@ -419,22 +419,7 @@ small {
 }
 .hero .resources {
   grid-column: 1/-1;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(max-content, 1fr) max-content;
-  align-items: center;
-  gap: 10px;
   padding-right: 10px;
-}
-.hero .currency svg {
-  width: 42px;
-  height: 42px;
-}
-.hero .currency strong,
-.dialHint strong {
-  font-size: 16px;
-}
-.hero .currency {
-  gap: 9px;
 }
 .dial {
   width: 108px;
@@ -526,39 +511,6 @@ small {
 .energyHeadline .digits {
   color: var(--green);
   font-size: inherit;
-}
-.energyDial {
-  justify-content: start;
-  gap: 10px;
-  text-align: left;
-  min-width: 0;
-}
-.energyDial .smallOrb {
-  --size: 40px;
-  margin-left: 1px;
-}
-.dialHint small span {
-  color: var(--accent);
-}
-.dialHint > span {
-  display: block;
-  font-size: 12px;
-}
-.dialHint {
-  transition: color 0.2s;
-}
-@media (max-width: 580px) {
-  .hero .currency strong,
-  .dialHint strong {
-    font-size: 14px;
-  }
-  .hero .currency svg {
-    width: 34px;
-    height: 34px;
-  }
-  .energyDial {
-    gap: 6px;
-  }
 }
 .energyDial:is(:hover, :focus-visible) .dialHint {
   color: var(--accent);

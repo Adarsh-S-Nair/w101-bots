@@ -154,6 +154,9 @@ care budget in the orb.
 
 **Runs now** on Home and in the Guide counts complete training rounds you
 can pay for now while leaving enough energy for planned care or replanting.
+On your phone, tap the play button next to **Pet training** to choose how
+many runs to start and review the energy cost. Tapping the row opens the
+full guide. The PC checks the pet and budget again when you confirm.
 Open the energy orb to see the cost of those runs and the predicted balance at
 the visit. The forecast counts whole refill ticks after spending, respects the
 selected gear maximum and stops at the recommended age. A shortfall means

@@ -217,35 +217,107 @@
   fill: var(--glint);
 }
 
+.resources {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+.energyDial {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 14px;
+  min-width: 0;
+}
+.orbFrame {
+  display: grid;
+  position: relative;
+  place-items: center;
+  width: 88px;
+  aspect-ratio: 1;
+  flex: none;
+  color: var(--accent);
+}
+.orbFrame > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: starlight 4s ease-in-out infinite alternate;
+}
+@keyframes starlight {
+  from {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.orbFrame .smallOrb {
+  --size: 66px;
+}
+.dialHint {
+  display: grid;
+  gap: 1px;
+  transition: color 0.2s;
+}
+.energyLabel {
+  font-size: 11px;
+  letter-spacing: 1.35px;
+  text-transform: uppercase;
+  font-weight: 800;
+  color: var(--accent);
+}
+.dialHint strong {
+  font-size: 30px;
+  white-space: nowrap;
+  line-height: 1.15;
+  letter-spacing: -1px;
+  font-weight: 850;
+}
+.dialHint strong span {
+  font-size: 17px;
+  color: var(--muted);
+  letter-spacing: 0;
+  font-weight: 650;
+}
+.dialHint small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.balances {
+  display: grid;
+  gap: 8px;
+}
 .currency {
   display: flex;
   align-items: center;
-  gap: 8px;
-}
-.balances {
-  display: contents;
-}
-.resources {
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
+  gap: 7px;
 }
 .currency svg {
-  width: 32px;
-  height: 32px;
+  width: 24px;
+  height: 24px;
   flex: none;
 }
-.currency small,
-.dialHint small,
-.power span small {
-  display: block;
+.currency div {
+  display: flex;
+  align-items: baseline;
+  gap: 18px;
+  justify-content: space-between;
+  flex: 1;
+}
+.currency small {
   font-size: 12px;
   color: var(--muted);
 }
-.currency strong,
-.dialHint strong,
-.power strong {
+.currency strong {
   font-size: 14px;
-  font-weight: 800;
-  letter-spacing: -0.2px;
   white-space: nowrap;
+  font-weight: 750;
 }
