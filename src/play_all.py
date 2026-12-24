@@ -164,8 +164,8 @@ class PlayAll:
 
     def trained(self, success, exited):
         lib = self.w.pets.library
-        if (not success or self.cancelled or not lib.training_saved or lib.talent_check
-                or lib.feeds != self.requested or ((self.owned or lib.quit_after_batch) and not exited)):
+        if (not success or self.cancelled or not lib.batch_complete
+                or lib.batch_limit != self.requested or ((self.owned or lib.quit_after_batch) and not exited)):
             self.end("Play All stopped after pet training.")
             return False
         return self.last()

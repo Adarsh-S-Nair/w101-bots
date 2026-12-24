@@ -50,9 +50,9 @@ def scan(view, report, limit=100, *, known=()):
         yield pet
 
 
-def _read_views(view, report, menu, pet, prior):
+def _read_views(view, report, menu, pet, prior, *, require_both=False):
     """Return the merged record and the actual page left on screen for Next."""
-    if menu.expanded:
+    if menu.expanded and not require_both:
         if pet.socket != "Unknown":
             return pet, menu, pet
         if prior and prior.socket != "Unknown" and prior.matches_full_view(pet):

@@ -13,13 +13,13 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
-from src.activity_timeline import archive_pet, record_task
+from src.activity_timeline import SNACKS, archive_pet, record_task
 from src.launcher_activity import timestamp
 from src.launcher_pet_watch import PetMonitor
 from src.launcher_theme import DARK
 from src.launcher_widgets import button, pixmap
 from src.pet_builds import ATTRIBUTES, bonuses, summary
-from src.pet_collection import (AGES, RARITIES, Pet, assess, load_collection, merge_collection,
+from src.pet_collection import (AGES, RARITIES, Pet, assess, learned_talent, load_collection, merge_collection,
                                 portrait_path, rank, rank_collection, save_portrait)
 from src.pet_strategy import recommend, search_body
 from src.pet_family import Family
@@ -174,6 +174,8 @@ class PetLibrary(QWidget):
         self.pending = []
         self.result = None
         self.training = False
+        self.batch_limit = 0
+        self.leveled_up = False
         self.exit_session = None
         self.train_result = None
         self.talent_check = False
@@ -607,6 +609,7 @@ class PetLibrary(QWidget):
         self.talent_check = False
         self.reveal_frames = 0
         self.reveal_preview = ""
+        self.leveled_up = False
         self.repair_training_id = training_id
         if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
@@ -698,6 +701,12 @@ class PetLibrary(QWidget):
             if not self.training:
                 self.primary.setEnabled(False)
 
+    @property
+    def batch_complete(self):
+        return (self.batch_limit > 0 and self.training_saved and not self.talent_check
+                and 0 < self.feeds == self.skips <= self.batch_limit
+                and (self.feeds == self.batch_limit or self.leveled_up))
+
     def _save_training(self):
         if not self.updated_pet or self.training_saved:
             return
@@ -721,7 +730,7 @@ class PetLibrary(QWidget):
                 if self.training and "trainingSummary" in line:
                     self.training_summary = line["trainingSummary"]
                 if self.training and self.batch_limit and line.get("talentCheck") is True:
-                    if self.skips != self.feeds + 1:
+                    if self.talent_check or self.skips != self.feeds + 1:
                         raise ValueError("Missing paid round.")
                     self.talent_check = True
                     self.talent_checks.add(self.trainee.key)
@@ -738,7 +747,7 @@ class PetLibrary(QWidget):
                 if self.training and self.skip_cost and "skip" in line:
                     skip = line["skip"]
                     before = skip.get("before")
-                    if (self.skips != self.feeds or self.skips >= (self.batch_limit or 1)
+                    if (self.talent_check or self.skips != self.feeds or self.skips >= (self.batch_limit or 1)
                             or type(before) is not int or not self.skip_cost <= before <= 999
                             or skip.get("cost") != self.skip_cost):
                         raise ValueError("Invalid skip reading.")
@@ -749,13 +758,25 @@ class PetLibrary(QWidget):
                     reward = line["reward"]
                     previous = self.updated_pet or self.trainee
                     current = replace(previous, xp=reward.get("xp"), trained=tuple(reward.get("trained")))
-                    if (self.skips != self.feeds + 1 or current.xp <= (previous.xp or 0)
+                    if (self.talent_check or self.skips != self.feeds + 1 or current.xp <= (previous.xp or 0)
                             or not isinstance(reward.get("snack"), str)):
                         raise ValueError("Unexpected training reward.")
                     self.xp_gains.append(current.xp - (previous.xp or 0))
                     self.updated_pet = current
                     self.feeds += 1
                     self.record("feed_verified", run=self.feeds, xp=current.xp, snack=reward["snack"])
+                if self.training and "levelUp" in line:
+                    current = Pet.decode(line["levelUp"])
+                    previous = self.updated_pet or self.trainee
+                    if (not self.talent_check or self.leveled_up or self.problem or self.complete
+                            or self.skips != self.feeds + 1 or line.get("snack") not in SNACKS
+                            or learned_talent(previous, current) != self.reveal_preview):
+                        raise ValueError("Unexpected level-up.")
+                    self.updated_pet = current
+                    self.leveled_up = True
+                    self.feeds += 1
+                    # A new XP bar starts at this age. Never log the reset as an XP gain.
+                    self.record("feed_verified", run=self.feeds, xp=current.xp, snack=line["snack"])
                 if self.searching and "search" in line:
                     self.record("search", step=line["search"])
                 if self.searching and "partners" in line:
@@ -827,13 +848,19 @@ class PetLibrary(QWidget):
             self.train.setText(f"Train {self.trainee.name}")
             self.primary.setEnabled(True)
             self._save_training()
+            if (self.leveled_up and self.training_saved and self.complete and not code
+                    and not self.canceling and not self.problem and self.training_summary):
+                if self.confirm_talents(self.trainee, self.updated_pet):
+                    self.talent_check = False
+                else:
+                    self.problem = "Couldn’t clear the talent reminder. Rescan before training."
             if self.training_saved or self.talent_check:
                 self.render()
             if self.talent_check:
                 level, title = "warning", f"Check talents · {self.trainee.name}"
                 preview = self.reveal_preview or "Possible level-up"
                 detail = (f"{preview} · {self.skips*self.skip_cost} energy budgeted. "
-                          "Finish the reveal, then open Pets → Talents for this pet.")
+                          "Check Wizard101, then open Pets → Talents for this pet.")
                 if not self.watch.enabled:
                     detail += " Run Scan collection."
                 if self.reveal_frames:
@@ -863,7 +890,7 @@ class PetLibrary(QWidget):
                 if self.skips > self.feeds:
                     detail += " Skip was clicked. Check the game before trying again."
             self.train_result = dict(level=level, title=title, detail=detail)
-            if not (level == "success" and self.training_saved and self.feeds == self.batch_limit > 0):
+            if not (level == "success" and self.batch_complete):
                 self.exit_session = None
             self.record("finish", exit_code=code, **self.train_result)
             self.busy.emit(False)

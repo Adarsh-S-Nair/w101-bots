@@ -223,8 +223,9 @@ and can pause for sign-in or a CAPTCHA. PvE has no play button and stays out
 of the queue.
 
 If Play All opened Wizard101, it uses **Save & Exit** after successful in-game
-work and before Trivia. It leaves an existing game open. A failed step, a
-possible level-up, or a stop request ends the queue. Use **F8** on the PC or
+work and before Trivia. It leaves an existing game open. A verified level-up
+completes training and the queue continues. An unverified level-up, a failed
+step or a stop request ends the queue. Use **F8** on the PC or
 **Stop** on the phone. Review the game before starting another run.
 
 Each gem on Home represents one trivia quiz. Gardening fills a vine as the
@@ -306,9 +307,10 @@ keyboard and mouse free. **F8** stops training. The widget shows progress.
   cost are upper limits. Each skip requires enough live energy to preserve
   the planned garden visit. A skip counts against energy even if feeding fails.
 
-Train once and Train up to N quit only if Train opened Wizard101 from a closed
-state, verified all requested rewards, returned to the world and saved progress.
-Existing games and patchers, Preview, Skip only, early stops and failures stay open.
+Train once and Train up to N use **Save & Exit** only if Train opened Wizard101
+from a closed state, finished the requested rounds or verified a level-up,
+returned to the world and saved progress. Existing games and patchers,
+Preview, Skip only, other early stops and failures stay open.
 
 All training modes check for Grumpy Gobblers and the Pet Pavilion map first.
 Outside housing, Train looks for a Pet Pavilion location in **Social → Friendly
@@ -350,24 +352,23 @@ XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, th
 selection, or the reward. Check the game before restarting an interrupted
 run. Verified XP and stats update the collection.
 
-**Possible level-up.** When the base snack XP covers the remaining XP,
-training pauses immediately after feeding. If bonus XP could reach the
-next age, a hidden reward or cursor interruption after feeding also pauses
-training for review. The game stays open.
-The launcher attempts to save up to three game-only images in
-`%LOCALAPPDATA%\W101 Bot Launcher\pet-level-up`. These local files are
-reused on subsequent reveals. When the pet name and next age match, the
-launcher can preview a recognized talent from the red row. The blue row
-is a Derby ability. The last feed's XP and talent remain unconfirmed
-until a fresh Talents scan. Earlier verified feeds and the skip charge are retained.
+**Automatic level-ups.** The trainer checks the pet name, next age, red
+combat talent row and close button on the live popup. The blue row is a
+Derby ability. It closes the popup, chooses **Finish** and checks the same
+equipped pet in both normal and Full Talent View. The new talent must agree
+with the popup and the previous collection. The launcher saves the new age,
+XP, stats and ten-slot pool, records the talent in Activity and refreshes the
+Guide. A level-up ends the current batch even if bonus XP got there early.
+The next training decision uses the updated Guide.
 
-Finish the reveal yourself, then leave that pet's **Pets → Talents** page
-visible in the foreground with the launcher running. If auto-update is off,
-use **Scan collection**. A verified reading clears the training hold for
-that pet, records any new talent in Activity and updates the Guide. The
-hold survives launcher restarts. The pause does not trigger a repair.
-When Train leaves the game open, use **Save & exit** on Home to restore the
-energy set and its pet before closing Wizard101.
+If verification fails, the game stays open. The launcher keeps the skip
+charge, earlier verified rewards and a reminder that survives restarts.
+Check the game, finish any open reward and leave the pet on **Pets → Talents**
+for auto-update, or choose **Scan collection**. Full Talent View shows the
+new slot. The launcher keeps up to three game-only images locally in
+`%LOCALAPPDATA%\W101 Bot Launcher\pet-level-up` for troubleshooting.
+Use **Save & Exit** on Home to restore the energy set and its pet before
+closing Wizard101.
 
 The route uses the paths drawn on the English Pavilion map. Obstacles or
 an obscured marker can interrupt it. If it stops, try starting on the open
@@ -529,7 +530,7 @@ The Guide considers recorded family members and pets of the desired body
 whose revealed natural talents all match, even without a recorded hatch.
 Unlinked babies with no revealed talent stay outside an existing project.
 Goals without records use the whole collection. The guide never infers
-parentage from a match. Rescan after each new talent. The guide cannot see unscanned
+parentage from a match. Rescan after manual training. The guide cannot see unscanned
 changes or tell which pets have moved out of the book.
 
 * Start with two Adults of the goal body whose caps can reach the goal bonuses

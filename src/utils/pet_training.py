@@ -11,20 +11,21 @@ from src.navigation.pavilion import GRUMPY_GOBBLERS
 from src.navigation.pavilion_travel import reach_pavilion
 from src.navigation.vision import _candidates, _ink, _near
 from src.pet_builds import ATTRIBUTES
-from src.pet_collection import AGES, Pet, _conflict, load_collection
+from src.pet_collection import AGES, Pet, _conflict, learned_talent, load_collection
 from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import (Unreadable, _lines, _number_mask, _read_number, find_panel,
                                 read_key, training_icons)
-from src.utils.pet_scan import GameBook
-from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, locate
+from src.utils.pet_scan import GameBook, _read_views
+from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, locate, read_reveal, reveal_close
 
 
 class TalentCheck(Unreadable):
-    """Feed was clicked and the next age is possible. Never replay or dismiss the reveal."""
+    """Feed was clicked. Never replay it or spend another skip on this plan."""
 
-    def __init__(self, message="Pet may have aged up. Check Talents.", *, panel=None):
+    def __init__(self, message="Pet may have aged up. Check Talents.", *, panel=None, snack=None):
         super().__init__(message)
         self.panel = panel
+        self.snack = snack
 
 
 def capture_reveal(game, folder):
@@ -116,8 +117,7 @@ def verify_pet(target, pet):
         raise Unreadable(f"Couldn’t verify {target.name} against the Guide. Rescan this pet.")
 
 
-def equip_target(game, target, report):
-    """Use the direct switch once. The open hand must never receive a click."""
+def _find_pet(game, target, report):
     first = game.open_talents(report)
     report(f"Looking for {target.name}…")
     menu, key = game.read(initial=first, reader=read_key)
@@ -129,7 +129,12 @@ def equip_target(game, target, report):
         game.click(menu, "next", quick=True)
         menu, key = game.read(previous=key, reader=read_key, interval=.03)
     report(f"Verifying {target.name} · Page {len(seen) + 1}")
-    menu, pet = game.read(initial=menu)
+    return game.read(initial=menu)
+
+
+def equip_target(game, target, report):
+    """Use the direct switch once. The open hand must never receive a click."""
+    menu, pet = _find_pet(game, target, report)
     verify_pet(target, pet)
     if not menu.equipped():
         report(f"Equipping {target.name}…")
@@ -297,13 +302,56 @@ def _wait_for(game, read, message, *, retry_report=None, attempts=15):
     raise Unreadable(reason)
 
 
-def _click(game, point, action):
+def _click(game, point, action, *, verify=None):
     if point is None:
         raise Unreadable(f"Couldn’t confirm {action}.")
     target = tuple(a+b for a, b in zip(game.area, point))
     game.move(target, seconds=.12)
+    if verify is not None and not verify(game.frame()):
+        raise Unreadable(f"The screen changed before {action}. Check Wizard101.")
     game._click_at_cursor(target)
     game._confirm_release(action)
+
+
+def verify_level_up(game, pet, panel, report, preview):
+    """Dismiss only a matching live reveal, then reconcile the equipped pet in both views."""
+    from src.utils.character_stats import hud_energy
+
+    frame = game.frame()
+    result = read_reveal(frame, panel, pet)
+    if not result:
+        raise Unreadable("Couldn’t verify the level-up, pet name and new talent.")
+    preview(result)
+    report(f"{pet.name} · {result} · Checking the reward…")
+    _click(game, reveal_close(frame, panel), "Close level-up",
+           verify=lambda live: read_reveal(live, panel, pet) == result)
+
+    def finish(frame):
+        reward = locate(frame, REWARD)
+        return reward.button("finish") if reward else None
+
+    point = _wait_for(game, finish, "Couldn’t confirm Finish after the level-up.", attempts=30)
+    _click(game, point, "Finish", verify=lambda live: finish(live) == point)
+
+    def in_world(frame):
+        if hud_energy(frame) is not None and locate(frame, REWARD) is None and find_panel(frame) is None:
+            return True
+
+    _wait_for(game, in_world, "Couldn’t verify the return from feeding.", attempts=30)
+    menu, first = _find_pet(game, pet, report)
+    if first.key != pet.key or first.age != tuple(AGES)[AGES[pet.age]+1] or not menu.equipped():
+        raise Unreadable("Couldn’t verify the equipped pet and its new age.")
+    updated, other, _ = _read_views(game, report, menu, first, None, require_both=True)
+    try:
+        learned = learned_talent(pet, updated)
+    except ValueError as exc:
+        raise Unreadable(str(exc)) from exc
+    if not other.equipped() or learned != result:
+        raise Unreadable("The talent views didn’t confirm the level-up reward.")
+    report(f"Verified {pet.name} · {result} · {updated.experience_label}")
+    game.press_pets()
+    _wait_for(game, in_world, "Couldn’t confirm Pets closed after the scan.", attempts=30)
+    return updated
 
 
 def _panel_stats(panel):
@@ -355,10 +403,9 @@ def feed_once(game, pet, report, *, inventory=None):
 
     # Accept liked/loved bonuses and double XP only when visible on the reward.
     gains = {factor * (SNACKS[best.name] + bonus) for factor in (1, 2) for bonus in range(3)}
-    # A level-up covers the entire reward. Hand off to read-only capture immediately
-    # when even the base snack XP crosses the threshold. Never wait for Finish here.
+    # A level-up covers the reward. Hand off immediately when even base XP suffices.
     if pet.xp + min(gains) >= pet.xp_max:
-        raise TalentCheck(panel=panel)
+        raise TalentCheck(panel=panel, snack=best.name)
     previous = None
 
     def settled_reward(frame):
@@ -366,6 +413,10 @@ def feed_once(game, pet, report, *, inventory=None):
         last, previous = previous, None
         reward = locate(frame, REWARD)
         if reward is None or not reward.button("finish"):
+            # Bonus XP can also bring up the modal. Switch to live verification
+            # as soon as its X appears instead of waiting for the covered reward.
+            if pet.xp + max(gains) >= pet.xp_max and reveal_close(frame, panel):
+                return None, None
             return None
         gain = reward.snack_gain()
         if gain not in gains:
@@ -400,10 +451,12 @@ def feed_once(game, pet, report, *, inventory=None):
         # The reveal may cover the entire reward, including Finish. Only treat
         # this as a possible level-up when this particular snack could reach it.
         if pet.xp + max(gains) >= pet.xp_max:
-            raise TalentCheck(panel=panel) from exc
+            if isinstance(exc, PointerInterrupted):
+                raise TalentCheck() from exc
+            raise TalentCheck(panel=panel, snack=best.name) from exc
         raise
     if updated is None:
-        raise TalentCheck(panel=panel)
+        raise TalentCheck(panel=panel, snack=best.name)
     # Only a confirmed reward consumes a snack. Track names because the
     # tray can change order, and start fresh after each training batch.
     if inventory is not None:

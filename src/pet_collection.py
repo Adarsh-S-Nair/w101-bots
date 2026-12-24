@@ -157,6 +157,17 @@ def _conflict(old, pet):
     return None
 
 
+def learned_talent(old, pet):
+    """Match a complete two-view reading to exactly one new age and talent."""
+    if (old.key != pet.key or AGES[old.age] >= AGES["Mega"]
+            or pet.age != tuple(AGES)[AGES[old.age] + 1] or not pet.pool
+            or pet.xp is None or pet.xp >= pet.xp_max or _conflict(old, pet)
+            or (old.socket not in ("Unknown", "Locked") and pet.socket not in ("Unknown", old.socket))):
+        raise ValueError("The scanned pet doesn’t match the expected level-up.")
+    talent, = set(pet.talents) - set(old.talents)
+    return f"{pet.age} · {talent}"
+
+
 def _merge_reading(old, pet):
     if old.age == pet.age and not pet.has_xp and old.has_xp:
         pet = replace(pet, xp=old.xp, xp_max=old.xp_max, xp_maxed=old.xp_maxed)

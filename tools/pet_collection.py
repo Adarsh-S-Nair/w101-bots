@@ -9,7 +9,7 @@ import sys
 from threading import Event, Thread
 
 from src.pet_builds import builds_path
-from src.pet_collection import load_collection, portrait_path
+from src.pet_collection import learned_talent, load_collection, portrait_path
 from src.utils.game_session import detect_game
 from src.utils.garden_cursor import InputStop
 from src.utils.local_ocr import OcrUnavailable
@@ -65,9 +65,10 @@ def start_training_game(stopped, report):
         done.set()
 
 
-def finish_training(game, started, verified_runs, requested, report):
-    """Offer the original client to the desktop launcher only after a full batch."""
-    if started is None or started != game.session or verified_runs != requested:
+def finish_training(game, started, verified_runs, requested, report, *, leveled=False):
+    """A verified age change ends the plan, even when a bonus cut it short."""
+    if (started is None or started != game.session or not 0 < verified_runs <= requested
+            or (verified_runs < requested and not leveled)):
         return
     from src.utils.character_stats import hud_energy
     from src.utils.pet_snacks import REWARD, locate
@@ -151,10 +152,10 @@ def main():
             emit(partners=result)
         elif args.train is not None:
             import cv2
-            import numpy as np
             from src.energy import TrainingBudget
             from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, prepare_training,
-                                                preview_batch, saved_target, skip_once, train_batch)
+                                                preview_batch, saved_target, skip_once, train_batch,
+                                                verify_level_up)
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
             target = saved_target(builds_path().with_name("pet-collection.json"), json.loads(args.train))
@@ -177,11 +178,13 @@ def main():
                 emit(skip=dict(before=before, cost=cost))
 
             def verified(current, snack):
-                nonlocal verified_runs
+                nonlocal verified_runs, pet
+                pet = current
                 emit(reward=dict(xp=current.xp, trained=current.trained, snack=snack))
                 verified_runs += 1
 
             if args.batch:
+                leveled = False
                 try:
                     summary = train_batch(game, pet, budget, report, charged, verified)
                 except TalentCheck as check:
@@ -190,22 +193,24 @@ def main():
                     count = 0
                     folder = builds_path().parent / "pet-level-up"
                     try:
-                        from src.utils.pet_snacks import read_reveal
                         count = capture_reveal(game, folder)
-                        if count:
-                            frame = cv2.imdecode(np.fromfile(folder / f"reveal-{count}.png", dtype=np.uint8),
-                                                 cv2.IMREAD_COLOR)
-                            preview = read_reveal(frame, check.panel, pet)
-                            if preview:
-                                emit(revealPreview=preview)
-                    except Exception:
-                        # A missing capture or uncertain preview must never release the hold.
+                    except (OSError, cv2.error):
                         pass
-                    emit(complete=True, revealFrames=count)
-                    return 0
+                    if count != 3 or check.panel is None or not check.snack:
+                        emit(complete=True, revealFrames=count)
+                        return 0
+                    emit(revealFrames=count)
+                    updated = verify_level_up(game, pet, check.panel, report,
+                                              lambda result: emit(revealPreview=result))
+                    emit(levelUp=asdict(updated), snack=check.snack)
+                    verified_runs += 1
+                    leveled = True
+                    summary = (f"{learned_talent(pet, updated)} · "
+                               f"{verified_runs*budget.cost} energy · Guide updated")
                 emit(trainingSummary=summary)
                 if args.quit_after_batch:
-                    exit_pid = finish_training(game, started, verified_runs, budget.runs, report)
+                    exit_pid = finish_training(game, started, verified_runs, budget.runs, report,
+                                               leveled=leveled)
             elif args.skip_once:
                 skip_once(game, pet, budget, report, charged)
             elif budget:

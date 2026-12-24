@@ -7,8 +7,7 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.vision import MapReference, _near
-from src.pet_builds import RULES
-from src.pet_collection import AGES
+from src.pet_collection import AGES, RARITIES
 from src.utils.pet_menu import Unreadable, _lines, _read_number, _talent
 from src.utils.pet_reader import _text
 
@@ -119,6 +118,24 @@ class Panel:
                      for (name, x, selected), n, field in zip(cards, counts, fields))
 
 
+def reveal_close(frame, panel):
+    """Require four red diagonal arms with darker gaps on the level-up X."""
+    x, y = panel.point(1030, 940)
+    scale = panel.scale
+    matrix = np.float32([[scale, 0, x-28*scale], [0, scale, y-28*scale]])
+    button = cv.warpAffine(frame, matrix, (57, 57), flags=cv.WARP_INVERSE_MAP | cv.INTER_LINEAR)
+
+    def red(dx, dy):
+        patch = button[25+dy:32+dy, 25+dx:32+dx]
+        b, g, r, _ = cv.mean(patch)
+        return r - max(b, g)
+
+    arms = min(red(i, j) for i in (-16, 16) for j in (-14, 14))
+    gaps = max(red(i, j) for i, j in ((0, -17), (0, 17), (-19, 0), (19, 0)))
+    if arms > 110 and arms > gaps + 30:
+        return x, y
+
+
 def read_reveal(frame, panel, pet):
     """Preview a named level-up using the verified tray's position and UI scale."""
     if frame is None or panel is None or AGES[pet.age] >= AGES["Mega"]:
@@ -144,7 +161,9 @@ def read_reveal(frame, panel, pet):
         talent = _talent(_lines([cv.inRange(red, (0, 190, 214), (85, 255, 255))])[0])
     except Unreadable:
         return None
-    if talent in RULES and talent not in pet.talents:
+    # The build calculator only knows a subset of talents. A new name still
+    # has to agree exactly with both book views before it can be saved.
+    if talent not in RARITIES and talent not in pet.talents:
         return f"{age} · {talent}"
     return None
 

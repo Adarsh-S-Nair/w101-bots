@@ -134,6 +134,89 @@ class DesktopTests(unittest.TestCase):
             w.finish("Completed")
             self.assertFalse(w.play_all.active)
 
+    def test_play_all_verified_level_up_saves_exits_and_starts_trivia(self):
+        self._play_level_up(owned=True)
+
+    def test_play_all_verified_level_up_preserves_existing_game(self):
+        self._play_level_up(owned=False)
+
+    def test_level_up_save_failure_preserves_hold_and_stops_play_all(self):
+        self._play_level_up(owned=True, fail=True)
+
+    def _play_level_up(self, owned, fail=False):
+        from dataclasses import asdict, replace
+        from src.activity_timeline import load_timeline
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from src.pet_collection import load_collection, merge_collection
+        from src.utils.game_session import GameSession
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        pet = replace(LEXIE, xp=440)
+        updated = replace(pet, age="Ancient", xp=5, xp_max=1050, socket="Empty",
+                          talents=(*pet.talents, "Armor Piercer"),
+                          pool=(*pet.pool[:2], "Armor Piercer", *pet.pool[3:]))
+        lib.pets = merge_collection(lib.path, [pet, B, C])
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.state = Energy().observe(12, now)
+        scan = PlantReading(now, stage="Young", progress=1, needs=("None currently",), pests="None currently")
+        client = GameSession("client", 42)
+        initial = GameSession("closed") if owned else client
+        with patch("launcher.readings", return_value=[scan]), patch.object(w, "reveal"), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("src.play_all.detect_game", return_value=initial), \
+                patch("src.launcher_collection.detect_game", return_value=initial), \
+                patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_exit.ExitWorker.start") as save, patch("launcher.start_process") as launch:
+            self.command("select", "Home")
+            self.command("playAll")
+            self.assertEqual(w.play_all.stage, "training", w.play_all.message)
+            self.assertEqual(lib.batch_limit, 2)
+            token = lib.step["trainingId"]
+            worker = process.return_value
+            messages = [dict(skip=dict(before=12, cost=6)), dict(talentCheck=True),
+                        dict(revealPreview="Ancient · Armor Piercer"),
+                        dict(levelUp=asdict(updated), snack="Captain Canteloupe"),
+                        dict(trainingSummary="Ancient · Armor Piercer"), dict(complete=True, saveExitPid=42)]
+            worker.canReadLine.side_effect = [True]*len(messages) + [False]
+            worker.readLine.side_effect = [json.dumps(m).encode() for m in messages]
+            if fail:
+                with patch("src.launcher_collection.merge_collection", side_effect=OSError()):
+                    lib.finished(0)
+                self.assertTrue(lib._check_path(pet).exists())
+                self.assertEqual(load_collection(lib.path)[0], pet)
+                self.assertFalse(w.play_all.active)
+                save.assert_not_called()
+                launch.assert_not_called()
+                return
+            lib.finished(0)
+            self.assertEqual(lib.train_result["level"], "success", lib.train_result)
+            self.assertEqual(load_collection(lib.path)[0], updated)
+            self.assertTrue(lib.batch_complete)
+            self.assertFalse(lib._check_path(pet).exists())
+            self.assertNotEqual(lib.step.get("trainingId"), token)
+            self.assertTrue(any(r["title"] == "New talent" and "Armor Piercer" in r["summary"]
+                                for r in load_timeline(lib.path.parent)))
+            if owned:
+                save.assert_called_once()
+                launch.assert_not_called()
+                self.assertEqual(w.process.expected_session, client)
+                w.process.saved = True
+                w.exit_finished()
+            else:
+                save.assert_not_called()
+            self.assertEqual(w.bot, "trivia")
+            launch.assert_called_once()
+            w.monitor.stop()
+            w.process = None
+            w.finish("Completed")
+
     def test_play_all_training_only_starts_game_and_pauses_for_talents(self):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
