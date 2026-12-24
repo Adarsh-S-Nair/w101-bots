@@ -246,6 +246,21 @@ class PetScanTests(unittest.TestCase):
         self.assertEqual(_read_number("Power", "MAX (245)", field), (245, 245))
         self.assertEqual(read.call_count, 1)
 
+    @patch("src.utils.pet_menu._text")
+    def test_missing_teen_digit_retries_enlarged_count_and_requires_a_valid_read(self, read):
+        field = np.zeros((37, 77), np.uint8)
+        field[5:31, 18:31] = 255
+        read.side_effect = ["/5", "1/5"]
+        self.assertEqual(_read_number("talent count", "/5", field), (1, 5))
+        self.assertEqual([c.args[0].shape for c in read.call_args_list], [(37, 77), (74, 154)])
+        for retry in ("/5", "1/6", "7/5"):
+            read.side_effect = ["/5", retry]
+            with self.assertRaisesRegex(Unreadable, "talent count"):
+                _read_number("talent count", "/5", field)
+        # A legible different count must reach the age check unchanged.
+        read.side_effect = ["2/5"]
+        self.assertEqual(_read_number("talent count", "/5", field), (2, 5))
+
     @patch("src.utils.pet_menu._text", return_value="2?5/295")
     def test_unclear_or_impossible_number_stops_with_field_name(self, read):
         for label, raw in (("Strength", "245/295]"), ("Intellect", "271/16"),

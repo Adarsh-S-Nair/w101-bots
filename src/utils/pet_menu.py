@@ -227,15 +227,21 @@ def _number_mask(field):
 def _read_number(label, text, field, *, filled=False):
     # Tesseract can segment the same digits differently in a multi-line sheet.
     # Retry the isolated field instead of guessing at missing or garbled digits.
-    for attempt in range(2):
-        if attempt:
+    for attempt in range(3 if label == "talent count" else 2):
+        if attempt == 1:
             text = _text(field)
+        elif attempt == 2:
+            # At Teen the narrow 1 beside the slash can disappear from both
+            # OCR passes. Re-read the pixels at double size, never infer from age.
+            text = _text(cv2.resize(field, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC))
         try:
             value, cap = _pair(text)
         except Unreadable:
             continue
         if label == "talent count":
             valid = cap == 5 + filled and 0 <= value <= cap
+            if attempt == 1 and not valid:
+                break
         elif label == "XP":
             valid = 0 <= value <= cap <= 99999
         else:
