@@ -350,12 +350,16 @@ XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, th
 selection, or the reward. Check the game before restarting an interrupted
 run. Verified XP and stats update the collection.
 
-**Possible level-up.** When a feed reaches the XP cap, or a snack could
-reach it and the reward is obscured, training pauses. The game stays open.
+**Possible level-up.** When the base snack XP covers the remaining XP,
+training pauses immediately after feeding. If bonus XP could reach the
+next age, a hidden reward or cursor interruption after feeding also pauses
+training for review. The game stays open.
 The launcher attempts to save up to three game-only images in
 `%LOCALAPPDATA%\W101 Bot Launcher\pet-level-up`. These local files are
-reused on subsequent reveals. The last feed's XP and talent remain
-unconfirmed. Earlier verified feeds and the skip charge are retained.
+reused on subsequent reveals. When the pet name and next age match, the
+launcher can preview a recognized talent from the red row. The blue row
+is a Derby ability. The last feed's XP and talent remain unconfirmed
+until a fresh Talents scan. Earlier verified feeds and the skip charge are retained.
 
 Finish the reveal yourself, then leave that pet's **Pets → Talents** page
 visible in the foreground with the launcher running. If auto-update is off,

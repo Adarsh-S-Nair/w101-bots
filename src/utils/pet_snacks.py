@@ -7,7 +7,10 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.vision import MapReference, _near
-from src.utils.pet_menu import Unreadable, _lines, _read_number
+from src.pet_builds import RULES
+from src.pet_collection import AGES
+from src.utils.pet_menu import Unreadable, _lines, _read_number, _talent
+from src.utils.pet_reader import _text
 
 
 _MASKS = Path(__file__).resolve().parents[2] / "assets/templates/game/pet_snacks.npz"
@@ -114,6 +117,36 @@ class Panel:
         counts = _lines(fields)
         return tuple(Snack(name, x, _count(n, field), selected)
                      for (name, x, selected), n, field in zip(cards, counts, fields))
+
+
+def read_reveal(frame, panel, pet):
+    """Preview a named level-up using the verified tray's position and UI scale."""
+    if frame is None or panel is None or AGES[pet.age] >= AGES["Mega"]:
+        return None
+    age = tuple(AGES)[AGES[pet.age] + 1]
+
+    def field(x, y, width, height):
+        left, top = panel.point(x, y)
+        matrix = np.float32([[panel.scale, 0, left], [0, panel.scale, top]])
+        return cv.warpAffine(frame, matrix, (width, height), flags=cv.WARP_INVERSE_MAP | cv.INTER_LINEAR)
+
+    # The red combat talent is above a blue Derby ability. Never substitute
+    # the lower row, or trust a name without matching both the pet and age.
+    red = field(410, 733, 420, 43)
+    blue = field(410, 824, 420, 41)
+    if (cv.inRange(red, (0, 0, 42), (35, 40, 160)).mean() < 100 or
+            cv.inRange(blue, (35, 12, 0), (125, 80, 30)).mean() < 100):
+        return None
+    title = _text(cv.inRange(field(150, 184, 800, 43), (0,)*3, (68,)*3))
+    if " ".join(title.split()).rstrip("!").casefold() != f"{pet.name} has leveled up to {age}".casefold():
+        return None
+    try:
+        talent = _talent(_lines([cv.inRange(red, (0, 190, 214), (85, 255, 255))])[0])
+    except Unreadable:
+        return None
+    if talent in RULES and talent not in pet.talents:
+        return f"{age} · {talent}"
+    return None
 
 
 def locate(frame, reference):

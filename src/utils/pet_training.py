@@ -22,15 +22,19 @@ from src.utils.pet_snacks import FEED, REWARD, SNACKS, choose, locate
 class TalentCheck(Unreadable):
     """Feed was clicked and the next age is possible. Never replay or dismiss the reveal."""
 
+    def __init__(self, message="Pet may have aged up. Check Talents.", *, panel=None):
+        super().__init__(message)
+        self.panel = panel
+
 
 def capture_reveal(game, folder):
     """Observe only the same foreground game. No desktop fallback or further input."""
     from src.utils.game_capture import observe_window
 
     saved = 0
-    for index, delay in enumerate((0, .8, 1.6)):
-        game.wait(delay)
+    for delay in (0, .8, 1.6):
         try:
+            game.wait(delay)
             _, frame = observe_window()
             if not frame or frame.session != game.session or frame.window != game.window:
                 break
@@ -40,9 +44,9 @@ def capture_reveal(game, folder):
             ok, data = cv2.imencode(".png", pixels)
             if ok:
                 folder.mkdir(parents=True, exist_ok=True)
-                (folder / f"reveal-{index+1}.png").write_bytes(data.tobytes())
+                (folder / f"reveal-{saved+1}.png").write_bytes(data.tobytes())
                 saved += 1
-        except (OSError, cv2.error):
+        except (OSError, cv2.error, RuntimeError):
             break
     return saved
 
@@ -351,6 +355,10 @@ def feed_once(game, pet, report, *, inventory=None):
 
     # Accept liked/loved bonuses and double XP only when visible on the reward.
     gains = {factor * (SNACKS[best.name] + bonus) for factor in (1, 2) for bonus in range(3)}
+    # A level-up covers the entire reward. Hand off to read-only capture immediately
+    # when even the base snack XP crosses the threshold. Never wait for Finish here.
+    if pet.xp + min(gains) >= pet.xp_max:
+        raise TalentCheck(panel=panel)
     previous = None
 
     def settled_reward(frame):
@@ -388,14 +396,14 @@ def feed_once(game, pet, report, *, inventory=None):
         reward, updated = _wait_for(game, settled_reward,
                                     "Feed Pet clicked. Check the reward or new talent before continuing.",
                                     retry_report=report, attempts=30)
-    except Unreadable as exc:
+    except (Unreadable, PointerInterrupted) as exc:
         # The reveal may cover the entire reward, including Finish. Only treat
         # this as a possible level-up when this particular snack could reach it.
         if pet.xp + max(gains) >= pet.xp_max:
-            raise TalentCheck("Pet may have aged up. Check Talents.") from exc
+            raise TalentCheck(panel=panel) from exc
         raise
     if updated is None:
-        raise TalentCheck("Pet may have aged up. Check the new talent and rescan.")
+        raise TalentCheck(panel=panel)
     # Only a confirmed reward consumes a snack. Track names because the
     # tray can change order, and start fresh after each training batch.
     if inventory is not None:

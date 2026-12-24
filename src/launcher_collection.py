@@ -177,6 +177,7 @@ class PetLibrary(QWidget):
         self.exit_session = None
         self.train_result = None
         self.talent_check = False
+        self.reveal_preview = ""
         self.searching = False
         self.search_result = self.partners = self.search_id = None
         self.worker = self.goal = self.selected = None
@@ -605,6 +606,7 @@ class PetLibrary(QWidget):
         self.repair_safe = False
         self.talent_check = False
         self.reveal_frames = 0
+        self.reveal_preview = ""
         self.repair_training_id = training_id
         if (skip_once or batch) and (not train or not budget or (skip_once and batch)):
             return
@@ -728,6 +730,9 @@ class PetLibrary(QWidget):
                         self._check_path(self.trainee).touch()
                     except OSError:
                         self.problem = "Couldn’t save the talent reminder. Rescan before training."
+                if self.talent_check and isinstance(line.get("revealPreview"), str):
+                    self.reveal_preview = line["revealPreview"][:80]
+                    self.record("talent_preview", preview=self.reveal_preview)
                 if self.talent_check and line.get("revealFrames") in (1, 2, 3):
                     self.reveal_frames = line["revealFrames"]
                 if self.training and self.skip_cost and "skip" in line:
@@ -826,7 +831,8 @@ class PetLibrary(QWidget):
                 self.render()
             if self.talent_check:
                 level, title = "warning", f"Check talents · {self.trainee.name}"
-                detail = (f"Possible level-up · {self.skips*self.skip_cost} energy budgeted. "
+                preview = self.reveal_preview or "Possible level-up"
+                detail = (f"{preview} · {self.skips*self.skip_cost} energy budgeted. "
                           "Finish the reveal, then open Pets → Talents for this pet.")
                 if not self.watch.enabled:
                     detail += " Run Scan collection."

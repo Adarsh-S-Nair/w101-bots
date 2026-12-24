@@ -151,6 +151,7 @@ def main():
             emit(partners=result)
         elif args.train is not None:
             import cv2
+            import numpy as np
             from src.energy import TrainingBudget
             from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, prepare_training,
                                                 preview_batch, saved_target, skip_once, train_batch)
@@ -183,14 +184,23 @@ def main():
             if args.batch:
                 try:
                     summary = train_batch(game, pet, budget, report, charged, verified)
-                except TalentCheck:
+                except TalentCheck as check:
                     emit(talentCheck=True)
                     report(f"{pet.name} may have leveled up. Saving the reveal…")
+                    count = 0
+                    folder = builds_path().parent / "pet-level-up"
                     try:
-                        count = capture_reveal(game, builds_path().parent / "pet-level-up")
+                        from src.utils.pet_snacks import read_reveal
+                        count = capture_reveal(game, folder)
+                        if count:
+                            frame = cv2.imdecode(np.fromfile(folder / f"reveal-{count}.png", dtype=np.uint8),
+                                                 cv2.IMREAD_COLOR)
+                            preview = read_reveal(frame, check.panel, pet)
+                            if preview:
+                                emit(revealPreview=preview)
                     except Exception:
-                        # Focus loss or F8 ends capture. Keep the post-feed pause.
-                        count = 0
+                        # A missing capture or uncertain preview must never release the hold.
+                        pass
                     emit(complete=True, revealFrames=count)
                     return 0
                 emit(trainingSummary=summary)

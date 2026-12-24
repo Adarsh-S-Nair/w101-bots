@@ -187,6 +187,50 @@ class SnackTests(unittest.TestCase):
                 feed_once(game, LUCKY, Mock())
             self.assertEqual(game._click_at_cursor.call_count, 1 + selected)
 
+    @patch("src.utils.pet_training._panel_stats")
+    @patch("src.utils.pet_training.locate")
+    def test_level_up_pauses_before_cursor_guard_can_interrupt_reward(self, locate, stats):
+        from src.utils.garden_cursor import InputStop, PointerInterrupted
+        before, selected = Mock(), Mock()
+        before.button.return_value = None
+        before.point.return_value = (341, 800)
+        before.snacks.return_value = tray((92, 93, 93))
+        selected.button.return_value = (979, 1005)
+        selected.snacks.return_value = tray((92, 93, 93), 1)
+        stats.return_value = tuple(zip(LUCKY.trained, LUCKY.caps))
+        for xp, error, expected in [(2094, PointerInterrupted, TalentCheck),
+                                    (2060, PointerInterrupted, TalentCheck),
+                                    (2003, PointerInterrupted, PointerInterrupted),
+                                    (2060, InputStop, InputStop)]:
+            game = Mock(area=(0, 0, 3440, 1440))
+            game.frame.side_effect = [Mock(), Mock(), error("interrupted")]
+            locate.side_effect = [before, selected]
+            with self.assertRaises(expected):
+                feed_once(game, replace(LUCKY, xp=xp), Mock())
+            self.assertEqual(game.frame.call_count, 2 if xp == 2094 else 3)
+            self.assertEqual(game._click_at_cursor.call_count, 2)
+
+    def test_reveal_checks_pet_and_next_age_and_only_reads_the_red_row(self):
+        from src.utils.pet_snacks import read_reveal
+        frame = np.zeros((1040, 1120, 3), np.uint8)
+        frame[733:776, 410:830] = (0, 0, 80)
+        frame[824:865, 410:830] = (60, 30, 0)
+        frame[745:760, 516:700] = (0, 255, 255)
+        frame[840:853, 520:585] = (0, 255, 255)
+        panel = Panel(frame, 0, 0, 1)
+        with patch("src.utils.pet_snacks._text", return_value=f"{LUCKY.name} HAS LEVELED UP TO MEGA!") as title, \
+                patch("src.utils.pet_snacks._lines", return_value=["ARMOR PIERCER"]) as read:
+            self.assertEqual(read_reveal(frame, panel, LUCKY), "Mega · Armor Piercer")
+            self.assertEqual(cv.countNonZero(read.call_args.args[0][0]), 15*184)
+            title.return_value = "OTHER HAS LEVELED UP TO MEGA!"
+            self.assertIsNone(read_reveal(frame, panel, LUCKY))
+            title.return_value = f"{LUCKY.name} HAS LEVELED UP TO EPIC!"
+            self.assertIsNone(read_reveal(frame, panel, LUCKY))
+            title.return_value = f"{LUCKY.name} HAS LEVELED UP TO MEGA!"
+            frame[733:776] = 0
+            self.assertIsNone(read_reveal(frame, panel, LUCKY))
+            read.assert_called_once()
+
     @patch("src.utils.pet_training.skip_once")
     @patch("src.utils.pet_training._panel_stats")
     @patch("src.utils.pet_training.locate")

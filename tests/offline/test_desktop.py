@@ -805,16 +805,19 @@ class DesktopTests(unittest.TestCase):
                 patch.object(w, "_start_save_exit") as start:
             self.command("trainBatch", dict(id=lib.step["trainingId"], runs=2))
             worker = process.return_value
-            worker.canReadLine.side_effect = [True]*5 + [False]
+            worker.canReadLine.side_effect = [True]*6 + [False]
             worker.readLine.side_effect = [
                 b'{"skip":{"before":192,"cost":6}}',
                 b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
                 b'{"skip":{"before":186,"cost":6}}',
-                b'{"talentCheck":true}', b'{"complete":true,"revealFrames":3}']
+                b'{"talentCheck":true}', b'{"revealPreview":"Ancient - Armor Piercer"}',
+                b'{"complete":true,"revealFrames":3}']
             lib.finished(0)
             start.assert_not_called()
         self.assertEqual(lib.train_result["level"], "warning")
         self.assertEqual(lib.updated_pet.xp, 55)
+        self.assertIn("Armor Piercer", lib.train_result["detail"])
+        self.assertNotIn("Armor Piercer", lib.updated_pet.talents)
         self.assertTrue(lib._check_path(LEXIE).exists())
         self.assertNotIn("trainingId", lib.step)
         self.assertEqual(lib.breeding_plan().route, "verify")
