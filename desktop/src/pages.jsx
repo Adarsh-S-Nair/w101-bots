@@ -19,45 +19,16 @@ import { send } from './bridge'
 import { Energy, EnergyDial } from './energy'
 import { Garden } from './garden'
 import { MoonTrail, OverviewRow } from './overview'
-import { CurrencyIcon } from './currency'
+import { Balances } from './currency'
 import { ActivityLink, Timeline } from './timeline'
 
-function ExitBar({ saved, session }) {
+function ExitBar({ session }) {
   const ready = session === 'client'
   const hint = ready
     ? 'Equip Ctrl+3, save energy, gold and Crowns, then close Wizard101'
     : 'Enter the world in one Wizard101 window to save and exit'
-  const timestamp = saved
-    ? 'Saved ' +
-      date(saved.seen * 1000, {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
-    : 'Use Save & Exit to record your balances'
   return (
     <div className="exitBar">
-      <div className="balances digits grow" role="group" aria-label={timestamp}>
-        <div
-          aria-description={
-            saved ? `${timestamp} · Gold cap ${saved.gold_max.toLocaleString()}` : timestamp
-          }
-        >
-          <CurrencyIcon currency="gold" />
-          <div>
-            <small>Gold</small>
-            <strong>{saved?.gold.toLocaleString() ?? '—'}</strong>
-          </div>
-        </div>
-        <div aria-description={timestamp}>
-          <CurrencyIcon currency="crowns" />
-          <div>
-            <small>Crowns</small>
-            <strong>{saved?.crowns.toLocaleString() ?? '—'}</strong>
-          </div>
-        </div>
-      </div>
       <button disabled={!ready} aria-description={hint} onClick={() => send('saveExit')}>
         Save &amp; Exit <LogOut size={16} aria-hidden="true" />
       </button>
@@ -75,10 +46,11 @@ function Home({ home }) {
       <div className="hero">
         <MoonTrail />
         <EnergyDial e={home.energy} open={() => showEnergy(true)} />
+        <h1>Overview</h1>
         <div className="eyebrow">
           {date(Date.now(), { weekday: 'long', month: 'long', day: 'numeric' })}
         </div>
-        <h1>Overview</h1>
+        <Balances saved={home.lastExit} />
       </div>
       <div className="overview">
         {pages
@@ -87,8 +59,10 @@ function Home({ home }) {
             <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
           ))}
       </div>
-      <ActivityLink latest={home.timeline?.[0]} open={() => showActivity(true)} />
-      <ExitBar saved={home.lastExit} session={home.Farming.session} />
+      <div className="homeFooter">
+        <ActivityLink latest={home.timeline?.[0]} open={() => showActivity(true)} />
+        <ExitBar session={home.Farming.session} />
+      </div>
     </div>
   )
 }

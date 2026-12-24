@@ -24,7 +24,7 @@ import { Sigil } from './art'
 import { MoonTrail, Growth, QuizGems } from '../overview'
 import { EnergyOrb } from '../energy'
 import { Emblem } from '../emblems'
-import { CurrencyIcon } from '../currency'
+import { Balances } from '../currency'
 import { GardenArt } from '../garden-art'
 import { Entry, Journal } from '../timeline'
 import './phone.css'
@@ -207,6 +207,7 @@ function Hero({ d, go }) {
         </span>
         <EnergyOrb e={e} mini />
       </button>
+      <Balances saved={d.balances} />
     </div>
   )
 }
@@ -315,31 +316,20 @@ function Home({ d, go, ask, locked }) {
         </span>
         <ChevronRight size={17} />
       </button>
-      <div className="balances">
-        {['gold', 'crowns'].map((c) => (
-          <span className="currency" key={c}>
-            <CurrencyIcon currency={c} />
-            <span>
-              <small>{c}</small>
-              <b>{d.balances?.[c]?.toLocaleString() ?? '—'}</b>
-            </span>
-          </span>
-        ))}
-        <button
-          className="exit"
-          disabled={locked || d.game !== 'client'}
-          onClick={() =>
-            ask(
-              'exit',
-              null,
-              'Save & Exit?',
-              'Save balances and close Wizard101 through the standard exit route.',
-            )
-          }
-        >
-          Save & Exit <LogOut size={16} />
-        </button>
-      </div>
+      <button
+        className="exit"
+        disabled={locked || d.game !== 'client'}
+        onClick={() =>
+          ask(
+            'exit',
+            null,
+            'Save & Exit?',
+            'Save balances and close Wizard101 through the standard exit route.',
+          )
+        }
+      >
+        Save & Exit <LogOut size={16} />
+      </button>
     </>
   )
 }

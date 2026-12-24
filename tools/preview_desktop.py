@@ -17,6 +17,7 @@ from src.garden_status import PlantReading
 from src.launcher import default_settings
 from src.trivia_history import Recent
 from src.trivia_stats import Attempt
+from src.utils.character_stats import Balances
 from src.utils.game_session import GameSession
 
 
@@ -40,6 +41,7 @@ def render(app, folder, theme, hover=False):
             patch("launcher.start_process",side_effect=AssertionError("No bots in preview")), \
             patch("src.launcher_pets.save_builds",side_effect=AssertionError("No writes in preview")):
         w = Launcher()
+        w.energy.last_exit = Balances(114, 150, 145530, 525000, 8230, int(time.time()))
         w.setAttribute(Qt.WA_DontShowOnScreen)
         w.enable_desktop()
         w.show()
@@ -118,13 +120,17 @@ def render(app, folder, theme, hover=False):
         layout = []
         web.page().runJavaScript("""(() => {
             const home = document.querySelector('.home')
+            const bounds = selector => home.querySelector(selector).getBoundingClientRect()
+            const balances = bounds('.hero .balances')
+            const activity = bounds('.activityLink')
+            const exit = bounds('.exitBar')
             return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
-                document.querySelector('.activityLink').getBoundingClientRect().bottom <=
-                document.querySelector('.exitBar').getBoundingClientRect().top &&
-                document.querySelector('.exitBar').getBoundingClientRect().bottom <= innerHeight
+                bounds('.eyebrow').bottom <= balances.top && balances.bottom <= bounds('.overview').top &&
+                balances.right <= bounds('.energyDial').left &&
+                activity.right <= exit.left && Math.max(activity.bottom, exit.bottom) <= innerHeight
         })()""", layout.append)
         QTest.qWait(150)
-        assert layout == [True], "Home must still fit above Save & Exit"
+        assert layout == [True], "Home balances and footer actions must fit without overlap"
         capture("timeline", ".activityLink")
         capture("timeline-details", ".runHead")
         details = []

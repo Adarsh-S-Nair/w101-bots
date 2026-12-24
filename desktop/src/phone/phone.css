@@ -176,9 +176,6 @@ nav,
 .gardenHero,
 .duo,
 .stepper,
-.vista,
-.balances,
-.currency,
 .quizProgress {
   display: flex;
   align-items: center;
@@ -300,11 +297,16 @@ nav button[aria-current]::before {
 }
 .vista {
   position: relative;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 110px;
-  padding: 12px 0 25px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px 8px;
+  padding: 14px 0 20px;
 }
+.vista .balances {
+  grid-column: 1 / -1;
+}
+
 .vista h1 {
   font-size: clamp(26px, 7.8vw, 34px);
 }
@@ -331,7 +333,8 @@ nav button[aria-current]::before {
 }
 .power {
   gap: 11px;
-  max-width: 57%;
+  justify-self: end;
+  min-width: 0;
   text-align: right;
 }
 .power span {
@@ -350,8 +353,7 @@ nav button[aria-current]::before {
   --size: clamp(52px, 15.8vw, 70px);
 }
 .bots,
-.recent,
-.balances {
+.recent {
   border-top: 1px solid var(--edge);
 }
 .bot + .bot,
@@ -496,33 +498,10 @@ details {
 .ruby {
   width: 100%;
 }
-.balances {
-  justify-content: space-between;
-  gap: 8px;
-  padding: 21px 0 6px;
-}
-.currency {
-  gap: 7px;
-}
-.currency svg {
-  width: 32px;
-  height: 32px;
-}
-.currency small,
-.currency b {
-  display: block;
-}
-.currency small {
-  font-size: 12px;
-  text-transform: capitalize;
-}
-.currency b {
-  font-size: 14px;
-  font-weight: 800;
-}
 .exit {
-  font-size: 13px;
-  min-height: 44px;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+  min-height: 54px;
   font-weight: 750;
   color: var(--accent);
 }
@@ -853,9 +832,8 @@ details summary {
     width: 25px;
     height: 25px;
   }
-  .exit {
-    font-size: 12px;
-    gap: 4px;
+  .currency strong {
+    font-size: 13px;
   }
   .power {
     gap: 7px;

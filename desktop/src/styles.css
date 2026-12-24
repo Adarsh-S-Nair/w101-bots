@@ -391,12 +391,14 @@ small {
 }
 .hero {
   position: relative;
-  height: 19%;
-  min-height: 90px;
   display: flex;
-  flex-direction: column-reverse;
-  justify-content: center;
+  flex-direction: column;
   gap: 4px;
+  padding: 14px 0 10px;
+}
+.hero .balances {
+  margin-top: 10px;
+  align-self: flex-start;
 }
 .hero h1 {
   font-size: 26px;
@@ -404,7 +406,7 @@ small {
 .moonTrail {
   position: absolute;
   left: 32%;
-  top: 50%;
+  top: 34%;
   transform: translateY(-50%);
   width: 29%;
   pointer-events: none;
@@ -450,31 +452,11 @@ small {
   grid-template-rows: repeat(4, minmax(61px, 1fr));
   padding-bottom: 4px;
 }
-.exitBar {
+.homeFooter {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 4px 12px 0;
-}
-.balances,
-.balances > div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.balances {
-  flex-wrap: wrap;
-  column-gap: clamp(18px, 6vw, 54px);
-}
-.balances svg {
-  width: 38px;
-  height: 38px;
-}
-.balances strong {
-  display: block;
-  font-size: 16px;
-  line-height: 20px;
-  letter-spacing: -0.25px;
+  gap: 16px;
+  padding: 6px 4px 12px 0;
 }
 .exitBar button {
   --exit-face: var(--soft);

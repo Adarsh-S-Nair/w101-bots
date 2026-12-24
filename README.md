@@ -92,8 +92,9 @@ with **C**. It checks two readings of energy, gold and Crowns against each
 other, checks energy against the orb and verifies your Energy gear maximum
 if configured. The first verified reading sets an unknown maximum.
 
-Home shows energy at the top and the last saved Gold and Crowns at the bottom.
-Hover over either balance for the save time or over Gold for its cap.
+On desktop and mobile, Home shows the last saved Gold and Crowns under the
+Overview date. On desktop, hover over either balance for the save time or
+over Gold for its cap.
 The launcher uses the refill countdown when readable.
 It writes the numbers to `character.json` alongside the energy settings,
 closes the book, then uses **Esc → Quit → Exit**. If verification or saving

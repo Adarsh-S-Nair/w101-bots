@@ -22,8 +22,10 @@
 .activityLink {
   padding: 0 12px 0 4px;
   gap: 10px;
-  flex: none;
-  height: 45px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  min-height: 52px;
   color: var(--accent);
   font-size: 12px;
 }
@@ -46,7 +48,7 @@
   transform: translateY(-2px) rotate(-5deg);
 }
 .latestRun {
-  margin-left: auto;
+  margin-top: 2px;
   color: var(--text);
   display: flex;
   gap: 7px;

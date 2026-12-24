@@ -71,17 +71,15 @@ export function ActivityLink({ latest, open }) {
       aria-description={latest && [latest.title, latest.status, latest.summary].join(' · ')}
     >
       <Journal />
-      <strong>Recent activity</strong>
-      {latest ? (
-        <>
+      <span className="grow">
+        <strong>Recent activity</strong>
+        {latest && (
           <span className={'latestRun tone' + latest.status}>
             {latest.title} · {latest.status}
           </span>
-          <time>{when(latest.at)}</time>
-        </>
-      ) : (
-        <span className="grow" />
-      )}
+        )}
+      </span>
+      {latest && <time>{when(latest.at)}</time>}
       <ChevronRight size={16} />
     </button>
   )

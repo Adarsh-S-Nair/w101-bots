@@ -96,3 +96,36 @@ export function CurrencyIcon({ currency }) {
     </Medallion>
   )
 }
+
+export function Balances({ saved }) {
+  const timestamp = saved?.seen
+    ? 'Saved ' +
+      new Date(saved.seen * 1000).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : 'Use Save & Exit to record your balances'
+  return (
+    <div className="balances" role="group" aria-label={timestamp}>
+      {['gold', 'crowns'].map((key) => (
+        <div
+          className="currency"
+          key={key}
+          aria-description={
+            key === 'gold' && saved?.gold_max
+              ? timestamp + ' · Gold cap ' + saved.gold_max.toLocaleString()
+              : timestamp
+          }
+        >
+          <CurrencyIcon currency={key} />
+          <div>
+            <small>{key === 'gold' ? 'Gold' : 'Crowns'}</small>
+            <strong>{saved?.[key]?.toLocaleString() ?? '—'}</strong>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
