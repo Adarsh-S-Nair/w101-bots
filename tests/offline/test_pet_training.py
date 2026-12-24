@@ -170,6 +170,24 @@ class TrainingTests(unittest.TestCase):
         hover[:, 228:] = normal[:, 228:]
         self.assertFalse(_skip_text(hover)[:, 228:].any())
 
+    def test_skip_price_excludes_orb_fragment_without_clipping_digits(self):
+        scene = np.zeros((1200, 1600, 3), np.uint8)
+        button = scene[1088:1135, 618:901]
+        stats = tuple(zip(LUCKY.trained, LUCKY.caps))
+        with patch("src.utils.pet_training._gobblers_panel", return_value=(scene, 782, 150, 1)), \
+                patch("src.utils.pet_training._stats", return_value=stats), \
+                patch("src.utils.pet_training._lines") as ocr:
+            for price in ("2", "4", "6", "8", "10"):
+                for color in ((0, 255, 255), (255, 255, 255)):
+                    button[:] = 0
+                    cv.putText(button, "SKIP GAME", (16, 37), cv.FONT_HERSHEY_SIMPLEX, 1, color, 3)
+                    cv.putText(button, price, (237, 37), cv.FONT_HERSHEY_SIMPLEX, 1, color, 3)
+                    expected = _skip_text(button)[:, 228:]
+                    button[12:17, -2:] = color  # Sliver beside the 2 in the Baby offer.
+                    ocr.return_value = [price, "11/218", "Skip Game", price]
+                    self.assertEqual(skip_offer(scene).cost, int(price))
+                    np.testing.assert_array_equal(ocr.call_args.args[0][-1], expected)
+
     def test_offer_requires_skip_and_matching_prices(self):
         scene = np.full((1200, 1600, 3), 220, np.uint8)
         panel = scene[:685, :533]

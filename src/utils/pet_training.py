@@ -234,7 +234,10 @@ def skip_offer(frame):
 
     reading = cv2.inRange(crop(-437, 258, 299, 47), (0,)*3, (75,)*3)
     text = _skip_text(crop(-164, 938, 283, 47))
-    cost, balance, label, price = _lines([reading[:, :60], reading[:, 129:], text[:, :221], text[:, 228:]])
+    # A single-digit price shifts the energy orb left. Its edge can read as
+    # punctuation ("2:"). Remove thin edge fragments before comparing prices.
+    price_mask = _number_mask(text[:, 228:])
+    cost, balance, label, price = _lines([reading[:, :60], reading[:, 129:], text[:, :221], price_mask])
     pair = re.fullmatch(r"(\d{1,3})/(\d{1,3})", balance.replace(" ", ""))
     if (not pair or label.upper().replace(" ", "") != "SKIPGAME" or cost != price
             or not re.fullmatch("[1-9][0-9]?", cost)):
