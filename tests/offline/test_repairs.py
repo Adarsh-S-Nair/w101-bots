@@ -152,6 +152,8 @@ class RepairTests(unittest.TestCase):
         rows = [json.dumps(dict(code="game.shop", level="error", title="Crown Shop", detail="private"))]
         self.assertNotIn("private", str(coordinator.safe_events(rows)))
         self.assertNotIn("private", coordinator.pet_issue("private"))
+        self.assertEqual(coordinator.pet_issue("Couldn’t verify Exclusive Pets under the pointer. private"),
+                         "Kiosk could not verify the Exclusive Pets tab on hover")
 
     def test_model_cannot_inject_code_or_choose_an_invalid_option(self):
         for choice in [False, 0, -1, 1000, "1"]:

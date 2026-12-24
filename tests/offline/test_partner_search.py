@@ -61,6 +61,47 @@ class SearchTests(TestCase):
         hover[410:458] = 0
         self.assertIsNone(screen.home(hover))
 
+    def test_exclusive_egg_hover_preserves_target_and_requires_catalog(self):
+        masks = screen.masks()
+        frame = np.full((1100, 1540, 3), 160, np.uint8)
+        image = frame[25:, 40:]
+        for name, x, y in (("title", 724, 21), ("tome", 306, 734), ("school", 305, 633),
+                           ("by_type", 1085, 1001)):
+            h, w = masks[name].shape
+            region = image[y-h//2:y+h//2, x-w//2:x+w//2]
+            region[masks[name] != 0] = (0, 255, 255) if name == "by_type" else 0
+
+        # The first tab is selected. The egg is highlighted but not selected.
+        image[65:165, 805:900] = 115
+        idle = frame.copy()
+        idle[108:172, 860:924] = masks["egg"][:, :, None]
+        hover = frame.copy()
+        hover[100:180, 852:932] = cv.resize(masks["egg"], (80, 80))[:, :, None]
+        hover[193:258, 847:1245] = 255  # Tooltip over the first pet listing.
+        for scale in (1., .75, .5):
+            with self.subTest(scale=scale):
+                normal, enlarged = (cv.resize(f, None, fx=scale, fy=scale, interpolation=cv.INTER_AREA)
+                                    for f in (idle, hover))
+                page = screen.catalog(normal)
+                self.assertFalse(page.state[0])
+                self.assertFalse(screen.catalog(enlarged).state[0])
+                game = Mock(area=(30, 40, normal.shape[1], normal.shape[0]))
+                game.frame.return_value = enlarged
+                KioskGame.choose(game, page, "Exclusive Pets")
+                x, y = page.target("Exclusive Pets")
+                game._click_at_cursor.assert_called_once_with((30+x, 40+y))
+                game._confirm_release.assert_called_once_with("Exclusive Pets")
+
+        missing_school = hover.copy()
+        missing_school[630:690, 270:420] = 0
+        moved = np.roll(hover, 24, axis=1)
+        for invalid in (frame, missing_school, moved):
+            game = Mock(area=(0, 0, 1540, 1100))
+            game.frame.return_value = invalid
+            with self.assertRaises(Unreadable):
+                KioskGame.choose(game, screen.catalog(idle), "Exclusive Pets")
+            game._click_at_cursor.assert_not_called()
+
     def test_missing_or_moved_browse_control_blocks_click(self):
         page = screen.Page((0, 0), 1, {"Browse Pets": (448, 200)}, "home")
         for live in (None, replace(page, origin=(0, 100))):

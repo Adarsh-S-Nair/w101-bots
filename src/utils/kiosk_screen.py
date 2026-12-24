@@ -101,8 +101,12 @@ def catalog(frame):
         if image is None:
             continue
         gray, dark, text = _gray(image), _ink(image), _button_text(image)
-        if not (_has(dark, "school", 305, 633) and _has(text, "by_type", 1085, 1001, .62)
-                and _has(gray, "egg", 852, 115, .66)):
+        if not (_has(dark, "school", 305, 633) and _has(text, "by_type", 1085, 1001, .62)):
+            continue
+        # Hover enlarges the egg by 25% around the same center. The tooltip
+        # covers the first listing, so use the icon itself to confirm the tab.
+        if not (_has(gray, "egg", 852, 115, .66)
+                or _near(gray, masks()["egg"], 1.25, (852, 115), 4)[0] >= .80):
             continue
         # A raised tab has a light parchment panel on both sides of the egg.
         exclusive = _has(gray, "tab", 852, 114, .82) and gray[71:84, 812:826].mean() > 150

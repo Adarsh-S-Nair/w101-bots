@@ -34,7 +34,8 @@ def safe_events(history):
 
 def pet_issue(message):
     # Never forward pet names, OCR output or exception text.
-    for key, label in (("crown shop", "Crown Shop did not close"), ("social", "Social menu failed"),
+    for key, label in (("exclusive pets under the pointer", "Kiosk could not verify the Exclusive Pets tab on hover"),
+                       ("crown shop", "Crown Shop did not close"), ("social", "Social menu failed"),
                        ("go to player", "Go to Player failed"), ("pavilion", "Pet Pavilion travel failed"),
                        ("loading", "Loading screen was not confirmed"), ("arrival", "Arrival was not confirmed"),
                        ("spellbook", "Spellbook not detected"), ("equip", "Pet equipment check failed"),
