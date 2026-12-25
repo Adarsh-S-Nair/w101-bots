@@ -23,6 +23,7 @@ import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
 import { GardenArt } from '../garden-art'
+import { HatchClock, useHatchWait } from '../hatch'
 import { Entry, Journal } from '../timeline'
 import './phone.css'
 
@@ -220,6 +221,7 @@ function RunPicker({ n, limit, set }) {
 function Home({ d, go, ask, locked }) {
   const limit = trainingLimit(d)
   const { garden: g, trivia: q, energy: e, pets: p } = d
+  const cooling = useHatchWait(p.hatchTimer)
   const train = e.pet,
     latest = d.timeline[0]
   const bots = [
@@ -302,20 +304,24 @@ function Home({ d, go, ask, locked }) {
                 <b>{title}</b>
                 <small>{a}</small>
               </span>
-              <span className="readout">
-                <Readout bot={bot} d={d} />
-                <small
-                  className={
-                    bot === 'Gardening' && g.urgent
-                      ? 'urgent'
-                      : bot === 'Farming' && d.game === 'client'
-                        ? 'activeGame'
-                        : ''
-                  }
-                >
-                  {b}
-                </small>
-              </span>
+              {bot === 'Pets' && cooling ? (
+                <HatchClock compact timer={p.hatchTimer} />
+              ) : (
+                <span className="readout">
+                  <Readout bot={bot} d={d} />
+                  <small
+                    className={
+                      bot === 'Gardening' && g.urgent
+                        ? 'urgent'
+                        : bot === 'Farming' && d.game === 'client'
+                          ? 'activeGame'
+                          : ''
+                    }
+                  >
+                    {b}
+                  </small>
+                </span>
+              )}
               {!play && <ChevronRight size={17} />}
             </button>
             {play && (
@@ -437,6 +443,8 @@ function Pets({ d, ask, locked }) {
     t = e.pet,
     limit = trainingLimit(d)
   const [chosen, set] = useState(null)
+  const cooling = useHatchWait(p.hatchTimer)
+  const waiting = cooling && p.route === 'kiosk'
   const n = Math.min(limit, chosen ?? limit)
   const eta = t?.milestones?.[t.nextStage]
   const payload = { id: p.train, runs: n }
@@ -454,21 +462,30 @@ function Pets({ d, ask, locked }) {
         </Sheet>
       )}
       <Sheet>
-        <div className="pet">
-          <Emblem name="Pets" />
-          <div>
-            <h2>{t?.name || p.name || 'Pet Guide'}</h2>
-            <small>
-              {p.talentChecks?.includes(p.name)
-                ? 'Check talents'
-                : t
-                  ? 'Training to ' + t.target
-                  : p.egg
-                    ? p.egg.parent + ' × ' + p.egg.donor
-                    : p.route || 'Scan your collection'}
-            </small>
+        {waiting ? (
+          <div className="hatchFocus">
+            <HatchClock timer={p.hatchTimer} />
+            <h2>Hatch with {p.name}</h2>
           </div>
-        </div>
+        ) : (
+          <div className="pet">
+            <Emblem name="Pets" />
+            <div>
+              <h2>{t?.name || p.name || 'Pet Guide'}</h2>
+              <small>
+                {p.talentChecks?.includes(p.name)
+                  ? 'Check talents'
+                  : t
+                    ? 'Training to ' + t.target
+                    : p.egg
+                      ? p.egg.parent + ' × ' + p.egg.donor
+                      : p.route === 'kiosk'
+                        ? 'Find a kiosk partner'
+                        : p.route || 'Scan your collection'}
+              </small>
+            </div>
+          </div>
+        )}
         {p.egg && (
           <Run
             disabled={locked || d.game !== 'client'}
@@ -488,7 +505,11 @@ function Pets({ d, ask, locked }) {
             {p.egg.limit ? 'Hatch egg' : 'Check pet'}
           </Run>
         )}
-        {p.hatchReady && <Row label="Hatching cooldown">{stamp(p.hatchReady)}</Row>}
+        {cooling && !waiting && (
+          <Row label="Hatching slot">
+            <HatchClock compact timer={p.hatchTimer} />
+          </Row>
+        )}
         {p.checkId && (
           <Run
             disabled={locked}
@@ -532,32 +553,35 @@ function Pets({ d, ask, locked }) {
             Train · {t.runCosts?.[n - 1] ?? n * t.perFeed} energy
           </Run>
           {!limit && <p>{e.warning || 'No runs available. Check energy and garden readings.'}</p>}
-          <div className="duo">
-            <button
-              disabled={locked}
-              onClick={() =>
-                ask(
-                  'preview',
-                  payload,
-                  'Preview training?',
-                  'Equip this pet and stop at game selection.',
-                )
-              }
-            >
-              Preview
-            </button>
-            <button
-              disabled={locked || !limit}
-              onClick={() =>
-                ask('skip', payload, 'Skip once?', t.perFeed + ' energy. Stops before feeding.')
-              }
-            >
-              Skip once
-            </button>
-          </div>
+          <details>
+            <summary>Training options</summary>
+            <div className="duo">
+              <button
+                disabled={locked}
+                onClick={() =>
+                  ask(
+                    'preview',
+                    payload,
+                    'Preview training?',
+                    'Equip this pet and stop at game selection.',
+                  )
+                }
+              >
+                Preview
+              </button>
+              <button
+                disabled={locked || !limit}
+                onClick={() =>
+                  ask('skip', payload, 'Skip once?', t.perFeed + ' energy. Stops before feeding.')
+                }
+              >
+                Skip once
+              </button>
+            </div>
+          </details>
         </Sheet>
       )}
-      {p.partner && p.hatchGold && (
+      {!cooling && p.partner && p.hatchGold && (
         <button
           className="quiet"
           disabled={locked || d.game !== 'client'}
@@ -574,8 +598,8 @@ function Pets({ d, ask, locked }) {
         </button>
       )}
       {p.snacks && (
-        <>
-          <h2>Mega snacks</h2>
+        <details>
+          <summary>Mega snacks</summary>
           <Sheet>
             {Object.entries(p.snacks.counts).map(([s, c]) => (
               <Row key={s} label={s}>
@@ -587,7 +611,7 @@ function Pets({ d, ask, locked }) {
               {day(p.snacks.when)} {clock(p.snacks.when)}
             </p>
           </Sheet>
-        </>
+        </details>
       )}
       <h2>
         Collection · {p.collection.length}

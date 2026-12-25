@@ -191,8 +191,10 @@ class PetLibrary(QWidget):
         self.timer_path = path.with_name("pet-hatch-ready.txt")
         try:
             self.hatch_ready = int(self.timer_path.read_text(encoding="ascii"))
+            # Older installs stored only the deadline, written at the live slot check.
+            self.hatch_checked = int(self.timer_path.stat().st_mtime)
         except (OSError, ValueError):
-            self.hatch_ready = 0
+            self.hatch_ready = self.hatch_checked = 0
         self.hatch_pending = False
         self.saved_egg = None
         self.search_result = self.partners = self.search_id = None
@@ -516,6 +518,11 @@ class PetLibrary(QWidget):
                 and plan.parent.pet.key in self.talent_checks):
             return sha256(repr(("check", self.goal, plan.parent.pet)).encode()).hexdigest()
 
+    def hatch_timer(self):
+        now = time.time()
+        if now < self.hatch_ready < now + 7*86400:
+            return dict(ready=self.hatch_ready, checked=self.hatch_checked)
+
     def egg_inventory(self):
         try:
             return pending_eggs(self.path.with_name("pet-eggs.json"), self.pets)
@@ -604,10 +611,8 @@ class PetLibrary(QWidget):
             else:
                 detail = (f"Search the kiosk for {' + '.join(plan.search)}. Prefer another {goal.body} or a "
                           "donor whose body you can’t receive. Train the baby to Adult.")
-            if time.time() < self.hatch_ready < time.time() + 7*86400:
-                ready = time.strftime("%a %I:%M %p", time.localtime(self.hatch_ready))
-                detail = f"Hatching cooldown until about {ready}. " + detail
             self._step(box, f"Hatch with {pet.name}", detail, (pet,))
+            self.step["kiosk"] = True
         elif plan.route == "verify":
             check_id = self._check_id(plan)
             detail = ("View pet checks both talent views. " + self._retry_note()
@@ -617,19 +622,19 @@ class PetLibrary(QWidget):
                 self.step["checkId"] = check_id
                 self.primary.setToolTip("Check both talent views in Wizard101. F8 stops the check.")
         elif plan.route == "train":
-            detail = "Train through matching talents."
+            detail = "Training stops on an off-goal talent."
             if plan.egg:
-                detail = f"{plan.egg.parent} × {plan.egg.donor}. " + detail
+                detail = f"{plan.egg.parent} × {plan.egg.donor}"
             if plan.donor:
                 fit = plan.parent.fit
                 options = [name for name, slots in fit.slots if slots] if fit else plan.parent.missing
                 aim = "Aim for " + " or ".join(options) + ". " if 0 < len(options) <= 2 else ""
-                detail = aim
+                detail = aim or detail
                 if pet.socket == "Unknown":
                     detail += " Confirm the hidden socket in regular view."
-            self._step(box, f"Train {pet.name} to {plan.target}", detail + " " + self._retry_note(),
-                       (pet,), plan.backups)
+            self._step(box, f"Train {pet.name} to {plan.target}", detail.strip(), (pet,), plan.backups)
             if not self.error:
+                self.step["retryNote"] = self._retry_note()
                 self.step["preview"] = "Preview only · Equips this pet and stops at Grumpy Gobblers level selection."
                 self.message(self.step["preview"])
                 self.step["trainingId"] = self._training_id(plan)
@@ -658,8 +663,8 @@ class PetLibrary(QWidget):
 
     @staticmethod
     def _retry_note():
-        return (f"On a miss, if the Guide recommends the kiosk and the slot is ready, "
-                f"hatch one perfect match for {HATCH_GOLD:,} gold plus up to {EARLY_HATCH_LIMIT:,} for early hatching.")
+        return (f"A missed talent can trigger one perfect kiosk hatch for {HATCH_GOLD:,} gold, "
+                f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early.")
 
     @staticmethod
     def _pool(box, entry):
@@ -1001,6 +1006,7 @@ class PetLibrary(QWidget):
                                 or type(seen) is not int or abs(time.time() - seen) > 60):
                             raise ValueError("Invalid hatch timer.")
                         self.cooldown = seconds
+                        self.hatch_checked = seen
                         self.hatch_ready = seen + seconds if seconds else 0
                         try:
                             self.timer_path.write_text(str(self.hatch_ready), encoding="ascii")

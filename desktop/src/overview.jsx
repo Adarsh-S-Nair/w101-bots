@@ -2,6 +2,7 @@ import React from 'react'
 import { Emblem } from './emblems'
 import { ChevronRight, Clock3, Play, Zap } from 'lucide-react'
 import { send } from './bridge'
+import { HatchClock, useHatchWait } from './hatch'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
 import { Countdown, Spark, date, nav, pageLabel, prettyTime } from './ui'
 
@@ -201,6 +202,7 @@ function TrainingReminder({ energy }) {
 }
 
 export function OverviewRow({ name, row, energy, index }) {
+  const cooling = useHatchWait(row.hatchTimer)
   const pet = energy.pet
   const allowance = name === 'Pets' && trainingAllowance(energy)
   let actionLabel = row.action
@@ -243,7 +245,11 @@ export function OverviewRow({ name, row, energy, index }) {
           <small aria-description={subtitle}>{subtitle}</small>
         </div>
         {name === 'Pets' ? (
-          <PetProgress row={row} pet={pet} />
+          cooling ? (
+            <HatchClock compact timer={row.hatchTimer} />
+          ) : (
+            <PetProgress row={row} pet={pet} />
+          )
         ) : name === 'Farming' ? (
           <div className="readout">
             <b className="sessionLight">{row.status}</b>

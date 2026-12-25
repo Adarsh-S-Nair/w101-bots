@@ -127,10 +127,12 @@ def pets_state(p):
         state["collection"].append(item)
     if lib.guide:
         state["guide"] = lib.step
+        state["hatchTimer"] = lib.hatch_timer()
         state["searching"] = bool(lib.worker and lib.searching)
         if lib.step.get("eggId") and lib.saved_egg and lib.search_result:
             state["searchResult"] = lib.search_result
-        if lib.search_id and lib.search_id == lib.step.get("partnerId"):
+        if (lib.search_id and lib.search_id == lib.step.get("partnerId")
+                and not (lib.cooldown and lib.search_result and lib.search_result["level"] == "success")):
             state["searchResult"] = lib.search_result
             if (lib.search_result and lib.search_result["level"] != "error"
                     and lib.complete and not lib.canceling and not lib.problem):
@@ -162,6 +164,7 @@ def home_state(w):
                     action=home_action(w, name, result["energy"]))
         if name == "Pets":
             data.update(status=data["status"].lstrip("· "), count=len(w.pets.library.pets),
+                        hatchTimer=w.pets.library.hatch_timer(),
                         route=w.energy.route)
         elif name == "Farming":
             data["session"] = row.session

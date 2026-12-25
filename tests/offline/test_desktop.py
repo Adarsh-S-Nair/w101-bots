@@ -1273,7 +1273,16 @@ class DesktopTests(unittest.TestCase):
                 b'{"complete":true}']
             lib.finished(0)
             save.assert_called_once()
-            self.assertIn("cooldown", lib.step["detail"])
+            from src.desktop import home_state, pets_state
+            guide = pets_state(self.window.pets)
+            self.assertTrue(guide["guide"]["kiosk"])
+            timer = guide["hatchTimer"]
+            self.assertEqual(timer["ready"] - timer["checked"], 13809)
+            self.assertEqual(home_state(self.window)["Pets"]["hatchTimer"], timer)
+            self.assertNotIn("searchResult", guide)
+            with patch("src.launcher_collection.time.time", return_value=lib.hatch_ready):
+                self.assertIsNone(lib.hatch_timer())
+                self.assertEqual(pets_state(self.window.pets)["guide"]["partnerId"], guide["guide"]["partnerId"])
             self.assertIn("Pain-Bringer", lib.result["detail"])
             self.assertEqual(int(lib.timer_path.read_text()), lib.hatch_ready)
 
@@ -1290,6 +1299,7 @@ class DesktopTests(unittest.TestCase):
         step = pets_state(p)["guide"]
         self.assertEqual(step["partnerName"], LEXIE.name)
         self.assertIn("trainingId", step)
+        self.assertIn("45,000 gold", step["retryNote"])
         with patch("src.launcher_collection.QProcess") as process, \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
                 patch("src.launcher_collection.merge_collection") as merge:

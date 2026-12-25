@@ -580,6 +580,14 @@ form.row button {
 .sheet {
   min-width: 0;
 }
+.hatchFocus {
+  text-align: center;
+  margin: 6px 0;
+}
+.hatchFocus h2 {
+  margin: 14px 0 0;
+  font-size: 19px;
+}
 .sheet > p,
 details p {
   line-height: 1.55;
