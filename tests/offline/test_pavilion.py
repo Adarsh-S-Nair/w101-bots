@@ -9,7 +9,7 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation import Destination, MapReference, NavigationGame, Pose, engine, navigate
-from src.navigation.pavilion import DANCE, DANCE_GAME, PAVILION, WEST, dance_prompt
+from src.navigation.pavilion import DANCE, DANCE_GAME, GRUMPY_GOBBLERS, PAVILION, WEST, dance_prompt
 
 
 def stamp(frame, name, x, y):
@@ -167,14 +167,67 @@ class ReusableNavigationTests(unittest.TestCase):
 
 
 class NavigatorTests(unittest.TestCase):
-    def run_route(self, game, prompt=True, report=None, trace=None):
+    def run_route(self, game, prompt=True, report=None, trace=None, destination=DANCE_GAME):
         def arrived(frame):
-            return prompt and not game.opened and math.dist(game.pose.point, DANCE) <= 9
+            return prompt and not game.opened and math.dist(game.pose.point, destination.point) <= 9
 
-        destination = replace(DANCE_GAME, arrived=arrived)
+        destination = replace(destination, arrived=arrived)
         with patch.object(MapReference, "locate", lambda area, frame: game if game.opened else None), \
              patch.object(engine, "spellbook_scale", return_value=1):
             navigate(game, destination, report or (lambda message: None), trace or Mock())
+
+    def test_gobblers_crossing_after_stale_marker_is_not_a_second_stall(self):
+        game = SimulatedGame(Pose(953, 525, 170), speed=54, turn=140)
+        # Replay the last two holds from the failure, then simulate the correction.
+        logged = iter([(.36, Pose(952, 524, 179)), (.329, Pose(915, 528, 178))])
+        walk = engine._walk
+
+        def replay(game, *args, **kwargs):
+            step = next(logged, None)
+            if step is None:
+                return walk(game, *args, **kwargs)
+            seconds, after = step
+            with game.pressed("w"):
+                game.wait(seconds)
+            game.visible = game.pose = after
+            return seconds, False
+
+        legs = []
+        with patch.object(engine, "_walk", replay):
+            self.run_route(game, destination=GRUMPY_GOBBLERS, trace=lambda **step: legs.append(step))
+        walks = [step for step in legs if step["key"] == "w"]
+        self.assertTrue(walks[0]["blocked"])
+        self.assertFalse(walks[1]["blocked"])
+        self.assertEqual(walks[1]["adjustments"][0]["action"], "overshoot")
+        self.assertLess(walks[2]["seconds"], .329)
+        self.assertEqual(game.keys[-1], "m")
+
+    def test_short_gobblers_approach_waits_for_delayed_map_arrow(self):
+        class DelayedArrow(SimulatedGame):
+            lag_until = 0
+
+            def wait(self, seconds):
+                if self.walking:
+                    self.lag_until = self.now + seconds + .95
+                    self.stale = self.walking[1]
+                super().wait(seconds)
+
+            def read(self, frame):
+                return self.stale if self.now < self.lag_until else super().read(frame)
+
+        for speed in (54, 115, 215):
+            with self.subTest(speed=speed):
+                game = DelayedArrow(Pose(915, 528, 180), speed=speed, turn=140)
+                legs = []
+                self.run_route(game, destination=GRUMPY_GOBBLERS, trace=lambda **step: legs.append(step))
+                self.assertFalse(any(step["blocked"] for step in legs))
+                self.assertEqual(game.keys[-1], "m")
+
+    def test_stuck_next_to_gobblers_still_stops(self):
+        game = SimulatedGame(Pose(952, 524, 179), speed=0)
+        with self.assertRaisesRegex(RuntimeError, "No progress"):
+            self.run_route(game, destination=GRUMPY_GOBBLERS)
+        self.assertEqual(game.keys, ["w", "w"])
 
     def test_logged_bend_continues_to_next_waypoint(self):
         path = [(564, 534), WEST, DANCE]

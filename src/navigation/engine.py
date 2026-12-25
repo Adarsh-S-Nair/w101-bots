@@ -10,6 +10,7 @@ from src.utils.garden_reentry import spellbook_scale
 from .vision import MapReference, Point
 
 MAX_WALK = 12.0  # seconds per hold, with live map checks throughout
+ARRIVAL_RADIUS = 9  # map units, still requires the destination's prompt
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ def delta(angle):
     return (angle + 180) % 360 - 180
 
 
-def _pose(game, box, *, moved=False, turned_from=None, target=None):
+def _pose(game, box, *, settle=0, turned_from=None, target=None):
     # A fresh heading already aligned with the path can end a turn early.
     # Otherwise allow the delayed map to catch up and confirm stability.
     if turned_from is not None:
@@ -71,8 +72,8 @@ def _pose(game, box, *, moved=False, turned_from=None, target=None):
                 and abs(delta(_bearing(pose, target) - pose.heading)) <= 10):
             return pose
         game.wait(.23)
-    elif moved:
-        game.wait(.44)
+    elif settle:
+        game.wait(settle)
     previous = None
     for _ in range(6):
         pose = box.read(game.frame())
@@ -275,7 +276,7 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
             report(f"Heading back toward the {name}…")
         target = path[0]
         remaining = math.dist(current.point, target)
-        if target == goal and remaining <= 9:
+        if target == goal and remaining <= ARRIVAL_RADIUS:
             report(f"Checking arrival at the {name}…")
             game.hold("m", .07)
             for _ in range(7):
@@ -301,18 +302,37 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
                                      shortcut=shortcut, adjustments=adjustments)
             target = path[0]
             remaining = math.dist(current.point, target)
-        after = _pose(game, box, moved=True, turned_from=current if key != "w" else None,
+        # Two quick reads can agree on the old marker after a short tap. Give
+        # the map a full refresh before sizing the next move near the goal.
+        settle = 1.1 if target == goal and remaining < 100 else .44
+        after = _pose(game, box, settle=settle, turned_from=current if key != "w" else None,
                       target=target)
-        progress = remaining - math.dist(after.point, target)
-        if key == "w" and progress <= 2 and math.dist(after.point, target) > 17:
-            blocked = True
+        gap = math.dist(after.point, target)
+        progress = remaining - gap
+        reached = target == goal and gap <= ARRIVAL_RADIUS
+        crossed = False
+        if key == "w":
+            # Crossing the destination can leave us just as far away on the
+            # other side. Re-aim from there instead of treating it as a wall.
+            offset, fraction = _projection(target, current.point, after.point)
+            crossed = (target == goal and gap > ARRIVAL_RADIUS and 0 < fraction < 1
+                       and offset <= ARRIVAL_RADIUS)
+            if crossed:
+                blocked = False
+                adjustments.append(dict(action="overshoot", target=target, at=vars(after)))
+            elif progress <= 2 and gap > 17:
+                blocked = True
         trace(area=destination.area.name, destination=name, before=vars(current), target=target, key=key, seconds=round(seconds, 3),
               after=vars(after), adjustments=adjustments, blocked=blocked, route=mode)
         # Learn the rates from this wizard. Never assume the requested motion happened.
         if key == "w":
-            if progress > 5 and not blocked and seconds >= .2:
-                measured = max(30, min(400, math.dist(current.point, after.point) / seconds))
-                speed = measured if speed is None else .6*speed + .4*measured
+            travel = math.dist(current.point, after.point)
+            if crossed or (progress > 5 and not blocked and travel >= 12 and seconds >= .2):
+                measured = max(30, min(400, travel / seconds))
+                if crossed:
+                    speed = max(speed or 0, measured)
+                else:
+                    speed = measured if speed is None else .6*speed + .4*measured
             if progress > 2:
                 rejoining = False
             if blocked and math.dist(after.point, goal) > 25:
@@ -330,7 +350,7 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
                 measured = max(45, min(360, abs(change) / seconds))
                 turn_rate = .6*turn_rate + .4*measured if turned else measured
                 turned = True
-        stalled = stalled + 1 if progress <= 2 else 0
+        stalled = stalled + 1 if progress <= 2 and not (crossed or reached) else 0
         if stalled >= 2:
             raise RuntimeError("No progress on the map. Move clear of obstacles and retry.")
         current = after
