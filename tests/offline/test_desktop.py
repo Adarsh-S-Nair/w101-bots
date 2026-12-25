@@ -1033,6 +1033,53 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
             self.assertNotEqual(lib.step["trainingId"], token)
 
+    def test_retry_after_snack_selection_saves_reward_without_second_debit(self):
+        from src.energy import Energy, Gear
+        from src.launcher_collection import pending_feed
+        from src.pet_collection import merge_collection, load_collection
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        w = self.window
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [LEXIE, B, C])
+        self.command("tab", "Guide")
+        now = int(time.time())
+        w.energy.gear = Gear(regular=261)
+        w.energy.garden_action = "replant"
+        w.energy.due = now
+        w.energy.state = Energy().observe(150, now)
+        choice = "Mega snacks Fancy Yogurt 85 / Captain Canteloupe 86 / Golden Wheat Bread 86 · Selecting Captain Canteloupe"
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            worker = process.return_value
+            token = lib.step["trainingId"]
+            self.command("trainBatch", dict(id=token, runs=1))
+            lines = [dict(progress=f"Skipping once for {LEXIE.name} · 6 energy"),
+                     dict(skip=dict(before=150, cost=6)), dict(progress=choice),
+                     dict(error="Couldn’t read the mega snack quantities.")]
+            worker.canReadLine.side_effect = [True]*len(lines) + [False]
+            worker.readLine.side_effect = [json.dumps(row).encode() for row in lines]
+            lib.finished(1)
+            self.assertEqual(w.energy.state.value, 144)
+            self.assertIsNone(pending_feed(lib.report, C))
+            with patch("src.launcher_collection.time.time", return_value=now+7200):
+                self.assertIsNone(pending_feed(lib.report, LEXIE))
+            self.command("trainBatch", dict(id=token, runs=1))
+            args = worker.start.call_args.args[1]
+            self.assertEqual(json.loads(args[args.index("--pending-feed")+1])["selection"], choice)
+            worker.canReadLine.side_effect = [True]*4 + [False]
+            worker.readLine.side_effect = [
+                b'{"resumedFeed":true}',
+                b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
+                b'{"trainingSummary":"1 run, 0 energy"}', b'{"complete":true}']
+            lib.finished(0)
+            self.assertTrue(lib.batch_complete)
+            self.assertEqual(w.energy.state.value, 144)
+            self.assertEqual(load_collection(lib.path)[0].xp, 55)
+            self.assertIsNone(pending_feed(lib.report, LEXIE))
+
     def test_pending_view_pet_preserves_open_game_and_updates_guide(self):
         self._pending_view_pet(owned=False)
 

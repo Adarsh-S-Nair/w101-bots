@@ -37,6 +37,10 @@ def choose(snacks):
 
 
 def _count(text, field):
+    if not re.fullmatch("[1-9][0-9]{0,2}", text) and cv.countNonZero(field):
+        # A grouped read can turn e.g. 86 into "8&6". Read the badge alone
+        # instead of guessing which characters to discard.
+        text = _text(field)
     if not re.fullmatch("[1-9][0-9]{0,2}", text):
         raise Unreadable("Couldn’t read the mega snack quantities.")
     # OCR can collapse a row of narrow 1s. Count the actual matching glyphs
@@ -94,7 +98,8 @@ class Panel:
         match = re.fullmatch(r"\+\s*([1-9]\d{1,2})", text)
         return int(match[1]) if match else None
 
-    def snacks(self):
+    def snacks(self, *, known=None):
+        """Read counts once per tray. Selecting a card only changes its outline and size."""
         white = cv.inRange(self.image, (185,)*3, (255,)*3)
         cards, fields = [], []
         for x in _SLOTS:
@@ -107,13 +112,20 @@ class Panel:
             border = 687 if hover else 712
             selected = white[border-4:border+5, x-62:x+62].mean(axis=1).max() > 225
             cards.append((name, x, bool(selected)))
+            if known is not None:
+                continue
             cx, cy = (x+84, 931) if hover else (x+66, 913)
             badge = self.image[cy-17:cy+17, cx-23:cx+23]
             if cv.inRange(badge, (0, 190, 180), (170, 255, 255)).mean() < 70:
                 raise Unreadable("Couldn’t see a mega snack count badge.")
             digits = cv.inRange(badge, (0,)*3, (75,)*3)
             fields.append(cv.resize(digits, None, fx=2, fy=2))
-        counts = _lines(fields)
+        if known is not None:
+            if [(name, x) for name, x, _ in cards] != [(s.name, s.x) for s in known]:
+                return ()
+            return tuple(Snack(name, x, s.count, selected)
+                         for (name, x, selected), s in zip(cards, known))
+        counts = _lines(fields, retry=True)
         return tuple(Snack(name, x, _count(n, field), selected)
                      for (name, x, selected), n, field in zip(cards, counts, fields))
 

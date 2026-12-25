@@ -385,7 +385,21 @@ def _panel_stats(panel):
     return _stats(panel.image[43:728, 558:1091])
 
 
-def feed_once(game, pet, report, *, inventory=None):
+def resume_selection(game, pending):
+    """Only recover a paid skip in a client that was already running at the time."""
+    if locate(game.frame(), FEED) is None:
+        return None
+    import psutil
+    try:
+        started = psutil.Process(game.session.pid).create_time()
+    except (psutil.Error, OSError) as exc:
+        raise Unreadable("Couldn’t verify the interrupted training session.") from exc
+    if not started <= pending["paid"] <= time.time():
+        raise Unreadable("Wizard101 changed since the last skip. Check the feeding screen.")
+    return pending["selection"]
+
+
+def feed_once(game, pet, report, *, inventory=None, resume=None):
     def ready_tray(frame):
         # XP counts up from zero on every skip. The stats and tray identify
         # the ready screen even while that unrelated animation is running.
@@ -409,12 +423,19 @@ def feed_once(game, pet, report, *, inventory=None):
         return panel, tray, best
 
     panel, tray, best = _wait_for(game, ready_tray, "Couldn’t find Feed Your Pet.", retry_report=report)
-    if panel.button("feed_pet") or any(s.selected for s in tray):
-        raise Unreadable("A snack was already selected. Check the tray.")
     counts = " / ".join(f"{s.name} {s.count}" for s in tray)
-    report(f"Mega snacks {counts} · Selecting {best.name}")
-    _click(game, panel.point(best.x, 800), best.name)
+    choice = f"Mega snacks {counts} · Selecting {best.name}"
     expected = tuple(replace(s, selected=s == best) for s in tray)
+    if resume:
+        if (choice != resume or tray != expected or not panel.button("feed_pet")
+                or panel.xp() != (pet.xp, pet.xp_max)):
+            raise Unreadable("The selected snack or XP changed. Check the interrupted round.")
+        report(f"Resuming {pet.name}’s paid round · {best.name}")
+    else:
+        if panel.button("feed_pet") or any(s.selected for s in tray):
+            raise Unreadable("A snack was already selected. Check the tray.")
+        report(choice)
+        _click(game, panel.point(best.x, 800), best.name)
 
     def selection(frame):
         current = locate(frame, FEED)
@@ -422,7 +443,7 @@ def feed_once(game, pet, report, *, inventory=None):
         if not button:
             return None
         # A hover enlarges the card. Only the selected card has a white outline.
-        return button if current.snacks() == expected else None
+        return button if current.snacks(known=tray) == expected else None
 
     feed = _wait_for(game, selection, f"Couldn’t confirm {best.name} was selected.", retry_report=report)
     report(f"Feeding {best.name} to {pet.name}…")
@@ -492,23 +513,28 @@ def feed_once(game, pet, report, *, inventory=None):
     return updated, best, reward
 
 
-def train_batch(game, pet, budget, report, charged, verified):
+def train_batch(game, pet, budget, report, charged, verified, *, resume=None):
     """Follow one verified pet until the requested limit, reserve or a new talent."""
     start = pet.xp
     inventory = {}
     for completed in range(budget.runs):
         report(f"{pet.name} · Run {completed+1} of up to {budget.runs}")
-        offer = skip_once(game, pet, budget, report, charged, completed=completed)
-        pet, snack, reward = feed_once(game, pet, report, inventory=inventory)
+        if resume and not completed:
+            pet, snack, reward = feed_once(game, pet, report, inventory=inventory, resume=resume)
+            remaining = budget.runs - 1
+        else:
+            offer = skip_once(game, pet, budget, report, charged, completed=completed)
+            pet, snack, reward = feed_once(game, pet, report, inventory=inventory)
+            remaining = budget.remaining(completed + 1, offer.energy-offer.cost, offer.cap, time.time())
         verified(pet, snack.name)
         report(f"{snack.name} · {pet.experience_label}")
         count = completed + 1
-        remaining = budget.remaining(count, offer.energy-offer.cost, offer.cap, time.time())
         if not remaining or snack.count == 1:
             _click(game, reward.button("finish"), "Finish")
             break
         _click(game, reward.button("again"), "Play Again")
-    return f"{count} run{'s' if count != 1 else ''} · +{pet.xp-start} XP · {count*budget.cost} energy"
+    spent = (count - bool(resume)) * budget.cost
+    return f"{count} run{'s' if count != 1 else ''} · +{pet.xp-start} XP · {spent} energy"
 
 
 def prepare_training(game, target, report, trace):

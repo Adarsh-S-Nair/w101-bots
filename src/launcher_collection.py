@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from src.launcher import ROOT
-from src.activity_timeline import SNACKS, archive_pet, record_task
+from src.activity_timeline import SNACKS, _rows, _stamp, archive_pet, record_task
 from src.launcher_activity import timestamp
 from src.launcher_pet_watch import PetMonitor
 from src.launcher_theme import DARK
@@ -161,6 +161,39 @@ def section(box, title, detail):
     box.addSpacing(5)
     box.addWidget(text(title, "overviewTitle", True))
     box.addWidget(text(detail, "muted", True))
+
+
+def pending_feed(path, pet):
+    """Recognize a recent interruption between selecting a snack and pressing Feed Pet."""
+    rows = list(_rows(path))
+    if not rows or rows[-1].get("event") != "finish" or rows[-1].get("level") != "error":
+        return None
+    for index in range(len(rows)-1, 0, -1):
+        row = rows[index]
+        if row.get("event") != "skip_clicked":
+            continue
+        if rows[index-1].get("message") != f"Skipping once for {pet.name} · {row.get('cost')} energy":
+            return None
+        try:
+            paid = _stamp(row)
+        except (KeyError, TypeError, ValueError, OSError, OverflowError):
+            return None
+        if not 0 <= time.time() - paid < 3600 or row.get("cost") != 2*(AGES[pet.age]+1):
+            return None
+        selection = None
+        for step in rows[index+1:-1]:
+            if step.get("event") == "error":
+                continue
+            message = str(step.get("message", ""))
+            if step.get("event") != "step":
+                return None
+            if message.startswith("Mega snacks ") and " · Selecting " in message:
+                selection = message
+            elif not message.startswith("Rechecking the feeding screen"):
+                return None  # Includes any attempt to click Feed Pet.
+        if selection:
+            return dict(paid=paid, selection=selection)
+        return None
 
 
 class PetLibrary(QWidget):
@@ -811,6 +844,7 @@ class PetLibrary(QWidget):
         self.problem = ""
         self.stop_reason = ""
         self.complete = False
+        self.pending_feed = pending_feed(self.report, self.trainee) if batch and not garden_session else None
         self.record("start", collection=len(self.pets))
         args = ["--start-game"]
         if train:
@@ -819,6 +853,8 @@ class PetLibrary(QWidget):
                 args.extend(("--handoff-client" if after_hatch else "--garden-client", str(garden_session.pid)))
             if budget:
                 args.extend(("--budget", json.dumps(asdict(budget))))
+            if self.pending_feed:
+                args.extend(("--pending-feed", json.dumps(self.pending_feed)))
             if skip_once or batch:
                 args.append("--batch" if batch else "--skip-once")
                 if self.quit_after_batch:
@@ -980,6 +1016,13 @@ class PetLibrary(QWidget):
                     self.record("talent_preview", preview=self.reveal_preview)
                 if self.talent_check and line.get("revealFrames") in (1, 2, 3):
                     self.reveal_frames = line["revealFrames"]
+                if self.training and line.get("resumedFeed") is True:
+                    if not self.pending_feed or not self.batch_limit or self.skips or self.feeds:
+                        raise ValueError("Unexpected resumed feed.")
+                    # This round counts toward the requested runs, but the last
+                    # training attempt already debited the skip from the orb.
+                    self.skips = 1
+                    self.record("feed_resumed", run=1)
                 if self.training and self.skip_cost and "skip" in line:
                     skip = line["skip"]
                     before = skip.get("before")

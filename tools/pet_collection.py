@@ -148,6 +148,7 @@ def main():
     parser.add_argument("--garden-client", "--handoff-client", type=int,
                         help="Require the same client as the preceding task")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
+    parser.add_argument("--pending-feed", help="Check the previous interrupted snack selection")
     paid = parser.add_mutually_exclusive_group()
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
     paid.add_argument("--batch", action="store_true", help="Skip and feed within the Guide allowance")
@@ -161,6 +162,8 @@ def main():
         parser.error("--train requires --live and --launcher")
     if args.budget and not args.train:
         parser.error("--budget requires --train")
+    if args.pending_feed and not args.batch:
+        parser.error("--pending-feed requires --batch")
     if (args.skip_once or args.batch) and not args.budget:
         parser.error("Paid training requires --train and --budget")
     if args.check_talents is not None and not (args.live and args.launcher):
@@ -245,7 +248,7 @@ def main():
             import cv2
             from src.energy import TrainingBudget
             from src.utils.pet_training import (TalentCheck, TrainingGame, capture_reveal, enter_gobblers, prepare_training,
-                                                preview_batch, saved_target, skip_once, train_batch,
+                                                preview_batch, resume_selection, saved_target, skip_once, train_batch,
                                                 verify_level_up)
             cv2.setNumThreads(2)
             budget = TrainingBudget(**json.loads(args.budget)) if args.budget else None
@@ -261,11 +264,17 @@ def main():
             expected = client if args.garden_client is not None else started
             if expected is not None and game.session != expected:
                 raise RuntimeError("Wizard101 session changed before training.")
-            preparing = True
-            pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
-            preparing = False
+            resume = resume_selection(game, json.loads(args.pending_feed)) if args.pending_feed else None
+            if resume:
+                pet = target
+                emit(resumedFeed=True)
+            else:
+                preparing = True
+                pet = prepare_training(game, target, report, trace=lambda **step: emit(movement=step))
+                preparing = False
             verified_runs = 0
-            spent = balance = 0
+            spent = 0
+            balance = budget.available if resume else 0
 
             def charged(before, cost):
                 nonlocal spent, balance
@@ -285,9 +294,11 @@ def main():
                 while True:
                     start = verified_runs
                     try:
-                        summary = train_batch(game, pet, budget, report, charged, verified)
+                        summary = train_batch(game, pet, budget, report, charged, verified,
+                                              **({"resume": resume} if resume else {}))
                         break
                     except TalentCheck as check:
+                        resume = None
                         emit(talentCheck=True)
                         report(f"{pet.name} may have leveled up. Saving the reveal…")
                         count = 0
