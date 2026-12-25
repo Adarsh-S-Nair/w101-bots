@@ -241,8 +241,10 @@ the original budget. An unverified level-up, a failed
 step or a stop request ends the queue. Use **F8** on the PC or
 **Stop** on the phone. Review the game before starting another run.
 
-Each gem on Home represents one trivia quiz. Gardening fills a vine as the
-last scan's estimated progress toward Elder advances. PvE shows the game
+Each gem on Home represents one trivia quiz. The Gardening vine fills with
+estimated progress toward Elder. Its marker shows the stage from the latest
+scan, even if the estimate reaches 100% before the next visit. The Gardening
+timer shows the stage from whichever scan you're viewing. PvE shows the game
 session and selected run mode. When the Guide recommends training, Pets shows
 the current XP bar for the next age. Other steps show the recommended action.
 

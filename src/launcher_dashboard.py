@@ -38,6 +38,7 @@ class Dashboard(QWidget):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(0)
         self.rows = {}
+        self.garden_stage = None
         for name in ("Trivia", "Gardening", "Farming", "Pets"):
             if self.rows:
                 divider(box)
@@ -101,6 +102,7 @@ class Dashboard(QWidget):
 
     def refresh_garden(self, reading, schedule, scan_missed, now):
         tile = self.rows["Gardening"]
+        self.garden_stage = reading.stage if reading else None
         due = schedule.due or next_visit(reading)
         problem = ""
         if schedule.reason == "storage":

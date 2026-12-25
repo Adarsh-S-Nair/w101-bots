@@ -3,6 +3,7 @@ import { Emblem } from './emblems'
 import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
 import { HatchClock, useHatchWait } from './hatch'
+import { GardenArt } from './garden-art'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
 import { Countdown, Spark, date, nav, pageLabel, prettyTime } from './ui'
 
@@ -94,7 +95,8 @@ export function QuizGems({ row }) {
   )
 }
 
-export function Growth({ fraction }) {
+export function Growth({ fraction, stage }) {
+  const progress = Math.max(0, Math.min(1, fraction || 0)) * 100 + '%'
   const vine = (
     <svg viewBox="0 0 172 22" fill="currentColor" aria-hidden="true">
       <path
@@ -117,9 +119,10 @@ export function Growth({ fraction }) {
     </svg>
   )
   return (
-    <div className="growth" aria-hidden="true">
+    <div className="growth" aria-hidden="true" style={{ '--progress': progress }}>
       {vine}
-      <div style={{ clipPath: `inset(0 ${100 - fraction * 100}% 0 0)` }}>{vine}</div>
+      <div>{vine}</div>
+      <GardenArt compact stage={stage} />
     </div>
   )
 }
@@ -160,7 +163,7 @@ function Schedule({ name, row, energy }) {
         .filter(Boolean)
         .join(' · ')}
     >
-      {quiz ? <QuizGems row={row} /> : <Growth fraction={row.fraction} />}
+      {quiz ? <QuizGems row={row} /> : <Growth stage={row.stage} fraction={row.fraction} />}
       <small className={row.tone}>
         <span className="visitLabel">
           {row.deadline ? (

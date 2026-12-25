@@ -179,6 +179,8 @@ def home_state(w):
         elif name == "Trivia":
             data["segments"] = row.meter.segments
             data["streak"] = daily_streak()
+        elif name == "Gardening":
+            data["stage"] = w.dashboard.garden_stage
         if name != "Pets":
             data["note"] = row.note.text()
         if row.meter:

@@ -1974,6 +1974,17 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(lib.step, step)
         self.assertIsNone(lib.worker)
 
+    def test_home_plant_uses_last_observed_stage_even_when_estimate_expires(self):
+        from src.garden_status import PlantReading
+
+        now = int(time.time())
+        for stage in ("Seedling", "Young", "Mature", "Elder", None):
+            records = [PlantReading(now - 7*86400, stage=stage, progress=95)] if stage else []
+            with self.subTest(stage=stage), patch("launcher.readings", return_value=records):
+                self.window.select("Home")
+                tile = self.bridge.snapshot()["home"]["Gardening"]
+                self.assertEqual(tile["stage"], stage)
+
     def test_gardening_and_home_share_forecast_and_skip_old_readings(self):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
@@ -1994,6 +2005,9 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(visit[key], home[key])
             self.command("reading", 1)
             self.assertNotIn("energy", self.bridge.snapshot()["garden"])
+            self.assertEqual(self.bridge.snapshot()["garden"]["reading"]["stage"], "Young")
+            self.window.select("Home")
+            self.assertEqual(self.bridge.snapshot()["home"]["Gardening"]["stage"], "Mature")
 
     def test_home_and_gardening_share_mature_care_and_replant_deadlines(self):
         from src.energy import Energy, Gear

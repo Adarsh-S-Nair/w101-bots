@@ -280,8 +280,9 @@
 .growth {
   position: relative;
   color: var(--track);
+  --marker-size: 40px;
 }
-.growth svg {
+.growth svg:not(.gardenMarker) {
   width: 100%;
   display: block;
 }
@@ -289,7 +290,20 @@
   position: absolute;
   inset: 0;
   color: var(--leaf);
+  clip-path: inset(0 calc(100% - var(--progress)) 0 0);
   transition: clip-path 0.55s var(--ease);
+}
+.growth .gardenMarker {
+  position: absolute;
+  width: var(--marker-size);
+  bottom: -1px;
+  left: clamp(0px, calc(var(--progress) - var(--marker-size) / 2), 100% - var(--marker-size));
+  transition: left 0.55s var(--ease);
+  filter: drop-shadow(0 1px 2px #14110bd9);
+}
+.phone .growth {
+  --marker-size: 32px;
+  min-height: 18px;
 }
 .growth .leafLight {
   fill: #ffffff30;

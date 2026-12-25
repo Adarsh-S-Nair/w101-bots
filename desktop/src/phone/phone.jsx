@@ -179,7 +179,8 @@ function Pair({ pair, connecting, error }) {
 }
 function Readout({ bot, d }) {
   const pet = d.energy.pet
-  if (bot === 'Gardening' && d.garden.plant) return <Growth fraction={d.garden.progress} />
+  if (bot === 'Gardening' && d.garden.plant)
+    return <Growth stage={d.garden.plant.stage} fraction={d.garden.progress} />
   if (bot === 'Trivia' && d.trivia?.total)
     return <QuizGems row={{ fraction: d.trivia.done / d.trivia.total, segments: d.trivia.total }} />
   if (bot === 'Pets' && pet?.total)
@@ -405,7 +406,11 @@ function Garden({ d, ask, locked }) {
   return (
     <>
       <div className="gardenHero">
-        <GardenArt stage={p?.stage} percent={100 * g.progress} needsCare={g.urgent} />
+        <GardenArt
+          stage={p?.stage}
+          percent={p ? 100 * g.progress : null}
+          needsCare={g.urgent && p?.stage !== 'Elder'}
+        />
         <div>
           <div className="label">Couch Potatoes</div>
           <h2>{p?.stage || 'No scan'}</h2>

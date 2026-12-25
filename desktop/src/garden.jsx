@@ -56,13 +56,14 @@ function GardenHeader({ g }) {
 function Plant({ g }) {
   const Status = g.tone === 'success' ? CircleCheck : CircleAlert
   const progress = g.percent == null ? undefined : Math.floor(g.percent) + '% to Elder'
+  const description = ['Couch Potatoes', g.stage, progress].filter(Boolean).join(' · ')
   return (
     <div className="gardenPortrait">
-      <div role="img" aria-label={progress || 'Couch Potatoes'} aria-description={progress}>
+      <div role="img" aria-label={description} aria-description={progress}>
         <GardenArt
           stage={g.reading?.stage}
           percent={g.percent}
-          needsCare={g.tone === 'warning' || !!g.reading?.condition}
+          needsCare={g.tone === 'warning' || ['Wilting', 'Dead'].includes(g.reading?.condition)}
         />
       </div>
       <div className="grow">
