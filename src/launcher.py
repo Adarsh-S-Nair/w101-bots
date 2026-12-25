@@ -8,7 +8,8 @@ import threading
 
 ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "data" / "launcher.json"
-MODES = {"Full workflow": [], "Already in game": ["--custom-only"],
+# Both farming modes now resume a running client and can recover a closed game.
+MODES = {"Full workflow": [], "Already in game": [],
          "Game startup only": ["--core-only"]}
 OPTIONS = {"farming": tuple(MODES),
            "theme": ("Dark", "Light", "System")}

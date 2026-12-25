@@ -227,7 +227,7 @@ class CompanionTests(TempPairing):
 
     def test_phone_kiosk_requires_current_pair_and_price_before_search(self):
         from tests.offline.test_pet_strategy import LEXIE, B, C
-        self.game.return_value = Mock(kind="client")
+        self.game.return_value = Mock(kind="closed")
         self.w.select("Pets")
         self.w.pets.switch("Goal")
         self.w.pets.save_current()
@@ -248,6 +248,7 @@ class CompanionTests(TempPairing):
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertEqual(json.loads(args[args.index("--partner")+1])["hatchGold"], 45000)
+            self.assertIn("--start-game", args)
             worker.canReadLine.side_effect = [True, False]
             worker.readLine.return_value = b'{"search":{"hatch":"confirming","gold":45000}}'
             lib.finished(1)
@@ -257,7 +258,7 @@ class CompanionTests(TempPairing):
         import time
         from src.pet_eggs import Egg, save_egg
         from tests.offline.test_pet_strategy import EPIC_LEXIE
-        self.game.return_value = Mock(kind="client")
+        self.game.return_value = Mock(kind="closed")
         self.w.select("Pets")
         self.w.pets.switch("Goal")
         self.w.pets.save_current()
@@ -282,6 +283,7 @@ class CompanionTests(TempPairing):
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertNotIn("--partner", args)
+            self.assertIn("--start-game", args)
             self.assertEqual(json.loads(args[args.index("--egg")+1])["name"], egg.name)
             worker.canReadLine.return_value = False
             lib.finished(1)

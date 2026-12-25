@@ -169,8 +169,7 @@ class BotTile(QPushButton):
     def session_changed(self, state, mode):
         self.session = state
         title, tone, hint = {
-            "closed": ("Game closed", "muted", "Open the game first" if mode == "Already in game"
-                       else "Will open Wizard101"),
+            "closed": ("Game closed", "muted", "Will open Wizard101"),
             "launcher": ("Launcher open", "active", "Sign-in screen"),
             "client": ("Game open", "success", "Keep the game in front"),
             "multiple": ("Multiple windows", "warning", "Leave one game open"),

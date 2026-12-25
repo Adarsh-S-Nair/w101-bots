@@ -119,10 +119,11 @@ export function Wallet({ saved }) {
 }
 
 export function HomeBanner({ energy, open, queue, run, locked }) {
-  const { garden, runs, trivia, stage, message } = queue || {}
+  const { garden, runs, petStep, trivia, stage, message } = queue || {}
   const steps = [
     garden && 'Gardening',
     (runs > 0 || (garden && energy.enabled && energy.pet)) && 'Pet training',
+    petStep?.label,
     trivia && 'Trivia',
   ].filter(Boolean)
   const description = steps.join(' → ')
@@ -152,7 +153,9 @@ export function HomeBanner({ energy, open, queue, run, locked }) {
           className="runAll"
           disabled={locked || !!stage || !steps.length}
           onClick={() => run(description)}
-          aria-description={description}
+          aria-description={
+            petStep ? description + ' · ' + petStep.name + '. ' + petStep.hint : description
+          }
         >
           <Play size={14} fill="currentColor" aria-hidden="true" />
           Play All

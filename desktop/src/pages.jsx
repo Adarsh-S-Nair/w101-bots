@@ -47,7 +47,7 @@ function Home({ home }) {
         energy={home.energy}
         open={() => showEnergy(true)}
         queue={home.playAll}
-        run={() => send('playAll')}
+        run={() => send('playAll', home.playAll?.petStep?.id)}
       />
       <div className="overview">
         {['Gardening', 'Pets', 'Trivia', 'Farming']
@@ -206,6 +206,7 @@ function Farm({ data }) {
         <p>{data.hint}</p>
         <Log data={data} />
       </div>
+      <Launch data={data} hint={data.hint} />
     </>
   )
 }

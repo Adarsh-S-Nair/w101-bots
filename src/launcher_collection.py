@@ -272,6 +272,9 @@ class PetLibrary(QWidget):
             self.parentWidget().switch("Guide")
         elif self.guide and not self.goal:
             self.parentWidget().switch("Goal")
+        elif self.guide and not self.pets and not self.error:
+            self.parentWidget().switch("Collection")
+            self.start()
         elif self.guide and self.step.get("eggId"):
             self.start(egg_id=self.step["eggId"])
         elif self.guide and self.step.get("checkId"):
@@ -511,14 +514,17 @@ class PetLibrary(QWidget):
         # Bind the rendered action to the specific goal, pet reading and destination age.
         return sha256(repr((self.goal, plan.parent.pet, plan.target)).encode()).hexdigest()
 
-    def _check_id(self, plan):
+    def _check_id(self, plan, goal=None):
         if (not self.error and plan and plan.route == "verify" and plan.parent
                 and plan.parent.pet.key in self.talent_checks):
-            return sha256(repr(("check", self.goal, plan.parent.pet)).encode()).hexdigest()
+            return sha256(repr(("check", goal or self.goal, plan.parent.pet)).encode()).hexdigest()
+
+    def cooling_down(self):
+        now = time.time()
+        return now < self.hatch_ready < now + 7*86400
 
     def hatch_timer(self, rate):
-        now = time.time()
-        if now < self.hatch_ready < now + 7*86400:
+        if self.cooling_down():
             # Use the Member / Standard regeneration setting for the dial scale.
             # The game slot reading always determines the actual deadline.
             return dict(ready=self.hatch_ready, hours=12 if rate == 450 else 24)
@@ -539,14 +545,15 @@ class PetLibrary(QWidget):
         return dict(eggId=token, name=egg.name, parent=egg.parent, donor=egg.donor,
                     limit=0 if verify else EARLY_HATCH_LIMIT)
 
-    def _partner_id(self, plan):
+    def _partner_id(self, plan, goal=None):
+        goal = goal or self.goal
         if (not plan or plan.egg or plan.route not in ("train", "keep", "kiosk", "pair") or self.error
-                or self.goal not in getattr(self.parentWidget(), "builds", ())):
+                or goal not in getattr(self.parentWidget(), "builds", ())):
             return None
         parent = plan.parent.pet
-        body = search_body(self.goal, parent, self.family.donors(self.goal))
+        body = search_body(goal, parent, self.family.donors(goal))
         if body:
-            return sha256(repr((self.goal, parent, body)).encode()).hexdigest()
+            return sha256(repr((goal, parent, body, HATCH_GOLD, EARLY_HATCH_LIMIT)).encode()).hexdigest()
 
     def _guide(self, box):
         goal = self.goal
@@ -556,7 +563,8 @@ class PetLibrary(QWidget):
             self._step(box, "Choose a goal", "Select a body and five talents to get started.")
             return
         if not self.pets:
-            self._step(box, "Scan your pets", "Open Collection to scan your Pets menu.")
+            self.primary.setText("Scan collection")
+            self._step(box, "Scan your pets", "Open Wizard101 and read your pet collection.")
             return
         if self.family_error:
             self._step(box, "Check your family tree", self.family_error)
@@ -738,7 +746,8 @@ class PetLibrary(QWidget):
             self.batch_goal = self.goal
             self.check_initial = detect_game().kind
         elif search:
-            if train or not self.guide or self.step.get("partnerId") != partner_id:
+            if (train or not self.guide or self.step.get("partnerId") != partner_id
+                    or self.cooling_down()):
                 return
             plan = self.breeding_plan()
             if self._partner_id(plan) != partner_id:
@@ -795,9 +804,9 @@ class PetLibrary(QWidget):
         self.stop_reason = ""
         self.complete = False
         self.record("start", collection=len(self.pets))
-        args = []
+        args = ["--start-game"]
         if train:
-            args.extend(("--train", json.dumps(asdict(self.trainee)), "--start-game"))
+            args.extend(("--train", json.dumps(asdict(self.trainee))))
             if garden_session:
                 args.extend(("--garden-client", str(garden_session.pid)))
             if budget:
@@ -809,8 +818,6 @@ class PetLibrary(QWidget):
                 self.record("batch_requested" if batch else "skip_requested", **asdict(budget))
         elif self.check_target:
             args.extend(("--check-talents", json.dumps(asdict(self.check_target))))
-            if self.check_initial in ("closed", "launcher"):
-                args.append("--start-game")
         elif search:
             args.extend(("--partner", json.dumps(request)))
         elif self.egg_target:
@@ -999,7 +1006,7 @@ class PetLibrary(QWidget):
                     if "nextRuns" in line:
                         self._review_level(previous, line["nextRuns"])
                 if self.searching and "search" in line:
-                    if self.following_level and "cooldown" in line["search"]:
+                    if "cooldown" in line["search"]:
                         seconds = line["search"]["cooldown"]
                         seen = line["search"].get("checkedAt")
                         if (type(seconds) is not int or not 0 <= seconds < 7*86400
@@ -1057,7 +1064,7 @@ class PetLibrary(QWidget):
         self.primary.setEnabled(True)
         if self.canceling or self.problem == "Search stopped.":
             level, title, detail = "warning", "Search stopped", self.stop_reason or "Search canceled."
-        elif self.following_level and self.cooldown and self.complete and not code and not self.problem:
+        elif self.cooldown and self.complete and not code and not self.problem:
             ready = time.strftime("%a %I:%M %p", time.localtime(self.hatch_ready))
             level, title = "success", "Hatching on cooldown"
             detail = f"Try Find Partner around {ready}. No gold spent."

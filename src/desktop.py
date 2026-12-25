@@ -14,7 +14,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from src.launcher import OPTIONS, ROOT
 from src.activity_timeline import load_timeline, preview_path
 from src.energy import TrainingBudget, garden_action
-from src.play_all import plan as play_plan, training_runs
+from src.play_all import pet_step, plan as play_plan, start_pet_step, training_runs
 from src.launcher_pets import STAT_ICONS
 from src.launcher_theme import LIGHT
 from src.pet_builds import ATTRIBUTES, BODIES, MAX_CAPS, RULES, bonuses, summary
@@ -149,7 +149,11 @@ def home_action(w, name, energy):
             return "Resume" if w.recent.completed else "Run Trivia"
     elif name == "Gardening":
         return w.dashboard.garden_action
+    elif name == "Farming":
+        return "Launch PvE · " + w.settings["farming"]
     elif name == "Pets":
+        if not w.pets.library.pets and not w.pets.library.error:
+            return "Scan collection"
         if training_runs(w, energy):
             return "Train…"
     return None
@@ -167,6 +171,9 @@ def home_state(w):
             data.update(status=data["status"].lstrip("· "), count=len(w.pets.library.pets),
                         hatchTimer=w.pets.library.hatch_timer(result["energy"]["rate"]),
                         route=w.energy.route)
+            step = result["playAll"]["petStep"]
+            if step:
+                data.update(step=step, action=step["label"])
         elif name == "Farming":
             data["session"] = row.session
         elif name == "Trivia":
@@ -326,16 +333,25 @@ class Bridge(QObject):
             elif w.bot == "home" and action == "playAll":
                 self.history = None
                 w.overlay.leave()
-                w.play_all.start()
-            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Pets"):
+                w.play_all.start(arg)
+            elif w.bot == "home" and action == "quickPet" and isinstance(arg, str):
+                w.refresh_overview()
+                step = pet_step(w)
+                if step and step["id"] == arg:
+                    self.history = None
+                    start_pet_step(w, step)
+            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Pets", "Farming"):
                 w.refresh_overview()
                 w.refresh_game()
                 if not home_action(w, arg, w.energy.snapshot()):
                     return
                 self.history = None
-                self.offer_training = arg == "Pets"
+                self.offer_training = arg == "Pets" and bool(w.pets.library.pets)
                 w.select(arg)
-                if arg != "Pets" and w.bot == arg.lower():
+                if arg == "Pets" and not self.offer_training and w.bot == "pets":
+                    w.pets.switch("Collection")
+                    w.pets.library.start()
+                elif arg != "Pets" and w.bot == arg.lower():
                     w.toggle_run()
             elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets", "Gear"):
                 self.history = None

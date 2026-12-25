@@ -218,10 +218,23 @@ function RunPicker({ n, limit, set }) {
   )
 }
 
+function launchFarm(d, ask) {
+  ask(
+    'farming',
+    null,
+    'Launch PvE?',
+    d.mode === 'Game startup only'
+      ? 'Open Wizard101 and enter the world.'
+      : 'Open or resume Wizard101 and farm until stopped.',
+  )
+}
+
 function Home({ d, go, ask, locked }) {
   const limit = trainingLimit(d)
   const { garden: g, trivia: q, energy: e, pets: p } = d
   const cooling = useHatchWait(p.hatchTimer)
+  const step = d.playAll?.petStep
+  const scan = !p.collection.length && !step
   const train = e.pet,
     latest = d.timeline[0]
   const bots = [
@@ -242,14 +255,26 @@ function Home({ d, go, ask, locked }) {
     ],
     [
       'Pets',
-      'Pet training',
-      train?.name || p.name || p.collection.length + ' pets',
-      limit
-        ? limit + (limit === 1 ? ' run ready' : ' runs ready')
-        : train?.runsNow === 0
-          ? '0 runs ready'
-          : 'Open guide',
-      limit ? () => chooseTraining(d, ask, limit) : null,
+      'Pets',
+      cooling && step
+        ? step.label + ' · ' + step.name
+        : step?.name || train?.name || p.name || p.collection.length + ' pets',
+      scan
+        ? 'Scan collection'
+        : step
+          ? step.label
+          : limit
+            ? limit + (limit === 1 ? ' run ready' : ' runs ready')
+            : train?.runsNow === 0
+              ? '0 runs ready'
+              : 'Open guide',
+      scan
+        ? () => ask('scan', null, 'Scan pets?', 'Open or resume Wizard101 and read your pet collection.')
+        : step
+          ? () => ask('petStep', step.id, step.label + ' · ' + step.name + '?', step.hint)
+          : limit
+            ? () => chooseTraining(d, ask, limit)
+            : null,
     ],
     [
       'Trivia',
@@ -258,7 +283,7 @@ function Home({ d, go, ask, locked }) {
       q?.reset ? 'Reset in ' + wait(q.reset) : 'Daily rewards',
       q && !q.reset ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.') : null,
     ],
-    ['Farming', 'PvE', d.mode, gameLabel[d.game], null],
+    ['Farming', 'PvE', d.mode, gameLabel[d.game], () => launchFarm(d, ask)],
   ]
   return (
     <>
@@ -270,7 +295,7 @@ function Home({ d, go, ask, locked }) {
         run={(order) =>
           ask(
             'playAll',
-            null,
+            step?.id ?? null,
             'Play All?',
             order +
               '. ' +
@@ -288,6 +313,7 @@ function Home({ d, go, ask, locked }) {
                     d.playAll.runs +
                     (d.playAll.runs === 1 ? ' run.' : ' runs.'),
                 d.playAll.runs > 0 && p.retryNote,
+                step && step.name + '. ' + step.hint,
                 d.playAll.trivia && 'Trivia opens Chrome on your PC.',
               ]
                 .filter(Boolean)
@@ -491,7 +517,7 @@ function Pets({ d, ask, locked }) {
         )}
         {p.egg && (
           <Run
-            disabled={locked || d.game !== 'client'}
+            disabled={locked}
             onClick={() =>
               ask(
                 'hatchEgg',
@@ -587,7 +613,7 @@ function Pets({ d, ask, locked }) {
       {!cooling && p.partner && p.hatchGold && (
         <button
           className="quiet"
-          disabled={locked || d.game !== 'client'}
+          disabled={locked}
           onClick={() =>
             ask(
               'kiosk',
@@ -629,9 +655,9 @@ function Pets({ d, ask, locked }) {
         />
         <button
           className="quiet"
-          disabled={locked || d.game !== 'client'}
+          disabled={locked}
           onClick={() =>
-            ask('scan', null, 'Scan pets?', 'The Pets menu needs to be available in Wizard101.')
+            ask('scan', null, 'Scan pets?', 'Open or resume Wizard101 and read your pet collection.')
           }
         >
           <RefreshCw size={16} /> Scan collection
@@ -1039,6 +1065,9 @@ function Screen({ page, ...props }) {
             disabled={locked}
           />
           <Row label="Wizard101">{gameLabel[d.game]}</Row>
+          <Run disabled={locked} onClick={() => launchFarm(d, ask)}>
+            Launch PvE
+          </Run>
         </Sheet>
       </>
     )

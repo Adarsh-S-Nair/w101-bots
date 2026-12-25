@@ -1962,7 +1962,8 @@ class WindowTests(unittest.TestCase):
             self.assertNotIn("--retry-completed", self.start_process.call_args.args[0])
             w.select("Farming")
             self.assertTrue(w.countdown.isHidden())
-            self.assertTrue(w.action.isHidden())
+            self.assertTrue(w.action.isVisible())
+            self.assertEqual(w.action.text(), "Launch PvE")
             w.select("Trivia")
             clock.return_value += 1
             w.update_reset()

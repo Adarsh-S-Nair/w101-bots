@@ -49,7 +49,7 @@ BOTS = {"Trivia": "Answer quizzes in Chrome.",
 SECTIONS = ("Home", *BOTS, "Gear")
 HELP = {
     "Full workflow": "Open the game, sign in and run the bot.",
-    "Already in game": "Keep the game window in front.",
+    "Already in game": "Reuse your wizard or sign in if the game is closed.",
     "Game startup only": "Open the game and sign in without running bot tasks.",
 }
 GARDEN_STATUS = {
@@ -590,6 +590,11 @@ class Launcher(QWidget):
             self.companion.notify("Pet task complete." if result["level"] == "success" else "Check your pet task.")
         if self.play_all.stage == "training" and self.play_all.trained(result["level"] == "success", exited):
             return
+        if self.play_all.stage == "pets":
+            if result["level"] != "success" or self.play_all.cancelled:
+                self.play_all.end("Play All stopped at Pets.")
+            elif self.play_all.last():
+                return
         if minimize:
             self.showMinimized()
         else:
@@ -740,7 +745,7 @@ class Launcher(QWidget):
             self.show_missed_run()
 
         self.countdown.hide()
-        self.action.setVisible(self.bot != "farming")
+        self.action.show()
         if trivia:
             self.refresh_history(preserve_run)
         self.fit_window()

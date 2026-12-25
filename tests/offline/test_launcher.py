@@ -52,7 +52,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(bot_command("gardening", stale), garden)
         base = bot_command("farming", "Full workflow")
         self.assertEqual(base[-2:], ["--type", "farming"])
-        self.assertEqual(bot_command("farming", "Already in game"), base + ["--custom-only"])
+        self.assertEqual(bot_command("farming", "Already in game"), base)
         self.assertEqual(bot_command("farming", "Game startup only"), base + ["--core-only"])
 
     def test_only_known_settings_persist(self):

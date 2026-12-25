@@ -155,10 +155,17 @@ const actions = {
 }
 
 function PetProgress({ row, pet }) {
+  if (row.step)
+    return (
+      <div className="readout" aria-description={row.step.hint}>
+        <b>{row.step.label}</b>
+        <small>{row.step.name}</small>
+      </div>
+    )
   if (!pet)
     return (
       <div className="readout">
-        <b>{actions[row.route] || 'View collection'}</b>
+        <b>{row.action || actions[row.route] || 'View collection'}</b>
         <small>{row.count} in collection</small>
       </div>
     )
@@ -226,8 +233,10 @@ export function OverviewRow({ name, row, energy, index }) {
   if (name === 'Gardening') actionLabel = 'Check garden now'
   if (name === 'Trivia' && row.action === 'Resume') actionLabel = 'Resume Trivia'
   if (name === 'Pets' && pet) actionLabel = `Choose training runs for ${pet.name}`
+  if (row.step) actionLabel = `${row.step.label} · ${row.step.name}. ${row.step.hint}`
   let subtitle = [row.value, row.status].filter(Boolean).join(' · ')
   if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = row.value
+  if (cooling && row.step) subtitle = `${row.step.label} · ${row.step.name}`
   if (name === 'Pets' && pet) {
     const eta = pet.milestones?.[pet.nextStage]
     subtitle = `Train ${pet.name} toward ${pet.target}`
@@ -281,7 +290,7 @@ export function OverviewRow({ name, row, energy, index }) {
           className="primary quickRun"
           aria-label={actionLabel}
           data-tip={actionLabel}
-          onClick={() => send('quickRun', name)}
+          onClick={() => (row.step ? send('quickPet', row.step.id) : send('quickRun', name))}
         >
           <Play size={14} fill="currentColor" aria-hidden="true" />
         </button>

@@ -703,7 +703,7 @@ class DesktopTests(unittest.TestCase):
         w.select("Home")
         home = self.bridge.snapshot()["home"]
         self.assertEqual(home["Trivia"]["action"], "Run Trivia")
-        self.assertIsNone(home["Farming"]["action"])
+        self.assertIn("PvE", home["Farming"]["action"])
         now = time.time()
         fresh = PlantReading(now, stage="Young", progress=1,
                              needs=("None currently",), pests="None currently")
@@ -716,11 +716,17 @@ class DesktopTests(unittest.TestCase):
                 self.assertIsNone(home["Gardening"]["action"])
                 self.assertIsNone(home["Trivia"]["action"])
             w.settings["farming"] = "Already in game"
-            self.command("quickRun", "Farming")
             start.assert_not_called()
+            self.command("quickRun", "Farming")
+            start.assert_called_once_with()
+            self.assertEqual(w.bot, "farming")
+            start.reset_mock()
+            self.command("select", "Home")
             w.settings["farming"] = "Full workflow"
             self.command("quickRun", "Farming")
-            start.assert_not_called()
+            start.assert_called_once_with()
+            start.reset_mock()
+            self.command("select", "Home")
             self.command("quickRun", "Trivia")
             self.assertEqual(w.bot, "trivia")
             start.assert_called_once_with()
@@ -761,6 +767,19 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(self.window.bot, "pets")
             self.command("scanStop")
             stop.assert_called_once()
+
+    def test_first_collection_scan_from_home_requests_game_start(self):
+        self.command("select", "Home")
+        self.assertEqual(self.bridge.snapshot()["home"]["Pets"]["action"], "Scan collection")
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            self.command("quickRun", "Pets")
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertIn("--start-game", args)
+            self.assertNotIn("--partner", args)
+            worker.canReadLine.return_value = False
+            self.window.pets.library.finished(1)
 
     def test_passive_updates_keep_selection_and_respect_scan_and_switch(self):
         from dataclasses import replace
@@ -1054,7 +1073,7 @@ class DesktopTests(unittest.TestCase):
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertIn("--check-talents", args)
-            self.assertEqual("--start-game" in args, owned)
+            self.assertIn("--start-game", args)
             self.assertNotIn("--train", args)
             self.assertEqual(json.loads(args[args.index("--check-talents")+1])["name"], EPIC.name)
             worker.canReadLine.side_effect = [True, True, False]
@@ -1209,10 +1228,14 @@ class DesktopTests(unittest.TestCase):
             self.assertNotIn("partnerId", lib.step)
             self.assertEqual(lib.breeding_plan(project=lib.goal).route, "egg")
             token = lib.step["eggId"]
+            self.command("select", "Home")
+            self.assertEqual(self.bridge.snapshot()["home"]["Pets"]["step"]["id"], token)
+            self.command("select", "Pets")
             self.command("hatchEgg", token)
             worker = process.return_value
             args = worker.start.call_args.args[1]
             self.assertIn("--egg", args)
+            self.assertIn("--start-game", args)
             self.assertNotIn("--partner", args)
             worker.canReadLine.side_effect = [True, True, False]
             worker.readLine.side_effect = [json.dumps(dict(pet=asdict(child))).encode(), b'{"complete":true}']
@@ -1289,6 +1312,67 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("Pain-Bringer", lib.result["detail"])
             self.assertEqual(int(lib.timer_path.read_text()), lib.hatch_ready)
 
+    def test_home_runs_kiosk_once_and_respects_live_cooldown(self):
+        from tests.offline.test_pet_strategy import EPIC_LEXIE
+        from src.utils.game_session import GameSession
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = [EPIC_LEXIE]
+        self.command("select", "Home")
+        home = self.bridge.snapshot()["home"]
+        step = home["Pets"]["step"]
+        self.assertEqual(step["kind"], "kiosk")
+        self.assertEqual(home["playAll"]["petStep"], step)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.launcher_collection.detect_game", return_value=GameSession("closed")):
+            self.command("quickPet", "stale")
+            process.assert_not_called()
+            self.command("quickPet", step["id"])
+            worker = process.return_value
+            args = worker.start.call_args.args[1]
+            self.assertIn("--partner", args)
+            self.assertIn("--start-game", args)
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [
+                json.dumps(dict(search=dict(cooldown=300, checkedAt=int(time.time())))).encode(),
+                b'{"complete":true}']
+            lib.finished(0)
+            self.assertEqual(lib.search_result["title"], "Hatching on cooldown")
+            self.command("select", "Home")
+            home = self.bridge.snapshot()["home"]
+            self.assertIsNone(home["Pets"]["action"])
+            self.assertIsNone(home["playAll"]["petStep"])
+            self.command("quickPet", step["id"])
+            self.assertEqual(worker.start.call_count, 1)
+
+    def test_play_all_only_runs_the_displayed_kiosk_step(self):
+        from tests.offline.test_pet_strategy import EPIC_LEXIE
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        w = self.window
+        lib = w.pets.library
+        lib.pets = [EPIC_LEXIE]
+        self.command("select", "Home")
+        step = self.bridge.snapshot()["home"]["playAll"]["petStep"]
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(w, "toggle_run") as run:
+            self.command("playAll", "stale")
+            process.assert_not_called()
+            self.command("playAll", step["id"])
+            worker = process.return_value
+            self.assertEqual(w.play_all.stage, "pets")
+            self.assertIn("--partner", worker.start.call_args.args[1])
+            worker.canReadLine.return_value = False
+            lib.finished(1)
+            self.assertFalse(w.play_all.active)
+            run.assert_not_called()
+
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state
         from tests.offline.test_pet_strategy import LEXIE, B, C
@@ -1317,6 +1401,7 @@ class DesktopTests(unittest.TestCase):
             worker = process.return_value
             args = worker.start.call_args.args[1]
             request = json.loads(args[args.index("--partner")+1])
+            self.assertIn("--start-game", args)
             self.assertEqual(request["parent"]["name"], LEXIE.name)
             self.assertEqual(request["hatchGold"], 45000)
             self.assertEqual(step["hatchGold"], 45000)

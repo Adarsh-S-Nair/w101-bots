@@ -13,6 +13,27 @@ from tools import pet_collection as worker
 
 
 class HatchSlotsTests(unittest.TestCase):
+    def test_manual_search_enters_game_then_checks_slot_and_travels_before_searching(self):
+        client = GameSession("client", 42)
+        for seconds in (0, 350):
+            events = []
+            with self.subTest(seconds=seconds), \
+                    patch.object(worker, "start_training_game", side_effect=lambda *_: events.append("login") or client), \
+                    patch.object(worker, "builds_path", return_value=Path("builds.json")), \
+                    patch.object(worker, "emit") as emit, \
+                    patch("src.utils.partner_search.saved_search", return_value=("goal", "parent", ())), \
+                    patch("src.utils.partner_search.KioskGame") as game, \
+                    patch("src.utils.kiosk_screen.home", return_value=None), \
+                    patch("src.utils.kiosk_screen.catalog", return_value=None), \
+                    patch("src.utils.kiosk_screen.comparison", return_value=None), \
+                    patch.object(slots, "hatch_cooldown", side_effect=lambda *_: events.append("slot") or seconds), \
+                    patch("src.utils.pet_training.reach_pavilion", side_effect=lambda *_: events.append("travel")), \
+                    patch("src.utils.partner_search.find_partner", side_effect=lambda *a, **kw: events.append("search") or {}):
+                worker.run_partner(dict(hatchGold=45000), Event(), Mock(), start_game=True)
+                self.assertEqual(game.call_args.kwargs["expected_session"], client)
+                self.assertEqual(emit.call_args_list[0].kwargs["search"]["cooldown"], seconds)
+                self.assertEqual(events, ["login", "slot"] + ([] if seconds else ["travel", "search"]))
+
     def test_ready_requires_the_pet_icon_in_the_same_row(self):
         masks = slots._masks()
         page = np.zeros((1060, 600, 3), np.uint8)

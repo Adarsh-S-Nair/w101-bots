@@ -5,6 +5,8 @@ from PySide6.QtCore import QTimer
 
 from src.companion_api import Unavailable
 from src.companion_controls import blocked, current_job, start_training
+from src.pet_eggs import EARLY_HATCH_LIMIT
+from src.pet_strategy import HATCH_GOLD
 from src.utils.game_session import detect_game
 
 
@@ -15,9 +17,50 @@ def training_runs(w, energy):
     return 0
 
 
+def pet_step(w):
+    """Only expose the saved project's next step, never a secondary breeding option."""
+    panel = w.pets
+    lib = panel.library
+    goal = panel.original
+    if (lib.error or panel.read_error or goal not in panel.builds or panel.build() != goal
+            or w.energy.route not in ("kiosk", "egg", "verify")):
+        return None
+    guide = lib.breeding_plan(project=goal)
+    if not guide or guide.route != w.energy.route:
+        return None
+    egg = lib.egg_action(guide)
+    if egg:
+        limit = egg["limit"]
+        return dict(kind="egg", id=egg["eggId"], label="Hatch egg" if limit else "Check pet",
+                    name=egg["name"], hint=f"Hatch for up to {limit:,} gold." if limit else "Verify the baby.")
+    check = lib._check_id(guide, goal)
+    if check:
+        return dict(kind="verify", id=check, label="Check talents", name=guide.parent.pet.name,
+                    hint=lib._retry_note())
+    if guide.route == "kiosk" and not lib.cooling_down():
+        partner = lib._partner_id(guide, goal)
+        if partner:
+            return dict(kind="kiosk", id=partner, label="Find Partner", name=guide.parent.pet.name,
+                        hint=f"Auto-hatch a perfect match for {HATCH_GOLD:,} gold, "
+                             f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early.")
+
+
+def start_pet_step(w, step):
+    w.select("Pets")
+    lib = w.pets.library
+    lib.selected = None
+    w.pets.switch("Guide")
+    if step != pet_step(w):
+        return False
+    key = {"kiosk": "partner_id", "egg": "egg_id", "verify": "check_id"}[step["kind"]]
+    lib.start(**{key: step["id"]})
+    return bool(lib.worker)
+
+
 def plan(w, energy, recent):
     return dict(garden=w.dashboard.rows["Gardening"].tone == "warning",
                 runs=training_runs(w, energy),
+                petStep=pet_step(w),
                 trivia=recent is not None and not recent.full,
                 stage=w.play_all.stage, message=w.play_all.message)
 
@@ -29,6 +72,7 @@ class PlayAll:
         self.timer.timeout.connect(self.poll)
         self.stage = self.message = ""
         self.session = None
+        self.pending_pet = None
         self.owned = False
         self.cancelled = False
 
@@ -36,7 +80,7 @@ class PlayAll:
     def active(self):
         return bool(self.stage)
 
-    def start(self):
+    def start(self, pet_id=None):
         w = self.w
         if current_job(w):
             return
@@ -45,12 +89,16 @@ class PlayAll:
             return
         w.select("Home")
         steps = plan(w, w.energy.snapshot(), w.recent)
+        self.pending_pet = steps["petStep"]
+        if pet_id != (self.pending_pet or {}).get("id"):
+            self.message = "The pet step changed. Review Home and try again."
+            return
         self.trivia = steps["trivia"]
         self.session = None
         self.owned = self.cancelled = False
         if steps["garden"]:
             self.session = detect_game()
-            if self.session.kind not in ("closed", "client"):
+            if self.session.kind not in ("closed", "client", "launcher"):
                 self.message = "Check the Wizard101 window before starting."
                 return
             self.stage = "gardening"
@@ -60,13 +108,14 @@ class PlayAll:
                 self.abort("Gardening could not start.")
         elif steps["runs"]:
             self.train(steps["runs"])
-        elif self.trivia:
+        elif self.pending_pet or self.trivia:
             self.last()
         else:
             self.message = "Nothing ready to run."
 
     def end(self, message=""):
         self.timer.stop()
+        self.pending_pet = None
         self.stage = ""
         self.message = message
         self.session = None
@@ -91,12 +140,19 @@ class PlayAll:
         self.owned = self.session.kind == "closed"
         if self.owned:
             self.session = client
+        elif self.session.kind == "launcher":
+            self.session = detect_game()
+            if self.session.kind != "client":
+                self.abort("Couldn’t confirm Wizard101 after sign-in.")
+                return True
         if (not self.session or (not self.owned and client) or detect_game() != self.session):
             self.abort("Couldn’t verify the game after gardening.")
             return True
         w.select("Home")
         if w.dashboard.rows["Gardening"].tone == "warning":
             self.abort("Check the garden scan before continuing.")
+        elif self.pending_pet and self.pending_pet != pet_step(w):
+            self.abort("The pet step changed during gardening. Review the Guide.")
         elif w.energy.route == "train" and w.energy.enabled:
             self.stage = "energy"
             w.lock(True)
@@ -179,6 +235,12 @@ class PlayAll:
 
     def last(self):
         w = self.w
+        if self.pending_pet and not self.cancelled:
+            step, self.pending_pet = self.pending_pet, None
+            self.stage = "pets"
+            if not start_pet_step(w, step):
+                self.abort("The pet step changed. Check the Guide.")
+            return True
         if self.trivia and not self.cancelled:
             w.select("Home")
             if w.recent is None:

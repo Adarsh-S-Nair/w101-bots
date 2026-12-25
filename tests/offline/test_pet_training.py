@@ -81,10 +81,22 @@ class TrainingSessionTests(unittest.TestCase):
                     finish.assert_not_called()
 
     def test_existing_client_is_never_owned_and_ambiguous_start_stops(self):
-        with patch.object(worker, "detect_game", side_effect=[GameSession("client", 42), GameSession("multiple")]):
+        with patch.object(worker, "detect_game", side_effect=[GameSession("client", 42), GameSession("multiple")]), \
+                patch.object(worker, "GameBook") as book, patch("src.utils.character_stats.hud_energy", return_value=0):
+            book.return_value.session = GameSession("client", 42)
             self.assertIsNone(worker.start_training_game(Event(), Mock()))
             with self.assertRaisesRegex(RuntimeError, "single Wizard101"):
                 worker.start_training_game(Event(), Mock())
+
+    def test_pending_reveal_is_preserved_when_the_hud_is_dimmed(self):
+        client = GameSession("client", 42)
+        with patch.object(worker, "detect_game", return_value=client), \
+                patch.object(worker, "GameBook") as book, \
+                patch("src.utils.character_stats.hud_energy", return_value=None), \
+                patch("src.utils.pet_menu.find_panel", return_value=None), \
+                patch("src.utils.pet_snacks.find_reveal", return_value=Mock()):
+            book.return_value.session = client
+            self.assertIsNone(worker.start_training_game(Event(), Mock()))
 
     def test_handoff_requires_ownership_complete_rewards_finish_and_same_session(self):
         client, other = GameSession("client", 42), GameSession("client", 43)

@@ -167,9 +167,9 @@ class Controls(QObject):
                     gear=[row["name"] for row in w.gear.saved["sets"]],
                     pets=dict(goal=goal.name if goal else "", goals=[b.name for b in w.pets.builds],
                               route=plan.route if plan else "", name=target, train=training,
-                              checkId=lib._check_id(plan),
+                              checkId=lib._check_id(plan, goal),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
-                              partner=lib._partner_id(plan) if plan else None, hatchGold=HATCH_GOLD,
+                              partner=lib._partner_id(plan, goal) if plan else None, hatchGold=HATCH_GOLD,
                               hatchReady=lib.hatch_ready if lib.hatch_ready > time.time() else None,
                               hatchTimer=lib.hatch_timer(energy["rate"]),
                               retryNote=lib._retry_note(),
@@ -236,7 +236,7 @@ class Controls(QObject):
     def start(self, name, arg):
         w = self.w
         if name == "playAll":
-            w.play_all.start()
+            w.play_all.start(arg)
             if not w.play_all.active:
                 raise Unavailable(w.play_all.message or "No tasks are ready.")
             return
@@ -254,16 +254,19 @@ class Controls(QObject):
         game = session.kind
         if game in ("unknown", "multiple"):
             raise Unavailable("Check the open Wizard101 windows first.")
-        if name in ("exit", "scan", "kiosk", "hatchEgg", "gear") and game != "client":
+        if name in ("exit", "gear") and game != "client":
             raise Unavailable("Open Wizard101 first.")
         if name == "exit":
             if session != w.observer.world_session:
                 raise Unavailable("Enter the world and show the energy orb first.")
             w.select("Home")
             w.save_exit()
+        elif name == "petStep":
+            from src.play_all import pet_step, start_pet_step
+            step = pet_step(w)
+            if not step or step["id"] != arg or not start_pet_step(w, step):
+                raise Unavailable("The pet step changed. Refresh the Guide.")
         elif name in ("gardening", "farming"):
-            if name == "farming" and w.settings["farming"] == "Already in game" and game != "client":
-                raise Unavailable("This PvE mode requires an open game.")
             w.select(name.title())
             w.toggle_run()
         elif name == "gear":
@@ -288,6 +291,8 @@ class Controls(QObject):
                 lib.start(check_id=arg)
                 return
             if name == "kiosk":
+                if lib.cooling_down():
+                    raise Unavailable("Hatching is still on cooldown.")
                 # Older phone pages explicitly promised a search without hatching.
                 if (not isinstance(arg, dict) or arg.get("gold") != HATCH_GOLD or not arg.get("id")
                         or arg.get("earlyLimit") != EARLY_HATCH_LIMIT or arg["id"] != lib.step.get("partnerId")):

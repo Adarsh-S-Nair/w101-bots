@@ -24,14 +24,25 @@ def emit(**data):
 
 
 def start_training_game(stopped, report):
-    """Reuse an in-world client as-is, or run just the shared sign-in and entry steps."""
+    """Enter the world for a pet task. Only a newly launched game can be owned."""
     initial = detect_game()
     if initial.kind == "client":
-        return None
-    if initial.kind not in ("closed", "launcher"):
+        # Preserve open books and kiosk screens. A client process alone may
+        # still be loading, at the title screen or selecting a wizard.
+        from src.utils.character_stats import hud_energy
+        from src.utils.pet_menu import find_panel
+        from src.utils.pet_snacks import find_reveal
+        book = GameBook(stopped.is_set, report=report)
+        if book.session != initial:
+            raise RuntimeError("Wizard101 changed before the pet task.")
+        frame = book.frame()
+        if hud_energy(frame) is not None or find_panel(frame) is not None or find_reveal(frame) is not None:
+            return None
+    if initial.kind not in ("closed", "launcher", "client"):
         raise RuntimeError("Couldn’t identify a single Wizard101 session.")
     report("Opening Wizard101 and signing in…" if initial.kind == "closed"
-           else "Continuing from the Wizard101 launcher…")
+           else "Continuing from the Wizard101 launcher…" if initial.kind == "launcher"
+           else "Entering the world in Wizard101…")
     import win32api
     import win32con
     done = Event()
@@ -44,7 +55,7 @@ def start_training_game(stopped, report):
 
     def check_cancel():
         if stopped.is_set():
-            raise RuntimeError("Training stopped.")
+            raise RuntimeError("Pet task stopped.")
 
     Thread(target=watch_f8, daemon=True).start()
     try:
@@ -89,7 +100,8 @@ def finish_training(game, started, verified_runs, requested, report, *, leveled=
     return started.pid
 
 
-def run_partner(request, stopped, report):
+def run_partner(request, stopped, report, *, start_game=False):
+    from src.utils import kiosk_screen
     from src.utils.partner_search import KioskGame, find_partner, saved_search
     from src.utils.hatch_slots import hatch_cooldown
     from src.utils.pet_training import _close_pet_book, reach_pavilion
@@ -98,20 +110,27 @@ def run_partner(request, stopped, report):
     search = saved_search(path, request)
     pid = request.get("afterLevelPid")
     expected = GameSession("client", pid) if pid is not None else None
+    # A level-up handoff is bound to the original client and must never relaunch.
+    if start_game and pid is None:
+        expected = start_training_game(stopped, report)
     game = KioskGame(stopped.is_set, report=report, expected_session=expected)
-    if expected:
+    at_kiosk = False
+    if pid is None:
+        frame = game.frame()
+        at_kiosk = kiosk_screen.home(frame) or kiosk_screen.catalog(frame) or kiosk_screen.comparison(frame)
+    if not at_kiosk:
         seconds = hatch_cooldown(game, report)
         emit(search=dict(cooldown=seconds, checkedAt=int(time.time())))
         if seconds:
             return
         report("Hatching slot ready · Heading to the kiosk…")
         reach_pavilion(game, report)
-        if saved_search(path, request) != search:
-            raise Unreadable("The Guide changed during travel. No hatch attempted.")
+    if saved_search(path, request) != search:
+        raise Unreadable("The Guide changed during travel. No hatch attempted.")
     result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
                           hatch_gold=request.get("hatchGold"), egg_path=path.with_name("pet-eggs.json"))
     emit(partners=result)
-    if expected and result.get("child"):
+    if pid is not None and result.get("child"):
         _close_pet_book(game)
 
 
@@ -125,7 +144,7 @@ def main():
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
     travel.add_argument("--check-talents", metavar="PET", help="Read both talent views for one pending pet")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
-    parser.add_argument("--start-game", action="store_true", help="Start Wizard101 for Guide training if needed")
+    parser.add_argument("--start-game", action="store_true", help="Enter Wizard101 for a live launcher task")
     parser.add_argument("--garden-client", type=int, help="Require this client from the preceding visit")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
     paid = parser.add_mutually_exclusive_group()
@@ -145,8 +164,8 @@ def main():
         parser.error("Paid training requires --train and --budget")
     if args.check_talents is not None and not (args.live and args.launcher):
         parser.error("--check-talents requires --live and --launcher")
-    if args.start_game and args.train is None and args.check_talents is None:
-        parser.error("--start-game requires --train or --check-talents")
+    if args.start_game and (not args.live or not args.launcher or args.dance):
+        parser.error("--start-game requires a live launcher pet task")
     if args.quit_after_batch and not (args.batch and args.start_game):
         parser.error("--quit-after-batch requires --batch and --start-game")
     if args.egg is not None and not (args.live and args.launcher):
@@ -185,7 +204,7 @@ def main():
         if args.partner is not None:
             import cv2
             cv2.setNumThreads(2)
-            run_partner(json.loads(args.partner), stopped, report)
+            run_partner(json.loads(args.partner), stopped, report, start_game=args.start_game)
         elif args.egg is not None:
             from src.pet_eggs import load_eggs, name_key
             from src.utils.backpack_egg import hatch_and_read
@@ -195,7 +214,8 @@ def main():
             if len(matches) != 1 or any(name_key(p.name) == name_key(matches[0].name)
                                          for p in load_collection(path.with_name("pet-collection.json"))):
                 raise Unreadable("Egg changed. Refresh the Guide before trying again.")
-            game = PavilionGame(stopped.is_set, report=report)
+            started = start_training_game(stopped, report) if args.start_game else None
+            game = PavilionGame(stopped.is_set, report=report, expected_session=started)
             child, menu = hatch_and_read(game, matches[0], path, report)
             emit(pet=asdict(child), portrait=b64encode(portrait_png(menu)).decode("ascii"))
         elif args.check_talents is not None:
@@ -325,7 +345,8 @@ def main():
         elif args.live:
             path = builds_path().with_name("pet-collection.json")
             known = {p.key: p for p in load_collection(path)} if args.launcher else {}
-            book = GameBook(stopped.is_set, report=report)
+            started = start_training_game(stopped, report) if args.start_game else None
+            book = GameBook(stopped.is_set, report=report, expected_session=started)
             book.open_talents(report)
             for pet, menu in scan_pages(book, report, known=known.values()):
                 data = dict(pet=asdict(pet))
