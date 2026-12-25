@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
 import {
+  nav,
   pageLabel,
   fmt,
   date,
@@ -17,7 +18,7 @@ import {
 import { send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
-import { OverviewRow } from './overview'
+import { OverviewRow, TriviaStreak } from './overview'
 import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
 
@@ -45,6 +46,10 @@ function Home({ home }) {
       </div>
       <HomeBanner
         energy={home.energy}
+        gardenRow={home.Gardening}
+        reset={home.Trivia?.deadline}
+        hatch={home.Pets?.hatchTimer}
+        go={nav}
         open={() => showEnergy(true)}
         queue={home.playAll}
         run={() => send('playAll', home.playAll?.petStep?.id)}
@@ -175,7 +180,10 @@ function Trivia({ data }) {
                   : 'No previous reward run'}
             </p>
           </div>
-          <p className="quizNote">{data.description}</p>
+          <div className="quizNote">
+            <TriviaStreak streak={t.streak} />
+            <p>{data.description}</p>
+          </div>
         </div>
         <Log data={data} />
         <RunHistory t={t} />

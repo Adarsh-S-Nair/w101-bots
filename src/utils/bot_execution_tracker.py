@@ -270,6 +270,9 @@ class TriviaBotTracker(BotExecutionTracker):
                          execution_summary=summary)
         completed["start_time"] = start.isoformat() if isinstance(start, datetime) else start
         history = list(self.tracking_data.get("executions", []))
+        if not self.practice and len(history) >= 100:
+            from src.trivia_stats import completed_days
+            self.tracking_data["completed_days"] = sorted(d.isoformat() for d in completed_days(self.tracking_data))
         history.append(completed)
         self.tracking_data["executions"] = history[-100:]
         self.tracking_data["last_execution"] = completed

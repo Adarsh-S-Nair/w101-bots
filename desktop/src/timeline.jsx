@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, Image, Pause, X } from 'lucide-react'
 import { backend } from './bridge'
 import { Emblem } from './emblems'
+import { agenda, agendaTime } from './agenda'
 import { date, nav, Spark } from './ui'
 import './timeline.css'
 
@@ -86,49 +87,19 @@ export function ActivityLink({ latest, open }) {
 }
 
 function Upcoming({ home }) {
-  const e = home.energy,
-    p = e.pet,
-    next = p?.milestones?.[p.nextStage]
-  const events = []
-  const garden = home.Gardening
-  if (garden?.deadline || garden?.tone === 'warning') {
-    const task = e.youngCheck
-      ? 'Young check'
-      : e.gardenAction === 'replant'
-        ? 'Elder check'
-        : 'Garden check'
-    events.push({
-      bot: 'Gardening',
-      at: garden.deadline,
-      title: task,
-      hint: [garden.status, e.gardenAction && !e.youngCheck && e.reserve + ' energy reserved']
-        .filter(Boolean)
-        .join(' · '),
-    })
-  }
-  if (next)
-    events.push({
-      bot: 'Pets',
-      at: next.at,
-      title: p.name + ' → ' + next.stage,
-      hint: 'Est. ' + next.runs + (next.runs === 1 ? ' run' : ' runs') + ' · ' + next.energy + ' energy',
-    })
-  if (home.Trivia?.deadline)
-    events.push({ bot: 'Trivia', at: home.Trivia.deadline, title: 'Trivia reset', hint: 'Estimated' })
+  const events = agenda(home.energy, home.Gardening, home.Trivia?.deadline, home.Pets?.hatchTimer)
   if (!events.length) return null
   return (
     <section className="future">
       <h3 className="eyebrow">Coming up</h3>
-      {events
-        .sort((a, b) => (a.at || 0) - (b.at || 0))
-        .map((item) => (
-          <button key={item.bot} onClick={() => nav(item.bot)}>
-            <Emblem name={item.bot} compact />
-            <b>{item.title}</b>
-            <small>{item.hint}</small>
-            <time>{!item.at || item.at <= Date.now() / 1000 ? 'Now' : when(item.at * 1000)}</time>
-          </button>
-        ))}
+      {events.map((item) => (
+        <button key={item.title} onClick={() => nav(item.bot)}>
+          <Emblem name={item.bot} compact />
+          <b>{item.title}</b>
+          <small>{item.hint}</small>
+          <time>{agendaTime(item.at)}</time>
+        </button>
+      ))}
     </section>
   )
 }

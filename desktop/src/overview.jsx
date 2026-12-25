@@ -1,6 +1,6 @@
 import React from 'react'
 import { Emblem } from './emblems'
-import { ChevronRight, CircleCheck, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
+import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
 import { HatchClock, useHatchWait } from './hatch'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
@@ -47,6 +47,39 @@ export function MoonTrail() {
         <circle key={x} cx={x} cy={y} r="1.1" opacity=".68" />
       ))}
     </svg>
+  )
+}
+
+export function TriviaStreak({ streak, compact = false }) {
+  if (!streak || (!streak.days && compact)) return null
+  const { days, today } = streak
+  const label = days ? days + '-day streak' : 'Start a streak'
+  const hint = today
+    ? 'All ten quizzes complete today.'
+    : 'Complete all ten quizzes today to ' + (days ? 'keep it going.' : 'start your streak.')
+  return (
+    <span
+      className={'triviaStreak' + (today ? ' earnedToday' : '')}
+      role="img"
+      aria-label={label + '. ' + hint}
+      aria-description={hint + ' Based on reward runs on this PC.'}
+    >
+      <svg viewBox="0 0 30 36" aria-hidden="true">
+        <g className="flame">
+          <path
+            d="M14 3C16 14 4 13 6 22Q3 20 3 16C-3 34 18 40 26 29Q32 21 23 12Q24 17 21 18Q23 8 14 3Z"
+            fill="#fb5521"
+            stroke="#9d361c"
+            strokeWidth="1.2"
+          />
+          <path d="M16 10C16 17 6 19 9 26L5 23C5 36 26 36 25 21L20 25Q22 17 16 10Z" fill="#ffaf22" />
+          <path d="M15 19Q15 23 11 26C7 33 21 36 21 27L18 29Q20 25 15 19Z" fill="#fff3a3" />
+        </g>
+        <path className="ember" d="M6 7L7 10L10 11L7 12L6 15L5 12L2 11L5 10Z" fill="#ffcb55" />
+        <circle className="ember" cx="24" cy="7" r="1.8" fill="#ff922b" />
+      </svg>
+      {compact ? days + (days === 1 ? ' day' : ' days') : label}
+    </span>
   )
 }
 
@@ -106,7 +139,7 @@ export function GardenBudget({ energy: e }) {
         (e.short ? (
           <TriangleAlert size={13} color="var(--amber)" aria-hidden="true" />
         ) : (
-          <CircleCheck size={13} color="var(--green)" aria-hidden="true" />
+          <Check size={14} color="var(--green)" aria-hidden="true" />
         ))}
     </span>
   )
@@ -251,6 +284,7 @@ export function OverviewRow({ name, row, energy, index }) {
         <Emblem name={name} />
         <div className="grow">
           <strong>{pageLabel(name)}</strong>
+          {name === 'Trivia' && <TriviaStreak streak={row.streak} compact />}
           {allowance && (
             <span
               className={'runsNow ' + allowance.tone}

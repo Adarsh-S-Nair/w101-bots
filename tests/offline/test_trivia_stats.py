@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from src.trivia_stats import last_week, load_attempts
+from src.trivia_stats import daily_streak, last_week, load_attempts
 
 
 def attempt(day, count, previous=0, success=True, **extra):
@@ -44,6 +44,21 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(runs[-1].outcome, "No reward")
         self.assertNotIn("secret", repr(runs))
         self.assertIn("focus", runs[0].detail)
+
+    def test_streak_includes_resumes_once_and_allows_today_to_finish(self):
+        self.load([attempt(9, 10), attempt(11, 10), attempt(12, 4, success=False),
+                   attempt(12, 6, 4), attempt(12, 10), attempt(13, 5, success=False),
+                   attempt(13, 10, mode="practice"), attempt(13, 0, reward_unavailable=True)])
+        self.assertEqual(daily_streak(self.path, date(2026, 12, 12)), dict(days=2, today=True))
+        self.assertEqual(daily_streak(self.path, date(2026, 12, 13)), dict(days=2, today=False))
+        self.assertEqual(daily_streak(self.path, date(2026, 12, 14)), dict(days=0, today=False))
+
+    def test_streak_crosses_new_year_and_ignores_bad_dates(self):
+        self.path.write_text(json.dumps(dict(completed_days=["2025-12-31", None, "oops"], executions=[
+            dict(attempt(1, 10), start_time="2026-01-01T19:00:00")])))
+        self.assertEqual(daily_streak(self.path, date(2026, 1, 1)), dict(days=2, today=True))
+        self.path.write_text("not history")
+        self.assertIsNone(daily_streak(self.path))
 
     def test_unavailable_and_malformed_data(self):
         self.assertEqual(load_attempts(self.path), ([], ""))

@@ -18,7 +18,7 @@ import {
   Camera,
 } from 'lucide-react'
 import { Sigil } from './art'
-import { GardenBudget, MoonTrail, Growth, QuizGems } from '../overview'
+import { GardenBudget, MoonTrail, Growth, QuizGems, TriviaStreak } from '../overview'
 import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
@@ -289,6 +289,10 @@ function Home({ d, go, ask, locked }) {
     <>
       <HomeBanner
         energy={e}
+        gardenRow={{ deadline: g.due, tone: g.urgent ? 'warning' : '', status: g.label }}
+        reset={q?.reset}
+        hatch={p.hatchTimer}
+        go={go}
         queue={d.playAll}
         locked={locked}
         open={() => go('Energy')}
@@ -328,6 +332,7 @@ function Home({ d, go, ask, locked }) {
               <Emblem name={bot} />
               <span className="name">
                 <b>{title}</b>
+                {bot === 'Trivia' && <TriviaStreak streak={q?.streak} compact />}
                 <small>
                   {a}
                   {bot === 'Gardening' && !g.warning && <GardenBudget energy={e} />}
@@ -1085,6 +1090,11 @@ function Screen({ page, ...props }) {
           <Row label="Quizzes completed">
             {d.trivia ? d.trivia.done + ' / ' + d.trivia.total : 'Unknown'}
           </Row>
+          {d.trivia?.streak && (
+            <Row label="Daily streak">
+              <TriviaStreak streak={d.trivia.streak} />
+            </Row>
+          )}
           <Row label="Estimated reset">{d.trivia?.reset ? stamp(d.trivia.reset) : '—'}</Row>
           <p>
             Keep Chrome available on the PC. Sign-in and CAPTCHA prompts may require your attention

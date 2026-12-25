@@ -1,5 +1,6 @@
-import React from 'react'
-import { Play, ChevronRight } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Play, ChevronDown, ChevronRight, Clock3 } from 'lucide-react'
+import { agenda, agendaTime } from './agenda'
 import { EnergyDial } from './energy'
 import { Balances } from './currency'
 
@@ -118,7 +119,16 @@ export function Wallet({ saved }) {
   )
 }
 
-export function HomeBanner({ energy, open, queue, run, locked }) {
+export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset, hatch, go }) {
+  const [expanded, expand] = useState(false)
+  // A quiet launcher can go hours without a new snapshot. Refresh local day labels too.
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => refresh(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  const events = agenda(energy, gardenRow, reset, hatch)
+  const next = events.find((item) => item.at > Date.now() / 1000)
   const { garden, runs, petStep, trivia, stage, message } = queue || {}
   const steps = [
     garden && 'Gardening',
@@ -127,6 +137,8 @@ export function HomeBanner({ energy, open, queue, run, locked }) {
     trivia && 'Trivia',
   ].filter(Boolean)
   const description = steps.join(' → ')
+  const idle = !stage && !steps.length
+  const showAgenda = !stage && !!next
   return (
     <>
       <div className="vista">
@@ -134,20 +146,40 @@ export function HomeBanner({ energy, open, queue, run, locked }) {
         <EnergyDial e={energy} open={open} />
       </div>
       <div className="playQueue">
-        <div>
-          <strong>
-            {stage ? 'Play All in progress' : steps.length ? 'Ready to run' : 'Nothing due'}
-          </strong>
-          <div className="routeLine">
-            {steps.length
-              ? steps.map((step, i) => (
-                  <React.Fragment key={step}>
-                    {i > 0 && <ChevronRight size={12} aria-hidden="true" />}
-                    <span>{step}</span>
-                  </React.Fragment>
-                ))
-              : 'Check back after the next refill or reset.'}
+        <div className="queueText">
+          <div className="queueHeader">
+            {(!idle || !showAgenda) && (
+              <strong>
+                {stage ? 'Play All in progress' : steps.length ? 'Ready to run' : 'Nothing due'}
+              </strong>
+            )}
+            {showAgenda && (
+              <button className="nextToggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+                <span>
+                  <Clock3 size={13} />
+                  Up next
+                  <ChevronDown size={14} />
+                </span>
+                {idle && (
+                  <span className="nextSummary">
+                    {next.title} · {agendaTime(next.at)}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
+          {(!idle || !showAgenda) && (
+            <div className="routeLine">
+              {steps.length
+                ? steps.map((step, i) => (
+                    <React.Fragment key={step}>
+                      {i > 0 && <ChevronRight size={12} aria-hidden="true" />}
+                      <span>{step}</span>
+                    </React.Fragment>
+                  ))
+                : 'Check back after the next refill or reset.'}
+            </div>
+          )}
         </div>
         <button
           className="runAll"
@@ -161,6 +193,20 @@ export function HomeBanner({ energy, open, queue, run, locked }) {
           Play All
         </button>
       </div>
+      {showAgenda && expanded && (
+        <section className="homeAgenda" aria-label="Upcoming activities">
+          {events.map((item) => (
+            <button key={item.title} data-bot={item.bot} onClick={() => go(item.bot)}>
+              <time>{agendaTime(item.at)}</time>
+              <span>
+                {item.title}
+                <small>{item.hint}</small>
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          ))}
+        </section>
+      )}
       {message && (
         <div className="queueNotice" role="status">
           {message}

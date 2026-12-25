@@ -18,6 +18,7 @@ from src.launcher_exit import ExitWorker
 from src.pet_strategy import HATCH_GOLD
 from src.pet_eggs import EARLY_HATCH_LIMIT
 from src.trivia_history import launcher_recent, DAILY_LIMIT
+from src.trivia_stats import daily_streak
 from src.utils.game_session import detect_game
 
 
@@ -161,7 +162,7 @@ class Controls(QObject):
                                 warning=bool(w.scan_warning), due=garden.deadline, action=w.dashboard.garden_action,
                                 label=garden.caption.text(), urgent=garden.tone == "warning",
                                 progress=garden.meter.fraction),
-                    trivia=dict(done=len(recent.completed), total=recent.total or DAILY_LIMIT,
+                    trivia=dict(done=len(recent.completed), total=recent.total or DAILY_LIMIT, streak=daily_streak(),
                                 reset=recent.next_change if recent.full else None) if recent else None,
                     mode=w.settings["farming"], modes=OPTIONS["farming"], timeline=self.timeline,
                     gear=[row["name"] for row in w.gear.saved["sets"]],

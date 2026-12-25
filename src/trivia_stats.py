@@ -1,6 +1,7 @@
 """Read only the fields needed for PC-wide trivia history. Never display raw logs."""
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 import json
 import math
 import re
@@ -47,19 +48,10 @@ def _count(value):
     return value
 
 
-def load_attempts(path=None):
-    """Read the worker's finalised attempts without importing it or opening an account."""
-    try:
-        data = json.loads((path or TRACKER_PATH).read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return [], ""
-    except (ValueError, OSError):
-        return [], "Couldn’t read the local run history."
-    if not isinstance(data, dict) or not isinstance(data.get("executions"), list):
-        return [], "Invalid local run history."
+def _attempts(rows):
     runs = []
     warning = ""
-    for row in data["executions"][-100:]:
+    for row in rows:
         try:
             summary = row["execution_summary"]
             if not isinstance(summary, dict) or type(row["success"]) is not bool:
@@ -81,6 +73,60 @@ def load_attempts(path=None):
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             warning = "Some incomplete records were skipped."
     return sorted(runs, key=lambda r: r.started, reverse=True), warning
+
+
+def completed_days(data):
+    """Keep local reward dates even when retries push older runs out of History."""
+    saved = data.get("completed_days")
+    days = set()
+    for value in saved if isinstance(saved, list) else ():
+        try:
+            days.add(date.fromisoformat(value))
+        except (TypeError, ValueError):
+            continue
+    runs, _ = _attempts(data["executions"])
+    days.update(r.started.date() for r in runs if r.outcome == "Completed")
+    return days
+
+
+def load_attempts(path=None):
+    """Read the worker's finalised attempts without importing it or opening an account."""
+    try:
+        data = json.loads((path or TRACKER_PATH).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return [], ""
+    except (ValueError, OSError):
+        return [], "Couldn’t read the local run history."
+    if not isinstance(data, dict) or not isinstance(data.get("executions"), list):
+        return [], "Invalid local run history."
+    return _attempts(data["executions"][-100:])
+
+
+@lru_cache(maxsize=2)
+def _reward_days(path, modified):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("executions"), list):
+        raise ValueError
+    return completed_days(data)
+
+
+def daily_streak(path=None, today=None):
+    """Today's batch can still be earned until local midnight."""
+    path = path or TRACKER_PATH
+    today = today or date.today()
+    try:
+        days = _reward_days(path, path.stat().st_mtime_ns)
+    except FileNotFoundError:
+        days = set()
+    except (ValueError, OSError):
+        return None
+    earned = today in days
+    day = today if earned else today - timedelta(days=1)
+    count = 0
+    while day in days:
+        count += 1
+        day -= timedelta(days=1)
+    return dict(days=count, today=earned)
 
 
 def last_week(runs, today):

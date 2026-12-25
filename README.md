@@ -215,6 +215,18 @@ still use the configured rotation. Edit XP for the session or rescan the collect
 
 ## Home and Trivia history
 
+**Up next** shows the next estimated event when the queue is empty. Expand it
+on desktop or phone to see garden visits and their energy needs, upcoming pet
+training and age estimates, hatching cooldowns and Trivia resets in time order.
+Selecting an event opens its page. These estimates don't start any bots.
+
+The flame beside **Trivia** shows consecutive local days with a completed
+ten-quiz reward batch on this PC, across accounts. Finishing a resumed batch
+counts once on the day that final run started. Practice runs don't count.
+The flame lights up when today's batch is complete. Yesterday's streak stays
+visible until midnight while you finish today's quizzes. The initial count uses
+the saved history. As old runs roll off, the tracker keeps their completion dates.
+
 **Play All** on desktop and phone runs one pass through the activities shown on
 Home. It checks a due garden first, then trains the Guide pet with the available
 energy after the gardening reserve. It checks the orb again after gardening,

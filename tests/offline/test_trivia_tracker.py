@@ -52,6 +52,18 @@ class TrackerTests(unittest.TestCase):
             self.assertEqual(loaded.get_execution_stats()['failed_executions'], 1)
             self.assertIsNone(loaded.get_next_run_time())
 
+    def test_streak_keeps_completion_when_retries_rotate_out_history(self):
+        from src.trivia_stats import daily_streak
+        with TemporaryDirectory() as folder:
+            tracker = Tracker(folder)
+            tracker.complete_execution(tracker.start_execution()['execution_id'], trivia_count=10)
+            first = tracker.tracking_data["executions"][0]
+            day = datetime.fromisoformat(first["start_time"]).date()
+            tracker.tracking_data["executions"].extend([dict(first, success=False)] * 99)
+            tracker.complete_execution(tracker.start_execution()['execution_id'], success=False)
+            self.assertEqual(len(tracker.tracking_data["executions"]), 100)
+            self.assertEqual(daily_streak(Path(tracker.tracking_file), day), dict(days=1, today=True))
+
     def test_failure_preserves_successful_schedule(self):
         with TemporaryDirectory() as folder:
             tracker = Tracker(folder)

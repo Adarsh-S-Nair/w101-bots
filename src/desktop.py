@@ -21,7 +21,7 @@ from src.pet_builds import ATTRIBUTES, BODIES, MAX_CAPS, RULES, bonuses, summary
 from src.pet_collection import portrait_path, rank_collection
 from src.pet_family import Family, Kiosk, kiosk_portrait
 from src.trivia_history import DAILY_LIMIT
-from src.trivia_stats import load_attempts
+from src.trivia_stats import daily_streak, load_attempts
 
 
 def document():
@@ -178,6 +178,7 @@ def home_state(w):
             data["session"] = row.session
         elif name == "Trivia":
             data["segments"] = row.meter.segments
+            data["streak"] = daily_streak()
         if name != "Pets":
             data["note"] = row.note.text()
         if row.meter:
@@ -242,6 +243,7 @@ class Bridge(QObject):
                     self.history = dict(runs=[dict(asdict(a), started=a.started.isoformat()) for a in attempts],
                                         warning=warning)
                 data["trivia"] = dict(self.history, done=len(r.completed), total=r.total or DAILY_LIMIT,
+                                      streak=daily_streak(),
                                       reset=r.next_change if r.full else None, elapsed=w.run_timer.elapsed,
                                       last=r.last_reward_seconds)
         return data
