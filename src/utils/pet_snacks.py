@@ -165,13 +165,22 @@ def read_reveal(frame, panel, pet):
 
     # The red combat talent is above a blue Derby ability. Never substitute
     # the lower row, or trust a name without matching both the pet and age.
-    red = field(410, 733, 420, 43)
-    blue = field(410, 824, 420, 41)
+    # Ancient adds a green Socket unlock below Derby and shifts both rows up.
+    if age == "Ancient":
+        socket = field(410, 850, 420, 41)
+        if cv.inRange(socket, (0, 45, 0), (35, 160, 40)).mean() < 100:
+            return None
+        red_y, blue_y = 708, 779
+    else:
+        red_y, blue_y = 733, 824
+    red = field(410, red_y, 420, 43)
+    blue = field(410, blue_y, 420, 41)
     if (cv.inRange(red, (0, 0, 42), (35, 40, 160)).mean() < 100 or
             cv.inRange(blue, (35, 12, 0), (125, 80, 30)).mean() < 100):
         return None
     title = _text(cv.inRange(field(150, 184, 800, 43), (0,)*3, (68,)*3))
-    title = " ".join(title.replace("’", "'").split()).rstrip("!")
+    # The same apostrophe in Lil' can read as a double quote at tray scale.
+    title = " ".join(title.replace("’", "'").replace('"', "'").split()).rstrip("!")
     if title.casefold() != f"{pet.name} has leveled up to {age}".casefold():
         return None
     try:

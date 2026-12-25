@@ -237,6 +237,27 @@ class SnackTests(unittest.TestCase):
             self.assertIsNone(read_reveal(frame, panel, LUCKY))
             read.assert_not_called()
 
+    def test_ancient_socket_unlock_reads_only_the_shifted_combat_talent(self):
+        from src.utils.pet_snacks import read_reveal
+        from tests.offline.test_pet_strategy import LEXIE
+        adult = replace(LEXIE, name="Lil' Tyson")
+        frame = np.zeros((1040, 1120, 3), np.uint8)
+        panel = Panel(frame, 0, 0, 1)
+        for y, color, width in [(730, (0, 0, 80), 184), (800, (60, 30, 0), 75), (871, (0, 90, 0), 82)]:
+            frame[y-26:y+26, 410:830] = color
+            frame[y-10:y+10, 530:530+width] = (0, 255, 255)
+        with patch("src.utils.pet_snacks._text", return_value='LIL" TYSON HAS LEVELED UP TO ANCIENT!') as title, \
+                patch("src.utils.pet_snacks._lines", return_value=["PAIN-BRINGER"]) as read:
+            self.assertEqual(read_reveal(frame, panel, adult), "Ancient · Pain-Bringer")
+            self.assertEqual(cv.countNonZero(read.call_args.args[0][0]), 20*184)
+            for y in (730, 800, 871):
+                missing = frame.copy()
+                missing[y-26:y+26] = 0
+                self.assertIsNone(read_reveal(missing, panel, adult))
+            title.return_value = "LIL’ TYSON HAS LEVELED UP TO EPIC!"
+            self.assertIsNone(read_reveal(frame, panel, adult))
+            read.assert_called_once()
+
     @patch("src.utils.pet_training.skip_once")
     @patch("src.utils.pet_training._panel_stats")
     @patch("src.utils.pet_training.locate")
