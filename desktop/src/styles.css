@@ -634,9 +634,14 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   text-align: right;
   width: min(174px, 42%);
 }
-.readout .lucide-zap {
-  vertical-align: -1px;
-  margin-right: 2px;
+.summary .readout small:has(.gardenBudget) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.visitLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .readout b {
   font-weight: 550;

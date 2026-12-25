@@ -18,7 +18,7 @@ import {
   Camera,
 } from 'lucide-react'
 import { Sigil } from './art'
-import { MoonTrail, Growth, QuizGems } from '../overview'
+import { GardenBudget, MoonTrail, Growth, QuizGems } from '../overview'
 import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
@@ -302,7 +302,10 @@ function Home({ d, go, ask, locked }) {
               <Emblem name={bot} />
               <span className="name">
                 <b>{title}</b>
-                <small>{a}</small>
+                <small>
+                  {a}
+                  {bot === 'Gardening' && !g.warning && <GardenBudget energy={e} />}
+                </small>
               </span>
               {bot === 'Pets' && cooling ? (
                 <HatchClock compact timer={p.hatchTimer} />

@@ -196,6 +196,20 @@
     0 0 0 1px #33643f,
     0 0 6px #62ff792e;
 }
+.gardenBudget {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+  vertical-align: middle;
+  line-height: 1;
+  color: var(--muted);
+}
+.gardenBudget svg:last-child {
+  margin-left: 1px;
+  stroke-width: 2.3;
+}
 .growth {
   position: relative;
   color: var(--track);

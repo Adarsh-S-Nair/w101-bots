@@ -87,7 +87,8 @@ def family_state(lib, ids):
                 error=lib.family_error, issue=lib.hatch_error)
 
 
-def pets_state(p):
+def pets_state(w):
+    p = w.pets
     lib = p.library
     build = p.build()
     state = dict(tab=p.page, tabs=list(p.tabs), goals=[b.name for b in p.builds], build=asdict(build),
@@ -127,7 +128,7 @@ def pets_state(p):
         state["collection"].append(item)
     if lib.guide:
         state["guide"] = lib.step
-        state["hatchTimer"] = lib.hatch_timer()
+        state["hatchTimer"] = lib.hatch_timer(w.energy.state.rate)
         state["searching"] = bool(lib.worker and lib.searching)
         if lib.step.get("eggId") and lib.saved_egg and lib.search_result:
             state["searchResult"] = lib.search_result
@@ -164,7 +165,7 @@ def home_state(w):
                     action=home_action(w, name, result["energy"]))
         if name == "Pets":
             data.update(status=data["status"].lstrip("· "), count=len(w.pets.library.pets),
-                        hatchTimer=w.pets.library.hatch_timer(),
+                        hatchTimer=w.pets.library.hatch_timer(result["energy"]["rate"]),
                         route=w.energy.route)
         elif name == "Farming":
             data["session"] = row.session
@@ -212,7 +213,7 @@ class Bridge(QObject):
         elif w.bot == "gear":
             data["gear"] = w.gear.snapshot()
         elif w.bot == "pets":
-            data["pets"] = pets_state(w.pets)
+            data["pets"] = pets_state(w)
             guide = data["pets"].get("guide")
             if guide and guide.get("trainingId"):
                 data["pets"]["energy"] = w.energy.for_pet(w.pets.library.review, guide["target"])

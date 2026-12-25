@@ -446,7 +446,7 @@ class WindowTests(unittest.TestCase):
             w.pets.switch("Guide")
             w.pets.switch("Collection")
             self.assertIn("The control moved.", lib.note.text())
-            self.assertEqual(pets_state(w.pets)["scanResult"]["level"], "error")
+            self.assertEqual(pets_state(w)["scanResult"]["level"], "error")
             events = [json.loads(line) for line in lib.report.read_text(encoding="utf-8").splitlines()]
             self.assertEqual(events[-1]["exit_code"], 1)
             self.assertEqual(events[-2]["message"], "The control moved.")

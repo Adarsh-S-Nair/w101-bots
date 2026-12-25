@@ -58,7 +58,18 @@
   justify-content: flex-end;
 }
 .mini .hatchFace {
-  width: 36px;
+  width: 40px;
+}
+.hatchFace .eggBadge {
+  position: absolute;
+  width: 24%;
+  left: 38%;
+  top: 16%;
+}
+.mini .eggBadge {
+  width: 76%;
+  left: 12%;
+  top: 12%;
 }
 .hatchShort {
   text-align: right;
@@ -73,17 +84,4 @@
 .hatchClock .hatchShort b {
   font-size: 15px;
   font-weight: 730;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .hatchStars {
-    animation: hatchTwinkle 3s ease-in-out infinite alternate;
-  }
-}
-@keyframes hatchTwinkle {
-  from {
-    opacity: 0.4;
-  }
-  to {
-    opacity: 1;
-  }
 }

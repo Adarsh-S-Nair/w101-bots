@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { EggBadge } from './emblems'
 import './hatch.css'
 
 // Keep the action swap independent of worker updates and of the once-a-second dial.
@@ -19,27 +20,16 @@ export function useHatchWait(timer) {
   return waiting
 }
 
-function EggMark() {
-  return (
-    <g fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round">
-      <path d="M0-24C-10-24-19-5-19 5a19 19 0 0 0 38 0C19-5 10-24 0-24Z" />
-      <path d="M-18 7q18 13 36 0M-16 14q16 10 32 0" strokeWidth="1.7" />
-      <path d="M0-15Q1-4 10-3 1-2 0 9-1-2-10-3-1-4 0-15Z" fill="currentColor" stroke="none" />
-    </g>
-  )
-}
-
 export function HatchClock({ timer, compact = false }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const tick = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(tick)
   }, [])
-  const { checked, ready } = timer
+  const { hours, ready } = timer
   const left = Math.ceil(ready - now / 1000)
   if (left <= 0) return null
-  // The clock measures the observed wait. Membership and reset items can change the total.
-  const remaining = Math.min(1, left / Math.max(1, ready - checked))
+  const remaining = Math.min(1, left / (hours * 3600))
   const minutes = Math.ceil(left / 60)
   const short =
     left < 60
@@ -61,7 +51,8 @@ export function HatchClock({ timer, compact = false }) {
     <span
       className={compact ? 'hatchClock mini' : 'hatchClock full'}
       role="timer"
-      aria-label={`Hatching cooldown, ${digits} remaining. Ready around ${when}.`}
+      aria-label={`${hours}-hour hatching cooldown, ${digits} remaining. Ready around ${when}.`}
+      aria-description={`${hours}-hour hatching cooldown · Ready around ${when}`}
     >
       <span className="hatchFace">
         <svg viewBox="-84 -84 168 168" fill="none" aria-hidden="true">
@@ -95,21 +86,12 @@ export function HatchClock({ timer, compact = false }) {
               <path fill="currentColor" d="m0 33 3 4-3 4-3-4Z" />
             </>
           )}
-          <g transform={compact ? 'scale(2.1)' : 'translate(0 -35) scale(.67)'}>
-            <EggMark />
-            {!compact && (
-              <path
-                className="hatchStars"
-                fill="currentColor"
-                d="m-29-9 2 6 5 2-5 2-2 6-2-6-5-2 5-2Zm56-8 1.5 4.5L33-11l-4.5 1.5L27-5l-1.5-4.5L21-11l4.5-1.5ZM34 5l1 3 3 1-3 1-1 3-1-3-3-1 3-1Z"
-              />
-            )}
-          </g>
         </svg>
+        <EggBadge />
         {!compact && (
           <span className="hatchTime">
             <b>{digits}</b>
-            <span>Cooldown</span>
+            <span>{hours}h cooldown</span>
           </span>
         )}
       </span>

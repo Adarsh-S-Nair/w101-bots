@@ -1,6 +1,6 @@
 import React from 'react'
 import { Emblem } from './emblems'
-import { ChevronRight, Clock3, Play, Zap } from 'lucide-react'
+import { ChevronRight, CircleCheck, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
 import { HatchClock, useHatchWait } from './hatch'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
@@ -91,6 +91,27 @@ export function Growth({ fraction }) {
   )
 }
 
+export function GardenBudget({ energy: e }) {
+  // A healthy seedling's first check is free. Its reserve is for a later visit.
+  if (!e.gardenAction || e.youngCheck != null || !e.reserve || e.due == null) return null
+  const known = e.enabled && !e.warning && e.garden != null && e.cap > 0
+  const label = known
+    ? `${e.garden} energy expected, ${e.reserve} needed · ${e.short ? e.short + ' short' : 'Enough energy'}`
+    : `${e.reserve} energy needed · Forecast unavailable`
+  return (
+    <span className="gardenBudget" role="img" aria-label={label} aria-description={label}>
+      <Zap size={12} aria-hidden="true" />
+      {e.reserve}
+      {known &&
+        (e.short ? (
+          <TriangleAlert size={13} color="var(--amber)" aria-hidden="true" />
+        ) : (
+          <CircleCheck size={13} color="var(--green)" aria-hidden="true" />
+        ))}
+    </span>
+  )
+}
+
 function Schedule({ name, row, energy }) {
   const quiz = name === 'Trivia'
   const e = !quiz && energy.gardenAction && energy
@@ -108,20 +129,16 @@ function Schedule({ name, row, energy }) {
     >
       {quiz ? <QuizGems row={row} /> : <Growth fraction={row.fraction} />}
       <small className={row.tone}>
-        {row.deadline ? (
-          <>
-            {quiz ? 'Reset' : 'Check'} in <Countdown compact end={row.deadline} />
-          </>
-        ) : (
-          label
-        )}
-        {e && !e.youngCheck && (
-          <span className={e.short ? 'warning' : ''} aria-label={energyHint}>
-            {' · '}
-            <Zap size={12} aria-hidden="true" />
-            {e.reserve}
-          </span>
-        )}
+        <span className="visitLabel">
+          {row.deadline ? (
+            <>
+              {quiz ? 'Reset' : 'Check'} in <Countdown compact end={row.deadline} />
+            </>
+          ) : (
+            label
+          )}
+        </span>
+        {e && <GardenBudget energy={e} />}
       </small>
     </div>
   )

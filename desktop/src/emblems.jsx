@@ -77,6 +77,33 @@ function Paw({ compact }) {
   )
 }
 
+export function EggBadge() {
+  return (
+    <Medallion
+      className="eggBadge"
+      enamel={['#8671f5', '#48339b', '#1f1147']}
+      face={['#fffef4', '#ffe7ae', '#ed935a']}
+    >
+      <ellipse cx="32" cy="50" rx="15" ry="3.5" fill="#180e3d" />
+      <path
+        d="M32 10C24 10 16 26 16 36a16 16 0 0 0 32 0C48 26 40 10 32 10Z"
+        stroke="#43203a"
+        strokeWidth="2.6"
+      />
+      <g fill="#ac53bc">
+        <ellipse cx="36" cy="23" rx="3.4" ry="4.7" transform="rotate(-25 36 23)" />
+        <circle cx="26" cy="35" r="5.4" />
+        <ellipse cx="40" cy="40" rx="3.5" ry="4.6" transform="rotate(28 40 40)" />
+      </g>
+      <path d="M23 26Q25 20 29 17" fill="none" stroke="white" strokeWidth="3.5" />
+      <g color="#fff6a4">
+        <Spark x={46} y={17} size={0.96} delay={-1.8} />
+        <Spark x={13} y={32} size={0.62} />
+      </g>
+    </Medallion>
+  )
+}
+
 function Cottage() {
   return (
     <g stroke="#472219" strokeWidth="3">

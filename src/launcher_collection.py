@@ -191,10 +191,8 @@ class PetLibrary(QWidget):
         self.timer_path = path.with_name("pet-hatch-ready.txt")
         try:
             self.hatch_ready = int(self.timer_path.read_text(encoding="ascii"))
-            # Older installs stored only the deadline, written at the live slot check.
-            self.hatch_checked = int(self.timer_path.stat().st_mtime)
         except (OSError, ValueError):
-            self.hatch_ready = self.hatch_checked = 0
+            self.hatch_ready = 0
         self.hatch_pending = False
         self.saved_egg = None
         self.search_result = self.partners = self.search_id = None
@@ -518,10 +516,12 @@ class PetLibrary(QWidget):
                 and plan.parent.pet.key in self.talent_checks):
             return sha256(repr(("check", self.goal, plan.parent.pet)).encode()).hexdigest()
 
-    def hatch_timer(self):
+    def hatch_timer(self, rate):
         now = time.time()
         if now < self.hatch_ready < now + 7*86400:
-            return dict(ready=self.hatch_ready, checked=self.hatch_checked)
+            # Use the Member / Standard regeneration setting for the dial scale.
+            # The game slot reading always determines the actual deadline.
+            return dict(ready=self.hatch_ready, hours=12 if rate == 450 else 24)
 
     def egg_inventory(self):
         try:
@@ -1006,7 +1006,6 @@ class PetLibrary(QWidget):
                                 or type(seen) is not int or abs(time.time() - seen) > 60):
                             raise ValueError("Invalid hatch timer.")
                         self.cooldown = seconds
-                        self.hatch_checked = seen
                         self.hatch_ready = seen + seconds if seconds else 0
                         try:
                             self.timer_path.write_text(str(self.hatch_ready), encoding="ascii")

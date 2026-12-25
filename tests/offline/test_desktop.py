@@ -904,7 +904,7 @@ class DesktopTests(unittest.TestCase):
             worker.readLine.side_effect = [b'{"progress":"Turning left"}', b'{"complete":true}']
             self.command("train", "invalid")
             self.command("tab", "Guide")
-            guide = pets_state(w.pets)["guide"]
+            guide = pets_state(w)["guide"]
             self.assertIn(LEXIE.name, guide["heading"])
             self.command("train", "stale")
             self.command("tab", "Collection")
@@ -919,13 +919,13 @@ class DesktopTests(unittest.TestCase):
             self.command("train", lib.step["trainingId"])
             args = worker.start.call_args.args[1]
             self.assertEqual(Pet.decode(json.loads(args[args.index("--train")+1])), LEXIE)
-            self.assertTrue(pets_state(w.pets)["training"])
+            self.assertTrue(pets_state(w)["training"])
             lib.read_output()
             self.assertEqual(w.game_monitor.detail.text(), "Turning left")
             self.command("train")
             worker.start.assert_called_once()
             lib.finished(0)
-            self.assertFalse(pets_state(w.pets)["training"])
+            self.assertFalse(pets_state(w)["training"])
             self.assertEqual(w.game_monitor.title.text(), "Plucky Lexie equipped")
             self.assertEqual(lib.report.name, "pet-train-latest.jsonl")
             self.assertIs(lib.result, saved)
@@ -1268,21 +1268,24 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(lib._check_path(old).exists())
             self.assertEqual(process.return_value.start.call_count, 2)
             worker.canReadLine.side_effect = [True, True, False]
+            checked = int(time.time())
             worker.readLine.side_effect = [
-                json.dumps(dict(search=dict(cooldown=13809, checkedAt=int(time.time())))).encode(),
+                json.dumps(dict(search=dict(cooldown=13809, checkedAt=checked))).encode(),
                 b'{"complete":true}']
             lib.finished(0)
             save.assert_called_once()
             from src.desktop import home_state, pets_state
-            guide = pets_state(self.window.pets)
+            guide = pets_state(self.window)
             self.assertTrue(guide["guide"]["kiosk"])
             timer = guide["hatchTimer"]
-            self.assertEqual(timer["ready"] - timer["checked"], 13809)
+            self.assertEqual(timer["ready"], checked + 13809)
+            self.assertEqual(lib.hatch_timer(600), dict(ready=lib.hatch_ready, hours=24))
+            self.assertEqual(lib.hatch_timer(450), dict(ready=lib.hatch_ready, hours=12))
             self.assertEqual(home_state(self.window)["Pets"]["hatchTimer"], timer)
             self.assertNotIn("searchResult", guide)
             with patch("src.launcher_collection.time.time", return_value=lib.hatch_ready):
-                self.assertIsNone(lib.hatch_timer())
-                self.assertEqual(pets_state(self.window.pets)["guide"]["partnerId"], guide["guide"]["partnerId"])
+                self.assertIsNone(lib.hatch_timer(600))
+                self.assertEqual(pets_state(self.window)["guide"]["partnerId"], guide["guide"]["partnerId"])
             self.assertIn("Pain-Bringer", lib.result["detail"])
             self.assertEqual(int(lib.timer_path.read_text()), lib.hatch_ready)
 
@@ -1296,7 +1299,7 @@ class DesktopTests(unittest.TestCase):
         lib = p.library
         lib.pets = [LEXIE, B, C]
         self.command("tab", "Guide")
-        step = pets_state(p)["guide"]
+        step = pets_state(self.window)["guide"]
         self.assertEqual(step["partnerName"], LEXIE.name)
         self.assertIn("trainingId", step)
         self.assertIn("45,000 gold", step["retryNote"])
@@ -1310,7 +1313,7 @@ class DesktopTests(unittest.TestCase):
             lib.pets = [LEXIE, B, C]
             lib.render()
             self.command("findPartner", lib.step["partnerId"])
-            self.assertTrue(pets_state(p)["searching"])
+            self.assertTrue(pets_state(self.window)["searching"])
             worker = process.return_value
             args = worker.start.call_args.args[1]
             request = json.loads(args[args.index("--partner")+1])
@@ -1323,7 +1326,7 @@ class DesktopTests(unittest.TestCase):
             worker.canReadLine.side_effect = [True, True, False]
             worker.readLine.side_effect = [json.dumps(dict(partners=result)).encode(), b'{"complete":true}']
             lib.finished(0)
-            self.assertEqual(pets_state(p)["partners"], result)
+            self.assertEqual(pets_state(self.window)["partners"], result)
             self.assertEqual(lib.search_result["level"], "success")
             self.assertIn("Hatch submitted for 45,000 gold", lib.search_result["detail"])
             self.assertEqual(lib.report.name, "pet-kiosk-latest.jsonl")
