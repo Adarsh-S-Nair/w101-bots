@@ -170,6 +170,8 @@ class Controls(QObject):
                               checkId=lib._check_id(plan),
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan) if plan else None, hatchGold=HATCH_GOLD,
+                              hatchReady=lib.hatch_ready if lib.hatch_ready > time.time() else None,
+                              retryNote=lib._retry_note(),
                               eggs=lib.egg_inventory(), egg=egg, earlyLimit=EARLY_HATCH_LIMIT,
                               watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,

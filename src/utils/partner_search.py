@@ -14,7 +14,7 @@ from src.utils.kiosk_hatch import submit_hatch
 from src.utils import kiosk_screen as screen
 from src.utils.pet_kiosk import Comparison
 from src.utils.pet_menu import Unreadable
-from src.utils.pet_training import PavilionGame
+from src.utils.pet_training import TrainingGame
 
 
 CATALOG_ARROWS = ("next page", "previous page")
@@ -38,7 +38,7 @@ def saved_search(path, request):
     return goal, parent, donors
 
 
-class KioskGame(PavilionGame):
+class KioskGame(TrainingGame):
     stopped_message = "Search stopped."
 
     def choose(self, page, action):

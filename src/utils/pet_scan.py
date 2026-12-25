@@ -111,8 +111,8 @@ def scan_pages(view, report, limit=100, *, known=()):
 class GameBook(FocusedGame):
     stopped_message = "Scan stopped."
 
-    def __init__(self, canceled=lambda: False, *, report=lambda message: None):
-        super().__init__(canceled, report=report)
+    def __init__(self, canceled=lambda: False, *, report=lambda message: None, expected_session=None):
+        super().__init__(canceled, report=report, expected_session=expected_session)
         self.recoveries = 0
         self.recovered_on_page = False
 

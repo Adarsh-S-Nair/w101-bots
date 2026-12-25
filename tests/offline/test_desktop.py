@@ -227,7 +227,9 @@ class DesktopTests(unittest.TestCase):
             mock("tools.pet_collection.emit", side_effect=receive)
             mock("tools.pet_collection.builds_path", return_value=lib.path.with_name("builds.json"))
             mock("tools.pet_collection.start_training_game", return_value=None)
-            mock("src.utils.pet_training.TrainingGame")
+            game = mock("src.utils.pet_training.TrainingGame")
+            from src.utils.game_session import GameSession
+            game.return_value.session = GameSession("client", 42)
             mock("src.utils.pet_training.prepare_training", return_value=baby)
             mock("src.utils.pet_training.skip_once", side_effect=skip)
             mock("src.utils.pet_training.feed_once", side_effect=feed)
@@ -241,6 +243,20 @@ class DesktopTests(unittest.TestCase):
             process.canReadLine.side_effect = None
             process.canReadLine.return_value = False
             lib.finished(code)
+            if outcome == "Mismatch":
+                self.assertTrue(lib.searching, lib.step)
+                request = json.loads(process.start.call_args.args[1][-1])
+                self.assertEqual(request["afterLevelPid"], 42)
+                self.assertEqual(request["parent"]["name"], EPIC_LEXIE.name)
+                receive(search=dict(cooldown=13809, checkedAt=int(time.time())))
+                receive(complete=True)
+                process.canReadLine.side_effect = None
+                lib.finished(0)
+                self.assertIn("cooldown", lib.train_result["title"])
+                self.assertIn("No gold spent", lib.train_result["detail"])
+                self.assertFalse(lib.searching)
+            else:
+                self.assertEqual(process.start.call_count, 1)
         saved = load_collection(lib.path)[-1]
         if outcome == "Bonus":
             self.assertEqual(costs, [2, 4, 4], lib.train_result)
@@ -1217,6 +1233,49 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(lib.breeding_plan().target, "Epic")
         lib.pets = [EPIC_LEXIE, pet(egg.name, "Fire-Boon")]
         self.assertNotEqual(lib.breeding_plan().parent.pet.name, egg.name)
+
+    def test_pending_check_saves_ancient_before_kiosk_and_defers_exit(self):
+        from dataclasses import asdict, replace
+        from src.pet_collection import load_collection, merge_collection
+        from src.pet_eggs import Egg, save_egg
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, LEXIE
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = self.window.pets.library
+        old = replace(LEXIE, name="Lil' Tyson")
+        current = replace(old, age="Ancient", xp=8, xp_max=1050, socket="Empty",
+                          talents=("Pain-Bringer", *old.talents), pool=("Pain-Bringer", *old.pool[1:]))
+        lib.pets = merge_collection(lib.path, [EPIC_LEXIE, old])
+        save_egg(lib.path.with_name("pet-eggs.json"), Egg(
+            old.name, "Otherworldly Egg", EPIC_LEXIE.name, "Young Leo", 1000, 2000,
+            goal=lib.goal.name, body=old.body))
+        lib.talent_checks.add(old.key)
+        lib._check_path(old).touch()
+        self.command("tab", "Guide")
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(self.window, "_start_save_exit") as save:
+            self.command("checkTalents", lib.step["checkId"])
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(current))).encode(),
+                                           b'{"levelClient":42}', b'{"complete":true,"saveExitPid":42}']
+            lib.finished(0)
+            save.assert_not_called()
+            self.assertTrue(lib.searching, lib.step)
+            self.assertEqual(load_collection(lib.path)[-1], current)
+            self.assertFalse(lib._check_path(old).exists())
+            self.assertEqual(process.return_value.start.call_count, 2)
+            worker.canReadLine.side_effect = [True, True, False]
+            worker.readLine.side_effect = [
+                json.dumps(dict(search=dict(cooldown=13809, checkedAt=int(time.time())))).encode(),
+                b'{"complete":true}']
+            lib.finished(0)
+            save.assert_called_once()
+            self.assertIn("cooldown", lib.step["detail"])
+            self.assertIn("Pain-Bringer", lib.result["detail"])
+            self.assertEqual(int(lib.timer_path.read_text()), lib.hatch_ready)
 
     def test_find_partner_rechecks_guide_and_keeps_search_separate(self):
         from src.desktop import pets_state

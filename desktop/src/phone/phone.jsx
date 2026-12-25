@@ -197,7 +197,7 @@ function trainingLimit({ energy, garden, pets }) {
 }
 
 function chooseTraining(d, ask, runs) {
-  ask('train', { id: d.pets.train, runs }, 'Train ' + d.energy.pet.name + '?')
+  ask('train', { id: d.pets.train, runs }, 'Train ' + d.energy.pet.name + '?', d.pets.retryNote)
 }
 
 function RunPicker({ n, limit, set }) {
@@ -285,6 +285,7 @@ function Home({ d, go, ask, locked }) {
                     ' for up to ' +
                     d.playAll.runs +
                     (d.playAll.runs === 1 ? ' run.' : ' runs.'),
+                d.playAll.runs > 0 && p.retryNote,
                 d.playAll.trivia && 'Trivia opens Chrome on your PC.',
               ]
                 .filter(Boolean)
@@ -487,6 +488,7 @@ function Pets({ d, ask, locked }) {
             {p.egg.limit ? 'Hatch egg' : 'Check pet'}
           </Run>
         )}
+        {p.hatchReady && <Row label="Hatching cooldown">{stamp(p.hatchReady)}</Row>}
         {p.checkId && (
           <Run
             disabled={locked}
@@ -495,7 +497,7 @@ function Pets({ d, ask, locked }) {
                 'checkTalents',
                 p.checkId,
                 'Check ' + p.name + ' in Wizard101?',
-                'Open the game if needed and read both talent views. No energy spent.',
+                'Read both talent views. ' + p.retryNote,
               )
             }
           >

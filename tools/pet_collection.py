@@ -12,7 +12,7 @@ import time
 
 from src.pet_builds import builds_path
 from src.pet_collection import learned_talent, load_collection, portrait_path
-from src.utils.game_session import detect_game
+from src.utils.game_session import GameSession, detect_game
 from src.utils.garden_cursor import InputStop
 from src.utils.local_ocr import OcrUnavailable
 from src.utils.pet_menu import Unreadable
@@ -89,6 +89,32 @@ def finish_training(game, started, verified_runs, requested, report, *, leveled=
     return started.pid
 
 
+def run_partner(request, stopped, report):
+    from src.utils.partner_search import KioskGame, find_partner, saved_search
+    from src.utils.hatch_slots import hatch_cooldown
+    from src.utils.pet_training import _close_pet_book, reach_pavilion
+
+    path = builds_path()
+    search = saved_search(path, request)
+    pid = request.get("afterLevelPid")
+    expected = GameSession("client", pid) if pid is not None else None
+    game = KioskGame(stopped.is_set, report=report, expected_session=expected)
+    if expected:
+        seconds = hatch_cooldown(game, report)
+        emit(search=dict(cooldown=seconds, checkedAt=int(time.time())))
+        if seconds:
+            return
+        report("Hatching slot ready · Heading to the kiosk…")
+        reach_pavilion(game, report)
+        if saved_search(path, request) != search:
+            raise Unreadable("The Guide changed during travel. No hatch attempted.")
+    result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
+                          hatch_gold=request.get("hatchGold"), egg_path=path.with_name("pet-eggs.json"))
+    emit(partners=result)
+    if expected and result.get("child"):
+        _close_pet_book(game)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -158,15 +184,8 @@ def main():
 
         if args.partner is not None:
             import cv2
-            from src.utils.partner_search import KioskGame, find_partner, saved_search
             cv2.setNumThreads(2)
-            request = json.loads(args.partner)
-            search = saved_search(builds_path(), request)
-            game = KioskGame(stopped.is_set, report=report)
-            result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
-                                  hatch_gold=request.get("hatchGold"),
-                                  egg_path=builds_path().with_name("pet-eggs.json"))
-            emit(partners=result)
+            run_partner(json.loads(args.partner), stopped, report)
         elif args.egg is not None:
             from src.pet_eggs import load_eggs, name_key
             from src.utils.backpack_egg import hatch_and_read
@@ -198,6 +217,8 @@ def main():
                     raise RuntimeError("Wizard101 changed during the talent check.")
                 exit_pid = started.pid
             emit(pet=asdict(current))
+            if current.age != target.age:
+                emit(levelClient=game.session.pid)
         elif args.train is not None:
             import cv2
             from src.energy import TrainingBudget
@@ -285,6 +306,8 @@ def main():
                     runs = "1 run" if verified_runs == 1 else f"{verified_runs} runs"
                     summary = " · ".join([*reveals, runs, f"{spent} energy", "Guide updated"])
                 emit(trainingSummary=summary)
+                if leveled and isinstance(game.session, GameSession):
+                    emit(levelClient=game.session.pid)
                 if args.quit_after_batch:
                     exit_pid = finish_training(game, started, verified_runs, start + budget.runs, report,
                                                leveled=leveled)
