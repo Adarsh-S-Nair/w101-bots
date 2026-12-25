@@ -190,6 +190,12 @@ const actions = {
   fresh: 'Find a base',
 }
 
+export function PetMarker({ portrait, percent }) {
+  return portrait ? (
+    <img className="petMarker" src={portrait} alt="" style={{ '--progress': percent + '%' }} />
+  ) : null
+}
+
 function PetProgress({ row, pet }) {
   if (row.step)
     return (
@@ -217,7 +223,7 @@ function PetProgress({ row, pet }) {
       <div
         className="xpTrack"
         role="progressbar"
-        aria-label={`XP to ${pet.nextStage}`}
+        aria-label={`${pet.name} XP to ${pet.nextStage}`}
         aria-valuenow={pet.xp}
         aria-valuetext={`${pet.xp} of ${pet.total} XP. ${hint}`}
         aria-valuemin={0}
@@ -225,6 +231,7 @@ function PetProgress({ row, pet }) {
       >
         {preview && <span className="xpEstimate" style={{ width: estimate + '%' }} />}
         <div style={{ width: percent + '%' }} />
+        <PetMarker portrait={row.portrait} percent={percent} />
       </div>
       <small className="digits">
         {pet.xp.toLocaleString()} / {pet.total.toLocaleString()} XP · {Math.floor(percent)}%
@@ -308,7 +315,7 @@ export function OverviewRow({ name, row, energy, index }) {
           <small aria-description={subtitle}>{subtitle}</small>
         </div>
         {name === 'Pets' ? (
-          cooling ? (
+          cooling && !pet?.total ? (
             <HatchClock compact timer={row.hatchTimer} />
           ) : (
             <PetProgress row={row} pet={pet} />

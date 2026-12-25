@@ -172,6 +172,7 @@ class Controls(QObject):
                               talentChecks=[p.name for p in lib.pets if p.key in lib.talent_checks],
                               partner=lib._partner_id(plan, goal) if plan else None, hatchGold=HATCH_GOLD,
                               hatchReady=lib.hatch_ready if lib.hatch_ready > time.time() else None,
+                              portrait=lib.training_portrait(w.energy.pet),
                               hatchTimer=lib.hatch_timer(energy["rate"]),
                               retryNote=lib._retry_note(),
                               eggs=lib.egg_inventory(), egg=egg, earlyLimit=EARLY_HATCH_LIMIT,

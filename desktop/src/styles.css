@@ -680,6 +680,9 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
 .summary .xpReadout {
   width: min(190px, 42%);
 }
+.xpTrack:has(.petMarker) {
+  margin-inline: 10px;
+}
 .xpTarget {
   color: var(--amber);
 }
@@ -708,7 +711,7 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   border-radius: inherit;
   background: linear-gradient(#ffffff42, transparent);
 }
-.xpTrack:not([aria-valuenow='0']) > div::after {
+.xpTrack:not([aria-valuenow='0']) > div:last-child::after {
   content: '';
   position: absolute;
   right: -7px;

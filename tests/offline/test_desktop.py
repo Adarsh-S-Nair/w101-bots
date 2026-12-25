@@ -2077,6 +2077,47 @@ class DesktopTests(unittest.TestCase):
             self.command("quickRun", "Pets")
             self.assertEqual(self.window.bot, "home")
 
+    def test_home_portrait_follows_training_pet_even_during_hatch_cooldown(self):
+        from base64 import b64decode
+        from PySide6.QtGui import QImage
+        from src.companion_controls import Controls
+        from src.pet_collection import portrait_path
+        from tests.offline.test_pet_strategy import LEXIE, B, C
+
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = [LEXIE, B, C]
+        lib.selected = C
+        lib.hatch_ready = int(time.time()) + 3600
+        self.command("select", "Home")
+        photo = QImage(238, 238, QImage.Format_RGB32)
+        photo.fill(0xff0000)
+        path = portrait_path(lib.path, LEXIE)
+        path.parent.mkdir(exist_ok=True)
+        self.assertTrue(photo.save(str(portrait_path(lib.path, C))))
+        self.assertIsNone(self.bridge.snapshot()["home"]["Pets"]["portrait"])
+        self.assertIsNone(lib.training_portrait(None))
+
+        photo.fill(0x00ff00)
+        self.assertTrue(photo.save(str(path)))
+        home = self.bridge.snapshot()["home"]
+        self.assertEqual(home["energy"]["pet"]["name"], LEXIE.name)
+        self.assertEqual(home["Pets"]["hatchTimer"]["ready"], lib.hatch_ready)
+        portrait = home["Pets"]["portrait"]
+        thumb = QImage.fromData(b64decode(portrait.split(",")[1]))
+        self.assertEqual((thumb.width(), thumb.height()), (64, 64))
+        self.assertGreater(thumb.pixelColor(0, 0).green(), 240)
+        with patch("src.companion_controls.readings", return_value=[]), \
+                patch("src.companion_controls.launcher_recent", return_value=None), \
+                patch("src.companion_controls.desktop_blocker", return_value=""):
+            self.assertEqual(Controls(self.window, lib.path.parent).state()["pets"]["portrait"], portrait)
+
+        path.write_bytes(b"unreadable")
+        os.utime(path, (1000, 1000))
+        self.assertIsNone(self.bridge.snapshot()["home"]["Pets"]["portrait"])
+
     def test_home_uses_project_training_step_and_current_energy(self):
         from src.energy import Energy
         from tests.offline.test_pet_strategy import LEXIE, B, C

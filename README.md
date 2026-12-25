@@ -245,8 +245,13 @@ Each gem on Home represents one trivia quiz. The Gardening vine fills with
 estimated progress toward Elder. Its marker shows the stage from the latest
 scan, even if the estimate reaches 100% before the next visit. The Gardening
 timer shows the stage from whichever scan you're viewing. PvE shows the game
-session and selected run mode. When the Guide recommends training, Pets shows
-the current XP bar for the next age. Other steps show the recommended action.
+session and selected run mode.
+
+When the Guide recommends training, the pet's saved portrait moves along the
+Home XP bar as its current XP changes. The gold stripes on desktop show the
+estimated gain from available runs. If the collection has no portrait, the
+bar still works. During training, check **Up next** or the Guide for the
+hatching cooldown.
 
 Open **Recent activity** on Home to see the next garden visit, Trivia reset
 and pet training estimate when available. Select a run to see its details or

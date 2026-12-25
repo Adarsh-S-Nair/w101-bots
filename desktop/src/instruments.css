@@ -1,3 +1,22 @@
+.petMarker {
+  --marker-size: 32px;
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: var(--progress);
+  transform: translate(-50%, -54%);
+  width: var(--marker-size);
+  height: var(--marker-size);
+  border-radius: 50%;
+  padding: 2px;
+  background: linear-gradient(#fff6ae, #d38a21 45%, #884510 75%, #ffda65);
+  box-shadow:
+    0 0 0 1px #321903,
+    0 2px 4px #15091d99,
+    0 0 8px #ffcf502e;
+  pointer-events: none;
+  transition: left 0.55s var(--ease);
+}
 .energyOrb {
   --size: 108px;
   position: relative;

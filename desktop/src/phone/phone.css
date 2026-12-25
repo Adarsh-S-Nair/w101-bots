@@ -501,7 +501,21 @@ details {
   transition: width 0.45s;
 }
 .readout .fill {
-  margin-block: 4px 9px;
+  position: relative;
+  overflow: visible;
+  margin-block: 6px 11px;
+}
+.readout .fill div {
+  border-radius: inherit;
+  transition: width 0.55s var(--ease);
+}
+.readout .petMarker {
+  --marker-size: 26px;
+}
+.readout .fill:has(.petMarker) {
+  width: calc(clamp(76px, 26vw, 134px) - 16px);
+  max-width: calc(100% - 16px);
+  margin-right: 8px;
 }
 .bot .lucide-chevron-right,
 .recent .lucide-chevron-right {

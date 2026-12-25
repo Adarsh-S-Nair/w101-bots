@@ -1,5 +1,5 @@
 """Pets collection and next-step guide. Interactive scans run in a separate process."""
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from dataclasses import asdict, replace
 from functools import lru_cache
 from hashlib import sha256
@@ -8,8 +8,8 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QProcess, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QBuffer, QIODevice, QProcess, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -28,6 +28,18 @@ from src.pet_family import Family
 from src.pet_eggs import EARLY_HATCH_LIMIT, link_hatches, load_eggs, pending_eggs
 from src.training_forecast import recent_gains, save_gains
 from src.utils.game_session import GameSession, detect_game
+
+
+@lru_cache(maxsize=8)
+def _portrait_thumbnail(path, modified):
+    """Cache the small Home image across refreshes until the next scan."""
+    image = QImage(str(path), "PNG")
+    if image.isNull():
+        return None
+    thumb = image.scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    buffer = QBuffer()
+    if buffer.open(QIODevice.WriteOnly) and thumb.save(buffer, "JPEG", 90):
+        return "data:image/jpeg;base64," + b64encode(buffer.data()).decode()
 
 
 @lru_cache(maxsize=4)
@@ -558,6 +570,17 @@ class PetLibrary(QWidget):
     def cooling_down(self):
         now = time.time()
         return now < self.hatch_ready < now + 7*86400
+
+    def training_portrait(self, pet):
+        if pet is None:
+            return None
+        path = portrait_path(self.path, pet)
+        try:
+            stat = path.stat()
+            if 0 < stat.st_size < 512000:
+                return _portrait_thumbnail(path, stat.st_mtime_ns)
+        except OSError:
+            return None
 
     def hatch_timer(self, rate):
         if self.cooling_down():
