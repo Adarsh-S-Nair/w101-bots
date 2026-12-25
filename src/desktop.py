@@ -13,6 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src.launcher import OPTIONS, ROOT
 from src.activity_timeline import load_timeline, preview_path
+from src.snack_balance import snack_balance
 from src.energy import TrainingBudget, garden_action
 from src.play_all import pet_step, plan as play_plan, start_pet_step, training_runs
 from src.launcher_pets import STAT_ICONS
@@ -51,6 +52,8 @@ class Page(QWebEnginePage):
 def garden_state(w):
     g = w.garden
     state = dict(index=g.index, count=len(g.records), auto=w.schedule.enabled,
+                 snacks=snack_balance(w.pets.library.path.parent, w.energy.state.plants,
+                                      g.records[0] if g.records else None),
                  quitAfterAuto=w.schedule.quit_after_auto,
                  autoNote=w.auto_note.text(), missed=w.schedule.reason == "expired",
                  missedAt=getattr(g.missed, "missed_at", None), warning=w.scan_warning)

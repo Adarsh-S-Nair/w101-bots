@@ -253,6 +253,22 @@ estimated gain from available runs. If the collection has no portrait, the
 bar still works. During training, check **Up next** or the Guide for the
 hatching cooldown.
 
+**Gardening → Mega snack balance** compares estimated Couch Potatoes production
+with verified training feeds over up to 14 days. After one day it shows a
+daily surplus or shortfall and the estimated snacks used per crop. The early
+estimate covers less than one crop. Manual feeds are missing from the rate.
+The tray comparison shows the change between the first and last recorded
+tray totals in the window, including gains or spending outside the bots.
+
+Until two Elder harvests are logged in that window, the estimate assumes one
+mega snack per plant, your configured plant count and the latest growth
+modifiers. After that it uses the time between Elder passes, including extra
+time if the next harvest is overdue. It groups retries within 24 hours and
+caps attempts at the plot size. An attempt doesn't confirm a drop. Mature
+harvests and previews don't count. The launcher keeps recent batch counts
+and tray totals in `snack-history.jsonl` so the Activity limit won't erase them.
+These estimates never change training or gardening decisions.
+
 Open **Recent activity** on Home to see the next garden visit, Trivia reset
 and pet training estimate when available. Select a run to see its details or
 use **Issues** to find failures, stops and results that need review. Garden

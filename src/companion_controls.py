@@ -1,14 +1,14 @@
 """Access launcher state on the Qt thread. Phone commands are deliberately not shell or UI input."""
 from concurrent.futures import Future, TimeoutError
 from dataclasses import asdict
-import re
 import secrets
 import time
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
-from src.activity_timeline import load_timeline, preview_path, _rows, SNACKS
+from src.activity_timeline import load_timeline, preview_path
+from src.snack_balance import snack_balance, snack_report
 from src.companion_api import Unavailable
 from src.energy import garden_action, TrainingBudget
 from src.garden_auto import desktop_blocker
@@ -20,24 +20,6 @@ from src.pet_eggs import EARLY_HATCH_LIMIT
 from src.trivia_history import launcher_recent, DAILY_LIMIT
 from src.trivia_stats import daily_streak
 from src.utils.game_session import detect_game
-
-
-def snack_report(path):
-    """Last tray, adjusted only for a matching confirmed feed, never extrapolated."""
-    result = None
-    for row in _rows(path):
-        if row.get("event") == "step" and str(row.get("message")).startswith("Mega snacks "):
-            line = row["message"]
-            matches = [re.search(re.escape(name) + r" (\d{1,3})\b", line) for name in SNACKS]
-            if all(matches):
-                result = dict(counts={name: int(m[1]) for name, m in zip(SNACKS, matches)},
-                              when=row.get("time"), verified=False)
-        elif result and row.get("event") == "feed_verified" and not result["verified"]:
-            name = row.get("snack")
-            if name in SNACKS and result["counts"][name] > 0:
-                result["counts"][name] -= 1
-                result["verified"] = True
-    return result
 
 
 def current_job(w):
@@ -158,6 +140,7 @@ class Controls(QObject):
                     prompt=w.confirm.text() if job == "Trivia" and w.confirm.isVisible() else "",
                     energy=energy, balances=asdict(w.energy.last_exit) if w.energy.last_exit else None,
                     garden=dict(plant=asdict(plant) if plant else None, auto=w.schedule.enabled,
+                                snacks=snack_balance(self.folder, w.energy.state.plants, plant),
                                 reason=w.schedule.reason, quit=w.schedule.quit_after_auto,
                                 warning=bool(w.scan_warning), due=garden.deadline, action=w.dashboard.garden_action,
                                 label=garden.caption.text(), urgent=garden.tone == "warning",

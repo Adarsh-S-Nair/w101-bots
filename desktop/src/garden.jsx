@@ -9,12 +9,14 @@ import {
   ScrollText,
   Settings2,
   TimerReset,
+  Wheat,
   Zap,
 } from 'lucide-react'
 import { send } from './bridge'
 import { date, prettyTime, Fold, Launch, Log, Section } from './ui'
 import { gardenBalance, gardenCost } from './energy'
 import { GardenArt } from './garden-art'
+import { SnackBalance, SnackSummary } from './snack-balance'
 import './garden.css'
 
 function GardenHeader({ g }) {
@@ -191,6 +193,15 @@ export function Garden({ data }) {
             </Fold>
           )}
         </div>
+        {g.snacks && !g.index && (
+          <Fold
+            title="Mega snack balance"
+            icon={<Wheat size={16} />}
+            summary={<SnackSummary balance={g.snacks} />}
+          >
+            <SnackBalance balance={g.snacks} />
+          </Fold>
+        )}
         <Schedule g={g} />
         <Log data={data} />
       </div>

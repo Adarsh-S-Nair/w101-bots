@@ -23,6 +23,7 @@ import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
 import { GardenArt } from '../garden-art'
+import { SnackBalance, SnackSummary } from '../snack-balance'
 import { HatchClock, useHatchWait } from '../hatch'
 import { Entry, Journal } from '../timeline'
 import './phone.css'
@@ -429,6 +430,17 @@ function Garden({ d, ask, locked }) {
         </Row>
         <Row label="Last scan">{stamp(p?.observed_at)}</Row>
       </Sheet>
+      {g.snacks && (
+        <details>
+          <summary className="snackHeading">
+            <small>
+              <SnackSummary balance={g.snacks} />
+            </small>
+            Mega snack balance
+          </summary>
+          <SnackBalance balance={g.snacks} />
+        </details>
+      )}
       <Sheet>
         <h2 className="label">Schedule</h2>
         <Switch
