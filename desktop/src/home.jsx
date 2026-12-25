@@ -154,7 +154,12 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
               </strong>
             )}
             {showAgenda && (
-              <button className="nextToggle" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+              <button
+                className="nextToggle"
+                aria-controls="upcoming"
+                aria-expanded={expanded}
+                onClick={() => expand(!expanded)}
+              >
                 <span>
                   <Clock3 size={13} />
                   Up next
@@ -193,19 +198,28 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
           Play All
         </button>
       </div>
-      {showAgenda && expanded && (
-        <section className="homeAgenda" aria-label="Upcoming activities">
-          {events.map((item) => (
-            <button key={item.title} data-bot={item.bot} onClick={() => go(item.bot)}>
-              <time>{agendaTime(item.at)}</time>
-              <span>
-                {item.title}
-                <small>{item.hint}</small>
-              </span>
-              <ChevronRight size={14} />
-            </button>
-          ))}
-        </section>
+      {showAgenda && (
+        <div className="agendaReveal" id="upcoming" inert={!expanded}>
+          <div>
+            <section className="homeAgenda" aria-label="Upcoming activities">
+              {events.map((item, index) => (
+                <button
+                  key={item.title}
+                  data-bot={item.bot}
+                  style={{ '--order': index }}
+                  onClick={() => go(item.bot)}
+                >
+                  <time>{agendaTime(item.at)}</time>
+                  <span>
+                    {item.title}
+                    <small>{item.hint}</small>
+                  </span>
+                  <ChevronRight size={14} />
+                </button>
+              ))}
+            </section>
+          </div>
+        </div>
       )}
       {message && (
         <div className="queueNotice" role="status">

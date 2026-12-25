@@ -516,8 +516,42 @@
   font-size: 12px;
   font-weight: 650;
 }
-.homeAgenda {
+.agendaReveal {
   flex: none;
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.agendaReveal[inert] {
+  grid-template-rows: 0fr;
+}
+.agendaReveal > div {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nextToggle .lucide-chevron-down {
+    transition: transform 0.32s var(--spring);
+  }
+  .agendaReveal {
+    transition: grid-template-rows 0.4s cubic-bezier(0.3, 0.12, 0.24, 1);
+  }
+  .agendaReveal[inert] {
+    transition: grid-template-rows 0.28s cubic-bezier(0.45, 0, 0.3, 1);
+  }
+  .agendaReveal .homeAgenda button {
+    transition:
+      opacity 0.22s ease-out,
+      translate 0.32s var(--ease),
+      color 0.16s;
+    transition-delay: calc(var(--order) * 38ms), calc(var(--order) * 38ms), 0s;
+  }
+  .agendaReveal[inert] .homeAgenda button {
+    opacity: 0;
+    translate: 0 -7px;
+    transition-delay: 0s;
+  }
+}
+.homeAgenda {
   border-bottom: 1px solid var(--track);
   padding-block: 5px;
 }

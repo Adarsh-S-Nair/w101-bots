@@ -16,6 +16,22 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+/* Leave native overlay scrollbars alone on touch devices. */
+@media not (pointer: coarse) {
+  html::-webkit-scrollbar {
+    width: 6px;
+  }
+  html::-webkit-scrollbar-thumb {
+    border-radius: 6px;
+    background: #95887880;
+  }
+  html::-webkit-scrollbar-thumb:hover {
+    background: #958878;
+  }
+}
 body {
   margin: 0;
   background: #0e0e0e;
