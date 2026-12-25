@@ -165,6 +165,7 @@ def section(box, title, detail):
 
 class PetLibrary(QWidget):
     busy = Signal(bool)
+    baby_verified = Signal(object, object)
     skip_clicked = Signal(int, int)
     progress = Signal(str)
     guide_requested = Signal()
@@ -187,6 +188,8 @@ class PetLibrary(QWidget):
         self.searching = False
         self.following_level = False
         self.level_client = None
+        self.baby_session = None
+        self.retry_used = False
         self.cooldown = None
         self.timer_path = path.with_name("pet-hatch-ready.txt")
         try:
@@ -585,7 +588,7 @@ class PetLibrary(QWidget):
             detail = f"{egg.parent} × {egg.donor} · {egg.kind}. "
             detail += ("Read both talent views. No gold spent." if verify else
                        f"Find this egg in the Backpack and hatch for up to {EARLY_HATCH_LIMIT:,} gold.")
-            self._step(box, heading, detail + " Next, train toward Epic if the baby matches.")
+            self._step(box, heading, detail + " A matching baby trains automatically within the energy budget.")
             self.step.update(action)
             self.primary.setText("Check pet" if verify else "Hatch egg")
             return
@@ -672,7 +675,7 @@ class PetLibrary(QWidget):
     @staticmethod
     def _retry_note():
         return (f"A missed talent can trigger one perfect kiosk hatch for {HATCH_GOLD:,} gold, "
-                f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early.")
+                f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early. A matching baby trains within the energy budget.")
 
     @staticmethod
     def _pool(box, entry):
@@ -713,6 +716,9 @@ class PetLibrary(QWidget):
         if self.worker or self.error:
             return
         train = training_id is not None
+        after_hatch = train and garden_session is not None and garden_session == self.baby_session
+        self.retry_used = bool(after_hatch and self.following_level)
+        self.baby_session = None
         self.level_client = self.cooldown = None
         self.following_level = False
         self.repair_safe = False
@@ -735,6 +741,7 @@ class PetLibrary(QWidget):
                 self.render()
                 return
             self.egg_target = plan.egg
+            self.batch_goal = self.goal
         elif check_id is not None:
             if train or search or not self.guide or check_id != self.step.get("checkId"):
                 return
@@ -754,6 +761,7 @@ class PetLibrary(QWidget):
                 self.render()
                 return
             request = dict(goal=asdict(self.goal), parent=asdict(plan.parent.pet), hatchGold=HATCH_GOLD)
+            self.batch_goal = self.goal
             self.hatch_pending = False
             self.saved_egg = None
             self.partner.setText("Stop   F8")
@@ -808,7 +816,7 @@ class PetLibrary(QWidget):
         if train:
             args.extend(("--train", json.dumps(asdict(self.trainee))))
             if garden_session:
-                args.extend(("--garden-client", str(garden_session.pid)))
+                args.extend(("--handoff-client" if after_hatch else "--garden-client", str(garden_session.pid)))
             if budget:
                 args.extend(("--budget", json.dumps(asdict(budget))))
             if skip_once or batch:
@@ -843,7 +851,7 @@ class PetLibrary(QWidget):
 
     def _continue_after_miss(self, previous, current):
         """Keep the launcher busy through exactly one Guide-directed kiosk attempt."""
-        if (not self.level_client or self.canceling or self.problem or not self.complete
+        if (self.retry_used or not self.level_client or self.canceling or self.problem or not self.complete
                 or self.goal != self.batch_goal or self.family_error or self.hatch_error
                 or current.age == previous.age or current.key in self.talent_checks
                 or (self.exit_session and self.exit_session.pid != self.level_client)):
@@ -937,6 +945,12 @@ class PetLibrary(QWidget):
         while self.worker and self.worker.canReadLine():
             try:
                 line = json.loads(bytes(self.worker.readLine()))
+                if "babyClient" in line and (self.searching or self.egg_target):
+                    pid = line["babyClient"]
+                    if (type(pid) is not int or not 0 < pid < 2**32 or self.baby_session is not None
+                            or (self.following_level and pid != self.level_client)):
+                        raise ValueError("Invalid hatch session.")
+                    self.baby_session = GameSession("client", pid)
                 if "levelClient" in line and (self.training or self.check_target) and not self.searching:
                     pid = line["levelClient"]
                     if type(pid) is not int or not 0 < pid < 2**32 or self.level_client is not None:
@@ -1045,7 +1059,7 @@ class PetLibrary(QWidget):
                     if can_exit and type(pid) is int and 0 < pid < 2**32:
                         session = GameSession("client", pid)
                         if self.training and self.garden_session and session != self.garden_session:
-                            self.problem = "Wizard101 changed after gardening."
+                            self.problem = "Wizard101 changed before training."
                         else:
                             self.exit_session = session
             except (ValueError, TypeError, AttributeError):
@@ -1060,6 +1074,7 @@ class PetLibrary(QWidget):
             self.finished(-1)
 
     def _finish_search(self, code):
+        child = None
         self.partner.setText("Find Partner")
         self.primary.setEnabled(True)
         if self.canceling or self.problem == "Search stopped.":
@@ -1103,6 +1118,8 @@ class PetLibrary(QWidget):
         self.search_result = dict(level=level, title=title, detail=detail)
         self.message(f"{title} · {detail}")
         self.record("finish", exit_code=code, **self.search_result)
+        if child and level == "success" and self._continue_after_hatch(child, self.search_result):
+            return
         if self.following_level:
             # Deliver one terminal result to Play All and Save & Exit. A kiosk
             # left on a comparison, a cancellation or an error needs attention.
@@ -1117,6 +1134,17 @@ class PetLibrary(QWidget):
             return
         self.busy.emit(False)
         self.searching = False
+
+    def _continue_after_hatch(self, child, result):
+        """Offer only this saved baby to the launcher before releasing the running task."""
+        if (self.baby_session and self.guide and not self.canceling and self.goal == self.batch_goal
+                and child.age == "Baby" and self.review == child and self.step.get("trainingId")):
+            plan = self.breeding_plan(project=self.batch_goal)
+            if (plan and plan.route == "train" and plan.egg and plan.egg.key == child.key
+                    and plan.parent.pet == child and self._training_id(plan) == self.step["trainingId"]):
+                self.baby_verified.emit(child, result)
+                return self.worker is not None
+        return False
 
     def _finish_check(self, code):
         """A targeted check cannot commit a partial scan or a different pet."""
@@ -1273,4 +1301,8 @@ class PetLibrary(QWidget):
         self.result = dict(level=level, title=title, detail=detail)
         self.record("finish", exit_code=code, saved=count, **self.result)
         self.render()
+        if (self.egg_target and level == "success" and len(self.pending) == 1
+                and self.pending[0].key == self.egg_target.key
+                and self._continue_after_hatch(self.pending[0], self.result)):
+            return
         self.busy.emit(False)

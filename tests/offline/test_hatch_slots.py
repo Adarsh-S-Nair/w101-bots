@@ -81,7 +81,8 @@ class HatchSlotsTests(unittest.TestCase):
                     patch("src.utils.pet_training.reach_pavilion") as travel, \
                     patch.object(slots, "hatch_cooldown", side_effect=[cooldown]), \
                     patch.object(worker, "builds_path", return_value=Path("builds.json")), \
-                    patch.object(worker, "emit"):
+                    patch.object(worker, "emit") as emit:
+                game.return_value.session = GameSession("client", 42)
                 args = (dict(afterLevelPid=42, hatchGold=45000), Event(), Mock())
                 if isinstance(cooldown, Exception):
                     with self.assertRaises(Unreadable):
@@ -97,4 +98,5 @@ class HatchSlotsTests(unittest.TestCase):
                     travel.assert_called_once()
                     find.assert_called_once()
                     self.assertEqual(find.call_args.kwargs["hatch_gold"], 45000)
+                    self.assertEqual(emit.call_args.kwargs["babyClient"], 42)
                     close.assert_called_once()

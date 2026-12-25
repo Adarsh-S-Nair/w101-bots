@@ -523,11 +523,12 @@ function Pets({ d, ask, locked }) {
                 'hatchEgg',
                 p.egg.eggId,
                 p.egg.limit ? 'Hatch ' + p.name + '?' : 'Check ' + p.name + '?',
-                p.egg.limit
+                (p.egg.limit
                   ? 'Spend up to ' +
-                      p.egg.limit.toLocaleString() +
-                      ' gold to hatch this egg and scan the baby.'
-                  : 'Read both talent views. No gold spent.',
+                    p.egg.limit.toLocaleString() +
+                    ' gold to hatch this egg and scan the baby.'
+                  : 'Read both talent views. No gold spent.') +
+                  ' Train a matching baby automatically within the energy budget.',
               )
             }
           >
@@ -619,7 +620,7 @@ function Pets({ d, ask, locked }) {
               'kiosk',
               { id: p.partner, gold: p.hatchGold, earlyLimit: p.earlyLimit },
               'Find a partner and hatch?',
-              `A perfect match for ${p.name} will automatically hatch for ${p.hatchGold.toLocaleString()} gold plus up to ${p.earlyLimit.toLocaleString()} for the early hatch.`,
+              `A perfect match for ${p.name} will automatically hatch for ${p.hatchGold.toLocaleString()} gold plus up to ${p.earlyLimit.toLocaleString()} for the early hatch. A matching baby trains automatically within the energy budget.`,
             )
           }
         >

@@ -1257,6 +1257,136 @@ class DesktopTests(unittest.TestCase):
         lib.pets = [EPIC_LEXIE, pet(egg.name, "Fire-Boon")]
         self.assertNotEqual(lib.breeding_plan().parent.pet.name, egg.name)
 
+    def test_kiosk_starts_budgeted_training_for_verified_baby(self):
+        self._hatch_to_training("kiosk")
+
+    def test_saved_egg_starts_training_on_same_client(self):
+        self._hatch_to_training("egg")
+
+    def test_play_all_waits_for_hatchling_training(self):
+        self._hatch_to_training("all")
+
+    def test_hatchling_cannot_spend_garden_reserve(self):
+        self._hatch_to_training("reserve")
+
+    def test_hatchling_cannot_switch_clients(self):
+        self._hatch_to_training("changed")
+
+    def test_retry_hatch_trains_before_automatic_exit(self):
+        self._hatch_to_training("retry")
+
+    def _hatch_to_training(self, mode):
+        from dataclasses import asdict, replace
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from src.pet_collection import load_collection, merge_collection
+        from src.pet_eggs import Egg, save_egg
+        from src.utils.game_session import GameSession
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, LEO, LEXIE, pet
+
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        lib.pets = merge_collection(lib.path, [EPIC_LEXIE])
+        now = int(time.time())
+        child = replace(pet("Lil' Sasha"), xp_max=125, pool=(
+            "Rare", "Uncommon", "Ultra-Rare", "Epic", "Rare", "Uncommon",
+            "Epic", "Ultra-Rare", "Ultra-Rare", "Epic"))
+        egg = Egg(child.name, "Otherworldly Egg", EPIC_LEXIE.name, LEO.name, now, now+3600,
+                  goal=lib.goal.name, body=child.body, donor_pool=LEO.pool)
+        path = lib.path.with_name("pet-eggs.json")
+        w.energy.gear = Gear(regular=261)
+        w.energy.state = Energy(plants=69).observe({"reserve": 138, "kiosk": 152}.get(mode, 144), now)
+        if mode == "egg":
+            save_egg(path, egg)
+        elif mode == "retry":
+            old = replace(LEXIE, name="Lil' Tyson")
+            failed = replace(old, age="Ancient", xp=8, xp_max=1050, socket="Empty",
+                             talents=("Pain-Bringer", *old.talents), pool=("Pain-Bringer", *old.pool[1:]))
+            lib.pets = merge_collection(lib.path, [old])
+            save_egg(path, replace(egg, name=old.name, observed=1000, ready=2000))
+            lib.talent_checks.add(old.key)
+            lib._check_path(old).touch()
+        self.command("tab", "Guide")
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("launcher.detect_game", return_value=GameSession("client", 43 if mode == "changed" else 42)), \
+                patch("launcher.readings", return_value=[PlantReading(now, stage="Elder")]) as scans, \
+                patch.object(w, "_start_save_exit") as save:
+            if mode == "egg":
+                self.command("hatchEgg", lib.step["eggId"])
+                lines = [dict(pet=asdict(child), babyClient=42)]
+            else:
+                if mode == "all":
+                    scans.return_value = []
+                    self.command("select", "Home")
+                    self.command("playAll", self.bridge.snapshot()["home"]["Pets"]["step"]["id"])
+                    self.assertEqual(w.play_all.stage, "pets")
+                    scans.return_value = [PlantReading(now, stage="Elder")]
+                elif mode == "retry":
+                    self.command("checkTalents", lib.step["checkId"])
+                    worker = process.return_value
+                    worker.canReadLine.side_effect = [True, True, True, False]
+                    worker.readLine.side_effect = [json.dumps(dict(pet=asdict(failed))).encode(),
+                                                   b'{"levelClient":42}', b'{"complete":true,"saveExitPid":42}']
+                    lib.finished(0)
+                    self.assertTrue(lib.following_level)
+                else:
+                    self.command("findPartner", lib.step["partnerId"])
+                save_egg(path, egg)
+                found = dict(parent=egg.parent, checked=5, child=asdict(child), hatchGold=45000,
+                             top=[dict(name=egg.donor, matches=5, verdict="Good hatch")])
+                lines = [dict(search=dict(egg=child.name)), dict(partners=found, babyClient=42)]
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True]*(len(lines)+1) + [False]
+            worker.readLine.side_effect = [json.dumps(row).encode() for row in lines + [dict(complete=True)]]
+            lib.finished(0)
+            self.assertIn(child, load_collection(lib.path))
+            save.assert_not_called()
+            if mode in ("changed", "reserve"):
+                self.assertEqual(worker.start.call_count, 1)
+                self.assertIn("Training paused", lib.search_result["detail"])
+                return
+            self.assertEqual(worker.start.call_count, 3 if mode == "retry" else 2, lib.search_result or lib.result)
+            args = worker.start.call_args.args[1]
+            self.assertEqual("--quit-after-batch" in args, mode == "retry")
+            self.assertEqual(lib.retry_used, mode == "retry")
+            self.assertIn("--batch", args)
+            self.assertEqual(args[args.index("--handoff-client")+1], "42")
+            self.assertEqual(json.loads(args[args.index("--train")+1])["name"], child.name)
+            self.assertEqual((lib.trainee, lib.batch_target), (child, "Epic"))
+            if mode == "kiosk":
+                # Three Baby runs, then two Teen runs at the higher price.
+                self.assertEqual((lib.batch_limit, lib.energy_limit), (5, 14))
+                teen = replace(child, age="Teen", xp=10, xp_max=250, talents=("Fire-Giver",),
+                               pool=(child.pool[0], "Fire-Giver", *child.pool[2:]))
+                messages = []
+                for before, cost, xp in [(152, 2, 45), (150, 2, 90), (148, 2, None), (146, 4, 55), (142, 4, 100)]:
+                    messages.append(dict(skip=dict(before=before, cost=cost)))
+                    if xp is None:
+                        messages.extend([dict(talentCheck=True), dict(revealPreview="Teen · Fire-Giver"),
+                                         dict(levelUp=asdict(teen), snack="Fancy Yogurt", nextRuns=2)])
+                    else:
+                        messages.append(dict(reward=dict(xp=xp, trained=child.trained, snack="Fancy Yogurt")))
+                messages.extend([dict(trainingSummary="Teen · 5 runs"), dict(complete=True)])
+                worker.canReadLine.side_effect = [True]*len(messages) + [False]
+                worker.readLine.side_effect = [json.dumps(row).encode() for row in messages]
+                lib.finished(0)
+                worker.write.assert_called_once_with(b"G")
+                self.assertEqual(lib.train_result["level"], "success", lib.train_result)
+                self.assertIn(replace(teen, xp=100), load_collection(lib.path))
+                self.assertEqual(w.energy.state.value, 138)
+                return
+            self.assertEqual((lib.batch_limit, lib.energy_limit), (3, 6))
+            if mode == "all":
+                self.assertEqual((w.play_all.stage, w.play_all.requested), ("training", 3))
+            worker.canReadLine.side_effect = [False]
+            lib.finished(1)
+            self.assertFalse(w.play_all.active)
+
     def test_pending_check_saves_ancient_before_kiosk_and_defers_exit(self):
         from dataclasses import asdict, replace
         from src.pet_collection import load_collection, merge_collection

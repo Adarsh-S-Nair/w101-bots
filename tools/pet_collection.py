@@ -129,7 +129,7 @@ def run_partner(request, stopped, report, *, start_game=False):
         raise Unreadable("The Guide changed during travel. No hatch attempted.")
     result = find_partner(game, *search, report=report, trace=lambda **step: emit(search=step),
                           hatch_gold=request.get("hatchGold"), egg_path=path.with_name("pet-eggs.json"))
-    emit(partners=result)
+    emit(partners=result, **({"babyClient": game.session.pid} if result.get("child") else {}))
     if pid is not None and result.get("child"):
         _close_pet_book(game)
 
@@ -145,7 +145,8 @@ def main():
     travel.add_argument("--check-talents", metavar="PET", help="Read both talent views for one pending pet")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
     parser.add_argument("--start-game", action="store_true", help="Enter Wizard101 for a live launcher task")
-    parser.add_argument("--garden-client", type=int, help="Require this client from the preceding visit")
+    parser.add_argument("--garden-client", "--handoff-client", type=int,
+                        help="Require the same client as the preceding task")
     parser.add_argument("--budget", help="Check a training allowance against live energy")
     paid = parser.add_mutually_exclusive_group()
     paid.add_argument("--skip-once", action="store_true", help="Click Skip Game once and stop before feeding")
@@ -217,7 +218,8 @@ def main():
             started = start_training_game(stopped, report) if args.start_game else None
             game = PavilionGame(stopped.is_set, report=report, expected_session=started)
             child, menu = hatch_and_read(game, matches[0], path, report)
-            emit(pet=asdict(child), portrait=b64encode(portrait_png(menu)).decode("ascii"))
+            emit(pet=asdict(child), portrait=b64encode(portrait_png(menu)).decode("ascii"),
+                 babyClient=game.session.pid)
         elif args.check_talents is not None:
             import cv2
             from src.utils.pet_training import TrainingGame, check_talents, saved_target
@@ -251,7 +253,7 @@ def main():
             if args.garden_client is not None:
                 client = detect_game()
                 if client.kind != "client" or client.pid != args.garden_client:
-                    raise RuntimeError("Wizard101 changed after gardening.")
+                    raise RuntimeError("Wizard101 changed before training.")
                 started = client if args.quit_after_batch else None
             else:
                 started = start_training_game(stopped, report) if args.start_game else None

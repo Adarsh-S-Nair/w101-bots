@@ -32,6 +32,8 @@ from src.launcher_exit import ExitWorker
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
 from src.play_all import PlayAll
+from src.companion_api import Unavailable
+from src.companion_controls import start_training
 from src.launcher_gear import GearPanel
 from src.launcher_overlay import GameOverlay
 from src.garden_status import readings
@@ -181,6 +183,7 @@ class Launcher(QWidget):
         self.pets.library.detail_changed.connect(self.pet_status)
         self.pets.resized.connect(self.fit_window)
         self.pets.library.busy.connect(self.pet_scan_busy)
+        self.pets.library.baby_verified.connect(self.train_hatchling)
         self.pets.library.progress.connect(self.pet_scan_step)
         self.pets.library.skip_clicked.connect(self.energy.account_for_skip)
         content.addWidget(self.pets)
@@ -551,6 +554,49 @@ class Launcher(QWidget):
         else:
             self.game_monitor.show_result("Wizard101 closed", "Balances saved on Home.", "success")
 
+    def refresh_pet_energy(self):
+        # A new baby or a garden scan can change the plan without a visit to Home.
+        reading = next(iter(readings()), None)
+        self.dashboard.refresh_garden(reading, self.schedule, bool(self.scan_warning), time.time())
+        self.energy.update_plan(self.pets, self.dashboard.garden_visit,
+                                garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
+
+    def train_hatchling(self, child, result):
+        lib = self.pets.library
+        session = lib.baby_session
+        if self.closing or self.reloading or (self.play_all.active and self.play_all.cancelled):
+            return
+        try:
+            if (self.pets.read_error or self.pets.original != lib.goal or self.pets.build() != lib.goal
+                    or lib.goal not in self.pets.builds):
+                raise Unavailable("Review the saved pet goal.")
+            if detect_game() != session:
+                raise Unavailable("Wizard101 changed after the hatch.")
+            self.refresh_pet_energy()
+            forecast = self.energy.snapshot()
+            runs = (forecast.get("pet") or {}).get("runsNow")
+            if self.energy.pet != child or self.scan_warning or forecast.get("warning") or not forecast["enabled"]:
+                raise Unavailable("Check the Guide, energy planner and garden scan.")
+            if runs is None:
+                raise Unavailable("Couldn’t confirm the training budget.")
+            if not runs:
+                raise Unavailable("No energy available after the gardening reserve.")
+            owned = lib.exit_session == session
+            start_training(self, "train", dict(id=lib.step["trainingId"], runs=runs),
+                           garden_session=session, owned=owned)
+            if not lib.worker:
+                raise Unavailable("Check the Guide before training.")
+        except Unavailable as exc:
+            result["detail"] += f" Training paused. {exc}"
+            lib.record("training_paused", name=child.name, reason=str(exc))
+            return
+        if self.play_all.active:
+            self.play_all.stage = "training"
+            self.play_all.owned = owned
+            self.play_all.requested = runs
+        lib.record("after_hatch", name=child.name, target=lib.batch_target, runs=runs)
+        lib.report_progress(f"{child.name} verified · Training toward {lib.batch_target}…")
+
     def pet_scan_busy(self, busy):
         library = self.pets.library
         if self.repairs and busy:
@@ -712,11 +758,7 @@ class Launcher(QWidget):
                     and (self.pets.page != "Guide" or self.pets.library.selected)):
                 self.pets.library.selected = None
                 self.pets.switch("Guide")
-            # The Guide can open directly after a garden scan, bypassing Home.
-            reading = next(iter(readings()), None)
-            self.dashboard.refresh_garden(reading, self.schedule, bool(self.scan_warning), time.time())
-            self.energy.update_plan(self.pets, self.dashboard.garden_visit,
-                                    garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
+            self.refresh_pet_energy()
             self.pet_status()
             self.fit_window()
             return

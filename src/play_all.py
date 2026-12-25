@@ -31,8 +31,9 @@ def pet_step(w):
     egg = lib.egg_action(guide)
     if egg:
         limit = egg["limit"]
+        hint = f"Hatch for up to {limit:,} gold." if limit else "Verify the baby."
         return dict(kind="egg", id=egg["eggId"], label="Hatch egg" if limit else "Check pet",
-                    name=egg["name"], hint=f"Hatch for up to {limit:,} gold." if limit else "Verify the baby.")
+                    name=egg["name"], hint=hint + " Automatically train a match within the energy budget.")
     check = lib._check_id(guide, goal)
     if check:
         return dict(kind="verify", id=check, label="Check talents", name=guide.parent.pet.name,
@@ -42,7 +43,8 @@ def pet_step(w):
         if partner:
             return dict(kind="kiosk", id=partner, label="Find Partner", name=guide.parent.pet.name,
                         hint=f"Auto-hatch a perfect match for {HATCH_GOLD:,} gold, "
-                             f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early.")
+                             f"plus up to {EARLY_HATCH_LIMIT:,} to hatch early. "
+                             "Automatically train a match within the energy budget.")
 
 
 def start_pet_step(w, step):

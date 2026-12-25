@@ -484,7 +484,7 @@ function Guide({ p, photos, selected }) {
   }
   const price =
     partnerId &&
-    `Auto-hatch a perfect Sparkling Elf match for ${p.guide.hatchGold.toLocaleString()} gold, plus up to ${p.guide.earlyLimit.toLocaleString()} to hatch early.`
+    `Auto-hatch a perfect Sparkling Elf match for ${p.guide.hatchGold.toLocaleString()} gold, plus up to ${p.guide.earlyLimit.toLocaleString()} to hatch early. Train a matching baby automatically within the energy budget.`
   const partner = partnerId && !cooling && (
     <button
       className={kiosk ? 'primary' : 'link'}
