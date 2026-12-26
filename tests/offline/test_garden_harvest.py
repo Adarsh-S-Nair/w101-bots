@@ -14,6 +14,28 @@ from src.launcher_activity import parse_event
 
 
 class RegularHarvestTests(unittest.TestCase):
+    @patch("win32gui.GetForegroundWindow")
+    @patch.object(mature, "GameFrame")
+    @patch.object(mature, "travel_state")
+    def test_briefly_hidden_hud_requires_fresh_matches_and_persistent_loss_stops(self, travel, frame, window):
+        view, wait, reader = Mock(), Mock(), Mock(return_value="elder")
+        image = np.zeros((480, 3440, 3), np.uint8)
+        frame.return_value.capture.return_value = image
+        travel.side_effect = ["loading", "house", "house", "house"]
+        reader.side_effect = ["absent", "elder", "elder"]
+        self.assertEqual(mature._observe(view, wait, reader), "elder")
+        self.assertEqual(frame.call_count, 4)
+        reader.reset_mock()
+        frame.return_value.capture.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "Lost the farm"):
+            mature._observe(view, wait, reader)
+        reader.assert_not_called()
+        view.check.side_effect = [None, RuntimeError("focus lost")]
+        with self.assertRaisesRegex(RuntimeError, "focus lost"):
+            mature._observe(view, wait, reader)
+        self.assertEqual(parse_event("Error in gardening automation: Lost the farm view during the harvest route.").code,
+                         "garden.harvest_view")
+
     def test_requires_title_harvest_action_and_brown_portrait(self):
         hud = np.zeros((480, 3440, 3), np.uint8)
 
@@ -148,6 +170,30 @@ class RegularHarvestTests(unittest.TestCase):
 
 
 class ElderWalkTests(unittest.TestCase):
+    @patch.object(elder, "local_folder")
+    def test_interrupted_visit_across_midnight_clears_after_replant(self, folder):
+        import json
+        from datetime import date, timedelta
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            folder.return_value = Path(tmp)
+            today = date.today()
+            def record(code, run="failed", day=today):
+                with (Path(tmp) / f"{day}.jsonl").open("a") as stream:
+                    stream.write(json.dumps(dict(code=code, run=run)) + "\n")
+            record("garden.elder_front", "diagnostic")
+            self.assertFalse(elder.interrupted_harvest())
+            record("garden.harvest", day=today-timedelta(days=1))
+            record("garden.elder_front")
+            record("garden.elder_stop")
+            record("bot.error")
+            record("run.end")
+            record("run.start", "retry")
+            self.assertTrue(elder.interrupted_harvest())
+            record("garden.replanted", "retry")
+            self.assertFalse(elder.interrupted_harvest())
+
     def setUp(self):
         path = TEMPLATES.parents[2] / "config/garden_config.yaml"
         self.steps = yaml.safe_load(path.read_text(encoding="utf8"))["garden_actions"]["mature_perimeter"]
@@ -180,7 +226,13 @@ class ElderWalkTests(unittest.TestCase):
         self.key.assert_not_called()
 
     def test_live_elder_front_and_perimeter_only_press_after_two_blue_prompts(self):
-        remaining = [16, 14, 0, 8, 13, 0, 8, 10, 0]
+        self.check_route([16, 14, 0, 8, 13, 0, 8, 10, 0], resume=False)
+
+    def test_retry_skips_cleared_front_and_first_stop(self):
+        self.check_route([0, 0, 14, 8, 13, 0, 8, 10, 0], resume=True)
+
+    def check_route(self, remaining, resume):
+        expected = sum(remaining)
         position = fresh = 0
         moves = []
 
@@ -204,7 +256,7 @@ class ElderWalkTests(unittest.TestCase):
 
         self.observe.side_effect = observe
         with patch.object(mature, "_key", press):
-            self.assertEqual(elder.harvest_route(None, self.steps), 69)
+            self.assertEqual(elder.harvest_route(None, self.steps, resume=resume), expected)
         self.assertEqual(moves, [step[:2] for step in mature._route(self.steps)])
         self.assertFalse(any(remaining))
 

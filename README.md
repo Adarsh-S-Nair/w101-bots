@@ -810,6 +810,15 @@ and scheduled visits. Auto-run controls when visits start. The bot checks
 Backpack space and confirms the live Elder prompt before collecting around
 the plot. An elapsed growth timer alone cannot trigger a harvest.
 
+If harvesting stops midway, run Gardening again. The launcher checks the
+last seven days of activity for an unfinished Elder harvest. It compares
+the live house item count with the recovered seed stack twice. If those
+counts agree, the bot checks Backpack space for the remaining plants and
+walks the perimeter from the front, even if the front row is clear. It
+presses X only on confirmed Elder prompts. With all seeds recovered, it
+skips the walk and checks the bed for replanting. Recovery pauses if the
+counts disagree or the Backpack needs clearing.
+
 For the 69-plant setup, the bot returns to the bed and checks for bare soil,
 155 house items, room for 69 more, exactly 69 Couch Potato seeds and at
 least 138 energy. It plants the center seed and verifies 156 house items

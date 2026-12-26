@@ -167,7 +167,21 @@ class GardeningAutomation(AutomationBase):
                 actions_performed.append("elder_walk")
                 logger.info("Elder walk complete prompts=%d stops=%d", hits, stops)
                 return pause_for_review("elder_walk", "Elder route preview complete")
-            if couch_potatoes_ready:
+            from src.automation.garden_elder import interrupted_harvest
+            remaining = None
+            if (actions.get("enabled") is True and actions.get("elder_harvest") is True
+                    and self.garden_config.get("plot_plant_type") == "couch_potatoes"
+                    and interrupted_harvest()):
+                from src.automation.garden_inspection import remaining_elders
+                logger.info("Checking interrupted Elder harvest")
+                remaining = remaining_elders(client, actions["empty_house_items"])
+                if remaining is not None:
+                    logger.info("Elder recovery remaining=%d", remaining)
+            if remaining:
+                from src.automation.garden_backpack import elder_space
+                if elder_space(client, remaining=remaining, check_only=True) is not True:
+                    raise RuntimeError("Insufficient backpack space for Elder seeds. Harvest paused.")
+            elif remaining is None and couch_potatoes_ready:
                 from src.automation.garden_backpack import elder_space, resume_after_sale
                 from src.automation.seed_sale import SaleResult
                 sell = (self.manual_gardening and actions.get("enabled") is True
@@ -189,15 +203,16 @@ class GardeningAutomation(AutomationBase):
                 confirmed = self.check_couch_potatoes_ready()
                 if not confirmed.success or not (confirmed.data or {}).get("couch_potatoes_ready"):
                     raise RuntimeError("Elder prompt missing after Backpack check. Harvest paused.")
-                # Harvest and replant flow
                 logger.info("Couch potatoes are elder and ready! Starting harvest and replant cycle...")
-                harvest_result = self.harvest_couch_potatoes(client)
-                if not harvest_result.success:
-                    raise RuntimeError(harvest_result.message)
-                actions_performed.append("harvest")
 
+            if couch_potatoes_ready or remaining is not None:
+                if remaining != 0:
+                    harvest_result = self.harvest_couch_potatoes(client, resume=remaining is not None)
+                    if not harvest_result.success:
+                        raise RuntimeError(harvest_result.message)
+                    actions_performed.append("harvest")
                 logger.info("Starting replanting process...")
-                planted = self.replant_couch_potatoes(client)
+                planted = self.replant_couch_potatoes(client, at_plot=remaining == 0)
                 if not planted:
                     return pause_for_review("replant", "Could not verify replanting")
                 actions_performed.append("replant")
@@ -233,7 +248,7 @@ class GardeningAutomation(AutomationBase):
             # Update plant status only after successful navigation/workflow
             logger.info("Updating plant status at end of gardening run...")
             status_result = self.update_plant_status(planted=planted) if planted else self.update_plant_status()
-            saved = record_visit(status_result, couch_potatoes_ready)
+            saved = record_visit(status_result, couch_potatoes_ready or remaining is not None)
             
             if not status_result.success:
                 logger.warning("Gardening finished without a new plant reading")
@@ -432,14 +447,14 @@ class GardeningAutomation(AutomationBase):
             logger.error(f"Error parsing config/garden_config.yaml: {e}")
             return {}
     
-    def harvest_couch_potatoes(self, client) -> ActionResult:
+    def harvest_couch_potatoes(self, client, *, resume=False) -> ActionResult:
         """Full-cycle caller. Share the verified Elder sweep with manual harvests."""
         from src.automation.garden_elder import harvest_route
         actions = self.garden_config.get("garden_actions", {})
         if (actions.get("enabled") is not True or actions.get("elder_harvest") is not True
                 or self.garden_config.get("plot_plant_type") != "couch_potatoes"):
             return ActionResult.failure_result("Elder harvest disabled")
-        attempts = harvest_route(client, actions["mature_perimeter"])
+        attempts = harvest_route(client, actions["mature_perimeter"], resume=resume)
         if not attempts:
             return ActionResult.failure_result("No Elder harvest attempts. Stopping before replanting.")
         logger.info("Elder harvest completed presses=%d", attempts)
@@ -515,11 +530,11 @@ class GardeningAutomation(AutomationBase):
             logger.error(f"Failed to navigate house front and back to garden: {e}")
             return ActionResult.failure_result("Failed to navigate house front and back to garden", error=e)
     
-    def replant_couch_potatoes(self, client):
+    def replant_couch_potatoes(self, client, *, at_plot=False):
         """Return to the calibrated view once and keep it through the Seedling scan."""
         from src.automation.garden_inspection import inspect_plot
         from src.automation.garden_plant_all import plant_remaining
-        if not self._navigate_house_front_and_back_to_garden().success:
+        if not at_plot and not self._navigate_house_front_and_back_to_garden().success:
             raise RuntimeError("Could not return to the plot after Elder harvesting.")
         baseline = self.garden_config["garden_actions"]["empty_house_items"]
         if not inspect_plot(client, baseline, plant_one=True, full_cycle=True):

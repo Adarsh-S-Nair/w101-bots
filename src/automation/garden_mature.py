@@ -43,15 +43,28 @@ def _side_view(view):
 
 def _observe(view, wait, reader=mature_prompt):
     import win32gui
-    wait(0)
-    view.check()
-    frame = GameFrame(view.session, win32gui.GetForegroundWindow(), view.area)
-    hud = frame.capture((0, 960, 3440, 480))
-    if hud is None or travel_state(hud[:, 2293:]) != "house":
-        raise RuntimeError("Lost the farm view during the harvest route.")
-    state = reader(hud)
-    wait(0)
-    return state
+    # A single obscured frame used to abort the entire sweep. Wait in place
+    # for matching fresh observations after a gap. Focus and input guards
+    # still abort immediately, and an unreadable HUD never means empty soil.
+    previous = None
+    for attempt in range(16):
+        wait(.18 if attempt else 0)
+        view.check()
+        frame = GameFrame(view.session, win32gui.GetForegroundWindow(), view.area)
+        hud = frame.capture((0, 960, 3440, 480))
+        farm = travel_state(hud[:, 2293:]) if hud is not None else "obstructed"
+        wait(0)
+        if farm == "house":
+            state = reader(hud)
+            wait(0)
+            if not attempt or state == previous or state == "other":
+                return state
+            previous = state
+        else:
+            if not attempt:
+                log.info("Waiting for harvest controls (%s)", farm)
+            previous = None
+    raise RuntimeError("Lost the farm view during the harvest route.")
 
 
 def _key(wait, key, duration):

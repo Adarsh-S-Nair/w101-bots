@@ -10,6 +10,28 @@ from src.launcher_activity import parse_event
 
 
 class SingleSeedTests(unittest.TestCase):
+    @patch.object(inspection, "set_gardening")
+    @patch.object(inspection, "seed_count")
+    @patch.object(inspection, "house_items")
+    @patch.object(inspection, "open_plot")
+    def test_recovery_counts_must_agree_with_recovered_seeds_twice(self, opened, items, seeds, close):
+        menu = Mock()
+        opened.return_value = Mock(), menu, 69
+        items.return_value = "208/250"
+        seeds.side_effect = [None, None, 15, 16, 16]
+        self.assertEqual(inspection.remaining_elders(None, 155), 53)
+        self.assertEqual(seeds.call_count, 5)
+        menu.select.assert_called_once_with(inspection.SEEDS_TAB)
+        close.assert_called_once_with(menu.view, False, wait=menu.wait)
+        seeds.side_effect = None
+        seeds.return_value = 15
+        with self.assertRaisesRegex(RuntimeError, "Cannot verify"):
+            inspection.remaining_elders(None, 155)
+        items.return_value, seeds.return_value = "155/250", 69
+        self.assertEqual(inspection.remaining_elders(None, 155), 0)
+        items.return_value, seeds.return_value = "224/250", None
+        self.assertIsNone(inspection.remaining_elders(None, 155))
+
     def setUp(self):
         self.frame = np.zeros((1440, 3440, 3), np.uint8)
         plot = self.frame[120:1080, 573:-573]

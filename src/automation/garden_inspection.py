@@ -123,6 +123,32 @@ def open_plot(session, baseline, *, planting=False):
     return capture, menu, target
 
 
+def remaining_elders(session, baseline):
+    """Reconcile the live plot with recovered seeds before walking a cleared front."""
+    capture, menu, target = open_plot(session, baseline)
+    previous = None
+    selected = False
+    for _ in range(12):
+        menu.wait(.2)
+        frame = capture()
+        items = house_items(frame)
+        seeds = seed_count(frame)
+        if items and (items, seeds) == previous:
+            used, capacity = map(int, items.split("/"))
+            remaining = used - baseline
+            if remaining == target or (0 <= remaining < target and seeds == target - remaining
+                                       and baseline + target <= capacity):
+                set_gardening(menu.view, False, wait=menu.wait)
+                menu.wait(.35)
+                # A full bed has no evidence of a partial harvest. Use normal detection.
+                return None if remaining == target else remaining
+            if seeds is None and not selected:
+                menu.select(SEEDS_TAB)
+                selected = True
+        previous = items, seeds
+    raise RuntimeError("Cannot verify remaining Elder plants and seeds.")
+
+
 def inspect_plot(session, baseline, *, plant_one=False, full_cycle=False):
     capture, menu, target = open_plot(session, baseline)
     empty, seeds, energy = _inspect(capture, menu, baseline)

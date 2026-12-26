@@ -303,6 +303,9 @@ class ReaderTests(unittest.TestCase):
 
 class GardenRunTests(unittest.TestCase):
     def setUp(self):
+        recovery = patch("src.automation.garden_elder.interrupted_harvest", return_value=False)
+        self.pending = recovery.start()
+        self.addCleanup(recovery.stop)
         path = TEMPLATES.parents[2] / "src/automation/gardening_automation.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
@@ -607,13 +610,58 @@ class GardenRunTests(unittest.TestCase):
             self.assertEqual([c[0] for c in steps.mock_calls],
                              ["ready", "space", "ready", "harvest", "navigate", "inspect", "plant", "read", "save"])
             space.assert_called_once_with(client, sell=manual)
-            harvest.assert_called_once_with(client, self.bot.garden_config["garden_actions"]["mature_perimeter"])
+            harvest.assert_called_once_with(client, self.bot.garden_config["garden_actions"]["mature_perimeter"],
+                                            resume=False)
             inspect.assert_called_once_with(client, 155, plant_one=True, full_cycle=True)
             plant.assert_called_once_with(client, 155)
             self.env["save_reading"].assert_called_once_with(sample)
             record = self.bot.execution_tracker.complete_execution.call_args.kwargs
             self.assertEqual(record["actions_performed"], ["harvest", "replant"])
             self.assertEqual(record["plant_data"]["current_stage"], "seedling")
+
+    @patch("src.automation.garden_inspection.remaining_elders")
+    @patch("src.automation.garden_plant_all.plant_remaining")
+    @patch("src.automation.garden_inspection.inspect_plot", return_value=True)
+    @patch("src.automation.garden_elder.harvest_route", return_value=53)
+    @patch("src.automation.garden_backpack.elder_space")
+    def test_retry_without_front_prompt_resumes_with_live_counts(self, space, harvest, inspect, plant, count):
+        client = self.prepare_elder()
+        self.pending.return_value = True
+        self.bot.manual_gardening = True
+        self.bot.check_couch_potatoes_ready.return_value = ActionResult.success_result(
+            "cleared", data={"couch_potatoes_ready": False})
+        self.bot.check_plant_needs = Mock()
+        bed = plant.return_value = Mock(attempts=1)
+        bed.read_seedling.return_value = replace(parse_tooltip(SAMPLE), observed_at=101,
+            stage="Seedling", progress=0, needs=("None currently",), pests="None currently", condition=None)
+        for remaining, room in ((53, False), (53, True), (0, True)):
+            with self.subTest(remaining=remaining, room=room):
+                for step in (space, harvest, inspect, plant, count, self.bot._navigate_house_front_and_back_to_garden):
+                    step.reset_mock()
+                count.return_value = remaining
+                space.return_value = room
+                result = self.bot.execute()
+                self.assertEqual(result.success, room)
+                count.assert_called_once_with(client, 155)
+                self.bot.check_plant_needs.assert_not_called()
+                if remaining:
+                    space.assert_called_once_with(client, remaining=remaining, check_only=True)
+                else:
+                    space.assert_not_called()
+                if room and remaining:
+                    harvest.assert_called_once_with(client, self.bot.garden_config["garden_actions"]["mature_perimeter"],
+                                                    resume=True)
+                    self.bot._navigate_house_front_and_back_to_garden.assert_called_once()
+                else:
+                    harvest.assert_not_called()
+                    self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+                if room:
+                    inspect.assert_called_once_with(client, 155, plant_one=True, full_cycle=True)
+                    plant.assert_called_once_with(client, 155)
+                    self.assertEqual(result.data, {"garden_complete": True})
+                else:
+                    inspect.assert_not_called()
+                    plant.assert_not_called()
 
     @patch("src.automation.garden_plant_all.plant_remaining")
     @patch("src.automation.garden_inspection.inspect_plot")
@@ -673,8 +721,8 @@ class GardenRunTests(unittest.TestCase):
         self.bot.execute()
         space.assert_called_once_with(client, sell=True)
         resume.assert_called_with(client, space.return_value)
-        self.bot.harvest_couch_potatoes.assert_called_once_with(client)
-        self.bot.replant_couch_potatoes.assert_called_once_with(client)
+        self.bot.harvest_couch_potatoes.assert_called_once_with(client, resume=False)
+        self.bot.replant_couch_potatoes.assert_called_once_with(client, at_plot=False)
 
     @patch("src.automation.garden_backpack.elder_space")
     def test_blocked_backpack_or_lost_elder_prompt_prevents_harvest_and_replant(self, space):

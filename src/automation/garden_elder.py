@@ -1,10 +1,13 @@
 """Walk the configured Elder route. Only the live caller may collect at a stop."""
+from datetime import date, timedelta
 import logging
 
 import cv2
 import numpy as np
 
 from src.automation.garden_mature import _key, _observe, _route, _side_view, _sweep
+from src.activity_timeline import _rows
+from src.garden_auto import local_folder
 from src.utils.garden_cursor import guarded_cursor
 from src.utils.garden_harvest import elder_prompt
 from src.utils.garden_targeting import View
@@ -12,7 +15,29 @@ from src.utils.garden_targeting import View
 log = logging.getLogger("w101_bot")
 
 
-def _start(session, perimeter):
+def interrupted_harvest():
+    """Activity is a hint to inspect the plot, never proof of how many plants remain."""
+    folder = local_folder()
+    today = date.today()
+    cycle = None
+    pending = False
+    for offset in reversed(range(7)):
+        for row in _rows(folder / f"{today - timedelta(days=offset)}.jsonl"):
+            code, run = row.get("code"), row.get("run")
+            if not isinstance(run, str) or not run:
+                continue
+            if code == "garden.harvest":
+                cycle = run
+            elif code == "garden.elder_front" and run == cycle:
+                pending = True
+            elif (code in ("garden.replanted", "garden.elder_pass")
+                  or (code == "garden.first_seed" and row.get("level") == "success")
+                  or (code == "scan.result" and row.get("stage") in ("Seedling", "Young"))):
+                pending = False
+    return pending
+
+
+def _start(session, perimeter, *, resume=False):
     """Verify the calibrated view and blue Elder prompt after the backpack check."""
     steps = _route(perimeter)
     view = View(session)
@@ -25,9 +50,10 @@ def _start(session, perimeter):
 
     # Check the starting point after the Backpack closes, before moving.
     for _ in range(8):
-        if observe() == "elder":
+        state = observe()
+        if state == "elder" or (resume and state == "absent"):
             wait(.12)
-            if observe() == "elder":
+            if observe() == state:
                 break
         wait(.15)
     else:
@@ -36,9 +62,9 @@ def _start(session, perimeter):
     return steps, view, observe, wait
 
 
-def harvest_route(session, perimeter):
-    steps, view, observe, wait = _start(session, perimeter)
-    log.info("Collecting Elder Couch Potatoes at the front")
+def harvest_route(session, perimeter, *, resume=False):
+    steps, view, observe, wait = _start(session, perimeter, resume=resume)
+    log.info("Resuming Elder perimeter" if resume else "Collecting Elder Couch Potatoes at the front")
     attempts, _ = _sweep(steps, observe, wait, stage="elder", inspect_perimeter=True,
                          side_view=lambda: _side_view(view))
     return attempts

@@ -78,6 +78,9 @@ STEPS = {
     "Checking garden responsiveness": ("garden.lag", "Waiting for the garden to respond"),
     "Previewing Elder route without harvesting": ("garden.walk_start", "Testing the plot perimeter · No harvesting"),
     "Collecting Elder Couch Potatoes at the front": ("garden.elder_front", "Harvesting Elders at the front"),
+    "Checking interrupted Elder harvest": ("garden.recovery", "Checking plants and seeds after interrupted harvest"),
+    "Resuming Elder perimeter": ("garden.resume", "Checking the plot for remaining Elders"),
+    "Waiting for harvest controls": ("garden.harvest_wait", "Waiting for farm controls to reappear"),
     "Collecting elder Couch Potatoes across the plot": ("garden.elder_sweep", "Harvesting around the perimeter"),
     "Waiting for Quick Sell recovery": ("garden.sale_wait", "Waiting for Wizard101 to respond after Quick Sell"),
     "Reopening backpack after Quick Sell": ("garden.sale_reopen", "Opening the backpack to verify the sale"),
@@ -107,6 +110,11 @@ STEPS = {
     "Starting continuous farming": ("farm.start", "Starting the battle loop"),
 }
 FAILURES = {
+    "Lost the farm view during the harvest route": (
+        "garden.harvest_view", "Lost sight of the farm controls · Restart Gardening to check the plot"),
+    "Cannot verify remaining Elder plants and seeds": (
+        "garden.recovery_mismatch", "Couldn’t match house items to Couch Potato seeds · Check the plot"),
+    "No Elder harvest attempts": ("garden.harvest_empty", "No confirmed Elders found · Replanting paused"),
     "Error in gardening automation: Could not confirm the farm during inspection": (
         "garden.view_lost", "Couldn’t verify the farm view. Check the game window and any open menus."),
     "Error in gardening automation: Wizard101 lost focus or the window changed": (
@@ -194,6 +202,10 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
+    remaining = re.fullmatch(r"Elder recovery remaining=(\d{1,3})", line)
+    if remaining:
+        return event("info", "garden.remaining", f"Resuming harvest · {remaining[1]} plants left"
+                     if int(remaining[1]) else "All seeds recovered · Checking the empty bed")
     bag = re.fullmatch(r"Garden backpack (\d{1,3})/([1-9]\d{1,2}) required=([1-9]\d{0,2})", line)
     if bag:
         used, limit, needed = map(int, bag.groups())

@@ -145,8 +145,12 @@ def harvest_space(view, move, wait, required=1, *, sell=False, check_only=False)
         raise
 
 
-def elder_space(session, *, sell=False, check_only=False):
+def elder_space(session, *, sell=False, check_only=False, remaining=None):
     view = View(session)
     _, move, wait = guarded_cursor(view)
     plants = Energy.load(local_folder().parent / "energy.json").plants
+    if remaining is not None:
+        if not 0 < remaining < plants:
+            raise RuntimeError("Invalid remaining Elder count.")
+        plants = remaining
     return harvest_space(view, move, wait, plants, sell=sell, check_only=check_only)
