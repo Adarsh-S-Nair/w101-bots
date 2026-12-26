@@ -98,7 +98,7 @@ STEPS = {
     "Garden visit saved. Leaving Wizard101 open.": ("garden.open", "Visit saved · Wizard101 left open"),
     "Garden exit clicked": ("garden.exit", "Closing Wizard101"),
     "Garden client closed": ("garden.closed", "Wizard101 closed"),
-    "Couch potatoes harvest completed": ("garden.harvested", "Finished the harvest pass"),
+    "Seed sale verified before Elder harvest": ("garden.sale_verified", "Backpack space verified · Checking Elder plants"),
     "Successfully clicked on confirm plant all": ("garden.planted", "Confirmed Plant All"),
     "Starting replanting process": ("garden.replant", "Replanting crops"),
     "Plant needs detected": ("garden.tend", "Tending plants"),
@@ -254,7 +254,12 @@ def parse_event(line):
     planted = re.fullmatch(r"First seed verified items=(\d{1,3}/\d{1,3}) seeds=(\d{1,3})", line)
     if planted:
         return event("success", "garden.first_seed", "One Couch Potato planted",
-                     f"{planted[2]} seeds left · House items {planted[1]}. Stopped before Plant All.")
+                     f"{planted[2]} seeds left for Plant All · House items {planted[1]}.")
+    if line == "First seed full plot check failed":
+        return event("warning", "garden.first_seed", "Full plot unverified",
+                     "Check the exact seed count and available house space. No seed planted.")
+    if line == "Elder replant verified":
+        return event("success", "garden.replanted", "Plot replanted · Checking a new Seedling")
     if line == "First seed controls changed":
         return event("warning", "garden.first_seed", "Planting skipped",
                      "Couldn’t verify the seed stack and empty bed again.")
@@ -341,6 +346,10 @@ def parse_event(line):
     if presses:
         where = "Starting point" if presses[1] == "0" else f"Perimeter stop {presses[1]}"
         return event("info", "garden.elder_stop", f"{where} · {presses[2]} X presses")
+    completed = re.fullmatch(r"Elder harvest completed presses=(\d{1,2})", line)
+    if completed:
+        return event("info", "garden.harvested", f"Elder harvest · {completed[1]} X presses",
+                     "Checking the plot before replanting. Presses count attempts only.")
     finished = re.fullmatch(r"Elder harvest pass ended presses=(\d{1,2})", line)
     if finished:
         return event("info" if int(finished[1]) else "warning", "garden.elder_pass",

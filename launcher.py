@@ -1255,6 +1255,10 @@ class Launcher(QWidget):
                         self.trivia_event(event)
                     elif self.bot == "gardening" and event.code == "garden.menu_unconfirmed":
                         self.garden_menu_warning = event.detail
+                    elif self.bot == "gardening" and event.code == "garden.replanted":
+                        # The same planting steps end manual diagnostics, but a
+                        # full cycle continues through the normal saved scan.
+                        self.garden_review = None
                     elif self.bot == "gardening" and event.code in (
                             "garden.seed_review", "garden.elder_review", "garden.seed_sale",
                             "garden.elder_walk", "garden.elder_pass", "garden.inspection", "garden.first_seed",

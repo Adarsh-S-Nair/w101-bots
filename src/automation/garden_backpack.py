@@ -2,10 +2,11 @@
 import logging
 
 from src.automation.seed_preview import ReviewPending, SeedPreview
-from src.automation.seed_sale import UnverifiedSale, sell_once
+from src.automation.seed_sale import QUICK_SELL, UnverifiedSale, sell_once
 from src.energy import Energy
 from src.garden_auto import local_folder
 from src.quick_sell_settings import load_keep
+from src.utils import quick_sell as qs
 from src.utils.backpack import backpack_open, read_backpack
 from src.utils.game_capture import GameFrame
 from src.utils.garden_cursor import guarded_cursor
@@ -16,16 +17,16 @@ from src.utils.garden_targeting import View
 log = logging.getLogger("w101_bot")
 
 
-def _toggle(wait):
+def _toggle(wait, key="b"):
     import pyautogui
     import win32api
     import win32con
     if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (
             win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
-            win32con.VK_LWIN, win32con.VK_RWIN, ord("B"))):
-        raise RuntimeError("Release the keyboard before opening the Backpack.")
+            win32con.VK_LWIN, win32con.VK_RWIN, ord("B"), win32con.VK_ESCAPE)):
+        raise RuntimeError("Release the keyboard before using the Backpack.")
     wait(0)
-    pyautogui.press("b", _pause=False)
+    pyautogui.press(key, _pause=False)
     wait(.25)
 
 
@@ -81,7 +82,7 @@ def _check(frame, move, wait, origin, required, *, preview=False, sell=False):
     raise RuntimeError("Could not confirm the Backpack closed.")
 
 
-def harvest_space(view, move, wait, required=1, *, sell=False, check_only=False):
+def _reader(view, wait):
     import win32gui
     wait(0)
     window = win32gui.GetForegroundWindow()
@@ -93,6 +94,43 @@ def harvest_space(view, move, wait, required=1, *, sell=False, check_only=False)
         if image is None:
             raise RuntimeError("Backpack view obstructed.")
         return image
+    return frame
+
+
+def resume_after_sale(session, sale):
+    """Close only a verified, cleared panel. Never repeat a dismissal or a sale."""
+    if sale.after.shortfall(sale.required):
+        return False
+    view = View(session)
+    _, _, wait = guarded_cursor(view)
+    frame = _reader(view, wait)
+    closed = set()
+    previous = None
+    for _ in range(15):
+        wait(.15)
+        image = frame()
+        state = qs.screen(image)
+        if state == "book" and read_backpack(image) == sale.after:
+            key = "b"
+        elif state in QUICK_SELL and qs.sell_disabled(image) and qs.quick_bag(image) == sale.after:
+            key = "esc"
+        elif state is None and qs.back_at_plot(image):
+            state, key = "plot", None
+        else:
+            previous = None
+            continue
+        if state == previous:
+            if state == "plot":
+                return True
+            if key not in closed:
+                _toggle(wait, key)
+                closed.add(key)
+        previous = state
+    return False
+
+
+def harvest_space(view, move, wait, required=1, *, sell=False, check_only=False):
+    frame = _reader(view, wait)
 
     log.info("Checking backpack before harvest")
     try:

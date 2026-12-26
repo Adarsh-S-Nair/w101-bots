@@ -1202,6 +1202,27 @@ class WindowTests(unittest.TestCase):
         self.assertIn("Previous reading kept", w.description.text())
         self.assertTrue(w.garden.scan_missed)
 
+    def test_elder_cycle_completes_with_fresh_seedling_after_intermediate_steps(self):
+        import time
+        from src.garden_status import PlantReading
+        from src.utils.game_session import GameSession
+        w = self.window
+        self.detect.return_value = GameSession("client", 44)
+        w.select("Gardening")
+        w.action.click()
+        self.plants.return_value = [PlantReading(time.time(), "Seedling", progress=0,
+                                                needs=("None currently",), pests="None currently")]
+        for line in ("Elder harvest completed presses=69", "First seed verified items=156/250 seeds=68",
+                     "Plant All verified items=224/250 planted=68", "Elder replant verified",
+                     "Garden scan saved", None):
+            w.output.put(line)
+        self.process.poll.return_value = 0
+        w.poll()
+        self.assertIsNone(w.garden_review)
+        self.assertEqual(w.current_status, ("Completed", "success"))
+        self.assertEqual(w.garden.stage.text(), "Seedling")
+        self.assertIsNotNone(w.garden.deadline)
+
     def test_harvest_only_ends_with_attempt_count_and_replant_paused(self):
         from src.utils.game_session import GameSession
         w = self.window

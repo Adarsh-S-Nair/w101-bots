@@ -96,7 +96,7 @@ def _garden(rows):
             selected = None
         elif code == "scan.result":
             scan = row
-        elif code in ("garden.mature_attempts", "garden.elder_pass"):
+        elif code in ("garden.mature_attempts", "garden.elder_pass", "garden.harvested"):
             count = re.search(r"(\d+) X presses", row["title"])
             if count:
                 kind = "Mature" if code == "garden.mature_attempts" else "Elder"

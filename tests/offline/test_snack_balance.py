@@ -52,6 +52,14 @@ class SnackBalanceTests(unittest.TestCase):
         self.assertAlmostEqual(b["spent"], 0.5, places=3)
         self.assertAlmostEqual(b["produced"], 69*24/growth_estimate(self.plant).cycle_hours)
 
+    def test_automatic_elder_total_only_fills_in_missing_stops(self):
+        self.harvest(6*DAY, "first", 40, "garden.harvested")
+        self.harvest(2*DAY, "second", 60)
+        self.harvest(2*DAY, "second", 60, "garden.harvested")
+        b = snack_balance(self.folder, 69, self.plant)
+        self.assertEqual(b["harvests"], 2)
+        self.assertAlmostEqual(b["produced"], 60/4)
+
     def test_timing_partial_pass_retries_and_overdue_cycle(self):
         self.harvest(10*DAY, "first", 60)
         self.harvest(6*DAY, "second", 30)

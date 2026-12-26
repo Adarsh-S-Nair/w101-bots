@@ -83,6 +83,15 @@ class SingleSeedTests(unittest.TestCase):
             plant.assert_not_called()
             inspection.inspect_plot(None, 155, plant_one=True)
             plant.assert_called_once()
+            plant.reset_mock()
+            with patch.object(inspection, "house_items") as items:
+                for count, items.return_value in ((70, "155/250"), (69, "155/200"), (69, None)):
+                    check.return_value = (True, count, 261)
+                    self.assertFalse(inspection.inspect_plot(None, 155, plant_one=True, full_cycle=True))
+                plant.assert_not_called()
+                items.return_value = "155/250"
+                inspection.inspect_plot(None, 155, plant_one=True, full_cycle=True)
+                plant.assert_called_once()
 
     def test_skipped_precheck_and_changed_aim_are_warnings(self):
         for line in ("First seed check empty=False seeds=69 target=69 energy=261 cost=138",

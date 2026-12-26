@@ -804,18 +804,21 @@ At character selection it uses the selected wizard. In an open game it
 waits for the spellbook before navigating to the garden. If multiple game
 clients are running, leave only the one you want open.
 
-Manual **Launch Gardening** currently resumes a plot with one Couch Potato
-already planted (`manual_elder_mode: plant_all` in `config/garden_config.yaml`).
-With the 69-plant target it checks for 156/250 house items, exactly 68 seeds
-and at least 136 energy. It finds the sprout, checks its Couch Potatoes
-tooltip and targets it with **Utility Spells → Plant All** once. It clicks
-Yes only on a verified planting question for the expected quantity. It
-waits for two readings of 224/250 house items, then hovers over newly
-planted sprouts to update the launcher and growth timer. A verified empty
-growth bar counts as 0%. If only the Seedling stage is readable, the
-launcher saves it without a countdown. A missed scan leaves the previous
-reading intact. The run stops with Wizard101 open before any care spells.
-Check the game before retrying if the prompt or result was unclear.
+Normal Gardening visits continue from the Elder check through harvest and
+replanting in one run. This applies to **Launch Gardening**, **Play All**
+and scheduled visits. Auto-run controls when visits start. The bot checks
+Backpack space and confirms the live Elder prompt before collecting around
+the plot. An elapsed growth timer alone cannot trigger a harvest.
+
+For the 69-plant setup, the bot returns to the bed and checks for bare soil,
+155 house items, room for 69 more, exactly 69 Couch Potato seeds and at
+least 138 energy. It plants the center seed and verifies 156 house items
+and 68 seeds left. It then checks the sprout, remaining energy and quantity
+before confirming **Plant All** once. After two readings of 224 house items,
+it scans a new Seedling to restart the growth timer. A verified empty growth
+bar counts as 0%. If only the stage is readable, the launcher saves it
+without a countdown. A missed scan preserves the previous reading. Check
+the plot before retrying if a planting result was unclear.
 
 ### Quick Sell
 
@@ -829,14 +832,18 @@ Quick Sell only handles seeds. Couch Potatoes and unrecognized items stay
 protected. The preview and manual Elder sale use the same list, saved under
 `%LOCALAPPDATA%\W101 Bot Launcher\gardening\quick-sell.json`. If it cannot
 be read, review and save the list before retrying. Editing this list does
-not enable sales or change Auto-run.
+not enable sales or change Auto-run. Only a manual Gardening launch can
+sell surplus seeds. After a verified sale it continues only if there is
+enough space and the bot can confirm it is back at the plot.
 
 ### Manual planting checks
 
-Use `inspect` to check the empty bed and seed stack, or `plant_one` to
-place just the first seed and verify both counters. Check `empty_house_items`
-with the bed empty if you change decorations. These three manual modes
-skip selling and harvesting and leave scheduled visits unchanged.
+Leave `manual_elder_mode` set to `null` in `config/garden_config.yaml` for
+the full cycle. For diagnostics, `preview` walks the route, `harvest_only`
+stops after collecting, `inspect` checks the empty bed, `plant_one` places
+only the center seed and `plant_all` resumes from one planted seed. These
+overrides apply only to manual visits. Check `empty_house_items` with the
+bed empty if you change decorations.
 
 During Gardening and PvE, a compact in-game panel shows the current
 step and elapsed time. Clicks pass through to the application behind it.

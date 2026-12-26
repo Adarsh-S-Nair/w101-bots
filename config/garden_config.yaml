@@ -36,10 +36,10 @@ garden_actions:
   # Enable/disable garden actions
   enabled: true
   # On manual Launch Gardening only, sell verified surplus seeds if short
-  # of Elder space. Recheck the count and end the visit after a sale.
+  # of Elder space. Continue only after verifying the count and returning to the plot.
   sell_seeds: true
-  # Leave the full Elder harvest-and-replant cycle disabled.
-  elder_harvest: false
+  # Normal visits harvest verified Elders, replant, then scan a new Seedling.
+  elder_harvest: true
   # Keep null for normal checks and care. The modes below replace a manual visit.
   # inspect reads the bed and seeds.
   # plant_one checks the same conditions and places at most one center seed.

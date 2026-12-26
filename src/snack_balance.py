@@ -91,7 +91,7 @@ def _harvests(folder, plants, now):
         path = folder / "gardening" / f"{today - timedelta(days=offset)}.jsonl"
         for row in _rows(path):
             code, run = row.get("code"), row.get("run")
-            if code not in ("garden.elder_stop", "garden.elder_pass") or not isinstance(run, str):
+            if code not in ("garden.elder_stop", "garden.elder_pass", "garden.harvested") or not isinstance(run, str):
                 continue
             match = re.search(r"\b(\d{1,3}) X presses$", str(row.get("title")))
             if not match:
@@ -103,7 +103,7 @@ def _harvests(folder, plants, now):
             if now - WINDOW <= at <= now:
                 event = runs.setdefault(run, dict(at=at, stops=0))
                 event["at"] = max(at, event["at"])
-                if code == "garden.elder_pass":
+                if code != "garden.elder_stop":
                     event["total"] = int(match[1])
                 else:
                     event["stops"] += int(match[1])

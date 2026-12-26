@@ -123,7 +123,7 @@ def open_plot(session, baseline, *, planting=False):
     return capture, menu, target
 
 
-def inspect_plot(session, baseline, *, plant_one=False):
+def inspect_plot(session, baseline, *, plant_one=False, full_cycle=False):
     capture, menu, target = open_plot(session, baseline)
     empty, seeds, energy = _inspect(capture, menu, baseline)
     cost = target * ENERGY_PER_SEED
@@ -136,5 +136,12 @@ def inspect_plot(session, baseline, *, plant_one=False):
              empty, seeds, target, energy, cost)
     if not empty or seeds is None or seeds < target or energy is None or energy < cost:
         return False
+    # Plant All consumes the whole stack. Avoid leaving a single plant when
+    # the quantity or house capacity already rules out finishing the bed.
+    if full_cycle:
+        items = house_items(capture())
+        if target < 2 or seeds != target or not items or baseline + target > int(items.split("/")[1]):
+            log.warning("First seed full plot check failed")
+            return False
     from src.automation.garden_planting import plant_center
     return plant_center(capture, menu, baseline, seeds, energy)

@@ -23,6 +23,32 @@ def book(text):
 
 
 class BackpackTests(unittest.TestCase):
+    @patch.object(garden, "View")
+    @patch.object(garden, "guarded_cursor")
+    @patch.object(garden, "_reader")
+    @patch.object(garden, "_toggle")
+    def test_sale_resume_closes_only_confirmed_panels_once(self, toggle, reader, cursor, view):
+        from src.automation.seed_sale import SaleResult
+        sale = SaleResult(Backpack(187, 180), Backpack(111, 180), 69)
+        self.assertFalse(garden.resume_after_sale(None, SaleResult(sale.before, Backpack(112, 180), 69)))
+        view.assert_not_called()
+        cursor.return_value = (None, None, Mock())
+        frame = reader.return_value
+        with patch.object(garden.qs, "screen", side_effect=lambda state: state), \
+                patch.object(garden.qs, "sell_disabled", return_value=True) as disabled, \
+                patch.object(garden.qs, "quick_bag", return_value=sale.after), \
+                patch.object(garden, "read_backpack", return_value=sale.after) as read, \
+                patch.object(garden.qs, "back_at_plot", return_value=True):
+            frame.side_effect = ["seeds"]*3 + ["book"]*3 + [None, None]
+            self.assertTrue(garden.resume_after_sale(None, sale))
+            self.assertEqual([c.args[1] for c in toggle.call_args_list], ["esc", "b"])
+            toggle.reset_mock()
+            disabled.return_value = False
+            read.return_value = sale.before
+            frame.side_effect = ["seeds", "seeds", "book", "book", None]*3
+            self.assertFalse(garden.resume_after_sale(None, sale))
+            toggle.assert_not_called()
+
     @patch.object(backpack, "_text", return_value="187/180")
     def test_over_capacity_and_missing_digits(self, ocr):
         frame = book("187/180")

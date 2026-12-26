@@ -45,6 +45,7 @@ class GardeningAutomation(AutomationBase):
         self._saved_reading = None
         actions_performed = []
         plant_data = None
+        planted = None
         care_failed = False
         client = None
         menu_checked = False
@@ -167,18 +168,20 @@ class GardeningAutomation(AutomationBase):
                 logger.info("Elder walk complete prompts=%d stops=%d", hits, stops)
                 return pause_for_review("elder_walk", "Elder route preview complete")
             if couch_potatoes_ready:
-                from src.automation.garden_backpack import elder_space
+                from src.automation.garden_backpack import elder_space, resume_after_sale
                 from src.automation.seed_sale import SaleResult
                 sell = (self.manual_gardening and actions.get("enabled") is True
                         and actions.get("sell_seeds") is True)
                 space = elder_space(client, sell=sell)
                 if isinstance(space, SaleResult):
                     actions_performed.append("seed_sale")
-                    logger.warning("Seed sale backpack %d/%d to %d/%d required=%d",
-                                   space.before.used, space.before.capacity, space.after.used,
-                                   space.after.capacity, space.required)
-                    return pause_for_review("seed_sale", "Backpack verified after seed sale")
-                if space is not True:
+                    if not (sell and actions.get("elder_harvest") is True and resume_after_sale(client, space)):
+                        logger.warning("Seed sale backpack %d/%d to %d/%d required=%d",
+                                       space.before.used, space.before.capacity, space.after.used,
+                                       space.after.capacity, space.required)
+                        return pause_for_review("seed_sale", "Backpack verified after seed sale")
+                    logger.info("Seed sale verified before Elder harvest")
+                elif space is not True:
                     raise RuntimeError("Insufficient backpack space for Elder seeds. Harvest paused.")
                 if actions.get("elder_harvest") is not True:
                     logger.info("Elder preview complete with sufficient backpack space")
@@ -188,16 +191,17 @@ class GardeningAutomation(AutomationBase):
                     raise RuntimeError("Elder prompt missing after Backpack check. Harvest paused.")
                 # Harvest and replant flow
                 logger.info("Couch potatoes are elder and ready! Starting harvest and replant cycle...")
-                harvest_result = self.harvest_couch_potatoes()
+                harvest_result = self.harvest_couch_potatoes(client)
                 if not harvest_result.success:
-                    raise RuntimeError("Harvest failed")
+                    raise RuntimeError(harvest_result.message)
                 actions_performed.append("harvest")
 
                 logger.info("Starting replanting process...")
-                replant_result = self.replant_couch_potatoes()
-                if not replant_result.success:
-                    raise RuntimeError("Replanting failed")
+                planted = self.replant_couch_potatoes(client)
+                if not planted:
+                    return pause_for_review("replant", "Could not verify replanting")
                 actions_performed.append("replant")
+                logger.info("Elder replant verified")
             else:
                 # Not ready: check for needs and handle them if present
                 logger.info("Couch potatoes not ready. Checking for plant needs...")
@@ -228,7 +232,7 @@ class GardeningAutomation(AutomationBase):
 
             # Update plant status only after successful navigation/workflow
             logger.info("Updating plant status at end of gardening run...")
-            status_result = self.update_plant_status()
+            status_result = self.update_plant_status(planted=planted) if planted else self.update_plant_status()
             saved = record_visit(status_result, couch_potatoes_ready)
             
             if not status_result.success:
@@ -327,7 +331,7 @@ class GardeningAutomation(AutomationBase):
             
             # Check if elder couch potatoes ready image is present
             if self.ui_detector.is_element_present(couch_potatoes_criteria):
-                logger.info("The couch potatoes are ready! (Not harvesting yet)")
+                logger.info("Detected Elder Couch Potatoes")
                 return ActionResult.success_result("Elder couch potatoes are ready", data={'couch_potatoes_ready': True})
             else:
                 logger.info("Couch potatoes are not ready yet")
@@ -428,20 +432,17 @@ class GardeningAutomation(AutomationBase):
             logger.error(f"Error parsing config/garden_config.yaml: {e}")
             return {}
     
-    def _is_garden_actions_enabled(self) -> bool:
-        """Check if garden actions are enabled in the garden config"""
-        actions_config = self.garden_config.get('garden_actions', {})
-        return actions_config.get('enabled', False)
-    
-    def harvest_couch_potatoes(self) -> ActionResult:
+    def harvest_couch_potatoes(self, client) -> ActionResult:
         """Full-cycle caller. Share the verified Elder sweep with manual harvests."""
         from src.automation.garden_elder import harvest_route
         actions = self.garden_config.get("garden_actions", {})
-        if not self._is_garden_actions_enabled() or actions.get("elder_harvest") is not True:
+        if (actions.get("enabled") is not True or actions.get("elder_harvest") is not True
+                or self.garden_config.get("plot_plant_type") != "couch_potatoes"):
             return ActionResult.failure_result("Elder harvest disabled")
-        attempts = harvest_route(detect_game(), actions["mature_perimeter"])
+        attempts = harvest_route(client, actions["mature_perimeter"])
         if not attempts:
             return ActionResult.failure_result("No Elder harvest attempts. Stopping before replanting.")
+        logger.info("Elder harvest completed presses=%d", attempts)
         return ActionResult.success_result("Elder harvest pass finished")
     
     def _navigate_to_house_start(self) -> ActionResult:
@@ -514,146 +515,16 @@ class GardeningAutomation(AutomationBase):
             logger.error(f"Failed to navigate house front and back to garden: {e}")
             return ActionResult.failure_result("Failed to navigate house front and back to garden", error=e)
     
-    def replant_couch_potatoes(self) -> ActionResult:
-        """Replant elder couch potatoes after harvesting"""
-        try:
-            logger.info("Starting replanting process for elder couch potatoes...")
-            
-            # Step 1: Plant the first seed
-            logger.info("Step 1: Planting first seed...")
-            first_seed_result = self.plant_first_seed()
-            if not first_seed_result.success:
-                return first_seed_result
-            
-            # Step 2: Plant all remaining seeds
-            logger.info("Step 2: Planting all remaining seeds...")
-            plant_all_result = self.plant_all_seeds()
-            if not plant_all_result.success:
-                return plant_all_result
-            
-            logger.info("Replanting process completed successfully!")
-            logger.info("All couch potato seeds have been planted")
-            
-            return ActionResult.success_result("Replanting process completed successfully - all seeds planted")
-            
-        except Exception as e:
-            logger.error(f"Failed to replant couch potatoes: {e}")
-            return ActionResult.failure_result("Failed to replant couch potatoes", error=e)
-    
-    def plant_first_seed(self) -> ActionResult:
-        """Plant the first couch potato seed"""
-        try:
-            logger.info("Starting first seed planting process...")
-            
-            # Navigate to house front and back to garden
-            nav_result = self._navigate_house_front_and_back_to_garden()
-            if not nav_result.success:
-                logger.warning("Failed to navigate to house front and back to garden")
-                return ActionResult.failure_result("Failed to navigate to house front and back to garden")
-            
-            # Press 'g' to open the gardening menu
-            logger.info("Opening gardening menu...")
-            pyautogui.press('g')
-            time.sleep(1.0)  # Wait for menu to open
-            
-            # Look for the seeds gardening menu and click on it
-            logger.info("Looking for seeds gardening menu...")
-            seeds_menu_criteria = ElementSearchCriteria(
-                name="seeds_gardening_menu",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(AssetPaths.GardeningTemplates.SEEDS_GARDENING_MENU),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Seeds gardening menu button"}
-            )
-            
-            # Find and click the seeds menu
-            seeds_menu_element = self.ui_detector.find_element(seeds_menu_criteria)
-            if seeds_menu_element:
-                logger.info("Found seeds gardening menu, clicking on it...")
-                click_result = self.click_element(seeds_menu_element)
-                if click_result.success:
-                    logger.info("Successfully clicked on seeds gardening menu")
-                    time.sleep(1.0)  # Wait for seeds menu to open
-                    
-                    # Reset mouse after category click to avoid tooltip
-                    self._reset_mouse_after_category_click()
-                else:
-                    logger.warning("Failed to click on seeds gardening menu")
-                    return ActionResult.failure_result("Failed to click on seeds gardening menu")
-            else:
-                logger.warning("Could not find seeds gardening menu")
-                return ActionResult.failure_result("Could not find seeds gardening menu")
-            
-            # Now look for and click on the couch potatoes gardening menu
-            logger.info("Looking for couch potatoes gardening menu...")
-            couch_potatoes_menu_criteria = ElementSearchCriteria(
-                name="couch_potatoes_gardening_menu",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(AssetPaths.GardeningTemplates.COUCH_POTATOES_GARDENING_MENU),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Couch potatoes gardening menu button"}
-            )
-            
-            # Find and click the couch potatoes menu
-            couch_potatoes_menu_element = self.ui_detector.find_element(couch_potatoes_menu_criteria)
-            if couch_potatoes_menu_element:
-                logger.info("Found couch potatoes gardening menu, clicking on it...")
-                click_result = self.click_element(couch_potatoes_menu_element)
-                if click_result.success:
-                    logger.info("Successfully clicked on couch potatoes gardening menu")
-                    time.sleep(1.0)  # Wait for couch potatoes menu to open
-                else:
-                    logger.warning("Failed to click on couch potatoes gardening menu")
-                    return ActionResult.failure_result("Failed to click on couch potatoes gardening menu")
-            else:
-                logger.warning("Could not find couch potatoes gardening menu")
-                return ActionResult.failure_result("Could not find couch potatoes gardening menu")
-            
-            # Now look for the plant first seed location
-            logger.info("Looking for plant first seed location...")
-            plant_first_seed_criteria = ElementSearchCriteria(
-                name="plant_first_seed",
-                element_type=ElementType.IMAGE,
-                template_path=config.get_gardening_template_path(AssetPaths.GardeningTemplates.PLANT_FIRST_SEED),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE, DetectionMethod.VISUAL],
-                metadata={"description": "Plant first seed location"}
-            )
-            
-            # Find the plant first seed location
-            plant_first_seed_element = self.ui_detector.find_element(plant_first_seed_criteria)
-            if plant_first_seed_element:
-                logger.info("Found plant first seed location, moving mouse there...")
-                
-                # Get the center coordinates of the element
-                center_coords = plant_first_seed_element.center
-                
-                logger.info(f"Moving mouse to plant first seed location at ({center_coords.x}, {center_coords.y})")
-                
-                mouse.click(center_coords.x, center_coords.y, delay=.5)
-                time.sleep(1.0)  # Wait for planting action to complete
-                
-                logger.info("Successfully planted first couch potato seed")
-                return ActionResult.success_result("First seed planted successfully")
-            else:
-                logger.warning("Could not find plant first seed location")
-                return ActionResult.failure_result("Could not find plant first seed location")
-                
-        except Exception as e:
-            logger.error(f"Failed to plant first seed: {e}")
-            return ActionResult.failure_result("Failed to plant first seed", error=e)
-    
-    def plant_all_seeds(self) -> ActionResult:
-        """Use the same verified Plant All step if the full cycle is enabled."""
+    def replant_couch_potatoes(self, client):
+        """Return to the calibrated view once and keep it through the Seedling scan."""
+        from src.automation.garden_inspection import inspect_plot
         from src.automation.garden_plant_all import plant_remaining
-        navigation = self._navigate_house_front_and_back_to_garden()
-        if not navigation.success:
-            return navigation
-        if plant_remaining(detect_game(), self.garden_config["garden_actions"]["empty_house_items"]):
-            return ActionResult.success_result("Verified Plant All")
-        return ActionResult.failure_result("Could not verify Plant All")
+        if not self._navigate_house_front_and_back_to_garden().success:
+            raise RuntimeError("Could not return to the plot after Elder harvesting.")
+        baseline = self.garden_config["garden_actions"]["empty_house_items"]
+        if not inspect_plot(client, baseline, plant_one=True, full_cycle=True):
+            return None
+        return plant_remaining(client, baseline)
 
     def _save_scan(self, reading) -> ActionResult:
         try:
