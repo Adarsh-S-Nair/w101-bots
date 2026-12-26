@@ -15,6 +15,7 @@ from src.navigation import MapReference, Pose, navigate
 from src.navigation.pavilion import GRUMPY_GOBBLERS, dance_prompt, gobblers_prompt
 from src.pet_collection import merge_collection
 from src.utils.game_session import GameSession
+from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import Menu, Unreadable, read_key, training_icons
 from src.utils.pet_training import (SkipOffer, TrainingGame, _skip_text, check_offer, equip_target, gobblers_stats,
                                     prepare_training, preview_batch, saved_target, skip_offer, skip_once, verify_pet)
@@ -120,6 +121,17 @@ class TrainingSessionTests(unittest.TestCase):
                 if expected is None:
                     game.frame.assert_not_called()
 
+    def test_pause_after_finish_rechecks_world_before_offering_exit(self):
+        client = GameSession("client", 42)
+        game = Mock(session=client, pause_on_motion=True)
+        game.wait.side_effect = [None, PointerInterrupted("shift"), None, None]
+        with patch.object(worker, "detect_game", return_value=client), \
+                patch("src.utils.character_stats.hud_energy", return_value=10), \
+                patch("src.utils.pet_snacks.locate", return_value=None):
+            self.assertEqual(worker.finish_training(game, client, 1, 1, Mock()), 42)
+        self.assertEqual(game.frame.call_count, 2)
+        game._recover_cursor.assert_called_once()
+
     def test_stop_after_finish_prevents_exit(self):
         client = GameSession("client", 42)
         game = Mock(session=client)
@@ -216,6 +228,26 @@ class TrainingTests(unittest.TestCase):
                     skip_offer(scene)
 
     @patch("src.utils.pet_training.time.time", return_value=1000)
+    def test_resume_skip_only_after_rechecking_the_offer(self, clock):
+        budget = TrainingBudget(9, 10, 138, 23500, 450, 181)
+        offer = SkipOffer((500, 940), 171, 218, 10, tuple(zip(LUCKY.trained, LUCKY.caps)))
+        for live in (offer, replace(offer, cost=8)):
+            game = Mock(area=(25, 50, 1920, 1080), pause_on_motion=True)
+            game.move.side_effect = [PointerInterrupted("shift"), None]
+            charged = Mock()
+            with patch("src.utils.pet_training.skip_offer", side_effect=[offer, live]):
+                if live == offer:
+                    skip_once(game, LUCKY, budget, Mock(), charged)
+                    charged.assert_called_once_with(171, 10)
+                    game._click_at_cursor.assert_called_once_with((525, 990))
+                else:
+                    with self.assertRaises(Unreadable):
+                        skip_once(game, LUCKY, budget, Mock(), charged)
+                    charged.assert_not_called()
+                    game._click_at_cursor.assert_not_called()
+            game._recover_cursor.assert_called_once()
+
+    @patch("src.utils.pet_training.time.time", return_value=1000)
     def test_paid_skip_stops_after_one_mouse_up_even_on_interruption(self, clock):
         budget = TrainingBudget(9, 10, 138, 23500, 450, 181)
         offer = SkipOffer((500, 940), 171, 218, 10, tuple(zip(LUCKY.trained, LUCKY.caps)))
@@ -269,6 +301,39 @@ class TrainingTests(unittest.TestCase):
             navigate(game, replace(GRUMPY_GOBBLERS, arrived=arrived))
         self.assertTrue(arrived(None))
         self.assertEqual(GRUMPY_GOBBLERS.fallback((491, 618))[-1], (935, 525))
+
+    def test_walk_releases_forward_before_pausing_and_relocates(self):
+        class InterruptedWalk(SimulatedGame):
+            pause_on_motion = True
+            resumed = False
+
+            def wait(self, seconds):
+                super().wait(seconds)
+                if self.walking and not self.resumed:
+                    raise PointerInterrupted("mid-walk")
+
+            def _recover_cursor(self, error, stage):
+                self.walking_at_pause = self.walking
+                self.resumed = True
+                self.wait(.6)
+
+        game = InterruptedWalk(Pose(491, 618, 160), speed=54)
+        def arrived(frame):
+            x, y = game.pose.point
+            return not game.opened and (x-935)**2 + (y-525)**2 <= 81
+
+        with patch.object(MapReference, "locate", return_value=game) as locate, \
+                patch("src.utils.pet_training.GRUMPY_GOBBLERS", replace(GRUMPY_GOBBLERS, arrived=arrived)), \
+                patch("src.utils.pet_training.find_panel", return_value=None), \
+                patch("src.utils.pet_training.reach_pavilion") as travel, \
+                patch("src.utils.pet_training.equip_target", return_value=LUCKY) as equip, \
+                patch("src.utils.pet_training.enter_gobblers"):
+            prepare_training(game, LUCKY, Mock(), Mock())
+        self.assertIsNone(game.walking_at_pause)
+        self.assertGreaterEqual(locate.call_count, 2)
+        self.assertTrue(arrived(None))
+        travel.assert_called_once()
+        equip.assert_called_once()
 
     def test_equip_requires_both_markers_and_rechecks_hover(self):
         idle, active = menu(False), menu(True)

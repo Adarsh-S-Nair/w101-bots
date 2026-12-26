@@ -7,6 +7,7 @@ import cv2 as cv
 import numpy as np
 
 from src.energy import TrainingBudget
+from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, _count, choose
 from src.utils.pet_training import SkipOffer, TalentCheck, feed_once, resume_selection, train_batch
@@ -19,6 +20,39 @@ def tray(counts, selected=None):
 
 
 class SnackTests(unittest.TestCase):
+    @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
+    @patch("src.utils.pet_training.locate")
+    def test_movement_before_selection_and_feed_and_during_reward(self, locate, stats):
+        before, selected, reward = Mock(), Mock(), Mock()
+        before.point.return_value = selected.point.return_value = (341, 800)
+        before.snacks.return_value = tray((83, 84, 84))
+        before.button.return_value = None
+        selected.snacks.return_value = tray((83, 84, 84), 1)
+        selected.button.return_value = (979, 1005)
+        reward.snack_gain.return_value = 45
+        locate.side_effect = [before, before, selected, selected, reward, reward]
+        game = Mock(area=(0, 0, 3440, 1440), pause_on_motion=True)
+        game.move.side_effect = [PointerInterrupted("card"), None, PointerInterrupted("feed"), None]
+        game.frame.side_effect = [Mock()]*4 + [PointerInterrupted("after feed"), Mock(), Mock()]
+        updated, snack, _ = feed_once(game, LUCKY, Mock())
+        self.assertEqual(updated.xp, LUCKY.xp + 45)
+        self.assertEqual(snack.name, "Captain Canteloupe")
+        self.assertEqual(game._recover_cursor.call_count, 3)
+        self.assertEqual(game._click_at_cursor.call_args_list, [call((341, 800)), call((979, 1005))])
+
+    @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
+    @patch("src.utils.pet_training.locate")
+    def test_changed_stack_during_pause_blocks_selection(self, locate, stats):
+        panel = locate.return_value
+        panel.button.return_value = None
+        panel.point.return_value = (341, 800)
+        panel.snacks.side_effect = [tray((83, 84, 84)), tray((83, 83, 84))]
+        game = Mock(area=(0, 0, 3440, 1440), pause_on_motion=True)
+        game.move.side_effect = [PointerInterrupted("card"), None]
+        with self.assertRaisesRegex(Unreadable, "screen changed"):
+            feed_once(game, LUCKY, Mock())
+        game._click_at_cursor.assert_not_called()
+
     @patch("src.utils.pet_training._panel_stats")
     @patch("src.utils.pet_training.locate")
     def test_one_paid_skip_ignores_animated_xp_while_stats_and_tray_settle(self, locate, stats):

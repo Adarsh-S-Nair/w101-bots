@@ -371,10 +371,13 @@ At the **Grumpy Gobblers** prompt, it opens Pets, checks the recommended pet
 against the collection and uses Equip once if needed. It verifies the equipped
 badge and the Unequip control, closes Pets and checks the prompt again before
 pressing **X**. It compares all five displayed stat pairs with the pet it just read.
-If the pointer shifts briefly as Pets opens or the trainer moves it away
-from tooltips, the trainer waits for it to settle inside Wizard101 and
-checks the page again. It never repeats the shortcut or a click to recover.
-Repeated shifts on the same page, mouse buttons, F8 and focus loss still stop training.
+During pet training and talent checks, moving the mouse pauses the trainer.
+Leave it still inside Wizard101 for 0.6 seconds to resume. The trainer checks
+the screen again before continuing and never repeats a completed skip or feed.
+F8, mouse clicks, loss of focus or settling outside the game still stop the run.
+On the walk to Grumpy Gobblers the trainer releases the movement keys and
+checks the map again after the pause. Travel between areas and kiosk purchases
+retain their separate input checks.
 
 Automatic feeding reads the visible quantities of Fancy Yogurt, Captain
 Canteloupe and Golden Wheat Bread. It selects the largest stack, breaking

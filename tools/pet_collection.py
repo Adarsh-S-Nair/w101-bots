@@ -85,18 +85,17 @@ def finish_training(game, started, verified_runs, requested, report, *, leveled=
         return
     from src.utils.character_stats import hud_energy
     from src.utils.pet_snacks import REWARD, locate
+    from src.utils.pet_training import training_frame, training_wait
 
     report("Verifying Finish and saving training progress…")
     for _ in range(30):
-        game.wait(.2)
-        frame = game.frame()
-        if hud_energy(frame) is not None and locate(frame, REWARD) is None:
+        frame = training_frame(game, .2)
+        if hud_energy(frame) is not None and locate(frame, REWARD) is None and training_wait(game):
             break
     else:
         raise RuntimeError("Rewards verified, but couldn’t confirm Finish. Check Wizard101.")
     if started.kind != "client" or detect_game() != started:
         raise RuntimeError("Wizard101 session changed. Skipped exit.")
-    game.wait(0)
     return started.pid
 
 
@@ -225,7 +224,7 @@ def main():
                  babyClient=game.session.pid)
         elif args.check_talents is not None:
             import cv2
-            from src.utils.pet_training import TrainingGame, check_talents, saved_target
+            from src.utils.pet_training import TrainingGame, check_talents, saved_target, training_wait
 
             cv2.setNumThreads(2)
             target = saved_target(builds_path().with_name("pet-collection.json"),
@@ -236,7 +235,7 @@ def main():
                 raise RuntimeError("Wizard101 changed before the talent check.")
             report(f"Checking {target.name} in Wizard101…")
             current = check_talents(game, target, report, close_book=bool(started))
-            game.wait(0)
+            training_wait(game)
             if started:
                 if detect_game() != started:
                     raise RuntimeError("Wizard101 changed during the talent check.")

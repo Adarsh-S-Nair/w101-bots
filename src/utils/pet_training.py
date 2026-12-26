@@ -28,6 +28,35 @@ class TalentCheck(Unreadable):
         self.snack = snack
 
 
+def _pause(game, error, stage):
+    # Kiosk and Backpack also use some of these helpers. They keep their
+    # own stop rules, especially around purchases.
+    if getattr(game, "pause_on_motion", False) is not True:
+        raise error
+    game._recover_cursor(error, stage)
+
+
+def training_wait(game, delay=0):
+    """Return false after a pause so callers can discard stale observations."""
+    try:
+        game.wait(delay)
+    except PointerInterrupted as exc:
+        _pause(game, exc, "during training")
+        return False
+    return True
+
+
+def training_frame(game, delay=0):
+    """Retry observation only. Never replay the input that led to this screen."""
+    while True:
+        try:
+            if delay:
+                game.wait(delay)
+            return game.frame()
+        except PointerInterrupted as exc:
+            _pause(game, exc, "while checking the training screen")
+
+
 def capture_reveal(game, folder):
     """Observe only the same foreground game. No desktop fallback or further input."""
     from src.utils.game_capture import observe_window
@@ -35,7 +64,7 @@ def capture_reveal(game, folder):
     saved = 0
     for delay in (0, .8, 1.6):
         try:
-            game.wait(delay)
+            training_wait(game, delay)
             _, frame = observe_window()
             if not frame or frame.session != game.session or frame.window != game.window:
                 break
@@ -72,6 +101,7 @@ class PavilionGame(GameBook, NavigationGame):
 
 class TrainingGame(PavilionGame):
     stopped_message = "Training stopped."
+    pause_on_motion = True
     allowed_keys = NavigationGame.allowed_keys + ("s", "h")
 
     def home(self):
@@ -81,7 +111,7 @@ class TrainingGame(PavilionGame):
         menu = super().open_talents(report)
 
         def fresh_page():
-            live = find_panel(self.frame())
+            live = find_panel(training_frame(self))
             if (live is None or live.tab != "talents" or
                     live.origin != menu.origin or live.scale != menu.scale):
                 raise Unreadable("The Pets panel changed. Leave Talents visible and try again.")
@@ -159,7 +189,7 @@ def equip_target(game, target, report):
         else:
             raise Unreadable(f"Couldn’t confirm the switch to {target.name}. Check Pets.")
     report(f"{pet.name} equipped · {pet.experience_label}")
-    game.press_pets()
+    _dismiss_pets(game, pet)
     return pet
 
 
@@ -258,26 +288,31 @@ def check_offer(offer, pet, budget, completed=0):
 
 def preview_batch(game, pet, budget):
     """Reconcile the Guide allowance with the actual post-switch energy cap."""
-    offer = skip_offer(game.frame())
+    offer = skip_offer(training_frame(game))
     count = check_offer(offer, pet, budget)
     unit = "run" if count == 1 else "runs"
     return f"{count} {unit} available · {offer.energy}/{offer.cap} energy · {offer.cost} per skip."
 
 
 def skip_once(game, pet, budget, report, charged, *, completed=0):
-    """Exactly one paid click. No retries, feeding, or further game input."""
+    """Recheck after interrupted approaches. Never retry a paid click."""
     report("Checking the skip price and garden reserve…")
     offer = _wait_for(game, skip_offer, "Couldn’t find the Grumpy Gobblers skip offer.")
     if not check_offer(offer, pet, budget, completed):
         raise Unreadable("No skip available after reserving energy for the garden.")
     target = tuple(a+b for a, b in zip(game.area, offer.point))
-    game.move(target, seconds=.12)
-    game.wait(.12)
-    live = skip_offer(game.frame())
-    if live != offer or not check_offer(live, pet, budget, completed):
-        raise Unreadable("The skip offer or energy changed. No skip clicked.")
-    report(f"Skipping once for {pet.name} · {live.cost} energy")
-    game._click_at_cursor(target)
+    while True:
+        try:
+            game.move(target, seconds=.12)
+            game.wait(.12)
+            live = skip_offer(game.frame())
+            if live != offer or not check_offer(live, pet, budget, completed):
+                raise Unreadable("The skip offer or energy changed. No skip clicked.")
+            report(f"Skipping once for {pet.name} · {live.cost} energy")
+            game._click_at_cursor(target)
+            break
+        except PointerInterrupted as exc:
+            _pause(game, exc, "before Skip Game")
     # Account for a possible charge even if a later check or the worker fails.
     charged(live.energy, live.cost)
     game._confirm_release("Skip Game")
@@ -288,8 +323,8 @@ def _wait_for(game, read, message, *, retry_report=None, attempts=15):
     """Poll fresh frames. Only feeding transitions opt into retrying unreadable data."""
     failures = 0
     reason = message
-    for _ in range(attempts):
-        frame = game.frame()
+    for attempt in range(attempts):
+        frame = training_frame(game, .12 if attempt else 0)
         try:
             value = read(frame)
         except Unreadable as exc:
@@ -301,18 +336,26 @@ def _wait_for(game, read, message, *, retry_report=None, attempts=15):
             value = None
         if value is not None:
             return value
-        game.wait(.12)
     raise Unreadable(reason)
 
 
-def _click(game, point, action, *, verify=None):
+def _click(game, point, action, *, verify=None, recheck=None):
     if point is None:
         raise Unreadable(f"Couldn’t confirm {action}.")
     target = tuple(a+b for a, b in zip(game.area, point))
-    game.move(target, seconds=.12)
-    if verify is not None and not verify(game.frame()):
-        raise Unreadable(f"The screen changed before {action}. Check Wizard101.")
-    game._click_at_cursor(target)
+    while True:
+        try:
+            game.move(target, seconds=.12)
+            if verify is not None and not verify(game.frame()):
+                raise Unreadable(f"The screen changed before {action}. Check Wizard101.")
+            # PointerInterrupted can only be raised before mouse-down here.
+            game._click_at_cursor(target)
+            break
+        except PointerInterrupted as exc:
+            if verify is None and recheck is None:
+                raise
+            _pause(game, exc, f"before {action}")
+            verify = recheck or verify
     game._confirm_release(action)
 
 
@@ -323,14 +366,28 @@ def _in_world(frame):
         return True
 
 
-def _close_pet_book(game):
-    game.press_pets()
+def _dismiss_pets(game, pet=None):
+    while True:
+        try:
+            game.press_pets()
+            return
+        except PointerInterrupted as exc:
+            # press_pets checks the pointer before sending I. After the key
+            # is sent only the caller's world observation may be retried.
+            _pause(game, exc, "before closing Pets")
+            live = find_panel(training_frame(game))
+            if live is None or (pet and read_key(live) != pet.key):
+                raise Unreadable("The Pets page changed while training was paused.")
+
+
+def _close_pet_book(game, pet=None):
+    _dismiss_pets(game, pet)
     _wait_for(game, _in_world, "Couldn’t confirm Pets closed after the scan.", attempts=30)
 
 
 def check_talents(game, pet, report, *, close_book=False):
     """Resolve a pending Guide check without a skip, feed or equipment change."""
-    panel = find_reveal(game.frame())
+    panel = find_reveal(training_frame(game))
     if panel is not None:
         return verify_level_up(game, pet, panel, report, report, close_book=close_book)
     menu, first = _find_pet(game, pet, report)
@@ -342,13 +399,13 @@ def check_talents(game, pet, report, *, close_book=False):
     except ValueError as exc:
         raise Unreadable(str(exc)) from exc
     if close_book:
-        _close_pet_book(game)
+        _close_pet_book(game, current)
     return current
 
 
 def verify_level_up(game, pet, panel, report, preview, *, close_book=True):
     """Dismiss only a matching live reveal, then reconcile the equipped pet in both views."""
-    frame = game.frame()
+    frame = training_frame(game)
     result = read_reveal(frame, panel, pet)
     if not result:
         raise Unreadable("Couldn’t verify the level-up, pet name and new talent.")
@@ -377,7 +434,7 @@ def verify_level_up(game, pet, panel, report, preview, *, close_book=True):
         raise Unreadable("The talent views didn’t confirm the level-up reward.")
     report(f"Verified {pet.name} · {result} · {updated.experience_label}")
     if close_book:
-        _close_pet_book(game)
+        _close_pet_book(game, updated)
     return updated
 
 
@@ -387,7 +444,7 @@ def _panel_stats(panel):
 
 def resume_selection(game, pending):
     """Only recover a paid skip in a client that was already running at the time."""
-    if locate(game.frame(), FEED) is None:
+    if locate(training_frame(game), FEED) is None:
         return None
     import psutil
     try:
@@ -426,6 +483,12 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
     counts = " / ".join(f"{s.name} {s.count}" for s in tray)
     choice = f"Mega snacks {counts} · Selecting {best.name}"
     expected = tuple(replace(s, selected=s == best) for s in tray)
+
+    def same_tray(frame, cards, button):
+        live = ready_tray(frame)
+        return (live is not None and live[1] == cards and live[0].button("feed_pet") == button
+                and live[0].point(best.x, 800) == panel.point(best.x, 800))
+
     if resume and isinstance(resume, str):
         if (choice != resume or tray != expected or not panel.button("feed_pet")
                 or panel.xp() != (pet.xp, pet.xp_max)):
@@ -446,7 +509,8 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
                 raise Unreadable("The snack tray or XP changed. Check the interrupted round.")
             report(f"Resuming {pet.name}’s paid round · {best.name}")
         report(choice)
-        _click(game, panel.point(best.x, 800), best.name)
+        _click(game, panel.point(best.x, 800), best.name,
+               recheck=lambda frame: same_tray(frame, tray, None))
 
     def selection(frame):
         current = locate(frame, FEED)
@@ -458,7 +522,7 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
 
     feed = _wait_for(game, selection, f"Couldn’t confirm {best.name} was selected.", retry_report=report)
     report(f"Feeding {best.name} to {pet.name}…")
-    _click(game, feed, "Feed Pet")
+    _click(game, feed, "Feed Pet", recheck=lambda frame: same_tray(frame, expected, feed))
 
     # Accept liked/loved bonuses and double XP only when visible on the reward.
     gains = {factor * (SNACKS[best.name] + bonus) for factor in (1, 2) for bonus in range(3)}
@@ -540,29 +604,43 @@ def train_batch(game, pet, budget, report, charged, verified, *, resume=None):
         verified(pet, snack.name)
         report(f"{snack.name} · {pet.experience_label}")
         count = completed + 1
-        if not remaining or snack.count == 1:
-            _click(game, reward.button("finish"), "Finish")
+        done = not remaining or snack.count == 1
+        button = "finish" if done else "again"
+        point = reward.button(button)
+
+        def same_reward(frame):
+            live = locate(frame, REWARD)
+            return (live is not None and live.button(button) == point
+                    and _panel_stats(live) == tuple(zip(pet.trained, pet.caps)))
+
+        _click(game, point, "Finish" if done else "Play Again", recheck=same_reward)
+        if done:
             break
-        _click(game, reward.button("again"), "Play Again")
     spent = (count - bool(resume)) * budget.cost
     return f"{count} run{'s' if count != 1 else ''} · +{pet.xp-start} XP · {spent} energy"
 
 
 def prepare_training(game, target, report, trace):
     # A stopped equipment check can leave Pets covering the game prompt.
-    if find_panel(game.frame()) is not None:
+    if find_panel(training_frame(game)) is not None:
         report("Closing Pets to check your location…")
-        game.press_pets()
+        _dismiss_pets(game)
         for _ in range(15):
-            game.wait(.12)
-            if find_panel(game.frame()) is None:
-                game.wait(.3)
+            if find_panel(training_frame(game, .12)) is None:
+                training_wait(game, .3)
                 break
         else:
             raise Unreadable("Pets didn’t close. Close it and retry training.")
     # Travel first so an unreachable destination never changes the equipped pet.
     reach_pavilion(game, report)
-    navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
+    while True:
+        try:
+            navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
+            break
+        except PointerInterrupted as exc:
+            # Unwind the walk first so every movement key is up. Navigate
+            # checks the prompt or locates us on the map from scratch.
+            _pause(game, exc, "while walking to Grumpy Gobblers")
     pet = equip_target(game, target, report)
     return enter_gobblers(game, pet, report)
 
@@ -571,19 +649,21 @@ def enter_gobblers(game, pet, report):
     """After a reveal we're already equipped at the game. Recheck the prompt and stats."""
     report("Checking the Grumpy Gobblers prompt…")
     for _ in range(15):
-        game.wait(.12)
-        frame = game.frame()
+        frame = training_frame(game, .12)
         if find_panel(frame) is None and GRUMPY_GOBBLERS.arrived(frame):
-            game.interact()
+            try:
+                game.interact()
+            except PointerInterrupted as exc:
+                _pause(game, exc, "before opening Grumpy Gobblers")
+                continue
             break
     else:
         raise Unreadable("The Grumpy Gobblers prompt disappeared. Move closer and try again.")
     report(f"Checking {pet.name}’s stats at level selection…")
     reason = "Couldn’t verify Grumpy Gobblers level selection."
     for _ in range(12):
-        game.wait(.15)
         try:
-            stats = gobblers_stats(game.frame())
+            stats = gobblers_stats(training_frame(game, .15))
         except Unreadable:
             reason = "Couldn’t read all five stats at level selection."
             continue

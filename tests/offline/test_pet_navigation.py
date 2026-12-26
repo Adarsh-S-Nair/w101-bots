@@ -164,15 +164,46 @@ class PetStartupTests(TestCase):
             book.press_pets.assert_not_called()
             self.assertEqual(book.recoveries, 1)
 
-    def test_second_shift_during_first_page_stops_training(self):
+    def test_repeated_shifts_on_same_page_resume_training(self):
         book = TrainingGame(report=self.report)
-        book.frame = Mock(side_effect=[panel("talents"), panel("talents")])
+        book.frame = Mock(return_value=panel("talents"))
         book.move = Mock(side_effect=PointerInterrupted("shift"))
-        resumed = Mock(side_effect=PointerInterrupted("shift again"))
-        with patch("src.utils.pet_scan.guarded_cursor", return_value=((100, 200), resumed, Mock())), \
-                self.assertRaisesRegex(RuntimeError, "Repeated movement"):
-            book.open_talents(self.report)
-        resumed.assert_called_once()
+        resumed = Mock(side_effect=[PointerInterrupted("shift again"), None])
+        with patch("src.utils.pet_scan.guarded_cursor", return_value=((100, 200), resumed, Mock())):
+            self.assertEqual(book.open_talents(self.report).tab, "talents")
+        self.assertEqual(resumed.call_count, 2)
+        self.assertEqual(book.recoveries, 2)
+
+    def test_training_waits_for_quiet_even_past_the_page_timeout(self):
+        book = TrainingGame(report=self.report)
+        finish = self.now + 6
+        self.gui.GetCursorPos.side_effect = lambda: (round(min(self.now, finish)*100), 200)
+        book.frame = Mock(return_value=panel("talents"))
+        with patch("src.utils.pet_scan.read_menu", return_value="Sasha"):
+            self.assertEqual(book.read(expanded=True)[1], "Sasha")
+        self.assertGreaterEqual(self.now, finish + .6)
+        self.assertEqual(book.recoveries, 1)
+        book.wait(0)
+
+    def test_stop_signals_remain_active_during_training_pause(self):
+        for key in (1, 119):
+            self.api.GetAsyncKeyState.side_effect = None
+            book = TrainingGame(report=self.report)
+            start = self.now
+            self.api.GetAsyncKeyState.side_effect = lambda k: 0x8000 if k == key and self.now > start+.2 else 0
+            with self.assertRaisesRegex(RuntimeError, "Mouse button|Training stopped"):
+                book._recover_cursor(PointerInterrupted("shift"), "during training")
+            self.assertEqual(book.recoveries, 0)
+
+    def test_motion_at_mouse_up_cannot_replay_a_paid_click(self):
+        book = TrainingGame(report=self.report)
+        with patch.object(self.api, "mouse_event") as click:
+            book._click_at_cursor((100, 200))
+            self.gui.GetCursorPos.return_value = (112, 200)
+            book._confirm_release("Skip Game")
+            self.assertEqual([c.args[0] for c in click.call_args_list], [2, 4])
+        self.assertEqual(book.recoveries, 1)
+        book.wait(0)
 
     def test_recovery_rechecks_before_click_and_never_replays_after_click(self):
         menu = Mock(origin=(0, 0), scale=1)

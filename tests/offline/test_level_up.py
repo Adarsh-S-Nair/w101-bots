@@ -10,6 +10,7 @@ import numpy as np
 from src.energy import TrainingBudget
 from src.pet_collection import learned_talent
 from src.utils.game_session import GameSession
+from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_snacks import Panel, reveal_close
 from src.utils.pet_training import TalentCheck, verify_level_up
@@ -76,6 +77,26 @@ class LevelUpTests(unittest.TestCase):
         self.assertEqual(self.scan(), MEGA)
         self.game.click.assert_called_once_with(self.expanded, "toggle")
         self.game.read.assert_called_with(expanded=False)
+        self.game.press_pets.assert_called_once_with()
+
+    def test_motion_before_and_after_closing_verified_pet_preserves_level_up(self):
+        self.game.pause_on_motion = True
+        self.game.press_pets.side_effect = [PointerInterrupted("before key"), None]
+        self.game.frame.side_effect = [Mock()]*6 + [PointerInterrupted("after key"), Mock()]
+        with patch("src.utils.pet_training.find_panel", side_effect=[None, self.expanded, None]), \
+                patch("src.utils.pet_training.read_key", return_value=MEGA.key):
+            self.assertEqual(self.scan(), MEGA)
+        self.assertEqual(self.game._recover_cursor.call_count, 2)
+        self.assertEqual(self.game.press_pets.call_count, 2)
+        self.assertEqual(self.game._click_at_cursor.call_count, 2)
+
+    def test_changed_pet_during_pause_prevents_close(self):
+        self.game.pause_on_motion = True
+        self.game.press_pets.side_effect = PointerInterrupted("before key")
+        with patch("src.utils.pet_training.find_panel", side_effect=[None, self.expanded]), \
+                patch("src.utils.pet_training.read_key", return_value="Other"), \
+                self.assertRaisesRegex(Unreadable, "Pets page changed"):
+            self.scan()
         self.game.press_pets.assert_called_once_with()
 
     def test_no_click_on_missing_x_or_changed_reveal(self):

@@ -117,25 +117,31 @@ class GameBook(FocusedGame):
         self.recovered_on_page = False
 
     def _recover_cursor(self, error, stage):
-        """Reacquire only an idle pointer still inside this game, once per page."""
+        """Reacquire only an idle pointer still inside the original game."""
         import win32gui
         self.check()
         shift = f" by {round(math.hypot(*error.delta))} px" if error.delta else ""
         reason = f"Pointer shifted{shift} {stage}."
-        if self.recovered_on_page or self.recoveries >= 3:
+        if not self.pause_on_motion and (self.recovered_on_page or self.recoveries >= 3):
             raise RuntimeError(f"{reason} Repeated movement stopped the scan.") from error
         self.report(f"{reason} Waiting for the mouse to settle…")
-        self._wait_for_cursor(self.report, recovering=True)
-        point, move, wait = guarded_cursor(self)
-        x, y, w, h = self.area
-        if (not (x <= point[0] < x+w and y <= point[1] < y+h) or
-                win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != self.window):
-            raise RuntimeError("The pointer left Wizard101. Scan stopped.") from error
-        wait(0)
+        while True:
+            self._wait_for_cursor(self.report, recovering=True)
+            point, move, wait = guarded_cursor(self)
+            x, y, w, h = self.area
+            if (not (x <= point[0] < x+w and y <= point[1] < y+h) or
+                    win32gui.GetAncestor(win32gui.WindowFromPoint(point), 2) != self.window):
+                raise RuntimeError("The pointer left Wizard101. Stopped.") from error
+            try:
+                wait(0)
+                break
+            except PointerInterrupted:
+                if not self.pause_on_motion:
+                    raise
         self.move, self.wait = move, wait
         self.recovered_on_page = True
         self.recoveries += 1
-        self.report("Mouse settled. Checking the Pets panel again…")
+        self.report("Mouse settled. Checking the game again…")
 
     def open_talents(self, report):
         """Prepare the first page only. Never retoggle Pets during a slow load or OCR retry."""
@@ -153,9 +159,11 @@ class GameBook(FocusedGame):
             except PointerInterrupted as exc:
                 # The game can reposition the pointer as the book appears.
                 # Keep both input flags so recovery only repeats observation.
-                if not opened:
+                if not opened and not self.pause_on_motion:
                     raise
                 self._recover_cursor(exc, "while opening Pets")
+                deadline = time.monotonic() + 5
+                hud_frames = 0
                 continue
             delay = .12
             menu = find_panel(frame)
@@ -169,13 +177,24 @@ class GameBook(FocusedGame):
                     report("Selecting Talents…")
                     self.click(menu, "talents")
                     selected = True
+                    if self.pause_on_motion:
+                        deadline = time.monotonic() + 5
             elif not opened:
                 h, w = frame.shape[:2]
                 hud = spellbook_scale(frame[2*h//3:, 2*w//3:])
                 hud_frames = hud_frames + 1 if hud else 0
                 if hud_frames >= 2:
                     report("Opening Pets…")
-                    self.press_pets()
+                    try:
+                        self.press_pets()
+                    except PointerInterrupted as exc:
+                        # The shortcut's guard runs before sending the key.
+                        if not self.pause_on_motion:
+                            raise
+                        self._recover_cursor(exc, "before opening Pets")
+                        deadline = time.monotonic() + 5
+                        hud_frames = 0
+                        continue
                     opened = True
                     reason = "Pets didn’t open. Close chat or other menus and try again."
         raise Unreadable(reason)
@@ -212,6 +231,7 @@ class GameBook(FocusedGame):
                     return menu, reading
             except PointerInterrupted as exc:
                 self._recover_cursor(exc, "while reading the page")
+                end = time.monotonic() + 4
             except Unreadable as exc:
                 reason = str(exc)
         raise Unreadable(reason)
@@ -257,6 +277,11 @@ class GameBook(FocusedGame):
                     raise InputStop(InputStop.LEFT, reason=f"Left mouse button still down after {action} click.") from exc
                 delayed = True
                 time.sleep(.005)
+            except PointerInterrupted as exc:
+                if not self.pause_on_motion:
+                    raise
+                self._recover_cursor(exc, f"after the {action} click")
+                return
         if delayed:
             ms = round((time.monotonic() - started) * 1000)
             self.report(f"Mouse release confirmed after {ms} ms · {action}")
@@ -283,11 +308,11 @@ class GameBook(FocusedGame):
             try:
                 self.move(target, seconds=.12 if quick else None)
                 self.verify_hover(menu, action, point)
-                self.wait(0)
+                # The last pointer check is inside this call, before mouse-down.
+                self._click_at_cursor(target)
                 break
             except PointerInterrupted as exc:
                 self._recover_cursor(exc, f"before the {action} click")
-        self._click_at_cursor(target)
         # Leave the hover area before reading. For a header search, stay just
         # above the arrow instead of crossing the book between every page.
         nearby = quick and action == "next"

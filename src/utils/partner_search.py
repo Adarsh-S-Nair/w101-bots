@@ -39,6 +39,7 @@ def saved_search(path, request):
 
 
 class KioskGame(TrainingGame):
+    pause_on_motion = False
     stopped_message = "Search stopped."
 
     def choose(self, page, action):

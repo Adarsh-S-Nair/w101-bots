@@ -11,6 +11,7 @@ from src.utils.garden_cursor import InputStop, guarded_cursor
 class FocusedGame:
     """Activate one client and stop on changes of window, focus or input."""
     stopped_message = "Stopped."
+    pause_on_motion = False
 
     def __init__(self, canceled=lambda: False, *, report=lambda message: None, expected_session=None):
         import ctypes
@@ -37,14 +38,15 @@ class FocusedGame:
         _, self.move, self.wait = guarded_cursor(self)
 
     def _wait_for_cursor(self, report, *, recovering=False):
-        """Wait for a stable pointer. Stop on sustained input."""
+        """Wait for a stable pointer while continuing to check stop inputs."""
         import win32api
         import win32con
         import win32gui
 
         buttons = (win32con.VK_LBUTTON, win32con.VK_RBUTTON, win32con.VK_MBUTTON)
         still_since = time.monotonic()
-        deadline = still_since + (1 if recovering else 4)
+        deadline = None if self.pause_on_motion else still_since + (1 if recovering else 4)
+        quiet = .6 if recovering and self.pause_on_motion else .2
         previous = win32gui.GetCursorPos()
         notified = False
         while True:
@@ -60,9 +62,9 @@ class FocusedGame:
                 if not notified:
                     report("Waiting for the mouse to stop moving…")
                     notified = True
-            if now - still_since >= .2:
+            if now - still_since >= quiet:
                 return
-            if now >= deadline:
+            if deadline is not None and now >= deadline:
                 raise RuntimeError("The pointer kept moving. Leave the mouse still and retry.")
             time.sleep(.02)
 
