@@ -102,6 +102,23 @@ class SnackTests(unittest.TestCase):
             counts[index] -= 1
         self.assertEqual(counts, [92, 92, 92])
 
+    def test_compact_ones_stay_separate_after_ocr_upscaling(self):
+        # Three 8x16 digit masks from the bread badge, one pixel apart.
+        # The first two bases touch after linear interpolation.
+        digits = np.unpackbits(np.array([
+            [62,254,254,254,62,62,60,60,60,60,60,60,60,255,255,252],
+            [30,126,254,254,30,30,30,30,30,30,30,62,62,255,255,124],
+            [31,127,255,254,30,30,30,30,30,30,30,30,30,127,127,124],
+        ], dtype=np.uint8)[:, :, None], axis=2) * 255
+        field = np.zeros((34, 46), np.uint8)
+        for i, digit in enumerate(digits):
+            field[8:24, 10+9*i:18+9*i] = digit
+            enlarged = cv.resize(field, None, fx=2, fy=2)
+            self.assertEqual(_count("1" if not i else "11", enlarged), (1, 11, 111)[i])
+        field[21:23, 18] = 255  # Truly merged digits must not become 11.
+        with self.assertRaises(Unreadable):
+            _count("11", cv.resize(field, None, fx=2, fy=2))
+
     def test_repeated_ones_require_distinct_matching_digits(self):
         for digits in ("1", "11", "111", "101"):
             field = np.zeros((34, 46), np.uint8)
@@ -196,6 +213,38 @@ class SnackTests(unittest.TestCase):
             isolated.assert_called_once_with(field)
             with self.assertRaises(Unreadable):
                 _count("8&6", field)
+
+    @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
+    @patch("src.utils.pet_training.locate")
+    def test_resume_before_selection_rechecks_xp_and_counts_without_buying_another_skip(self, locate, stats):
+        before, fresh, selected, reward = Mock(), Mock(), Mock(), Mock()
+        for panel in before, fresh:
+            panel.xp.return_value = (LUCKY.xp, LUCKY.xp_max)
+            panel.snacks.return_value = tray((111, 99, 111))
+            panel.button.return_value = None
+            panel.point.return_value = (132, 800)
+        selected.snacks.return_value = tray((111, 99, 111), 0)
+        selected.button.return_value = (979, 1005)
+        reward.button.return_value = (145, 1005)
+        reward.snack_gain.return_value = 50
+        budget = TrainingBudget(1, 10, 40, 2000000000, 600, 120)
+        game, charged, verified = Mock(area=(0, 0, 3440, 1440)), Mock(), Mock()
+        for count, xp, cards in [(11, LUCKY.xp, tray((111, 99, 111))),
+                                 (111, LUCKY.xp+1, tray((111, 99, 111))),
+                                 (111, LUCKY.xp, tray((111, 99, 11))),
+                                 (111, LUCKY.xp, tray((111, 99, 111), 0))]:
+            locate.side_effect = [before, fresh]
+            fresh.xp.return_value = (xp, LUCKY.xp_max)
+            fresh.snacks.return_value = cards
+            with self.assertRaisesRegex(Unreadable, "interrupted round"):
+                train_batch(game, LUCKY, budget, Mock(), charged, verified, resume={"Golden Wheat Bread": count})
+            game._click_at_cursor.assert_not_called()
+        locate.side_effect = [before, before, selected, reward, reward]
+        result = train_batch(game, LUCKY, budget, Mock(), charged, verified, resume={"Golden Wheat Bread": 111})
+        self.assertIn("0 energy", result)
+        charged.assert_not_called()
+        verified.assert_called_once_with(replace(LUCKY, xp=LUCKY.xp+50), "Fancy Yogurt")
+        self.assertEqual(game._click_at_cursor.call_args_list, [call((132, 800)), call((979, 1005)), call((145, 1005))])
 
     @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
     @patch("src.utils.pet_training.locate")

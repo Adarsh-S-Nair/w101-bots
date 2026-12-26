@@ -5,6 +5,7 @@ from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -177,7 +178,7 @@ def section(box, title, detail):
 
 
 def pending_feed(path, pet):
-    """Recognize a recent interruption between selecting a snack and pressing Feed Pet."""
+    """Recognize a recent paid skip interrupted before pressing Feed Pet."""
     rows = list(_rows(path))
     if not rows or rows[-1].get("event") != "finish" or rows[-1].get("level") != "error":
         return None
@@ -206,6 +207,14 @@ def pending_feed(path, pet):
                 return None  # Includes any attempt to click Feed Pet.
         if selection:
             return dict(paid=paid, selection=selection)
+        # A count mismatch happens before even selecting a card. Preserve
+        # the disputed count as a check on the next live read, never a guess.
+        error = rows[-2]
+        if error.get("event") == "error":
+            mismatch = re.fullmatch(r"(.+) shows \d{1,3}, expected ([1-9]\d{0,2}) after the last feed\.",
+                                    str(error.get("message", "")))
+            if mismatch and mismatch[1] in SNACKS:
+                return dict(paid=paid, selection={mismatch[1]: int(mismatch[2])})
         return None
 
 

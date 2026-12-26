@@ -1033,6 +1033,26 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(load_collection(lib.path)[0].trained, (61, 1, 131, 71, 171))
             self.assertNotEqual(lib.step["trainingId"], token)
 
+    def test_recover_paid_tray_only_before_snack_selection_or_feeding(self):
+        from src.launcher_activity import timestamp
+        from src.launcher_collection import pending_feed
+        from tests.offline.test_pet_strategy import LEXIE
+        error = "Golden Wheat Bread shows 11, expected 111 after the last feed."
+        start = [dict(event="step", message=f"Skipping once for {LEXIE.name} · 6 energy"),
+                 dict(event="skip_clicked", cost=6, time=timestamp())]
+        end = [dict(event="step", message=f"Rechecking the feeding screen · {error}"),
+               dict(event="error", message=error), dict(event="finish", level="error")]
+        with TemporaryDirectory() as tmp:
+            report = Path(tmp) / "report.jsonl"
+            def check(*extra):
+                report.write_text("\n".join(map(json.dumps, [*start, *extra, *end])))
+                return pending_feed(report, LEXIE)
+            self.assertEqual(check()["selection"], {"Golden Wheat Bread": 111})
+            self.assertIsNone(check(dict(event="step", message="Feeding Golden Wheat Bread…")))
+            self.assertIsNone(check(dict(event="feed_verified")))
+            end[1]["message"] = "Couldn’t verify the reward."
+            self.assertIsNone(check())
+
     def test_retry_after_snack_selection_saves_reward_without_second_debit(self):
         from src.energy import Energy, Gear
         from src.launcher_collection import pending_feed

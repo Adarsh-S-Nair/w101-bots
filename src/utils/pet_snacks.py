@@ -36,6 +36,15 @@ def choose(snacks):
     return max(snacks, key=lambda s: (s.count, -s.x))
 
 
+def _center_digit(crop):
+    # The short top and bottom strokes can extend a pixel farther on
+    # either side. Align the ink, not the edge of the bounding box.
+    glyph = cv.resize(crop, (16, 32), interpolation=cv.INTER_AREA)
+    moments = cv.moments(glyph)
+    shift = 10 - moments["m10"] / moments["m00"]
+    return cv.warpAffine(glyph, np.float32([[1, 0, shift], [0, 1, 0]]), (21, 32))
+
+
 def _count(text, field):
     if not re.fullmatch("[1-9][0-9]{0,2}", text) and cv.countNonZero(field):
         # A grouped read can turn e.g. 86 into "8&6". Read the badge alone
@@ -47,20 +56,23 @@ def _count(text, field):
     # on the badge, including on the first feed of a new session.
     if text in ("1", "11", "111"):
         height, width = field.shape
+        # Linear upscaling for OCR leaves faint pixels in one-pixel gaps.
+        # Connected components treats *any* nonzero pixel as a connection.
+        ink = cv.threshold(field, 127, 255, cv.THRESH_BINARY)[1]
         glyphs = []
-        for x, y, w, h, _ in cv.connectedComponentsWithStats(field)[2][1:]:
+        for x, y, w, h, _ in cv.connectedComponentsWithStats(ink)[2][1:]:
             if h < height * .32 or abs(y + h/2 - height/2) > height * .18:
                 continue
             if x == 0 or x+w == width or y == 0 or y+h == height:
                 continue  # Fragments of the badge outline.
             glyphs.append((x, y, w, h))
-        if len(glyphs) > len(text):
-            shapes = [cv.resize(field[y:y+h, x:x+w], (16, 32), interpolation=cv.INTER_AREA)
-                      for x, y, w, h in glyphs]
-            if (len(glyphs) > 3 or any(w > .65*h for x, y, w, h in glyphs)
-                    or any(cv.absdiff(shapes[0], other).mean() > 45 for other in shapes[1:])):
+        if len(glyphs) < len(text) or len(glyphs) > 3 or any(w > .65*h for x, y, w, h in glyphs):
+            raise Unreadable("The mega snack digits don’t match the count.")
+        if len(glyphs) > 1:
+            shapes = [_center_digit(field[y:y+h, x:x+w]) for x, y, w, h in sorted(glyphs)]
+            if any(cv.absdiff(shapes[0], other).mean() > 34 for other in shapes[1:]):
                 raise Unreadable("The mega snack digits don’t match the count.")
-            return int("1" * len(glyphs))
+        return int("1" * len(glyphs))
     return int(text)
 
 

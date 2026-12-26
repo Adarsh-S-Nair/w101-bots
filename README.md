@@ -380,13 +380,23 @@ Automatic feeding reads the visible quantities of Fancy Yogurt, Captain
 Canteloupe and Golden Wheat Bread. It selects the largest stack, breaking
 ties from left to right. After each verified reward it expects only the
 chosen stack to drop by one. It rechecks unexpected counts before selecting
-another snack. Each batch starts with a fresh reading so gardening drops
-are included. The animated XP total on **Feed Your Pet** is ignored.
+another snack. For counts like 11 and 111 it separates and compares the
+individual digits on the badge. Each batch starts with a fresh reading so
+gardening drops are included. A new skip can start feeding while the XP
+total on **Feed Your Pet** is still animating.
 After feeding, the trainer checks the green snack bonus and stats twice
 before saving progress. If it cannot read the bonus, it checks for a stable
 XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, the
 selection, or the reward. Check the game before restarting an interrupted
 run. Verified XP and stats update the collection.
+
+If training stops on a count mismatch after paying for a skip, leave **Feed
+Your Pet** open and restart training for the same pet within an hour. The
+Guide checks the game session, stats, XP and disputed quantity, then reads
+the unselected tray again before choosing a snack. That round uses the
+previous skip. A round interrupted after selecting a snack must still show
+the original selection and quantities. The Guide never retries a Feed Pet
+click from the previous run.
 
 **Automatic level-ups.** The trainer checks the pet name, next age, red
 combat talent row and close button on the live popup. The blue row is a

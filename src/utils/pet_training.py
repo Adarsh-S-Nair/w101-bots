@@ -426,7 +426,7 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
     counts = " / ".join(f"{s.name} {s.count}" for s in tray)
     choice = f"Mega snacks {counts} · Selecting {best.name}"
     expected = tuple(replace(s, selected=s == best) for s in tray)
-    if resume:
+    if resume and isinstance(resume, str):
         if (choice != resume or tray != expected or not panel.button("feed_pet")
                 or panel.xp() != (pet.xp, pet.xp_max)):
             raise Unreadable("The selected snack or XP changed. Check the interrupted round.")
@@ -434,6 +434,17 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
     else:
         if panel.button("feed_pet") or any(s.selected for s in tray):
             raise Unreadable("A snack was already selected. Check the tray.")
+        if resume:
+            # The previous skip stopped at the count check with no card
+            # selected. Verify the saved XP and two independent live trays.
+            current = {s.name: s.count for s in tray}
+            if (not isinstance(resume, dict) or not resume.items() <= current.items()
+                    or panel.xp() != (pet.xp, pet.xp_max)):
+                raise Unreadable("The snack counts or XP changed. Check the interrupted round.")
+            panel, fresh, _ = _wait_for(game, ready_tray, "Couldn’t verify the interrupted round.")
+            if fresh != tray or panel.button("feed_pet") or panel.xp() != (pet.xp, pet.xp_max):
+                raise Unreadable("The snack tray or XP changed. Check the interrupted round.")
+            report(f"Resuming {pet.name}’s paid round · {best.name}")
         report(choice)
         _click(game, panel.point(best.x, 800), best.name)
 
