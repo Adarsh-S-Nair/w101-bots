@@ -1,4 +1,5 @@
 @import './instruments.css';
+@import './parchment.css';
 @font-face {
   font-family: 'Nunito';
   src: url('./fonts/nunito.ttf') format('truetype');
@@ -54,8 +55,6 @@ body {
   --hover: #eedfc6;
   --pop: #fff9eb;
   --gold: #8d5013;
-  --dusk: #edbf6938;
-  --horizon: #d7943d26;
   --flecks: #915111;
   --accent: #6753aa;
   --green: #137756;
@@ -76,12 +75,13 @@ body {
 }
 .app.light {
   background:
-    radial-gradient(ellipse 60% 37% at 86% 36%, var(--dusk), transparent 100%),
-    radial-gradient(ellipse at 18% 92%, var(--horizon), transparent 57%), var(--base);
+    linear-gradient(var(--base), transparent 44px),
+    radial-gradient(ellipse at 48% 37%, #fff9ed80, transparent 75%),
+    var(--paper), var(--base);
 }
 .app.dark {
   --flecks: #f9c472;
-  background: var(--base) url('../../assets/launcher-chart.svg') center / cover;
+  background: url('../../assets/launcher-chart.svg') center / cover, var(--paper), var(--base);
 }
 .app::before {
   content: '';

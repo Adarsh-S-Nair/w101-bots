@@ -99,7 +99,7 @@
 .gardenVisit {
   display: grid;
   grid-template-columns: 1fr 1.15fr;
-  padding: 13px 0;
+  padding: 10px 0;
   margin-bottom: 5px;
   border-block: 1px solid var(--gardenLine);
 }
@@ -122,6 +122,7 @@
   margin: 4px 0 1px;
 }
 .gardenPage .foldButton {
+  height: 36px;
   gap: 10px;
   padding-inline: 10px;
   border-radius: 7px;
@@ -148,7 +149,7 @@
 .gardenSchedule > .switch {
   position: absolute;
   right: 37px;
-  top: 12px;
+  top: 9px;
 }
 .gardenSchedule .foldButton small {
   margin-right: 47px;

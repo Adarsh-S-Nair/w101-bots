@@ -54,6 +54,9 @@ def render(app, folder, theme, hover=False):
             if web.bridge.ready:
                 break
         assert web.bridge.ready, "React failed to connect"
+        # Give the offscreen compositor a first paint before capturing Home.
+        w.grab(w.shell.geometry())
+        QTest.qWait(1200)
 
         def capture(name, selector=None):
             if selector:
@@ -124,12 +127,12 @@ def render(app, folder, theme, hover=False):
         web.page().runJavaScript("""(() => {
             const home = document.querySelector('.home')
             const bounds = selector => home.querySelector(selector).getBoundingClientRect()
-            const balances = bounds('.hero .resources')
+            const balances = bounds('.hero .wallet')
             const activity = bounds('.activityLink')
             const [gold, crowns] = [...home.querySelectorAll('.balances .currency')].map(el => el.getBoundingClientRect())
             return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
-                bounds('.eyebrow').bottom <= balances.top && balances.bottom <= bounds('.overview').top &&
-                bounds('.energyDial').right <= Math.min(gold.left, crowns.left) && gold.bottom <= crowns.top &&
+                bounds('h1').right <= balances.left && balances.bottom <= bounds('.vista').top &&
+                gold.right <= crowns.left && bounds('.energyDial').bottom <= bounds('.playQueue').top &&
                 bounds('.energyDial .smallOrb').width > 2 * bounds('.currency svg').width &&
                 !home.querySelector('.exitBar') && activity.bottom <= innerHeight
         })()""", layout.append)

@@ -1,0 +1,14 @@
+/* Keep the paper behind the controls. The wash sets the strength of the grain. */
+.app,
+.phone {
+  --paper-wash: #151210ed;
+  --paper-edge: #71390730;
+  --paper: radial-gradient(ellipse at center, transparent 48%, var(--paper-edge) 100%),
+    linear-gradient(var(--paper-wash), var(--paper-wash)),
+    url('../../assets/parchment.svg') 0 0 / 384px 384px repeat;
+}
+.app.light,
+.phone.light {
+  --paper-wash: #fff1cfdc;
+  --paper-edge: #ab5c0b55;
+}

@@ -1,4 +1,5 @@
 @import '../instruments.css';
+@import '../parchment.css';
 @font-face {
   font-family: Nunito;
   src: url('../fonts/nunito.ttf') format('truetype');
@@ -129,7 +130,7 @@ small,
   --bottom: calc(84px + env(safe-area-inset-bottom));
   position: relative;
   isolation: isolate;
-  background: var(--base);
+  background: var(--paper), var(--base);
   max-width: var(--width);
   margin: auto;
   min-height: 100vh;
