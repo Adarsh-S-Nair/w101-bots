@@ -22,7 +22,7 @@ import { GardenBudget, MoonTrail, Growth, PetMarker, QuizGems, TriviaStreak } fr
 import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
-import { GardenArt } from '../garden-art'
+import { elderEstimated, GardenArt } from '../garden-art'
 import { SnackBalance, SnackSummary } from '../snack-balance'
 import { HatchClock, useHatchWait } from '../hatch'
 import { Entry, Journal } from '../timeline'
@@ -246,7 +246,7 @@ function Home({ d, go, ask, locked }) {
     [
       'Gardening',
       'Gardening',
-      g.plant?.stage || 'No scan',
+      elderEstimated(g.plant?.stage, g.progress) ? 'Elder (est.)' : g.plant?.stage || 'No scan',
       g.urgent ? 'Check now' : g.due ? 'Check in ' + wait(g.due) : 'Open garden',
       g.action
         ? () =>
@@ -407,18 +407,26 @@ function Garden({ d, ask, locked }) {
   const g = d.garden,
     p = g.plant,
     e = d.energy
+  const estimated = elderEstimated(p?.stage, g.progress)
+  const stage = estimated ? 'Elder' : p?.stage
   return (
     <>
       <div className="gardenHero">
         <GardenArt
-          stage={p?.stage}
+          stage={stage}
           percent={p ? 100 * g.progress : null}
-          needsCare={g.urgent && p?.stage !== 'Elder'}
+          needsCare={g.urgent && stage !== 'Elder'}
         />
         <div>
           <div className="label">Couch Potatoes</div>
-          <h2>{p?.stage || 'No scan'}</h2>
-          <small>{p ? Math.round(g.progress * 100) + '% to Elder' : 'Waiting for a scan'}</small>
+          <h2>{estimated ? 'Elder (est.)' : stage || 'No scan'}</h2>
+          <small>
+            {estimated
+              ? 'Last scan · Mature'
+              : p
+                ? Math.floor(g.progress * 100) + '% to Elder'
+                : 'Waiting for a scan'}
+          </small>
         </div>
       </div>
       <Sheet>

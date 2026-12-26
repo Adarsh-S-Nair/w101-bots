@@ -3,7 +3,7 @@ import { Emblem } from './emblems'
 import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
 import { HatchClock, useHatchWait } from './hatch'
-import { GardenArt } from './garden-art'
+import { elderEstimated, GardenArt } from './garden-art'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
 import { Countdown, Spark, date, nav, pageLabel, prettyTime } from './ui'
 
@@ -122,7 +122,7 @@ export function Growth({ fraction, stage }) {
     <div className="growth" aria-hidden="true" style={{ '--progress': progress }}>
       {vine}
       <div>{vine}</div>
-      <GardenArt compact stage={stage} />
+      <GardenArt compact stage={elderEstimated(stage, fraction) ? 'Elder' : stage} />
     </div>
   )
 }
@@ -277,8 +277,10 @@ export function OverviewRow({ name, row, energy, index }) {
   if (name === 'Trivia' && row.action === 'Resume') actionLabel = 'Resume Trivia'
   if (name === 'Pets' && pet) actionLabel = `Choose training runs for ${pet.name}`
   if (row.step) actionLabel = `${row.step.label} · ${row.step.name}. ${row.step.hint}`
-  let subtitle = [row.value, row.status].filter(Boolean).join(' · ')
-  if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = row.value
+  const value =
+    name === 'Gardening' && elderEstimated(row.stage, row.fraction) ? 'Elder (est.)' : row.value
+  let subtitle = [value, row.status].filter(Boolean).join(' · ')
+  if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = value
   if (cooling && row.step) subtitle = `${row.step.label} · ${row.step.name}`
   if (name === 'Pets' && pet) {
     const eta = pet.milestones?.[pet.nextStage]

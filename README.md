@@ -242,9 +242,9 @@ step or a stop request ends the queue. Use **F8** on the PC or
 **Stop** on the phone. Review the game before starting another run.
 
 Each gem on Home represents one trivia quiz. The Gardening vine fills with
-estimated progress toward Elder. Its marker shows the stage from the latest
-scan, even if the estimate reaches 100% before the next visit. The Gardening
-timer shows the stage from whichever scan you're viewing. PvE shows the game
+estimated progress toward Elder. When the current Mature timer reaches 100%,
+Home and Gardening show the Elder artwork and **Elder (est.)** until a visit
+confirms the stage. Earlier scans keep their recorded artwork. PvE shows the game
 session and selected run mode.
 
 When the Guide recommends training, the pet's saved portrait moves along the

@@ -15,7 +15,7 @@ import {
 import { send } from './bridge'
 import { date, prettyTime, Fold, Launch, Log, Section } from './ui'
 import { gardenBalance, gardenCost } from './energy'
-import { GardenArt } from './garden-art'
+import { elderEstimated, GardenArt } from './garden-art'
 import { SnackBalance, SnackSummary } from './snack-balance'
 import './garden.css'
 
@@ -57,13 +57,15 @@ function GardenHeader({ g }) {
 
 function Plant({ g }) {
   const Status = g.tone === 'success' ? CircleCheck : CircleAlert
+  const estimated = !g.index && elderEstimated(g.reading?.stage, g.percent / 100)
+  const stage = estimated ? 'Elder (est.)' : g.stage
   const progress = g.percent == null ? undefined : Math.floor(g.percent) + '% to Elder'
-  const description = ['Couch Potatoes', g.stage, progress].filter(Boolean).join(' · ')
+  const description = ['Couch Potatoes', stage, progress].filter(Boolean).join(' · ')
   return (
     <div className="gardenPortrait">
       <div role="img" aria-label={description} aria-description={progress}>
         <GardenArt
-          stage={g.reading?.stage}
+          stage={estimated ? 'Elder' : g.reading?.stage}
           percent={g.percent}
           needsCare={g.tone === 'warning' || ['Wilting', 'Dead'].includes(g.reading?.condition)}
         />
@@ -71,7 +73,7 @@ function Plant({ g }) {
       <div className="grow">
         <div className="plantName">
           <h3>Couch Potatoes</h3>
-          {g.stage && <span className={g.reading.condition ? 'warning' : ''}>{g.stage}</span>}
+          {stage && <span className={g.reading.condition ? 'warning' : ''}>{stage}</span>}
         </div>
         {g.reading ? (
           <>
@@ -80,6 +82,8 @@ function Plant({ g }) {
                 <h2 className="digits">{g.elder}</h2>
                 <small>until Elder (est.)</small>
               </div>
+            ) : estimated ? (
+              <p>Last scan · {g.stage}</p>
             ) : g.index ? (
               <p>{date(g.reading.observed_at * 1000, prettyTime)}</p>
             ) : (

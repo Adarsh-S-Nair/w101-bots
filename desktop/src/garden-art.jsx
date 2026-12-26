@@ -179,6 +179,11 @@ function Couch({ elder, needsCare, compact }) {
   )
 }
 
+// Only the current timer can project Elder. A visit still confirms the stage.
+export function elderEstimated(stage, fraction) {
+  return stage === 'Mature' && fraction >= 1
+}
+
 export function GardenArt({ stage, percent, needsCare, compact = false }) {
   const fraction = Math.max(0, Math.min(100, percent ?? 0))
   const seated = stage === 'Mature' || stage === 'Elder'
