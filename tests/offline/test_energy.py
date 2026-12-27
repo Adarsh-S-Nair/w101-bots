@@ -195,6 +195,12 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(plan["cost"], 3 * 2 + 6 * 4 + 11 * 6)
         self.assertEqual(plan["total"], 125)
 
+    def test_next_talent_check_advances_independently_of_epic_goal(self):
+        for age, xp, maximum, next_age in (("Adult", 443, 525, "Ancient"), ("Ancient", 8, 1050, "Epic")):
+            pet = SimpleNamespace(name="Scout", age=age, xp=xp, xp_max=maximum)
+            plan = training(pet, target="Epic")
+            self.assertEqual((plan["age"], plan["nextStage"], plan["target"]), (age, next_age, "Epic"))
+
     def test_training_cost_rotation_and_next_age(self):
         plan = training(REMY)
         self.assertEqual((plan["target"], plan["count"], plan["cost"]), ("Epic", 17, 136))

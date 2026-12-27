@@ -280,14 +280,16 @@ export function OverviewRow({ name, row, energy, index }) {
   const value =
     name === 'Gardening' && elderEstimated(row.stage, row.fraction) ? 'Elder (est.)' : row.value
   let subtitle = [value, row.status].filter(Boolean).join(' · ')
+  let subtitleHint
   if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = value
   if (cooling && row.step) subtitle = `${row.step.label} · ${row.step.name}`
   if (name === 'Pets' && pet) {
     const eta = pet.milestones?.[pet.nextStage]
-    subtitle = `Train ${pet.name} toward ${pet.target}`
+    subtitle = `Train ${pet.name} · ${pet.age} → ${pet.nextStage}`
+    subtitleHint = `${pet.name} is ${pet.age}. Check the next talent at ${pet.nextStage}.`
     if (eta && eta.at > Date.now() / 1000) {
       const time = date(eta.at * 1000, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-      subtitle = `${pet.name} · ${eta.stage} ~${time}`
+      subtitleHint += ` Estimated ${time}.`
     }
   }
   return (
@@ -314,7 +316,7 @@ export function OverviewRow({ name, row, energy, index }) {
             </span>
           )}
           {allowance && pet.reminder && <TrainingReminder energy={energy} />}
-          <small aria-description={subtitle}>{subtitle}</small>
+          <small aria-description={subtitleHint ?? subtitle}>{subtitle}</small>
         </div>
         {name === 'Pets' ? (
           cooling && !pet?.total ? (

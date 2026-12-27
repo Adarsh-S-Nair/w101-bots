@@ -138,8 +138,9 @@ def training(pet, first=40, xp=None, target=None, *, budget=None):
             runs_now, spend_now = count, cost
             gain_now += gain
             costs.append(cost)
-    plan = dict(name=pet.name, target=STAGES[end], nextStage=STAGES[stage + 1], xp=current, total=pet.xp_max,
-                count=count, cost=cost, scanned=pet.xp, perFeed=2 * (stage + 1), maxFeed=2 * end)
+    plan = dict(name=pet.name, age=pet.age, nextStage=STAGES[stage + 1], target=STAGES[end],
+                xp=current, total=pet.xp_max, count=count, cost=cost, scanned=pet.xp,
+                perFeed=2 * (stage + 1), maxFeed=2 * end)
     if budget is not None:
         plan.update(runsNow=runs_now, spendNow=spend_now, gainNow=gain_now, runCosts=costs)
     return plan
