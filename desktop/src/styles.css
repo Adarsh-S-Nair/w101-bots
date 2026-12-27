@@ -666,72 +666,14 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   height: 10px;
   margin-right: 8px;
 }
-.xpTrack {
-  position: relative;
-  height: 10px;
+.xpReadout .xpTrack {
   margin-block: 6px 10px;
-  border-radius: 10px;
-  background: var(--recess);
-  box-shadow:
-    inset 0 2px 3px #0007,
-    inset 0 -1px 1px #ffffff24,
-    0 0 0 1px var(--rim);
 }
 .summary .xpReadout {
   width: min(190px, 42%);
 }
-.xpTrack:has(.petMarker) {
-  margin-inline: 10px;
-}
 .xpTarget {
   color: var(--amber);
-}
-.xpEstimate {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: inherit;
-  background:
-    repeating-linear-gradient(-55deg, #ffe48755 0 3px, transparent 3px 6px),
-    linear-gradient(#ecb545, #855315);
-  box-shadow: inset -2px 0 #ffe596;
-  transition: width 0.55s var(--ease);
-}
-.xpTrack > div {
-  position: relative;
-  height: 100%;
-  background: linear-gradient(#a8f98b, #52d84a 38%, #12944b 80%, #51ce6a);
-  box-shadow: 0 0 7px #68f75740;
-  border-radius: inherit;
-  transition: width 0.55s var(--ease);
-}
-.xpTrack::after {
-  content: '';
-  position: absolute;
-  inset: 1px 3px 50%;
-  border-radius: inherit;
-  background: linear-gradient(#ffffff42, transparent);
-}
-.xpTrack:not([aria-valuenow='0']) > div:last-child::after {
-  content: '';
-  position: absolute;
-  right: -7px;
-  top: -2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--emerald);
-  box-shadow:
-    0 0 0 1px #347338,
-    0 0 8px #60ef6270;
-}
-.xpEstimate + div {
-  border-radius: 10px 0 0 10px;
-}
-.xpTrack:not([aria-valuenow='0']) > .xpEstimate + div::after {
-  width: 3px;
-  right: 0;
-  border-radius: 3px;
-  background: #bdff9c;
 }
 @media (prefers-reduced-motion: no-preference) {
   nav .plume {
@@ -748,7 +690,7 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   .summary:is(:hover, :focus-visible) .quizGems .earned {
     animation: glimmer 0.45s ease-out calc(45ms * var(--gem));
   }
-  .summary:is(:hover, :focus-visible) .xpTrack > div::after {
+  .summary:is(:hover, :focus-visible) .xpTrack i::after {
     animation: glimmer 0.65s ease-out;
   }
   @keyframes sway {

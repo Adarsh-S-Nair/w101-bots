@@ -468,7 +468,7 @@ details {
 }
 .readout .growth,
 .readout .quizGems,
-.readout .fill {
+.readout .xpTrack {
   width: clamp(76px, 26vw, 134px);
   max-width: 100%;
   margin: 0 0 6px auto;
@@ -487,36 +487,8 @@ details {
   flex: 1;
   max-width: 225px;
 }
-.fill {
-  background: var(--recess);
-  box-shadow:
-    0 0 0 1px var(--rim),
-    inset 0 2px 3px #0005;
-  height: 7px;
-  border-radius: 5px;
-  overflow: hidden;
-}
-.fill div {
-  height: 100%;
-  background: linear-gradient(#b7f697, #58d857 45%, #168548);
-  transition: width 0.45s;
-}
-.readout .fill {
-  position: relative;
-  overflow: visible;
+.readout .xpTrack {
   margin-block: 6px 11px;
-}
-.readout .fill div {
-  border-radius: inherit;
-  transition: width 0.55s var(--ease);
-}
-.readout .petMarker {
-  --marker-size: 26px;
-}
-.readout .fill:has(.petMarker) {
-  width: calc(clamp(76px, 26vw, 134px) - 16px);
-  max-width: calc(100% - 16px);
-  margin-right: 8px;
 }
 .bot .lucide-chevron-right,
 .recent .lucide-chevron-right {
@@ -727,7 +699,7 @@ main > h2 {
   border: 2px solid #ca974b;
   border-radius: 8px;
 }
-.pet + .fill {
+.pet + .xpTrack {
   margin: 18px 0 6px;
 }
 .stepper {

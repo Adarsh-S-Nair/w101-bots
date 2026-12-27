@@ -3,6 +3,7 @@ import { Check, LockKeyhole, Sparkles, X } from 'lucide-react'
 import { icons, send } from './bridge'
 import { HatchClock } from './hatch'
 import { TrainingEstimate } from './energy'
+import { XPBar } from './xp-bar'
 import './guide.css'
 
 const stages = ['Teen', 'Adult', 'Ancient', 'Epic', 'Mega']
@@ -56,7 +57,6 @@ function TalentList({ p, pet }) {
 }
 
 function Experience({ plan }) {
-  const percent = Math.min(100, (plan.xp / plan.total) * 100)
   return (
     <div className="guideXP">
       <div>
@@ -67,14 +67,7 @@ function Experience({ plan }) {
           {plan.xp.toLocaleString()} / {plan.total.toLocaleString()} XP
         </small>
       </div>
-      <div
-        role="progressbar"
-        aria-label={'XP to ' + plan.nextStage}
-        aria-valuenow={plan.xp}
-        aria-valuemax={plan.total}
-      >
-        <i style={{ width: percent + '%' }} />
-      </div>
+      <XPBar pet={plan} />
     </div>
   )
 }

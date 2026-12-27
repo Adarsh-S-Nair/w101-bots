@@ -180,7 +180,6 @@ def home_state(w):
                     action=home_action(w, name, result["energy"]))
         if name == "Pets":
             data.update(status=data["status"].lstrip("· "), count=len(w.pets.library.pets),
-                        portrait=w.pets.library.training_portrait(w.energy.pet),
                         hatchTimer=w.pets.library.hatch_timer(result["energy"]["rate"]),
                         route=w.energy.route)
             step = result["playAll"]["petStep"]

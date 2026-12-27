@@ -17,8 +17,9 @@ import {
   WifiOff,
   Camera,
 } from 'lucide-react'
+import { XPBar } from '../xp-bar'
 import { Sigil } from './art'
-import { GardenBudget, MoonTrail, Growth, PetMarker, QuizGems, TriviaStreak } from '../overview'
+import { GardenBudget, MoonTrail, Growth, QuizGems, TriviaStreak } from '../overview'
 import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
@@ -185,15 +186,7 @@ function Readout({ bot, d }) {
     return <Growth stage={d.garden.plant.stage} fraction={d.garden.progress} />
   if (bot === 'Trivia' && d.trivia?.total)
     return <QuizGems row={{ fraction: d.trivia.done / d.trivia.total, segments: d.trivia.total }} />
-  if (bot === 'Pets' && pet?.total) {
-    const percent = Math.min(100, (100 * pet.xp) / pet.total)
-    return (
-      <div className="fill" role="img" aria-label={`${pet.name} · ${pet.xp} of ${pet.total} XP`}>
-        <div style={{ width: percent + '%' }} />
-        <PetMarker portrait={d.pets.portrait} percent={percent} />
-      </div>
-    )
-  }
+  if (bot === 'Pets' && pet?.total) return <XPBar pet={pet} />
   return null
 }
 
@@ -601,9 +594,7 @@ function Pets({ d, ask, locked }) {
         )}
         {t && (
           <>
-            <div className="fill">
-              <div style={{ width: (100 * t.xp) / t.total + '%' }} />
-            </div>
+            <XPBar pet={t} />
             <Row label={t.nextStage}>
               {t.xp.toLocaleString()} / {t.total.toLocaleString()} XP
             </Row>

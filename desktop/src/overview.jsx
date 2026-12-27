@@ -1,4 +1,5 @@
 import React from 'react'
+import { XPBar } from './xp-bar'
 import { Emblem } from './emblems'
 import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
@@ -190,12 +191,6 @@ const actions = {
   fresh: 'Find a base',
 }
 
-export function PetMarker({ portrait, percent }) {
-  return portrait ? (
-    <img className="petMarker" src={portrait} alt="" style={{ '--progress': percent + '%' }} />
-  ) : null
-}
-
 function PetProgress({ row, pet }) {
   if (row.step)
     return (
@@ -220,19 +215,7 @@ function PetProgress({ row, pet }) {
     : `${pet.total - pet.xp} XP to ${pet.nextStage}`
   return (
     <div className="readout xpReadout" aria-description={hint}>
-      <div
-        className="xpTrack"
-        role="progressbar"
-        aria-label={`${pet.name} XP to ${pet.nextStage}`}
-        aria-valuenow={pet.xp}
-        aria-valuetext={`${pet.xp} of ${pet.total} XP. ${hint}`}
-        aria-valuemin={0}
-        aria-valuemax={pet.total}
-      >
-        {preview && <span className="xpEstimate" style={{ width: estimate + '%' }} />}
-        <div style={{ width: percent + '%' }} />
-        <PetMarker portrait={row.portrait} percent={percent} />
-      </div>
+      <XPBar pet={pet} hint={hint} />
       <small className="digits">
         {pet.xp.toLocaleString()} / {pet.total.toLocaleString()} XP · {Math.floor(percent)}%
         {preview && <b className="xpTarget"> → {Math.floor(estimate)}%</b>}

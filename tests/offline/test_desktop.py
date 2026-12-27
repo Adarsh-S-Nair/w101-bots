@@ -2133,7 +2133,7 @@ class DesktopTests(unittest.TestCase):
             self.command("quickRun", "Pets")
             self.assertEqual(self.window.bot, "home")
 
-    def test_home_portrait_follows_training_pet_even_during_hatch_cooldown(self):
+    def test_companion_portrait_follows_training_pet_even_during_hatch_cooldown(self):
         from base64 import b64decode
         from PySide6.QtGui import QImage
         from src.companion_controls import Controls
@@ -2153,7 +2153,7 @@ class DesktopTests(unittest.TestCase):
         path = portrait_path(lib.path, LEXIE)
         path.parent.mkdir(exist_ok=True)
         self.assertTrue(photo.save(str(portrait_path(lib.path, C))))
-        self.assertIsNone(self.bridge.snapshot()["home"]["Pets"]["portrait"])
+        self.assertIsNone(lib.training_portrait(self.window.energy.pet))
         self.assertIsNone(lib.training_portrait(None))
 
         photo.fill(0x00ff00)
@@ -2161,7 +2161,8 @@ class DesktopTests(unittest.TestCase):
         home = self.bridge.snapshot()["home"]
         self.assertEqual(home["energy"]["pet"]["name"], LEXIE.name)
         self.assertEqual(home["Pets"]["hatchTimer"]["ready"], lib.hatch_ready)
-        portrait = home["Pets"]["portrait"]
+        self.assertNotIn("portrait", home["Pets"])
+        portrait = lib.training_portrait(self.window.energy.pet)
         thumb = QImage.fromData(b64decode(portrait.split(",")[1]))
         self.assertEqual((thumb.width(), thumb.height()), (64, 64))
         self.assertGreater(thumb.pixelColor(0, 0).green(), 240)
@@ -2172,7 +2173,7 @@ class DesktopTests(unittest.TestCase):
 
         path.write_bytes(b"unreadable")
         os.utime(path, (1000, 1000))
-        self.assertIsNone(self.bridge.snapshot()["home"]["Pets"]["portrait"])
+        self.assertIsNone(lib.training_portrait(self.window.energy.pet))
 
     def test_home_uses_project_training_step_and_current_energy(self):
         from src.energy import Energy
