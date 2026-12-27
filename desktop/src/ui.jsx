@@ -345,16 +345,19 @@ function Log({ data }) {
 }
 
 function Launch({ data, hint }) {
+  if (!data.action && data.status[1] !== 'error') return null
   return (
     <div className="footer">
       <span className="status">
         <i className={'dot ' + data.status[1]} />
         {data.status[0]}
       </span>
-      <button className="primary" aria-description={hint} onClick={() => send('run', data.page)}>
-        <Play size={14} fill="currentColor" />
-        {data.action}
-      </button>
+      {data.action && (
+        <button className="primary" aria-description={hint} onClick={() => send('run', data.page)}>
+          <Play size={14} fill="currentColor" />
+          {data.action}
+        </button>
+      )}
     </div>
   )
 }

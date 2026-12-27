@@ -1,0 +1,283 @@
+.guide.hasPets {
+  align-items: stretch;
+  justify-content: start;
+  text-align: left;
+  padding: 10px 0 4px;
+  --rule: color-mix(in srgb, var(--gold, var(--accent)) 27%, transparent);
+}
+.guideHeader {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 0 3px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.guideHeader .portrait {
+  width: 82px;
+}
+.guide .guideHeader h2 {
+  font-size: 22px;
+  margin: 0;
+  color: var(--gold, var(--accent));
+}
+.guide .guideHeader p {
+  margin: 4px 0 0;
+}
+.guide .guideHeader .hatchClock.mini {
+  margin: 0;
+}
+.guideXP {
+  margin-top: 7px;
+  font-size: 13px;
+}
+.guideXP > div:first-child,
+.talentList > div:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.guideXP [role='progressbar'] {
+  height: 8px;
+  margin-top: 6px;
+  border: 1px solid #ae8544;
+  background: #261c2a;
+  border-radius: 9px;
+  box-shadow: 0 1px #ffdf952e;
+}
+.guideXP i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #178b6f, #75eeb0);
+  box-shadow: inset 0 1px #fff6;
+  position: relative;
+  transition: width 0.5s var(--ease);
+}
+.guideXP i:after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: -1px;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: #fff4a1;
+  border: 1px solid #ae7b36;
+  box-shadow: 0 0 6px #efb45199;
+}
+.guideColumns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 14px;
+  align-items: start;
+}
+.talentList {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.talentList h3 {
+  color: var(--ink);
+  font-size: 16px;
+}
+.talentList > div:first-child {
+  padding: 0 3px 2px;
+}
+.talentRibbon,
+.lockedTalent {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  border-radius: 7px 18px 18px 7px;
+}
+.lockedTalent {
+  border: 1px dashed var(--rule);
+  color: var(--muted);
+  font-size: 12px;
+  background: #0000000c;
+}
+.talentRibbon {
+  color: #ffec9f;
+  padding: 0 0 0 9px;
+  background:
+    linear-gradient(#a3263b, #7c1328 48%, #570d25) padding-box,
+    var(--button-rim) border-box;
+  border: 1px solid transparent;
+  box-shadow:
+    inset 0 0 0 2px #3f0d1b,
+    inset 0 3px 0 #ffc37259,
+    0 2px 3px #0003;
+}
+.talentRibbon b {
+  text-align: center;
+  font:
+    400 14px 'Skranji',
+    serif;
+  text-transform: uppercase;
+  text-shadow: 0 2px 1px #390319;
+  flex: 1;
+}
+.talentRibbon .hit {
+  color: #84ffd0;
+}
+.talentRibbon .miss {
+  color: #ffc4b6;
+}
+.talentSeal {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin: -1px -1px -1px 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 50% 24%, var(--enamel, #4687b3), #192342) padding-box,
+    var(--button-rim) border-box;
+  box-shadow:
+    0 0 0 1px #3b2116,
+    inset 0 0 0 2px #230f23;
+}
+.talentSeal img {
+  width: 25px;
+  height: 25px;
+  object-fit: contain;
+}
+.talentSeal[data-effect='Damage'] {
+  --enamel: #f26539;
+}
+.talentSeal[data-effect='Damage']:after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  background: linear-gradient(#fff66e, #f8bd17);
+  clip-path: polygon(
+    33% 0,
+    67% 0,
+    67% 33%,
+    100% 33%,
+    100% 67%,
+    67% 67%,
+    67% 100%,
+    33% 100%,
+    33% 67%,
+    0 67%,
+    0 33%,
+    33% 33%
+  );
+}
+.rarityPips {
+  display: grid;
+  gap: 2px;
+  margin-right: -5px;
+}
+.rarityPips i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 25%, #fffbc2, #ffd43f 50%, #d48215);
+  box-shadow: 0 0 0 1px #400d0b;
+}
+.rarityPips i:first-child,
+.rarityPips i:last-child {
+  transform: translateX(2px);
+}
+.stat .talentRibbon {
+  width: min(67%, 310px);
+}
+.guidePlan {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  text-align: center;
+  border-left: 1px solid var(--rule);
+  padding-left: 17px;
+}
+.guidePlan:only-child {
+  grid-column: 1/-1;
+  border: none;
+  padding: 0;
+}
+.guide .guidePlan p,
+.guidePlan .trainingPreview {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.guidePlan .guideOptions {
+  margin: 0;
+}
+.guidePlan .guideOptions summary {
+  padding: 3px 0;
+}
+.guidePlan .cluster:empty {
+  display: none;
+}
+.trainingEstimate {
+  width: 100%;
+  text-align: left;
+}
+.trainingEstimate summary {
+  padding: 0;
+  gap: 8px;
+}
+.trainingEstimate summary b {
+  font-size: 12px;
+}
+.trainingEstimate strong {
+  display: block;
+  color: var(--gold, var(--accent));
+  font:
+    400 24px 'Skranji',
+    serif;
+}
+.trainingEstimate summary small {
+  font-size: 11px;
+}
+.sandglass {
+  flex: none;
+  width: 58px;
+  filter: drop-shadow(0 2px 3px #280f2144);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fallingSand {
+    animation: sandDrop 0.65s linear infinite;
+  }
+}
+@keyframes sandDrop {
+  to {
+    stroke-dashoffset: -5;
+  }
+}
+.trainingCosts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  width: 100%;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 9px 0;
+  border-block: 1px solid var(--rule);
+}
+.trainingCosts div + div {
+  border-left: 1px solid var(--rule);
+}
+.trainingCosts b {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
+}
+.nextFeed {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+}

@@ -19,7 +19,8 @@ from src.play_all import pet_step, plan as play_plan, start_pet_step, training_r
 from src.launcher_pets import STAT_ICONS
 from src.launcher_theme import LIGHT
 from src.pet_builds import ATTRIBUTES, BODIES, MAX_CAPS, RULES, bonuses, summary
-from src.pet_collection import portrait_path, rank_collection
+from src.pet_collection import RARITIES, portrait_path, rank_collection
+from src.pet_pool import ORDER
 from src.pet_family import Family, Kiosk, kiosk_portrait
 from src.trivia_history import DAILY_LIMIT
 from src.trivia_stats import daily_streak, load_attempts
@@ -129,6 +130,13 @@ def pets_state(w):
                         projection=summary(bonuses(base, build.slots), pet.body) if base else "",
                         slots=entry.fit.slots if pet.pool and entry.fit else [])
         state["collection"].append(item)
+    if p.page in ("Guide", "Collection"):
+        state["talentInfo"] = {
+            name: dict(effect=RULES[name].effect if name in RULES else None,
+                       rarity=ORDER[name][2] if name in ORDER else None)
+            for name in {t for pet in lib.pets for t in pet.talents}
+        }
+        state["rarities"] = RARITIES
     if lib.guide:
         state["guide"] = lib.step
         state["hatchTimer"] = lib.hatch_timer(w.energy.state.rate)
@@ -230,13 +238,16 @@ class Bridge(QObject):
             data["pets"] = pets_state(w)
             guide = data["pets"].get("guide")
             if guide and guide.get("trainingId"):
-                data["pets"]["energy"] = w.energy.for_pet(w.pets.library.review, guide["target"])
+                energy = w.energy.for_pet(w.pets.library.review, guide["target"])
+                data["pets"]["energy"] = energy
+                data["pets"]["trainingWarning"] = w.scan_warning or energy.get("warning")
                 data["pets"]["offerTraining"] = self.offer_training
             self.send_portraits()
         else:
             if self.activity is None or self.activity[0] != tuple(w.log.history):
                 self.activity = (tuple(w.log.history), [json.loads(line) for line in reversed(w.log.history)])
-            data.update(action=w.action.text(), hint=w.hint.text(), description=w.description.text(),
+            data.update(action=None if w.action.isHidden() else w.action.text(),
+                        hint=w.hint.text(), description=w.description.text(),
                         activity=self.activity[1])
             if w.bot == "gardening":
                 data["garden"] = garden_state(w)
@@ -374,7 +385,8 @@ class Bridge(QObject):
                 w.gear.save(arg)
             elif w.bot == "gear" and action == "gearDiscard":
                 w.gear.discard()
-            elif action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "farming"):
+            elif (action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "farming")
+                  and not w.action.isHidden()):
                 self.history = None
                 w.toggle_run()
             elif action == "copy":
@@ -541,7 +553,7 @@ class Desktop(QWebEngineView):
 
     def poll(self):
         w = self.bridge.w
-        if self.isVisible() and (w.bot != "pets" or w.pets.library.worker):
+        if self.isVisible() and (w.bot != "pets" or w.pets.library.worker or w.pets.page == "Guide"):
             self.bridge.publish()
 
     def check_ready(self):

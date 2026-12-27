@@ -827,7 +827,6 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
 .status,
 .legend,
 .dots,
-.portraits,
 .profile {
   display: flex;
   align-items: center;
@@ -1550,32 +1549,6 @@ details[open] p {
   max-width: 355px;
   margin: 7px 0 22px;
 }
-.guide .portrait {
-  width: clamp(72px, 16vh, 96px);
-}
-.guide .portraits {
-  gap: 26px;
-}
-.guide .hatchParent {
-  gap: 12px;
-  text-align: left;
-  margin: 21px 0 6px;
-  padding: 16px 22px 4px;
-  border-top: 1px solid var(--track);
-}
-.guide .hatchParent .portrait {
-  width: 44px;
-}
-.hatchParent > span {
-  display: grid;
-  gap: 2px;
-}
-.hatchParent b {
-  font-size: 16px;
-}
-.hatchParent:hover b {
-  color: var(--accent);
-}
 .guide .hatchClock.mini {
   margin-bottom: 16px;
 }
@@ -1602,24 +1575,6 @@ details[open] p {
 .trainingPreview {
   max-width: 335px;
   margin-top: 10px;
-}
-.trainingEstimate {
-  width: min(100%, 404px);
-  margin: -6px 0 16px;
-  text-align: left;
-  border-block: 1px solid var(--track);
-}
-.trainingEstimate summary {
-  color: var(--accent);
-}
-.trainingEstimate summary > small {
-  max-width: 96px;
-  text-align: right;
-  color: var(--text);
-}
-.trainingEstimate .grow small {
-  display: block;
-  margin-top: 2px;
 }
 .trainingEstimate[open] .lucide-chevron-down {
   transform: rotate(180deg);

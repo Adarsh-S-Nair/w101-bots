@@ -787,7 +787,8 @@ class Launcher(QWidget):
             self.show_missed_run()
 
         self.countdown.hide()
-        self.action.show()
+        if self.bot != "gardening":
+            self.action.show()
         if trivia:
             self.refresh_history(preserve_run)
         self.fit_window()
@@ -811,6 +812,8 @@ class Launcher(QWidget):
                     self.scan_warning = ""
                     self.description.setText(BOTS["Gardening"])
                     self.status_text("Ready")
+            self.dashboard.refresh_garden(next(iter(records), None), self.schedule, bool(self.scan_warning), time.time())
+            self.action.setVisible(bool(self.dashboard.garden_action))
 
     def show_missed_run(self):
         missed = self.garden.missed
@@ -918,12 +921,12 @@ class Launcher(QWidget):
             self.run_timer.show_total(recent.elapsed_seconds)
         if recent.full or not preserve_run:
             self.progress.reset(recent.total, count, recent.next_change if recent.full else None)
-        self.action.show()
+        self.action.setVisible(not recent.full)
         self.countdown.setVisible(recent.full)
         self.action.setText("Resume Trivia" if count and not recent.full else "Run Trivia")
         if recent.full:
             self.status_text("Completed")
-            self.description.setText("Rewards may reset earlier or later. You can try again anytime.")
+            self.description.setText("Daily quizzes complete. The next reset time is an estimate.")
         else:
             self.description.setText(BOTS["Trivia"])
         if recent.next_change is not None:

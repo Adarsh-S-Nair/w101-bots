@@ -186,17 +186,18 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
             </div>
           )}
         </div>
-        <button
-          className="runAll"
-          disabled={locked || !!stage || !steps.length}
-          onClick={() => run(description)}
-          aria-description={
-            petStep ? description + ' · ' + petStep.name + '. ' + petStep.hint : description
-          }
-        >
-          <Play size={14} fill="currentColor" aria-hidden="true" />
-          Play All
-        </button>
+        {steps.length > 0 && !stage && !locked && (
+          <button
+            className="runAll"
+            onClick={() => run(description)}
+            aria-description={
+              petStep ? description + ' · ' + petStep.name + '. ' + petStep.hint : description
+            }
+          >
+            <Play size={14} fill="currentColor" aria-hidden="true" />
+            Play All
+          </button>
+        )}
       </div>
       {showAgenda && (
         <div className="agendaReveal" id="upcoming" inert={!expanded}>

@@ -1929,7 +1929,7 @@ class WindowTests(unittest.TestCase):
         self.assertFalse(w.reloading)
 
     @patch("src.launcher_monitor.exclude_from_capture", return_value=True)
-    def test_single_trivia_action_checks_rewards_during_cooldown(self, exclude):
+    def test_trivia_action_is_hidden_during_cooldown(self, exclude):
         from src.trivia_history import Recent
         w = self.window
         w.select("Trivia")
@@ -1941,11 +1941,9 @@ class WindowTests(unittest.TestCase):
         self.read_history.return_value = Recent(2, frozenset({"one", "two"}), 2000000000, 943)
         w.select("Trivia")
         self.assertTrue(w.countdown.isVisible())
-        self.assertTrue(w.action.isVisible())
-        self.assertEqual(w.action.text(), "Run Trivia")
-        self.assertFalse(w.action.geometry().intersects(w.countdown.geometry()))
+        self.assertTrue(w.action.isHidden())
         self.assertEqual(w.run_timer.display, "15:43")
-        w.action.click()
+        w.toggle_run()
         self.assertIn("--retry-completed", self.start_process.call_args.args[0])
         self.assertTrue(w.countdown.isHidden())
         self.assertEqual(w.progress.completed, 0)
@@ -1974,8 +1972,7 @@ class WindowTests(unittest.TestCase):
             self.process.poll.return_value = 0
             w.output.put(None)
             w.poll()
-            self.assertTrue(w.action.isVisible())
-            self.assertEqual(w.action.text(), "Run Trivia")
+            self.assertTrue(w.action.isHidden())
             self.assertTrue(w.countdown.isVisible())
             self.assertIn("01:01:01", w.countdown.text())
             self.assertEqual(w.progress.completed, 2)

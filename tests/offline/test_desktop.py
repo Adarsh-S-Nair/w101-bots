@@ -664,6 +664,42 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(lib.path.exists())
             self.assertFalse(observer.timer.isActive())
 
+    def test_talent_metadata_in_guide_and_collection(self):
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, GIVER, PROOF, BREAKER
+        self.command("select", "Pets")
+        self.window.pets.library.pets = [EPIC_LEXIE]
+        for tab in ("Guide", "Collection"):
+            self.command("tab", tab)
+            data = self.bridge.snapshot()["pets"]
+            info = data["talentInfo"]
+            self.assertEqual(info[GIVER], dict(effect="Damage", rarity="Uncommon"))
+            self.assertEqual(info[PROOF], dict(effect="Resist", rarity="Epic"))
+            self.assertEqual(info[BREAKER]["effect"], "Pierce")
+            self.assertEqual(data["rarities"].index(info[PROOF]["rarity"]), 4)
+
+    def test_waiting_bots_omit_actions_until_due(self):
+        from src.trivia_history import Recent
+        from src.garden_status import PlantReading
+        now = time.time()
+        growing = PlantReading(now, "Mature", progress=50, needs=("None currently",), pests="None currently")
+        full = Recent(2, frozenset({"one", "two"}), now + 600)
+        with patch("launcher.readings", return_value=[growing]) as scans, \
+                patch("launcher.launcher_recent", return_value=full) as history, \
+                patch.object(self.window, "toggle_run") as start:
+            self.command("select", "Gardening")
+            self.assertIsNone(self.bridge.snapshot()["action"])
+            self.command("run", "gardening")
+            scans.return_value = [PlantReading(now, "Elder")]
+            self.window.refresh_game()
+            self.assertTrue(self.bridge.snapshot()["action"])
+            self.command("select", "Trivia")
+            self.assertIsNone(self.bridge.snapshot()["action"])
+            self.command("run", "trivia")
+            start.assert_not_called()
+            history.return_value = Recent(2)
+            self.window.refresh_history()
+            self.assertTrue(self.bridge.snapshot()["action"])
+
     def test_only_matching_visible_bot_can_start(self):
         with patch.object(self.window, "toggle_run") as start:
             self.command("run", "home")

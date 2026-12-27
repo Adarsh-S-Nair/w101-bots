@@ -1,5 +1,5 @@
 import React from 'react'
-import { ChevronDown, Hourglass, PawPrint, Sprout, Zap } from 'lucide-react'
+import { ChevronDown, PawPrint, Sprout, Zap } from 'lucide-react'
 import { Countdown, date, prettyTime, Section, Dropdown } from './ui'
 import { send } from './bridge'
 
@@ -267,61 +267,123 @@ function TrainingBudget({ e }) {
   )
 }
 
-export function TrainingEstimate({ e }) {
+function Sandglass() {
+  return (
+    <svg className="sandglass" aria-hidden="true" viewBox="0 0 72 76">
+      <defs>
+        <linearGradient id="brass">
+          <stop stopColor="#ae6927" />
+          <stop offset=".28" stopColor="#fff7af" />
+          <stop offset=".66" stopColor="#e8a843" />
+          <stop offset="1" stopColor="#966021" />
+        </linearGradient>
+        <linearGradient id="glass">
+          <stop stopColor="#36648e" />
+          <stop offset=".45" stopColor="#382561" />
+          <stop offset="1" stopColor="#7f65ac" />
+        </linearGradient>
+      </defs>
+      <g fill="url(#brass)" stroke="#623618" strokeWidth="1.4">
+        <rect x="13" y="9" width="5" height="57" rx="2" />
+        <rect x="54" y="9" width="5" height="57" rx="2" />
+        <path
+          fill="url(#glass)"
+          stroke="#eece99"
+          d="M21 12C21 32 33 32 33 38S21 44 21 64H51C51 44 39 44 39 38S51 32 51 12Z"
+        />
+        <rect x="10" y="6" width="52" height="7" rx="3" />
+        <rect x="10" y="63" width="52" height="7" rx="3" />
+      </g>
+      <path
+        fill="#ffd36c"
+        d="M25 23Q26 27 36 36Q46 27 47 23Q37 25 25 23M23 61Q28 61 36 54Q44 61 49 61Z"
+      />
+      <path
+        className="fallingSand"
+        d="M36 36V54"
+        stroke="#fff2a4"
+        strokeWidth="2"
+        strokeDasharray="2 3"
+      />
+      <path stroke="#fff" strokeWidth="2" strokeLinecap="round" fill="none" d="M25 16l1 4M26 53l2 -4" />
+      <path fill="#ffdf78" d="M8 23l2 6 5 2-5 2-2 6-2-6-5-2 5-2ZM63 37l2 7 6 2-6 2-2 7-2-7-6-2 6-2Z" />
+    </svg>
+  )
+}
+
+export function TrainingEstimate({ e, warning, ready }) {
   const p = e?.pet
   const eta = p?.milestones?.[p.nextStage]
-  if (!eta) return null
+  if (!eta || !e.enabled || warning)
+    return (
+      <p>
+        {warning ||
+          (!e?.enabled
+            ? 'Energy monitoring is off.'
+            : 'Waiting for updated energy and garden readings.')}
+      </p>
+    )
   const now = Date.now() / 1000
   const later = eta.at > now
   return (
-    <details className="trainingEstimate">
-      <summary>
-        <Hourglass size={18} />
-        <div className="grow">
-          <b>
-            {eta.stage} ·{' '}
-            {later ? (
-              <>
-                Est. <Countdown compact end={eta.at} />
-              </>
-            ) : (
-              'Enough energy now'
-            )}
-          </b>
-          <small>
-            {(p.total - p.xp).toLocaleString()} XP left · ~{eta.runs} {eta.runs === 1 ? 'run' : 'runs'} ·{' '}
-            {eta.energy} energy
-          </small>
+    <>
+      <details className="trainingEstimate">
+        <summary>
+          <Sandglass />
+          <div className="grow">
+            <b>
+              {later ? 'Est. time to ' : 'Energy to reach '}
+              {eta.stage}
+            </b>
+            <strong>{later ? <Countdown compact end={eta.at} /> : 'Ready now'}</strong>
+            {later && <small>{stamp(eta.at)}</small>}
+          </div>
+          <ChevronDown size={15} />
+        </summary>
+        <div className="estimateDetails">
+          <div>
+            {eta.first > now
+              ? 'Next run around ' + stamp(eta.first)
+              : 'Energy available for the first run now.'}
+          </div>
+          <div>
+            {eta.visits
+              ? `${eta.garden} energy for ${eta.visits} garden ${eta.visits === 1 ? 'visit' : 'visits'}${eta.replants ? ' including replanting' : ''}.`
+              : 'You can finish before the next paid garden visit and cover its reserve.'}
+          </div>
+          <div>
+            {eta.average
+              ? `${eta.average} XP per run over the last ${eta.sampleSize} verified ${eta.sampleSize === 1 ? 'feed' : 'feeds'}.`
+              : 'Using the snack rotation in Energy settings.'}{' '}
+            Assumes one energy every {e.rate === 450 ? '7m 30s' : '10m'} and training as energy becomes
+            available. You start each batch.
+          </div>
         </div>
-        {later && (
-          <small>
-            {date(eta.at * 1000, { weekday: 'short', month: 'short', day: 'numeric' })}
-            <br />
-            {date(eta.at * 1000, { hour: 'numeric', minute: '2-digit' })}
-          </small>
-        )}
-        <ChevronDown size={15} />
-      </summary>
-      <div className="estimateDetails">
+      </details>
+      <div className="trainingCosts">
         <div>
-          {eta.first > now
-            ? 'Next run around ' + stamp(eta.first)
-            : 'Energy available for the first run now.'}
+          <b>{(p.total - p.xp).toLocaleString()}</b>XP left
         </div>
         <div>
-          {eta.visits
-            ? `${eta.garden} energy for ${eta.visits} garden ${eta.visits === 1 ? 'visit' : 'visits'}${eta.replants ? ' including replanting' : ''}.`
-            : 'You can finish before the next paid garden visit and cover its reserve.'}
+          <b>~{eta.runs}</b>
+          {eta.runs === 1 ? 'run' : 'runs'}
         </div>
         <div>
-          {eta.average
-            ? `${eta.average} XP per run over the last ${eta.sampleSize} verified ${eta.sampleSize === 1 ? 'feed' : 'feeds'}.`
-            : 'Using the snack rotation in Energy settings.'}{' '}
-          Assumes one energy every {e.rate === 450 ? '7m 30s' : '10m'} and training as energy becomes
-          available. You start each batch.
+          <b>{eta.energy}</b>energy
         </div>
       </div>
-    </details>
+      {!ready && (
+        <div className="nextFeed">
+          {eta.first > now ? (
+            <>
+              Next run in <Countdown compact end={eta.first} />
+            </>
+          ) : (
+            'Check energy and garden reserve'
+          )}
+        </div>
+      )}
+    </>
   )
 }
 

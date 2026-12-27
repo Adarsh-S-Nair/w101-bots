@@ -717,9 +717,15 @@ main > h2 {
   font-size: 24px;
   margin: 4px 0;
 }
-.pet .emblem {
+.pet .emblem,
+.pet > img {
   width: 56px;
   height: 56px;
+}
+.pet > img {
+  object-fit: cover;
+  border: 2px solid #ca974b;
+  border-radius: 8px;
 }
 .pet + .fill {
   margin: 18px 0 6px;

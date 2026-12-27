@@ -717,7 +717,7 @@ class PetLibrary(QWidget):
                 self.step["trainingId"] = self._training_id(plan)
                 self.step["skipCost"] = 2*(AGES[pet.age]+1)
                 self.step["target"] = plan.target
-                self.train.setText(f"Train {pet.name}")
+                self.train.setText(f"Preview {pet.name}")
                 self.train.show()
         elif plan.route == "keep":
             detail = ("Keep this parent available in case training fails." if plan.parent in plan.backups
@@ -1271,7 +1271,7 @@ class PetLibrary(QWidget):
             self._finish_check(code)
             return
         if self.training:
-            self.train.setText(f"Train {self.trainee.name}")
+            self.train.setText(f"Preview {self.trainee.name}")
             self.primary.setEnabled(True)
             self._save_training()
             if (self.leveled_up and self.talent_check and self.training_saved and self.complete and not code

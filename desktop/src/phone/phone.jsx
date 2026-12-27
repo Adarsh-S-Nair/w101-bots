@@ -133,8 +133,9 @@ function Select({ label, value, options, change, disabled }) {
   )
 }
 function Run({ children, disabled, onClick }) {
+  if (disabled) return null
   return (
-    <button className="ruby" disabled={disabled} onClick={onClick}>
+    <button className="ruby" onClick={onClick}>
       <Play fill="currentColor" size={15} />
       {children}
     </button>
@@ -286,7 +287,9 @@ function Home({ d, go, ask, locked }) {
       'Trivia',
       q ? q.done + '/' + q.total + ' quizzes' : 'Check progress',
       q?.reset ? 'Reset in ' + wait(q.reset) : 'Daily rewards',
-      q && !q.reset ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.') : null,
+      q && !q.reset && q.done < q.total
+        ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.')
+        : null,
     ],
     ['Farming', 'PvE', d.mode, gameLabel[d.game], () => launchFarm(d, ask)],
   ]
@@ -361,10 +364,10 @@ function Home({ d, go, ask, locked }) {
                   </small>
                 </span>
               )}
-              {!play && <ChevronRight size={17} />}
+              {(!play || locked) && <ChevronRight size={17} />}
             </button>
-            {play && (
-              <button className="play" aria-label={'Run ' + title} onClick={play} disabled={locked}>
+            {play && !locked && (
+              <button className="play" aria-label={'Run ' + title} onClick={play}>
                 <Play size={14} fill="currentColor" />
               </button>
             )}
@@ -484,7 +487,7 @@ function Garden({ d, ask, locked }) {
         )}
       </Sheet>
       <Run
-        disabled={locked}
+        disabled={locked || !g.action}
         onClick={() =>
           ask(
             'gardening',
@@ -531,14 +534,14 @@ function Pets({ d, ask, locked }) {
           </div>
         ) : (
           <div className="pet">
-            <Emblem name="Pets" />
+            {t && p.portrait ? <img src={p.portrait} alt="" /> : <Emblem name="Pets" />}
             <div>
               <h2>{t?.name || p.name || 'Pet Guide'}</h2>
               <small>
                 {p.talentChecks?.includes(p.name)
                   ? 'Check talents'
                   : t
-                    ? 'Training to ' + t.target
+                    ? t.age + ' → ' + t.nextStage
                     : p.egg
                       ? p.egg.parent + ' × ' + p.egg.donor
                       : p.route === 'kiosk'
@@ -604,50 +607,57 @@ function Pets({ d, ask, locked }) {
             <Row label={t.nextStage}>
               {t.xp.toLocaleString()} / {t.total.toLocaleString()} XP
             </Row>
-            <Row label="Est. ready">{eta ? stamp(eta.at) : 'Waiting for readings'}</Row>
+            <Row label={'Est. ' + t.nextStage}>{eta ? stamp(eta.at) : 'Waiting for readings'}</Row>
             <Row label="Garden reserve">{e.reserve} energy</Row>
           </>
         )}
       </Sheet>
-      {p.train && t && (
+      {p.train && t && !locked && (
         <Sheet>
-          <RunPicker n={n} limit={limit} set={set} />
-          <Run disabled={locked || !n} onClick={() => chooseTraining(d, ask, n)}>
+          {limit > 0 && <RunPicker n={n} limit={limit} set={set} />}
+          <Run disabled={!n} onClick={() => chooseTraining(d, ask, n)}>
             Train · {t.runCosts?.[n - 1] ?? n * t.perFeed} energy
           </Run>
-          {!limit && <p>{e.warning || 'No runs available. Check energy and garden readings.'}</p>}
-          <details>
-            <summary>Training options</summary>
-            <div className="duo">
-              <button
-                disabled={locked}
-                onClick={() =>
-                  ask(
-                    'preview',
-                    payload,
-                    'Preview training?',
-                    'Equip this pet and stop at game selection.',
-                  )
-                }
-              >
-                Preview
-              </button>
-              <button
-                disabled={locked || !limit}
-                onClick={() =>
-                  ask('skip', payload, 'Skip once?', t.perFeed + ' energy. Stops before feeding.')
-                }
-              >
-                Skip once
-              </button>
-            </div>
-          </details>
+          {!limit && (
+            <p>
+              {e.warning ||
+                (d.garden.warning && 'Check the garden before training.') ||
+                (!e.enabled && 'Energy monitoring is off.') ||
+                (eta?.first > Date.now() / 1000 && 'Next run in ' + wait(eta.first)) ||
+                'No runs available. Check energy and garden readings.'}
+            </p>
+          )}
+          {limit > 0 && (
+            <details>
+              <summary>Training options</summary>
+              <div className="duo">
+                <button
+                  onClick={() =>
+                    ask(
+                      'preview',
+                      payload,
+                      'Preview training?',
+                      'Equip this pet and stop at game selection.',
+                    )
+                  }
+                >
+                  Preview
+                </button>
+                <button
+                  onClick={() =>
+                    ask('skip', payload, 'Skip once?', t.perFeed + ' energy. Stops before feeding.')
+                  }
+                >
+                  Skip once
+                </button>
+              </div>
+            </details>
+          )}
         </Sheet>
       )}
-      {!cooling && p.partner && p.hatchGold && (
+      {!locked && !cooling && p.partner && p.hatchGold && (
         <button
           className="quiet"
-          disabled={locked}
           onClick={() =>
             ask(
               'kiosk',
@@ -687,15 +697,16 @@ function Pets({ d, ask, locked }) {
           disabled={locked}
           change={(v) => ask('watch', v, 'Change auto-update?', 'Applies to pet readings on the PC.')}
         />
-        <button
-          className="quiet"
-          disabled={locked}
-          onClick={() =>
-            ask('scan', null, 'Scan pets?', 'Open or resume Wizard101 and read your pet collection.')
-          }
-        >
-          <RefreshCw size={16} /> Scan collection
-        </button>
+        {!locked && (
+          <button
+            className="quiet"
+            onClick={() =>
+              ask('scan', null, 'Scan pets?', 'Open or resume Wizard101 and read your pet collection.')
+            }
+          >
+            <RefreshCw size={16} /> Scan collection
+          </button>
+        )}
         {p.eggs?.map((egg) => (
           <details key={egg.observed}>
             <summary>
@@ -956,20 +967,21 @@ function Game({ d, ask, locked }) {
             {s}
           </Row>
         ))}
-        <button
-          className="quiet"
-          disabled={locked || d.game !== 'client'}
-          onClick={() =>
-            ask(
-              'gear',
-              null,
-              'Scan gear?',
-              'You’ll need to hover each set on the PC, then review the scan there.',
-            )
-          }
-        >
-          Scan gear on PC
-        </button>
+        {!locked && d.game === 'client' && (
+          <button
+            className="quiet"
+            onClick={() =>
+              ask(
+                'gear',
+                null,
+                'Scan gear?',
+                'You’ll need to hover each set on the PC, then review the scan there.',
+              )
+            }
+          >
+            Scan gear on PC
+          </button>
+        )}
       </Sheet>
     </>
   )
@@ -1130,10 +1142,10 @@ function Screen({ page, ...props }) {
           </p>
         </Sheet>
         <Run
-          disabled={locked || !d.trivia || !!d.trivia.reset}
+          disabled={locked || !d.trivia || !!d.trivia.reset || d.trivia.done >= d.trivia.total}
           onClick={() => ask('trivia', null, 'Start trivia?', 'This will use Chrome on your PC.')}
         >
-          {d.trivia?.reset ? 'Complete' : d.trivia?.done ? 'Resume trivia' : 'Start trivia'}
+          {d.trivia?.done ? 'Resume trivia' : 'Start trivia'}
         </Run>
       </>
     )

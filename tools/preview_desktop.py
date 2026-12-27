@@ -164,12 +164,11 @@ def render(app, folder, theme, hover=False):
         combined = []
         web.page().runJavaScript("""!!document.querySelector('.quizProgress') &&
             !!document.querySelector('.quizHistory') && !document.querySelector('.tabs') &&
-            document.querySelector('.footer .primary').getBoundingClientRect().bottom <= innerHeight""",
+            !document.querySelector('.footer .primary')""",
             combined.append)
         QTest.qWait(150)
-        assert combined == [True], "Trivia must show progress and history above the run button"
+        assert combined == [True], "Completed Trivia must show progress and history without a run button"
         preview_hover("day", ".bars > div:last-child")
-        preview_hover("launch", ".primary")
         preview_hover("history", ".quizHistory summary")
         capture("history",".quizHistory summary")
         capture("garden","nav button:nth-child(3)")
@@ -180,7 +179,7 @@ def render(app, folder, theme, hover=False):
                 page.scrollHeight <= page.clientHeight && page.scrollWidth <= page.clientWidth &&
                 !page.querySelector('.fold.open') &&
                 !!page.querySelector('.gardenSchedule > [role="switch"]') &&
-                document.querySelector('.footer .primary').getBoundingClientRect().bottom <= innerHeight
+                !document.querySelector('.footer .primary')
         })()""", garden.append)
         QTest.qWait(150)
         assert garden == [True], "The Gardening summary and controls should fit without scrolling"
@@ -192,10 +191,29 @@ def render(app, folder, theme, hover=False):
         w.back.click()
         assert web.isVisible()
         capture("farm","nav button:nth-child(4)")
+        preview_hover("launch", ".primary")
         capture("modes",".trigger")
         preview_hover("menu", ".menu button:nth-child(2)")
         capture("guide","nav button:nth-child(5)")
         assert w.pets.page == "Guide"
+        if w.pets.library.step.get("trainingId"):
+            saved = w.energy.state
+            w.energy.state = Energy(rate=600).observe(0, int(time.time()))
+            web.bridge.publish()
+            capture("guide-waiting")
+            waiting = []
+            web.page().runJavaScript("""(() => {
+                const page = document.querySelector('.guide')
+                return !!page?.querySelector('.talentList') && !page.querySelector('.primary') &&
+                    page.scrollWidth <= page.clientWidth
+            })()""", waiting.append)
+            QTest.qWait(150)
+            assert waiting == [True], "Waiting for energy should hide Train and keep talents visible"
+            w.energy.state = saved
+            web.bridge.publish()
+            if (web.bridge.snapshot()["pets"]["energy"]["pet"] or {}).get("runsNow"):
+                capture("guide-options", ".guide .primary")
+                capture("guide-ready", ".guidePlan .link")
         capture("goal",".tabs button:nth-child(4)")
         preview_hover("tab", ".tabs button:nth-child(2)")
         preview_hover("field", ".talents input")
@@ -251,6 +269,7 @@ def render(app, folder, theme, hover=False):
         worker = Mock()
         worker.poll.return_value = None
         with patch("launcher.start_process",return_value=worker) as start, \
+                patch("launcher.launcher_recent",return_value=Recent(10)), \
                 patch.object(w.game_monitor,"present",return_value=True), \
                 patch.object(w.log,"start_run"), patch.object(w, "reveal", side_effect=w.show):
             web.bridge.command("select", '"Trivia"')
