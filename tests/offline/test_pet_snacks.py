@@ -106,6 +106,25 @@ class SnackTests(unittest.TestCase):
         ocr.side_effect = Unreadable("Moving bonus")
         self.assertIsNone(panel.snack_gain())
 
+    @patch("src.utils.pet_snacks._lines")
+    def test_reward_bar_touching_plus_is_excluded_from_green_bonus(self, ocr):
+        image = np.zeros((1040, 1120, 3), np.uint8)
+        image[688:695, 280:326] = (45, 215, 35)
+        image[678:705, 314:383] = (0, 255, 0)
+        ocr.return_value = ["+45"]
+        self.assertEqual(Panel(image, 0, 0, 1).snack_gain(), 45)
+        field, = ocr.call_args.args[0]
+        self.assertFalse(field[:, :34].any())
+        self.assertTrue(field[:, 34:].any())
+
+    @patch("src.utils.pet_snacks._text", return_value="781/1050")
+    @patch("src.utils.pet_menu._text", return_value="7781/1050")
+    @patch("src.utils.pet_snacks._lines", return_value=["7781/1050"])
+    def test_impossible_xp_retries_at_double_size(self, lines, normal, text):
+        panel = Panel(np.zeros((1040, 1120, 3), np.uint8), 0, 0, 1)
+        self.assertEqual(panel.xp(), (781, 1050))
+        self.assertEqual(text.call_args.args[0].shape, (76, 496))
+
     def test_focus_loss_interrupts_recheck_without_input(self):
         game = Mock()
         game.frame.side_effect = [object(), RuntimeError("Focus lost")]

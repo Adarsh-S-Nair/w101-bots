@@ -96,11 +96,22 @@ class Panel:
 
     def xp(self):
         field = cv.inRange(self.image[630:668, 250:498], (0,)*3, (75,)*3)
-        return _read_number("XP", _lines([field])[0], field)
+        try:
+            return _read_number("XP", _lines([field])[0], field)
+        except Unreadable:
+            # The feeding screen can duplicate a digit (e.g. 7781/1050).
+            # Re-read at double size and keep the same range checks.
+            large = cv.resize(field, None, fx=2, fy=2, interpolation=cv.INTER_CUBIC)
+            return _read_number("XP", _text(large), large)
 
     def snack_gain(self):
         # The right green +N is the snack. The left +0 is the skipped game.
-        field = cv.inRange(self.image[670:712, 280:420], (0, 175, 0), (100, 255, 100))
+        region = self.image[670:712, 280:420]
+        field = cv.inRange(region, (0, 175, 0), (100, 255, 100))
+        # A partially filled XP bar can join the plus sign from the left.
+        # Keep only the brighter lettering when the bar reaches this crop.
+        if field[:, 0].any():
+            field = cv.inRange(region, (0, 225, 0), (100, 255, 100))
         if not cv.countNonZero(field):
             return None
         try:
