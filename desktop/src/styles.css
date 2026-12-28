@@ -600,8 +600,6 @@ small {
   justify-content: flex-start;
   gap: 14px;
   position: relative;
-  --leaf: #56bd68;
-  --glint: #b0fa94;
   --recess: #1a1b1e;
   --rim: #56585b;
   --emerald:
@@ -610,8 +608,6 @@ small {
     radial-gradient(circle at 45% 30%, #c4ff97, #5dd458 38%, #138940 70%, #0c482c);
 }
 .light .summary {
-  --leaf: #187841;
-  --glint: #55af51;
   --recess: #d6d8d9;
   --rim: #babdc0;
 }
@@ -648,12 +644,26 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   text-align: right;
   width: min(174px, 42%);
 }
-.summary .readout small:has(.gardenBudget) {
+.gardenReadout {
+  gap: 9px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
 }
+.gardenReadout small {
+  display: grid;
+  justify-items: end;
+  margin-top: 0;
+  gap: 3px;
+}
+.gardenReadout .digits {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+}
 .visitLabel {
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }

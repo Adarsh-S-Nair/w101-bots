@@ -311,38 +311,25 @@
   }
 }
 .growth {
-  position: relative;
-  color: var(--track);
-  --marker-size: 40px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 50px;
+  aspect-ratio: 1;
+  color: var(--green);
 }
-.growth svg:not(.gardenMarker) {
+.growth > svg {
+  grid-area: 1 / 1;
   width: 100%;
-  display: block;
-}
-.growth div {
-  position: absolute;
-  inset: 0;
-  color: var(--leaf);
-  clip-path: inset(0 calc(100% - var(--progress)) 0 0);
-  transition: clip-path 0.55s var(--ease);
 }
 .growth .gardenMarker {
-  position: absolute;
-  width: var(--marker-size);
-  bottom: -1px;
-  left: clamp(0px, calc(var(--progress) - var(--marker-size) / 2), 100% - var(--marker-size));
-  transition: left 0.55s var(--ease);
-  filter: drop-shadow(0 1px 2px #14110bd9);
+  width: 74%;
+  filter: drop-shadow(0 1px 1px #14110b66);
 }
-.phone .growth {
-  --marker-size: 32px;
-  min-height: 18px;
-}
-.growth .leafLight {
-  fill: #ffffff30;
-}
-.growth div .leafLight {
-  fill: var(--glint);
+@media (prefers-reduced-motion: no-preference) {
+  .growth circle {
+    transition: stroke-dasharray 0.55s var(--ease);
+  }
 }
 
 .energyDial {

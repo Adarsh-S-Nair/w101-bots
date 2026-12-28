@@ -1,4 +1,5 @@
 import React from 'react'
+import { ProgressRing } from './progress-ring'
 import { XPBar, xpForecast } from './xp-bar'
 import { Emblem } from './emblems'
 import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
@@ -97,34 +98,13 @@ export function QuizGems({ row }) {
 }
 
 export function Growth({ fraction, stage }) {
-  const progress = Math.max(0, Math.min(1, fraction || 0)) * 100 + '%'
-  const vine = (
-    <svg viewBox="0 0 172 22" fill="currentColor" aria-hidden="true">
-      <path
-        d="M1 12Q16 8 33 11T65 11T97 11T129 11T161 11"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-      {Array.from({ length: 10 }, (_, i) => (
-        <g
-          key={i}
-          transform={`translate(${3 + i * 16} ${[11, 10, 11, 12][i % 4]}) scale(1 ${i % 2 ? -1 : 1})`}
-        >
-          <path d="M0 0Q2-9 14-9Q10 1 0 0Z" />
-          <path d="M0 0Q2-9 14-9Q7-6 0 0Z" className="leafLight" />
-        </g>
-      ))}
-      <path d="M156 11q8-7 16 0-8 7-16 0Z" />
-      <path className="leafLight" d="M156 11q8-7 16 0Z" />
-    </svg>
-  )
+  if (!stage) return null
+  const progress = Math.max(0, Math.min(1, fraction || 0))
   return (
-    <div className="growth" aria-hidden="true" style={{ '--progress': progress }}>
-      {vine}
-      <div>{vine}</div>
-      <GardenArt compact stage={elderEstimated(stage, fraction) ? 'Elder' : stage} />
-    </div>
+    <span className="growth" aria-hidden="true">
+      <ProgressRing fraction={progress} />
+      <GardenArt compact stage={elderEstimated(stage, progress) ? 'Elder' : stage} />
+    </span>
   )
 }
 
@@ -159,7 +139,7 @@ function Schedule({ name, row, energy }) {
       : [row.caption, row.primary].filter(Boolean).join(' · ')
   return (
     <div
-      className="readout"
+      className={quiz ? 'readout' : 'readout gardenReadout'}
       aria-description={[row.when, row.note, !quiz && row.status, energyHint]
         .filter(Boolean)
         .join(' · ')}

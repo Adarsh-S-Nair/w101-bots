@@ -114,8 +114,6 @@ small,
   --red: #ff9798;
   --green: #7bdcb4;
   --amber: #ffca85;
-  --leaf: #56bd68;
-  --glint: #b0fa94;
   --recess: #1a1b1e;
   --rim: #52534e;
   --emerald:
@@ -153,8 +151,6 @@ small,
   --red: #b33940;
   --green: #137756;
   --amber: #9f580c;
-  --leaf: #187841;
-  --glint: #55af51;
   --recess: #e1dcca;
   --rim: #bab29f;
   color-scheme: light;
@@ -466,7 +462,15 @@ details {
 .readout small {
   margin: 0;
 }
-.readout .growth,
+.readout:has(.growth) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-wrap: balance;
+}
+.readout .growth {
+  width: clamp(36px, 11vw, 46px);
+}
 .readout .quizGems,
 .readout .xpTrack {
   width: clamp(76px, 26vw, 134px);

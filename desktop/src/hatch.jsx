@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { EggBadge } from './emblems'
+import { ProgressRing } from './progress-ring'
 import './hatch.css'
 
 // Keep the action swap independent of worker updates and of the once-a-second dial.
@@ -55,17 +56,7 @@ export function HatchClock({ timer, compact = false }) {
       aria-description={`${hours}-hour hatching cooldown · Ready around ${when}`}
     >
       <span className="hatchFace">
-        <svg viewBox="-84 -84 168 168" fill="none" aria-hidden="true">
-          <circle r="73" stroke="var(--track)" strokeWidth={compact ? 7 : 3} />
-          <circle
-            r="73"
-            stroke="currentColor"
-            strokeWidth={compact ? 7 : 3}
-            strokeLinecap="round"
-            transform="rotate(-90)"
-            pathLength="100"
-            strokeDasharray={`${remaining * 100} 100`}
-          />
+        <ProgressRing fraction={remaining} compact={compact}>
           {!compact && (
             <>
               {Array.from({ length: 60 }, (_, i) => (
@@ -86,7 +77,7 @@ export function HatchClock({ timer, compact = false }) {
               <path fill="currentColor" d="m0 33 3 4-3 4-3-4Z" />
             </>
           )}
-        </svg>
+        </ProgressRing>
         <EggBadge />
         {!compact && (
           <span className="hatchTime">
