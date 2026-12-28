@@ -50,21 +50,37 @@ def needed_spells(plan, readings, visual=()):
     return selected
 
 
+def sample_needs(view, menu, folder, indicator):
+    """Collect three matching views before hovering. Never mix different beds."""
+    for delay in (0, .35, .7, 1.2):
+        if delay:
+            log.info("Garden view changed. Rechecking plant needs")
+            menu.wait(delay)
+        # Once a bed was visible, losing it must not count as a clear garden.
+        before, bed = locate_bed(view, menu.wait, None, send=progress, folder=folder,
+                                 optional=not indicator and not delay)
+        if bed is None:
+            return None, []
+        samples = [observe(before, bed)]
+        for _ in range(2):
+            menu.wait(.2)
+            frame = view.capture()
+            if not same_view(before, frame):
+                break
+            samples.append(observe(frame, bed))
+        else:
+            return bed, samples
+    save_crop(folder, "needs-before.png", before)
+    save_crop(folder, "needs-changed.png", frame)
+    raise GardenObservationError("Garden moved during needs check. No spell selected.")
+
+
 def check_needs(view, menu, plan, folder, indicator):
     log.info("Reading current garden needs")
-    before, bed = locate_bed(view, menu.wait, None, send=progress, folder=folder, optional=not indicator)
+    bed, samples = sample_needs(view, menu, folder, indicator)
     if bed is None:
         log.info("No care indicator or confirmed bed. Continuing with plant status scan.")
         return []
-    # Capture before hovering. A tooltip would hide other plants and could
-    # introduce a music icon of its own.
-    samples = [observe(before, bed)]
-    for _ in range(2):
-        menu.wait(.2)
-        frame = view.capture()
-        if not same_view(before, frame):
-            raise GardenObservationError("Garden moved during needs check. No spell selected.")
-        samples.append(observe(frame, bed))
     visual = confirmed_spells(samples)
     log.info("Garden signal counts notes=%s flies=%s",
              [s.notes for s in samples], [len(s.flies) for s in samples])

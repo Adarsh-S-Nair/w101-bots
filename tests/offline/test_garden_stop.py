@@ -278,6 +278,16 @@ class GardenRideTests(unittest.TestCase):
         self.assertEqual(self.move.call_args_list, [
             call(self.game, "w", .036), call(self.game, "w", .018)])
 
+    def test_one_frame_overshoot_does_not_reverse_back_across_the_stop(self):
+        short = np.float32([[38.5, -9.5], [58.6, -23.9], [-22.3, -8.3], [-38.1, -22.0]])
+        near = np.float32([[-5.3, 3.2], [-10.8, 9.3], [21.7, 4.6], [32.6, 11.4]])
+        with patch.object(garden, "measure", side_effect=[self.short, short, near]):
+            self.assertIs(garden.approach(self.game, object(), Mock()), near)
+        self.assertEqual(self.move.call_args_list, [
+            call(self.game, "w", .036), call(self.game, "w", .018)])
+        self.assertEqual(classify(near + [0, 6]), "past")
+        self.assertEqual(classify(near + [15, 0]), "misaligned")
+
     def test_backs_up_after_overshoot(self):
         with patch.object(garden, "measure", side_effect=[-self.short, self.near]):
             garden.approach(self.game, object(), Mock())

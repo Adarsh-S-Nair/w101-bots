@@ -72,6 +72,7 @@ STEPS = {
     "Regular harvest skipped because the backpack is full": ("garden.mature_full", "Backpack full · Skipped regular harvest"),
     "No plant needs detected": ("garden.clear", "No care indicator detected"),
     "Reading current garden needs": ("garden.check_needs", "Checking plants for water, music and pests"),
+    "Garden view changed. Rechecking plant needs": ("garden.resample", "Waiting for the garden view to settle"),
     "Checking for regular Couch Potatoes harvest": ("garden.mature", "Checking for a Mature harvest"),
     "Collecting regular Couch Potatoes across the plot": ("garden.collect", "Checking the plot perimeter"),
     "Waiting for garden spell animation": ("garden.animation", "Waiting for the spell animation to finish"),
@@ -432,6 +433,8 @@ def parse_event(line):
     if line.startswith("Visual garden care stopped: Pointer interrupted before the needs scan"):
         return event("error", "garden.pointer", "Pointer moved before the plant check",
                      "No spells selected. Leave the mouse still during the next run.")
+    if line.startswith("Visual garden care stopped: Garden moved during needs check"):
+        return event("error", "garden.unsteady", "Garden view kept changing · No spells selected")
     if line.startswith("Visual garden care stopped: Could not read plant needs"):
         return event("error", "garden.needs_unknown", "Couldn’t read plant needs · No spells selected")
     if line.startswith("Visual garden care stopped: Garden recovery not confirmed"):

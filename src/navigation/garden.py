@@ -102,9 +102,9 @@ def classify(offsets):
     # this sideways shift from the two sides expanding as we move forward.
     if abs(dx.mean()) > 18 or np.max(np.abs(dy[:2]-dy[2:])) > 8:
         return "misaligned"
-    # A single mounted frame moved the lower anchors about 15 px. Allow
-    # that last frame on the approach side so a tap needn't hit the wall.
-    if np.abs(dx-dx.mean()).max() <= 36 and dy.min() >= -16 and dy.max() <= 10:
+    # Allow one mounted frame on either side. Reversing a small overshoot
+    # can move the lower edge back by two frames and miss the stop again.
+    if np.abs(dx-dx.mean()).max() <= 36 and np.abs(dy).max() <= 16:
         return "aligned"
     if dy.max() < 0 and dy[1::2].mean() < -9 and dx[:2].min() > dx[2:].max():
         return "short"

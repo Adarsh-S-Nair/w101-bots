@@ -164,6 +164,29 @@ class LiveCareTests(unittest.TestCase):
         self.assertEqual(self.menu.select.call_args_list, [call("flute_ensemble"), call("gusty_winds")])
         self.assertEqual(self.input.click.call_count, 2)
 
+    @patch("src.automation.garden_care.observe")
+    def test_moving_view_discards_old_signals_and_relocates_before_hover(self, observe):
+        shifted = np.roll(self.plot, 90, axis=1)
+        self.view.capture.side_effect = [self.plot, self.plot, np.zeros_like(self.plot)] + [shifted]*3
+        observe.side_effect = [Signals(3, ())]*2 + [Signals(0, ())]*3
+        self.hovered_plant.return_value = PlantReading(1, "Mature", needs=("None currently",),
+                                                      pests="None currently")
+        self.assertEqual(care.tend(self.steps), 0)
+        x, y = find_bed(shifted).center
+        self.assertEqual(self.menu.move.call_args_list[0], call((240+x, 60+y), .35))
+        self.menu.select.assert_not_called()
+        self.input.click.assert_not_called()
+
+    def test_unsteady_garden_stops_before_hover_or_spell_selection(self):
+        self.view.capture.side_effect = [self.plot, np.zeros_like(self.plot)]*4
+        with self.assertRaisesRegex(care.GardenObservationError, "Garden moved") as stopped:
+            care.tend(self.steps)
+        self.menu.move.assert_not_called()
+        self.menu.select.assert_not_called()
+        self.input.click.assert_not_called()
+        self.assertEqual(parse_event(f"Visual garden care stopped: {stopped.exception}").code, "garden.unsteady")
+        self.assertTrue((self.local / "probes" / "last-care" / "needs-changed.png").exists())
+
     def test_missing_bed_without_indicator_falls_through_to_status_scan(self):
         self.view.capture.return_value = np.zeros_like(self.plot)
         self.assertEqual(care.tend(self.steps, indicator=False), 0)
