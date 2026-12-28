@@ -1,18 +1,23 @@
 .xpTrack {
+  display: flex;
   height: 8px;
   border: 1px solid #ae8544;
   background: #261c2a;
   border-radius: 9px;
   box-shadow: 0 1px #ffdf952e;
 }
-.xpTrack i {
-  display: block;
-  height: 100%;
+.xpTrack > * {
   border-radius: inherit;
+  transition: width 0.5s var(--ease);
+}
+.xpForecast {
+  background: linear-gradient(90deg, #63e5ab66, #75eeb04d);
+  box-shadow: inset -1px 0 #99f2bfaa;
+}
+.xpTrack i {
   background: linear-gradient(90deg, #178b6f, #75eeb0);
   box-shadow: inset 0 1px #fff6;
   position: relative;
-  transition: width 0.5s var(--ease);
 }
 .xpTrack i:after {
   content: '';

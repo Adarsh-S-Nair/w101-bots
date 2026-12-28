@@ -3,7 +3,7 @@ import { Check, LockKeyhole, Sparkles, X } from 'lucide-react'
 import { icons, send } from './bridge'
 import { HatchClock } from './hatch'
 import { TrainingEstimate } from './energy'
-import { XPBar } from './xp-bar'
+import { XPBar, xpForecast } from './xp-bar'
 import './guide.css'
 
 const stages = ['Teen', 'Adult', 'Ancient', 'Epic', 'Mega']
@@ -56,7 +56,7 @@ function TalentList({ p, pet }) {
   )
 }
 
-function Experience({ plan }) {
+function Experience({ plan, ready }) {
   return (
     <div className="guideXP">
       <div>
@@ -67,7 +67,7 @@ function Experience({ plan }) {
           {plan.xp.toLocaleString()} / {plan.total.toLocaleString()} XP
         </small>
       </div>
-      <XPBar pet={plan} />
+      <XPBar forecast={xpForecast(plan, ready)} />
     </div>
   )
 }
@@ -95,7 +95,7 @@ export function GuideSheet({ p, pets, photos, Portrait, cooling, ready, choosing
         <div className="grow">
           <h2>{plan ? plan.name : heading}</h2>
           {pet && <small>{[pet.body, !plan && pet.age].filter(Boolean).join(' · ')}</small>}
-          {plan && <Experience plan={plan} />}
+          {plan && <Experience plan={plan} ready={ready} />}
           {!pet && <p>{detail}</p>}
         </div>
         {cooling && !waiting && <HatchClock compact timer={p.hatchTimer} />}

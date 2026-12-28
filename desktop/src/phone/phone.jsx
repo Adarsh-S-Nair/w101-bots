@@ -17,7 +17,7 @@ import {
   WifiOff,
   Camera,
 } from 'lucide-react'
-import { XPBar } from '../xp-bar'
+import { XPBar, xpForecast } from '../xp-bar'
 import { Sigil } from './art'
 import { GardenBudget, MoonTrail, Growth, QuizGems, TriviaStreak } from '../overview'
 import { HomeBanner, Wallet } from '../home'
@@ -186,7 +186,7 @@ function Readout({ bot, d }) {
     return <Growth stage={d.garden.plant.stage} fraction={d.garden.progress} />
   if (bot === 'Trivia' && d.trivia?.total)
     return <QuizGems row={{ fraction: d.trivia.done / d.trivia.total, segments: d.trivia.total }} />
-  if (bot === 'Pets' && pet?.total) return <XPBar pet={pet} />
+  if (bot === 'Pets' && pet?.total) return <XPBar forecast={xpForecast(pet, trainingLimit(d))} />
   return null
 }
 
@@ -594,7 +594,7 @@ function Pets({ d, ask, locked }) {
         )}
         {t && (
           <>
-            <XPBar pet={t} />
+            <XPBar forecast={xpForecast(t, limit)} />
             <Row label={t.nextStage}>
               {t.xp.toLocaleString()} / {t.total.toLocaleString()} XP
             </Row>

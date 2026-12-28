@@ -1,5 +1,5 @@
 import React from 'react'
-import { XPBar } from './xp-bar'
+import { XPBar, xpForecast } from './xp-bar'
 import { Emblem } from './emblems'
 import { ChevronRight, Check, Clock3, Play, TriangleAlert, Zap } from 'lucide-react'
 import { send } from './bridge'
@@ -206,16 +206,11 @@ function PetProgress({ row, pet }) {
         <small>{row.count} in collection</small>
       </div>
     )
-  const percent = (100 * pet.xp) / pet.total
-  const projected = Math.min(pet.total, pet.xp + (pet.gainNow || 0))
-  const estimate = (100 * projected) / pet.total
-  const preview = projected > pet.xp
-  const hint = preview
-    ? `Est. +${pet.gainNow.toLocaleString()} XP in ${pet.runsNow} ${pet.runsNow === 1 ? 'run' : 'runs'} · ${projected === pet.total ? 'Reaches ' + pet.nextStage : projected.toLocaleString() + ' / ' + pet.total.toLocaleString() + ' XP'}`
-    : `${pet.total - pet.xp} XP to ${pet.nextStage}`
+  const forecast = xpForecast(pet, row.action)
+  const { percent, estimate, preview, hint } = forecast
   return (
     <div className="readout xpReadout" aria-description={hint}>
-      <XPBar pet={pet} hint={hint} />
+      <XPBar forecast={forecast} />
       <small className="digits">
         {pet.xp.toLocaleString()} / {pet.total.toLocaleString()} XP · {Math.floor(percent)}%
         {preview && <b className="xpTarget"> → {Math.floor(estimate)}%</b>}
