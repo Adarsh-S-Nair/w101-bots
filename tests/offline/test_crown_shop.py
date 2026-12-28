@@ -68,7 +68,7 @@ class CrownShopTests(unittest.TestCase):
         self.api.mouse_event.assert_not_called()
 
     def test_changed_button_or_window_prevents_mouse_down(self):
-        self.scan.side_effect = [(True, (2617, 42)), (True, (2629, 42))]
+        self.scan.side_effect = [(True, (2617, 42))] + [(True, (2629, 42))]*6
         with self.assertRaises(shop.ShopBlocked):
             shop.dismiss_crown_shop(Mock())
         self.observe.side_effect = [("focused", self.frame), ("background", None)]
@@ -76,6 +76,52 @@ class CrownShopTests(unittest.TestCase):
         with self.assertRaises(shop.ShopBlocked):
             shop.dismiss_crown_shop(Mock())
         self.api.mouse_event.assert_not_called()
+        self.gui.press.assert_not_called()
+
+    def test_hover_animation_recovers_before_one_click(self):
+        opened = (True, (2617, 42))
+        self.scan.side_effect = [opened, (True, None), (True, (2629, 42)), opened,
+                                 (False, None), (False, None)]
+        self.assertIs(shop.dismiss_crown_shop(Mock()), self.frame)
+        self.move.assert_called_once_with(-823, 62)
+        self.assertEqual(self.api.mouse_event.call_args_list, [call(2, 0, 0), call(4, 0, 0)])
+        self.gui.press.assert_not_called()
+
+    def test_hover_hides_x_until_pointer_leaves_header_button(self):
+        opened, hovered, closed = header(), header(close=False), header(title=False, close=False)
+        def capture(_):
+            if self.gui.press.called:
+                return closed
+            return hovered if self.move.call_count == 1 else opened
+        self.frame.capture.side_effect = capture
+        self.assertIs(shop.dismiss_crown_shop(Mock(), session=self.session), self.frame)
+        self.assertEqual(self.move.call_args_list, [call(-823, 62), call(-923, 62)])
+        self.api.mouse_event.assert_not_called()
+        self.gui.press.assert_called_once_with("esc")
+
+    def test_hover_shift_uses_escape_only_after_original_x_returns(self):
+        opened = (True, (2617, 42))
+        self.scan.side_effect = [opened] + [(True, (2629, 42))]*5 + [opened] + [(False, None)]*2
+        self.assertIs(shop.dismiss_crown_shop(Mock()), self.frame)
+        self.api.mouse_event.assert_not_called()
+        self.gui.press.assert_called_once_with("esc")
+
+    def test_off_hover_recovery_requires_original_close_button(self):
+        for final in [(True, None), (False, None), (True, (2629, 42))]:
+            with self.subTest(final=final):
+                self.scan.side_effect = [(True, (2617, 42))] + [(True, None)]*5 + [final]
+                with self.assertRaisesRegex(shop.ShopBlocked, "button changed"):
+                    shop.dismiss_crown_shop(Mock())
+                self.api.mouse_event.assert_not_called()
+                self.gui.press.assert_not_called()
+
+    def test_focus_loss_during_hover_retry_blocks_input(self):
+        self.scan.side_effect = [(True, (2617, 42)), (True, None), (True, (2617, 42))]
+        self.frame.current.side_effect = [True, False]
+        with self.assertRaisesRegex(shop.ShopBlocked, "window unavailable"):
+            shop.dismiss_crown_shop(Mock())
+        self.api.mouse_event.assert_not_called()
+        self.gui.press.assert_not_called()
 
     def test_covered_button_blocks_input(self):
         self.scan.return_value = (True, (2617, 42))

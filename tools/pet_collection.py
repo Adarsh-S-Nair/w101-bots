@@ -72,6 +72,9 @@ def start_training_game(stopped, report):
             result = startup.run_core_workflow()
             check_cancel()
             if not result.success:
+                from src.utils.crown_shop import ShopBlocked
+                if isinstance(result.error, ShopBlocked):
+                    raise RuntimeError("Couldn’t confirm the Crown Shop closed. Check Wizard101 and retry.")
                 raise RuntimeError("Wizard101 startup failed. Check the launcher and sign-in settings.")
             return startup.started_client if initial.kind == "closed" else None
     finally:

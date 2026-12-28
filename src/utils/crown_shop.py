@@ -44,15 +44,12 @@ def shop_header(pixels):
     return False, None
 
 
-def _press_close(point, window, verify):
+def _press_close(point, window, check_pointer):
     """Let the game sample the down state, as the Pets book does."""
     import win32api
     import win32con
     import win32gui
 
-    check_pointer = mouse.move_to(*point)
-    time.sleep(.08)
-    verify()
     check_pointer()
     if (win32gui.WindowFromPoint(point) != window
             or win32api.GetSystemMetrics(win32con.SM_SWAPBUTTON)):
@@ -62,7 +59,6 @@ def _press_close(point, window, verify):
         time.sleep(.09)
     finally:
         win32api.mouse_event(win32con.MOUSEEVENTF_LEFTUP, 0, 0)
-    return check_pointer
 
 
 def _options_visible(frame):
@@ -111,15 +107,43 @@ def dismiss_crown_shop(check_cancel, *, session=None, polls=1):
     if not target:
         raise ShopBlocked("Crown Shop close button unverified")
 
+    def same_button(point):
+        return point is not None and max(abs(a-b) for a, b in zip(point, target)) <= 3
+
     def verify_close():
         current, _, point = read()
-        if not point or max(abs(a-b) for a, b in zip(point, target)) > 3 or not current.current():
+        if not same_button(point) or not current.current():
             raise ShopBlocked("Crown Shop close button changed")
         return current
 
-    log.info("Closing verified Crown Shop")
     point = frame.area[0]+target[0], frame.area[1]+target[1]
-    check_pointer = _press_close(point, frame.window, verify_close)
+    check_pointer = mouse.move_to(*point)
+    clicked = False
+    # The X can change appearance while the shop loads or the pointer enters it.
+    # Give it a moment to settle, but never click a remembered position.
+    for attempt in range(5):
+        time.sleep(.08 if not attempt else .12)
+        current, visible, close = read()
+        check_pointer()
+        if not current.current():
+            raise ShopBlocked("Wizard101 window unavailable")
+        if same_button(close):
+            log.info("Closing verified Crown Shop")
+            _press_close(point, frame.window, check_pointer)
+            clicked = True
+            break
+        if not attempt:
+            log.info("Rechecking Crown Shop X after hover: title=%s, expected=%s, found=%s",
+                     visible, target, close)
+    else:
+        if not visible:
+            raise ShopBlocked("Crown Shop close button changed")
+        # A hover highlight can hide the X or shift its apparent center.
+        # Move along the header without clicking. Only a fresh match of the
+        # original X off hover permits the normal Escape recovery below.
+        log.info("Rechecking Crown Shop close button off hover")
+        check_pointer = mouse.move_to(point[0]-100, point[1])
+        time.sleep(.15)
 
     def escape(current):
         import pyautogui
@@ -140,9 +164,10 @@ def dismiss_crown_shop(check_cancel, *, session=None, polls=1):
                 return frame
         return None
 
-    frame = wait_for_close()
+    frame = wait_for_close() if clicked else None
     if frame is None:
-        # The game may ignore the press. Never click through a closing shop.
+        # The hover obscured the X or the game ignored the press. Never
+        # click through a closing shop or send Escape on a title alone.
         current = verify_close()
         log.info("Using Escape for verified Crown Shop")
         escape(current)

@@ -132,7 +132,7 @@ class EnterGameAutomation(AutomationBase):
             return ActionResult.success_result("Crown Shop clear")
         except ShopBlocked as error:
             logger.warning("%s", error)
-            return ActionResult.failure_result(str(error))
+            return ActionResult.failure_result(str(error), error=error)
 
     def press_spacebar(self) -> ActionResult:
         """Press spacebar to proceed from title screen"""

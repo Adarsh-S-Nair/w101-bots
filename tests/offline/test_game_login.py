@@ -351,6 +351,25 @@ class GameLoginTests(unittest.TestCase):
                 for module in framework.custom_modules:
                     module.execute.assert_not_called()
 
+    def test_training_reports_blocked_shop_after_successful_login(self):
+        from threading import Event
+        from src.utils.crown_shop import ShopBlocked
+        from tools.pet_collection import start_training_game
+        framework = self.garden_workflow()
+        framework.bot_type = "training"
+        enter = framework.core_modules[-1]
+        enter.wait_and_click_play_button = Mock(return_value=ActionResult.success_result(
+            "entered", data={"book_visible": True}))
+        enter.execute.side_effect = enter._handle_fresh_startup
+        self.shop.side_effect = ShopBlocked("Crown Shop close button changed")
+        with patch("src.core.bot_framework.BotFramework", return_value=framework), \
+                patch("src.utils.game_session.guard_scheduled_input"), patch("tools.pet_collection.Thread"), \
+                patch("tools.pet_collection.detect_game", return_value=GameSession("closed")), \
+                patch("src.core.bot_framework.detect_game", return_value=GameSession("closed")):
+            with self.assertRaisesRegex(RuntimeError, "Crown Shop"):
+                start_training_game(Event(), Mock())
+        self.assertIsNone(framework.started_client)
+
     def test_fresh_entry_with_unconfirmed_shop_never_grants_exit_permission(self):
         framework = self.garden_workflow()
         enter = framework.core_modules[-1]
