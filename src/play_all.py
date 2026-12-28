@@ -8,6 +8,7 @@ from src.companion_controls import blocked, current_job, start_training
 from src.pet_eggs import EARLY_HATCH_LIMIT
 from src.pet_strategy import HATCH_GOLD
 from src.utils.game_session import detect_game
+from src.utils.game_ownership import remembered_client
 
 
 def training_runs(w, energy):
@@ -249,6 +250,22 @@ class PlayAll:
                 self.abort("Couldn’t verify Trivia progress.")
                 return True
             if not w.recent.full:
+                # A previous worker may have started the game and failed before
+                # handing it back. This also covers a Trivia-only retry.
+                try:
+                    client = remembered_client()
+                except RuntimeError as exc:
+                    self.abort(str(exc))
+                    return True
+                if client:
+                    if self.session and not self.owned and self.session != client:
+                        self.abort("Wizard101 changed before Save & Exit.")
+                        return True
+                    self.stage = "saving"
+                    w._start_save_exit("home", client, recovered=True)
+                    if self.active and not w.process:
+                        self.abort("Save & Exit could not start.")
+                    return True
                 self.stage = "trivia"
                 w.select("Trivia")
                 w.toggle_run()

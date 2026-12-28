@@ -234,8 +234,10 @@ so the number of training runs can change. Unfinished Trivia runs last in Chrome
 and can pause for sign-in or a CAPTCHA. PvE has no play button and stays out
 of the queue.
 
-If Play All opened Wizard101, it uses **Save & Exit** after successful in-game
-work and before Trivia. It leaves an existing game open. After each verified
+Play All remembers the game the bot opened across failed runs and launcher
+restarts. Before Trivia, even on a Trivia-only retry, it checks the process ID
+and start time and completes **Save & Exit** for that same game. A failed save
+or exit stops the queue. A game you opened yourself stays open. After each verified
 level-up, the Guide decides whether to continue training the same pet within
 the original budget. An unverified level-up, a failed
 step or a stop request ends the queue. Use **F8** on the PC or

@@ -33,6 +33,7 @@ class DesktopTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         for target, value in (("launcher.detect_game", GameSession("closed")),
+                              ("src.utils.game_ownership._path", Path(tmp.name, "bot-client.json")),
                               ("src.launcher_collection.detect_game", GameSession("closed")),
                               ("launcher.load_settings", default_settings()),
                               ("launcher.readings", []), ("launcher.launcher_recent", Recent()),
@@ -57,7 +58,10 @@ class DesktopTests(unittest.TestCase):
     def test_play_all_preserves_a_game_already_open(self):
         self._play_garden_and_train(owned=False)
 
-    def _play_garden_and_train(self, owned):
+    def test_play_all_recovers_bot_game_after_gardening_and_training(self):
+        self._play_garden_and_train(owned=False, recovered=True)
+
+    def _play_garden_and_train(self, owned, recovered=False):
         from src.energy import Energy, Gear
         from src.garden_status import PlantReading
         from src.pet_collection import merge_collection
@@ -77,7 +81,8 @@ class DesktopTests(unittest.TestCase):
                                pests="None currently")
         client = GameSession("client", 42)
         initial = GameSession("closed") if owned else client
-        with patch("launcher.readings", return_value=[alert]) as scans, \
+        with patch("src.play_all.remembered_client", side_effect=[client, None] if recovered else [None]), \
+                patch("launcher.readings", return_value=[alert]) as scans, \
                 patch("src.companion_controls.desktop_blocker", return_value=""), \
                 patch("src.play_all.detect_game", return_value=initial) as game, \
                 patch("launcher.detect_game", return_value=initial), \
@@ -119,10 +124,11 @@ class DesktopTests(unittest.TestCase):
                 b'{"reward":{"xp":55,"trained":[61,1,131,71,171],"snack":"Captain Canteloupe"}}',
                 b'{"trainingSummary":"1 run"}', b'{"complete":true,"saveExitPid":42}']
             lib.finished(0)
-            if owned:
+            if owned or recovered:
                 save.assert_called_once()
                 launch.assert_called_once()
                 self.assertEqual(w.process.expected_session, client)
+                self.assertEqual(w.process.recovered, recovered)
                 w.process.saved = True
                 w.exit_finished()
             else:
@@ -452,6 +458,48 @@ class DesktopTests(unittest.TestCase):
             w.process.error = "Could not verify balances"
             w.exit_finished()
             self.assertFalse(q.active)
+            trivia.assert_not_called()
+
+    def test_play_all_remembers_failed_run_before_trivia_only_retry(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        q = w.play_all
+        client = GameSession("client", 42)
+        with patch("src.play_all.remembered_client", return_value=client) as remembered, \
+                patch("src.play_all.plan", return_value=dict(garden=False, runs=0, petStep=None, trivia=True)), \
+                patch("src.launcher_exit.ExitWorker.start") as save, patch.object(w, "reveal"), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("launcher.start_process") as launch:
+            q.start()
+            save.assert_called_once()
+            self.assertEqual(q.stage, "saving")
+            self.assertTrue(w.process.recovered)
+            self.assertEqual(w.process.expected_session, client)
+            launch.assert_not_called()
+            w.process.error = "Failed to exit"
+            w.exit_finished()
+            self.assertFalse(q.active)
+            launch.assert_not_called()
+            q.start()
+            self.assertEqual(save.call_count, 2)
+            launch.assert_not_called()
+            remembered.return_value = None
+            w.process.saved = True
+            w.exit_finished()
+            self.assertEqual(q.stage, "trivia")
+            launch.assert_called_once()
+            w.monitor.stop()
+            w.process = None
+            w.finish("Completed")
+
+    def test_play_all_blocks_trivia_when_saved_game_is_ambiguous(self):
+        w = self.window
+        w.play_all.trivia = True
+        with patch("src.play_all.remembered_client", side_effect=RuntimeError("Multiple games")), \
+                patch.object(w, "reveal"), patch.object(w, "toggle_run") as trivia:
+            w.play_all.last()
+            self.assertFalse(w.play_all.active)
+            self.assertEqual(w.play_all.message, "Multiple games")
             trivia.assert_not_called()
 
     def test_play_all_skips_completed_trivia_and_future_visit(self):

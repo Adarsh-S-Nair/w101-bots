@@ -11,6 +11,7 @@ from src.core.automation_base import AutomationBase
 from src.core.action_result import ActionResult
 from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.game_session import detect_game, game_area
+from src.utils.game_ownership import remember_client
 from src.utils.crown_shop import ShopBlocked, dismiss_crown_shop
 from src.utils.logger import logger
 from src.constants import AssetPaths
@@ -22,6 +23,7 @@ class EnterGameAutomation(AutomationBase):
     def __init__(self, ui_detector):
         super().__init__(ui_detector)
         self.startup_session = None
+        self.starting_patcher = None
     
     def execute(self) -> ActionResult:
         """Execute enter game automation workflow"""
@@ -178,6 +180,11 @@ class EnterGameAutomation(AutomationBase):
             tick = time.monotonic()
             if session is None:
                 candidate = detect_game()
+                # Remember the child even if its window never gains focus.
+                if self.starting_patcher and candidate.kind == "client":
+                    if not remember_client(candidate, self.starting_patcher):
+                        logger.warning("Could not remember the new Wizard101 client for Play All")
+                    self.starting_patcher = None
                 area = game_area(candidate)
                 if not area or min(area[2:]) <= 0:
                     time.sleep(0.2)

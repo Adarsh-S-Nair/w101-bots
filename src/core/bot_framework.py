@@ -83,6 +83,7 @@ class BotFramework:
         if not result.success:
             return result
         enter.set_initial_state(False)
+        enter.starting_patcher = None
         return enter.execute()
 
     def run_core_workflow(self) -> ActionResult:
@@ -125,6 +126,12 @@ class BotFramework:
                 # Pass the initial state to the module
                 if hasattr(module, 'set_initial_state'):
                     module.set_initial_state(game_already_running)
+                if track_startup and module is self.core_modules[-1]:
+                    # Only a fresh patcher can grant ownership. Its Play window
+                    # can belong to a different PID than the bootstrapper.
+                    launched = self.core_modules[0].launcher_process
+                    fresh = launched is not None and launched is not previous_launcher
+                    module.starting_patcher = self.core_modules[1].play_pid if fresh else None
                 
                 result = module.execute()
                 

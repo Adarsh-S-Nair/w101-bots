@@ -475,12 +475,12 @@ class Launcher(QWidget):
             return
         self._start_save_exit("home", session)
 
-    def _start_save_exit(self, source, session=None):
+    def _start_save_exit(self, source, session=None, *, recovered=False):
         if self.process or self.closing or self.reloading or (source != "home" and session is None):
             return
         if self.repairs and source == "home":
             self.repairs.started()
-        self.process = ExitWorker(self.energy, expected_session=session)
+        self.process = ExitWorker(self.energy, expected_session=session, recovered=recovered)
         self.exit_source = source
         self.process.step.connect(self.exit_step)
         self.process.finished.connect(self.exit_finished)
@@ -542,7 +542,7 @@ class Launcher(QWidget):
             self._show_pet_result(result, minimize=not worker.error, exited=not worker.error)
             return
         if self.play_all.stage == "saving":
-            if worker.error or self.play_all.cancelled:
+            if worker.error or not worker.saved or self.play_all.cancelled:
                 self.play_all.end("Play All stopped at Save & Exit.")
             elif self.play_all.last():
                 return

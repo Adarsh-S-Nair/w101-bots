@@ -8,6 +8,7 @@ from PySide6.QtCore import QThread, Qt, Signal, Slot
 from src.utils.character_stats import BOOK, hud_energy, read_balances
 from src.utils.focused_game import FocusedGame
 from src.utils.game_session import detect_game
+from src.utils.game_ownership import forget_client, remembered_client
 from src.utils.garden_exit import locate_control
 from src.utils.garden_scan import garden_menu_open
 from src.utils.local_ocr import OcrUnavailable
@@ -121,16 +122,18 @@ def save_and_exit(game, save, report):
         if time.monotonic() >= deadline:
             raise RuntimeError("Client still open after Exit")
         time.sleep(.25)
+    forget_client(game.session)
 
 
 class ExitWorker(QThread):
     step = Signal(str)
     reading = Signal(object, object)
 
-    def __init__(self, energy, *, expected_session=None):
+    def __init__(self, energy, *, expected_session=None, recovered=False):
         super().__init__()
         self.energy = energy
         self.expected_session = expected_session
+        self.recovered = recovered
         self.saved = False
         self.error = ""
         # The main thread must finish writing the snapshot before any quit input.
@@ -156,8 +159,25 @@ class ExitWorker(QThread):
         try:
             if not self.energy.path:
                 raise RuntimeError("Energy storage unavailable. Wizard101 left open.")
+            if self.recovered:
+                if not self.expected_session or remembered_client() != self.expected_session:
+                    raise RuntimeError("The saved Wizard101 session changed. Skipped Save & Exit.")
+                if self.isInterruptionRequested() or not self.expected_session.activate():
+                    raise RuntimeError("Couldn’t bring the saved Wizard101 game forward.")
             game = FocusedGame(self.isInterruptionRequested, report=self.step.emit,
                                expected_session=self.expected_session)
+            if self.recovered:
+                # A reused training worker may have just clicked Finish.
+                from src.utils.pet_snacks import FEED, REWARD, locate
+                for _ in range(30):
+                    game.wait(.2)
+                    frame = game.frame()
+                    if hud_energy(frame) is not None and not locate(frame, REWARD) and not locate(frame, FEED):
+                        break
+                else:
+                    raise RuntimeError("Return to the world before Save & Exit.")
+                if remembered_client() != game.session:
+                    raise RuntimeError("The saved Wizard101 session changed. Skipped Save & Exit.")
             save_and_exit(game, self._save, self.step.emit)
         except OcrUnavailable:
             self.error = "Check your Tesseract installation and retry."

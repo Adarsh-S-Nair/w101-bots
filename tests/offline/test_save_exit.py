@@ -64,6 +64,7 @@ class SaveExitTests(unittest.TestCase):
         self.game = Mock()
         self.actions = Mock()
         for name, value in [("BOOK", Mock(locate=Mock(return_value=None))),
+                            ("forget_client", Mock()),
                             ("hud_energy", Mock(return_value=150)),
                             ("_press", self.actions.press), ("_click_control", self.actions.quit),
                             ("garden_menu_open", Mock(return_value=False)),
@@ -87,6 +88,7 @@ class SaveExitTests(unittest.TestCase):
         leave.BOOK.locate.side_effect = [True, None, None]
         self.run_exit()
         g = self.game
+        leave.forget_client.assert_called_once_with(g.session)
         self.assertEqual(self.actions.mock_calls, [
             call.press(g, "C"), call.press(g, "3", ctrl=True), call.press(g, "C"),
             call.save(SAMPLE, 243), call.press(g, "C"), call.key("esc"),
@@ -97,8 +99,25 @@ class SaveExitTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "session changed"):
             self.run_exit()
         self.actions.save.assert_called_once()
+        leave.forget_client.assert_not_called()
         self.actions.key.assert_not_called()
         self.actions.quit.assert_not_called()
+
+    def test_recovery_rechecks_game_before_focus_and_after_finish(self):
+        session = self.game.session
+        for before, after, activated, saved in [(None, None, False, False),
+                                                (session, None, True, False),
+                                                (session, session, True, True)]:
+            session.activate.reset_mock()
+            worker = leave.ExitWorker(Mock(), expected_session=session, recovered=True)
+            with patch.object(leave, "remembered_client", side_effect=[before, after]), \
+                    patch.object(leave, "FocusedGame", return_value=self.game), \
+                    patch("src.utils.pet_snacks.locate", side_effect=[True, None, None]), \
+                    patch.object(leave, "save_and_exit") as save:
+                worker.run()
+                self.assertEqual(session.activate.called, activated)
+                self.assertEqual(save.called, saved, worker.error)
+                self.assertEqual(bool(worker.error), not saved)
 
     def test_inconsistent_or_missing_readings_do_not_exit(self):
         leave.read_balances.side_effect = [(SAMPLE, 243), (replace(SAMPLE, gold=9), 243), None]*2

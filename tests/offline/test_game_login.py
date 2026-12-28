@@ -332,6 +332,7 @@ class GameLoginTests(unittest.TestCase):
                                          ("closed", False, False), ("closed", True, True)]:
             framework = self.garden_workflow(spawned=spawned)
             framework.bot_type = "training"
+            framework.core_modules[1].play_pid = 10
             if failed:
                 framework.core_modules[2].execute.return_value = ActionResult.failure_result("entry")
             with self.subTest(initial=initial, spawned=spawned, failed=failed), patch(
@@ -348,6 +349,7 @@ class GameLoginTests(unittest.TestCase):
                     self.assertEqual(owned, GameSession("client", 42) if spawned else None)
                 guard.assert_called_once()
                 factory.assert_called_once_with("training")
+                self.assertEqual(framework.core_modules[2].starting_patcher, 10 if spawned else None)
                 for module in framework.custom_modules:
                     module.execute.assert_not_called()
 
@@ -587,6 +589,7 @@ class GameLoginTests(unittest.TestCase):
         self.detector.find_element.side_effect = [None, None, play]
         with patch("src.automation.login.time.monotonic", side_effect=[0, 0, 0, 320, 320, 566]):
             self.assertTrue(login.click_play_button().success)
+        self.assertEqual(login.play_pid, 10)
         self.assertEqual(self.detector.find_element.call_count, 3)
         self.assertEqual(self.detector.find_element.call_args.args[0].region,
                          BoundingBox(350, 100, 800, 600))
@@ -724,8 +727,11 @@ class GameLoginTests(unittest.TestCase):
 
     def test_intro_capture_error_never_counts_as_splash(self):
         enter = self.fresh_game()
+        enter.starting_patcher = 99
         self.capture.side_effect = OSError("no frame")
-        self.assertFalse(enter.execute().success)
+        with patch("src.automation.enter_game_automation.remember_client") as remember:
+            self.assertFalse(enter.execute().success)
+            remember.assert_called_once_with(GameSession("client", 10), 99)
         self.gui.press.assert_not_called()
         enter.click_element.assert_not_called()
 

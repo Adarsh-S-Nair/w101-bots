@@ -17,6 +17,7 @@ class LoginAutomation(AutomationBase):
     
     def __init__(self, ui_detector):
         super().__init__(ui_detector)
+        self.play_pid = None
     
     def execute(self) -> ActionResult:
         """Execute login automation workflow"""
@@ -102,6 +103,7 @@ class LoginAutomation(AutomationBase):
                     logger.info("Wizard101 launcher focus restored")
                     waiting = False
                 if play:
+                    self.play_pid = form.window[1]
                     logger.info("Play button clicked successfully - game starting")
                     return ActionResult.success_result("Play button clicked successfully - game starting")
                 if time.monotonic() - started >= report_at:
