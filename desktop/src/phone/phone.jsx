@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useState, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Settings,
@@ -27,12 +27,48 @@ import { elderEstimated, GardenArt } from '../garden-art'
 import { SnackBalance, SnackSummary } from '../snack-balance'
 import { HatchClock, useHatchWait } from '../hatch'
 import { Entry, Journal } from '../timeline'
+import { ActionSheet, DetailPage } from './gestures'
 import './phone.css'
 
 const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') || ''
 if (location.hash) history.replaceState(null, '', '/')
 const tabs = ['Home', 'Activity', 'Game', 'Settings']
-const tabFor = (page) => (tabs.includes(page) ? page : page === 'Energy' ? 'Settings' : 'Home')
+const confirmations = {
+  playAll: 'Play All',
+  exit: 'Save & Exit',
+  energy: 'Save settings',
+  mode: 'Change mode',
+  goal: 'Switch goal',
+  preview: 'Preview training',
+  skip: 'Skip once',
+  scan: 'Scan pets',
+  gardening: 'Check garden',
+  trivia: 'Start trivia',
+  farming: 'Launch PvE',
+  gear: 'Scan gear',
+}
+
+function ActionIcon({ name }) {
+  if (
+    [
+      'train',
+      'scan',
+      'preview',
+      'skip',
+      'kiosk',
+      'petStep',
+      'goal',
+      'hatchEgg',
+      'checkTalents',
+    ].includes(name)
+  )
+    return <Emblem name="Pets" />
+  if (['gardening', 'auto', 'quit'].includes(name)) return <Emblem name="Gardening" />
+  if (name === 'trivia') return <Emblem name="Trivia" />
+  if (name === 'farming') return <Emblem name="Farming" />
+  return <Sigil />
+}
+
 function DockIcon({ name }) {
   if (name === 'Activity') return <Journal />
   if (name === 'Settings')
@@ -130,6 +166,7 @@ function Select({ label, value, options, change, disabled }) {
           </option>
         ))}
       </select>
+      <ChevronRight aria-hidden="true" size={16} />
     </label>
   )
 }
@@ -1151,31 +1188,130 @@ function Screen({ page, ...props }) {
   }[page]
   return <View {...props} />
 }
+function Navigation(props) {
+  const [tab, setTab] = useState('Home')
+  const [detail, setDetail] = useState(null)
+  const positions = useRef({})
+  const content = useRef(null)
+  const { d, offline, refresh, send, ask, busy } = props
+  useLayoutEffect(() => {
+    content.current.scrollTop = positions.current[tab] || 0
+  }, [tab])
+  const go = (name) => {
+    if (!tabs.includes(name)) {
+      setDetail(name)
+      return
+    }
+    if (name !== tab) {
+      positions.current[tab] = content.current.scrollTop
+      setTab(name)
+    } else if (!detail) {
+      content.current.scrollTo({
+        top: 0,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      })
+    }
+    setDetail(null)
+  }
+  const back = () => setDetail(null)
+  const renderPage = (page) => (
+    <>
+      <header className={page === 'Home' ? 'mast' : undefined}>
+        {page === detail && (
+          <button className="back" aria-label={'Back to ' + tab} onClick={back}>
+            <ChevronLeft size={24} />
+          </button>
+        )}
+        <h1>{{ Home: 'Overview', Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
+        {page === 'Home' && <Wallet saved={d.balances} />}
+        <small aria-label={offline ? 'Offline' : 'Connected'} className={offline ? 'lost' : 'online'}>
+          {offline ? 'Offline' : 'Connected'}
+        </small>
+      </header>
+      <main ref={page === tab ? content : null} className={page === 'Home' ? 'overview' : undefined}>
+        {offline ? (
+          <button className="warning" onClick={refresh}>
+            <WifiOff /> Offline · Last known state · Retry
+          </button>
+        ) : d.job ? (
+          <section className="running">
+            <div>
+              <div className="label">
+                {d.playAll?.stage ? 'Play All' : 'Running'} · {d.job === 'Play All' ? 'Energy' : d.job}
+              </div>
+              <span>{d.step || 'Starting…'}</span>
+            </div>
+            <button
+              className="stop"
+              disabled={busy}
+              onClick={() => send({ ticket: d.ticket, name: 'stop' })}
+            >
+              <Square size={14} fill="currentColor" /> Stop
+            </button>
+            {d.prompt && (
+              <button
+                className="quiet"
+                onClick={() =>
+                  ask(
+                    'ready',
+                    null,
+                    d.prompt + '?',
+                    'Only confirm after completing the prompt on the PC.',
+                  )
+                }
+              >
+                {d.prompt}
+              </button>
+            )}
+          </section>
+        ) : d.blocked ? (
+          <p className="warning">{d.blocked}</p>
+        ) : null}
+
+        <Screen {...props} page={page} go={go} />
+      </main>
+    </>
+  )
+  return (
+    <>
+      <div className="pageStack">
+        <div className="phonePage rootPage" key={tab} inert={!!detail}>
+          {renderPage(tab)}
+        </div>
+        {detail && (
+          <DetailPage key={detail} back={back}>
+            {renderPage(detail)}
+          </DetailPage>
+        )}
+      </div>
+      <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab) }}>
+        {tabs.map((name) => (
+          <button
+            key={name}
+            aria-label={name}
+            onClick={() => go(name)}
+            aria-current={tab === name ? 'page' : undefined}
+          >
+            <DockIcon name={name} />
+            <span>{name}</span>
+          </button>
+        ))}
+      </nav>
+    </>
+  )
+}
+
 function App() {
   const [d, set] = useState(null),
-    [page, change] = useState('Home'),
-    [direction, slide] = useState(1),
     [pending, request] = useState(null),
     [offline, fail] = useState(false),
     [pairing, unpaired] = useState(false),
     [busy, working] = useState(false),
     [error, report] = useState(''),
     [light, theme] = useState(localStorage.theme === 'light')
-  const content = useRef(null),
-    generation = useRef(0),
+  const generation = useRef(0),
     refreshing = useRef(false),
     sending = useRef(false)
-  const go = (name) => {
-    if (name === page) {
-      content.current?.scrollTo({
-        top: 0,
-        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      })
-      return
-    }
-    slide(tabs.indexOf(tabFor(name)) < tabs.indexOf(tabFor(page)) || name === tabFor(page) ? -1 : 1)
-    change(name)
-  }
   async function refresh() {
     const id = ++generation.current
     refreshing.current = true
@@ -1292,139 +1428,45 @@ function App() {
         </div>
       ) : (
         <>
-          <header className={page === 'Home' ? 'mast' : undefined}>
-            {page === 'Home' ? (
-              <>
-                <h1>Overview</h1>
-                <Wallet saved={d.balances} />
-              </>
-            ) : (
-              <>
-                <button aria-label="Back home" onClick={() => go('Home')}>
-                  <ChevronLeft size={22} />
-                </button>
-                <h1 key={page}>{{ Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
-              </>
-            )}
-
-            <small
-              aria-label={offline ? 'Offline' : 'Connected'}
-              className={offline ? 'lost' : 'online'}
-            >
-              {offline ? 'Offline' : 'Connected'}
-            </small>
-          </header>
-          <main
-            key={page}
-            ref={content}
-            style={{ '--direction': direction }}
-            className={page === 'Home' ? 'overview' : undefined}
-          >
-            {offline ? (
-              <button className="warning" onClick={refresh}>
-                <WifiOff /> Offline · Last known state · Retry
-              </button>
-            ) : d.job ? (
-              <section className="running">
-                <div>
-                  <div className="label">
-                    {d.playAll?.stage ? 'Play All' : 'Running'} ·{' '}
-                    {d.job === 'Play All' ? 'Energy' : d.job}
-                  </div>
-                  <span>{d.step || 'Starting…'}</span>
-                </div>
-                <button
-                  className="stop"
-                  disabled={busy}
-                  onClick={() => send({ ticket: d.ticket, name: 'stop' })}
-                >
-                  <Square size={14} fill="currentColor" /> Stop
-                </button>
-                {d.prompt && (
-                  <button
-                    className="quiet"
-                    onClick={() =>
-                      ask(
-                        'ready',
-                        null,
-                        d.prompt + '?',
-                        'Only confirm after completing the prompt on the PC.',
-                      )
-                    }
-                  >
-                    {d.prompt}
-                  </button>
-                )}
-              </section>
-            ) : d.blocked ? (
-              <p className="warning">{d.blocked}</p>
-            ) : null}
-            <Screen {...{ page, d, go, locked, ask, alerts, light, theme }} />
-          </main>
-          <nav aria-label="Main">
-            {tabs.map((name) => (
-              <button
-                key={name}
-                aria-label={name}
-                onClick={() => go(name)}
-                aria-current={tabFor(page) === name ? 'page' : undefined}
-              >
-                <DockIcon name={name} />
-                <span>{name}</span>
-              </button>
-            ))}
-          </nav>
+          <Navigation {...{ d, offline, refresh, busy, send, locked, ask, alerts, light, theme }} />
           {pending && (
-            <div className="shade" onClick={() => request(null)}>
-              <section
-                role="dialog"
-                aria-modal="true"
-                aria-label={pending.title}
-                onClick={(e) => e.stopPropagation()}
+            <ActionSheet
+              title={pending.title}
+              icon={<ActionIcon name={pending.name} />}
+              cancel={() => request(null)}
+            >
+              {pending.name === 'train' ? (
+                <>
+                  <RunPicker
+                    n={pending.value.runs}
+                    limit={trainingLimit(d)}
+                    set={(runs) => request({ ...pending, value: { ...pending.value, runs } })}
+                  />
+                  <p aria-live="polite">
+                    Up to{' '}
+                    <b>
+                      {d.energy.pet.runCosts?.[pending.value.runs - 1] ??
+                        pending.value.runs * d.energy.pet.perFeed}{' '}
+                      energy
+                    </b>
+                  </p>
+                  <small>
+                    Training checks each new talent and the garden reserve before continuing.
+                  </small>
+                </>
+              ) : (
+                <p>{pending.detail}</p>
+              )}
+              <button
+                className="ruby"
+                disabled={(locked && pending.name === 'train') || busy || offline}
+                onClick={() => send(pending)}
               >
-                {pending.name === 'train' ? (
-                  <>
-                    <Emblem name="Pets" />
-                    <h2>{pending.title}</h2>
-                    <RunPicker
-                      n={pending.value.runs}
-                      limit={trainingLimit(d)}
-                      set={(runs) => request({ ...pending, value: { ...pending.value, runs } })}
-                    />
-                    <p aria-live="polite">
-                      Up to{' '}
-                      <b>
-                        {d.energy.pet.runCosts?.[pending.value.runs - 1] ??
-                          pending.value.runs * d.energy.pet.perFeed}{' '}
-                        energy
-                      </b>
-                    </p>
-                    <small>
-                      Training checks each new talent and the garden reserve before continuing.
-                    </small>
-                  </>
-                ) : (
-                  <>
-                    <Sigil />
-                    <h2>{pending.title}</h2>
-                    <p>{pending.detail}</p>
-                  </>
-                )}
-                <button
-                  autoFocus
-                  className="ruby"
-                  disabled={(locked && pending.name === 'train') || busy || offline}
-                  onClick={() => send(pending)}
-                >
-                  {pending.name === 'train'
-                    ? 'Train ' + pending.value.runs + (pending.value.runs === 1 ? ' run' : ' runs')
-                    : 'Confirm'}
-                </button>
-                <button className="quiet" onClick={() => request(null)}>
-                  Cancel
-                </button>
-              </section>
-            </div>
+                {pending.name === 'train'
+                  ? 'Train ' + pending.value.runs + (pending.value.runs === 1 ? ' run' : ' runs')
+                  : confirmations[pending.name] || 'Confirm'}
+              </button>
+            </ActionSheet>
           )}
           {error && (
             <div className="toast" role="status">

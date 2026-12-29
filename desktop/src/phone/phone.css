@@ -67,6 +67,13 @@ input {
   color: inherit;
   touch-action: manipulation;
 }
+button,
+summary,
+.sheetHandle {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 button {
   cursor: pointer;
   display: flex;
@@ -119,6 +126,9 @@ small,
 }
 .phone {
   --base: #0e0e0e;
+  --surface: #ffdcaa0b;
+  --highlight: #ffd6931b;
+  --panel: #261e18;
   --ink: #f7f5f0;
   --text: #deddd9;
   --muted: #afada8;
@@ -160,6 +170,9 @@ small,
 }
 .phone.light {
   --base: #fff8ea;
+  --surface: #fffaee85;
+  --highlight: #9052171c;
+  --panel: #fff5df;
   --ink: #322319;
   --text: #4c3942;
   --muted: #715e53;
@@ -211,12 +224,51 @@ nav,
   display: flex;
   align-items: center;
 }
-.phone > header,
+.pageStack {
+  flex: 1;
+  position: relative;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+.phonePage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.rootPage {
+  transition:
+    transform 0.28s var(--ease),
+    opacity 0.2s;
+}
+.rootPage[inert] {
+  pointer-events: none;
+  opacity: calc(var(--drag, 0) * 1.6);
+  transform: translateX(calc((var(--drag, 0) - 1) * 12%));
+}
+.detailPage main,
+.detailPage {
+  touch-action: pan-y pinch-zoom;
+}
+.detailPage {
+  transform: translateX(calc(var(--drag, 0) * 100%));
+  opacity: calc(1 - var(--drag, 0) * 1.6);
+  transition:
+    transform 0.28s var(--ease),
+    opacity 0.2s;
+}
+.pageStack[data-dragging] .phonePage,
+.shade section[data-dragging] {
+  transition: none;
+}
+.phonePage > header,
 main {
   width: min(100%, var(--width));
   padding-inline: var(--left) var(--right);
 }
-.phone > header {
+.phonePage > header {
   flex: none;
 }
 header {
@@ -255,12 +307,14 @@ header.mast .wallet {
 header h1 {
   font-size: clamp(18px, 5.9vw, 24px);
 }
-header button {
+header button.back {
   height: 44px;
-  width: 40px;
+  width: 44px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--edge);
   color: var(--accent);
-  margin-left: -12px;
-  margin-right: -5px;
+  margin-left: -6px;
 }
 header small {
   display: flex;
@@ -305,86 +359,86 @@ main.overview {
   padding-top: 0;
 }
 nav {
+  position: relative;
   flex: none;
   z-index: 4;
-  margin: 6px 0 12px;
-  width: min(91%, 392px);
-  padding: 6px;
-  border: 1px solid #493e2c;
-  border-radius: 40px;
-  background: #1b1a18;
+  margin: 6px 0 10px;
+  width: min(93%, 420px);
+  padding: 4px;
+  border: 1px solid #dfb36a52;
+  border-radius: 32px;
+  background: linear-gradient(#30261fef, #181410f5);
   box-shadow:
-    0 8px 28px #0009,
-    inset 0 1px #302e28;
+    0 7px 24px #0007,
+    inset 0 1px #ffeac51a;
+}
+nav::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 28px;
+  background: linear-gradient(#ffca6c30, #e7a6541f);
+  box-shadow:
+    inset 0 0 0 1px #ffd89135,
+    inset 0 1px #ffe4a91f;
+  transform: translateX(calc(var(--tab) * 100%));
+  transition: transform 0.36s cubic-bezier(0.22, 1.12, 0.36, 1);
 }
 .light nav {
-  background: #fff6e4;
-  border-color: #ccaa66;
-  box-shadow: 0 6px 20px #82552038;
+  background: linear-gradient(#fff8e9f5, #f6e1bdf2);
+  border-color: #b78039a6;
+  box-shadow:
+    0 6px 20px #82552038,
+    inset 0 1px white;
+}
+.light nav::before {
+  background: #fffcf1eb;
+  box-shadow:
+    0 2px 6px #8c592426,
+    inset 0 0 0 1px #c3954d66;
 }
 nav button {
-  height: 48px;
-  flex: 1 0 0;
+  position: relative;
+  height: 54px;
+  flex: 1;
+  flex-direction: column;
   min-width: 0;
-  gap: 0;
-  border-radius: 30px;
-  font-weight: 800;
-  font-size: 14px;
+  gap: 2px;
+  border-radius: 28px;
+  color: var(--muted);
+  font:
+    750 11px/1.1 Nunito,
+    sans-serif;
   transition:
-    flex-grow 0.36s var(--ease),
-    background-color 0.26s,
+    color 0.2s,
     transform 0.26s var(--spring);
 }
 nav button[aria-current] {
-  flex-grow: 1.85;
-  background: #392e1e;
-  color: #ffda94;
+  color: #ffe2a4;
 }
 .light nav button[aria-current] {
-  background: #f7dfac;
-  color: #633810;
-}
-nav button span {
-  max-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition:
-    max-width 0.36s var(--ease),
-    opacity 0.2s,
-    margin 0.36s var(--ease);
-}
-nav button[aria-current] span {
-  opacity: 1;
-  max-width: 70px;
-  margin-left: 7px;
+  color: #703c0e;
 }
 nav button :is(.emblem, .journalArt) {
-  width: 32px;
-  height: 32px;
-  transition: transform 0.4s var(--spring);
+  width: 28px;
+  height: 28px;
+  transition:
+    transform 0.36s var(--spring),
+    opacity 0.2s;
+  opacity: 0.82;
 }
 nav button .journalArt {
-  width: 38px;
+  width: 34px;
 }
 nav button[aria-current] > svg {
-  transform: scale(1.1);
+  opacity: 1;
+  transform: translateY(-1px) scale(1.08);
 }
 nav button:active,
 .play:active,
 .energyDial:active {
   transform: scale(0.92);
-}
-@media (max-width: 360px) {
-  nav button {
-    font-size: 12px;
-  }
-  nav button[aria-current] {
-    flex-grow: 2;
-  }
-  nav button :is(.emblem, .journalArt) {
-    width: 28px;
-    height: 28px;
-  }
 }
 .rimSweep {
   display: none;
@@ -576,7 +630,7 @@ details {
 .stop {
   min-height: 48px;
   font-size: 17px;
-  border-radius: 4px;
+  border-radius: 16px;
   color: #fff4cf;
   text-shadow: 0 1px 2px #780922;
 }
@@ -624,6 +678,38 @@ form.row button {
 }
 .sheet {
   min-width: 0;
+}
+main > .sheet:has(> .row),
+.timeline > .sheet {
+  padding: 4px 15px;
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.sheet > :is(.pet, .quizProgress, .label) {
+  margin-block: 12px;
+}
+button.row,
+.openBot,
+.recent,
+.runHead,
+summary,
+.stepper button {
+  transition:
+    background-color 0.2s,
+    transform 0.24s var(--ease);
+}
+:is(button.row, .openBot, .recent, .runHead, summary, .stepper button):active:not(:disabled) {
+  background-color: var(--highlight);
+  transform: scale(0.985);
+}
+:is(.ruby, .stop, .back):active:not(:disabled) {
+  transform: scale(0.96);
+}
+:is(.ruby, .stop, .back) {
+  transition:
+    transform 0.24s var(--spring),
+    opacity 0.18s;
 }
 .hatchFocus {
   text-align: center;
@@ -682,6 +768,19 @@ main > h2 {
   min-width: 0;
   text-align: right;
 }
+.row select {
+  appearance: none;
+  margin-left: auto;
+  text-align-last: right;
+  font-weight: 700;
+  padding-right: 22px;
+}
+.row select + svg {
+  pointer-events: none;
+  margin-left: -25px;
+  transform: rotate(90deg);
+  color: var(--accent);
+}
 .row option {
   background: var(--base);
 }
@@ -694,8 +793,9 @@ main > h2 {
   flex: none;
 }
 .row .switch {
-  width: 42px;
-  height: 24px;
+  width: 46px;
+  height: 28px;
+  transition: background-color 0.2s;
   background: var(--track);
   border-radius: 20px;
   padding: 3px;
@@ -703,8 +803,9 @@ main > h2 {
 .switch:after {
   content: '';
   display: block;
-  height: 18px;
-  width: 18px;
+  height: 22px;
+  width: 22px;
+  transition: transform 0.25s var(--spring);
   background: #fff;
   border-radius: 50%;
   box-shadow: 0 1px 3px #16102070;
@@ -713,7 +814,7 @@ main > h2 {
   background: #22815b;
 }
 [aria-checked='true'] .switch:after {
-  margin-left: auto;
+  transform: translateX(18px);
 }
 .gardenHero,
 .pet {
@@ -745,11 +846,40 @@ main > h2 {
   margin: 18px 0 6px;
 }
 .stepper {
-  gap: 4px;
+  gap: 0;
+  border-radius: 15px;
+  background: var(--highlight);
+}
+.stepper output {
+  text-align: center;
+  min-width: 2ch;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+details summary::-webkit-details-marker {
+  display: none;
+}
+details summary::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 5px);
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border: solid var(--accent);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 0.25s var(--ease);
+}
+details[open] > summary::after {
+  transform: translateY(3px) rotate(225deg);
 }
 details summary {
+  position: relative;
+  list-style: none;
   cursor: pointer;
-  padding: 14px 0;
+  font-weight: 750;
+  padding: 15px 24px 15px 0;
   font-size: 14px;
 }
 .screen {
@@ -811,6 +941,25 @@ details summary {
   flex-wrap: wrap;
   gap: 4px 8px;
 }
+.timeline .runFilters {
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--surface);
+  gap: 0;
+  margin-top: 18px;
+}
+.timeline .runFilters button {
+  flex: 1;
+  border: none;
+  border-radius: 13px;
+  transition:
+    background-color 0.22s,
+    color 0.22s;
+}
+.timeline .runFilters button[aria-pressed='true'] {
+  background: var(--highlight);
+}
 .timeline .runFilters button,
 .timeline .runDetails button,
 .timeline .olderRuns {
@@ -863,30 +1012,65 @@ details summary {
 .pair [role='alert'] {
   color: var(--red);
 }
-.shade {
+.shade::backdrop {
+  background: #09060391;
+  backdrop-filter: blur(6px);
+}
+.shade[open] {
   position: fixed;
   inset: 0;
-  padding-top: env(safe-area-inset-top);
-  background: #0009;
-  backdrop-filter: blur(5px);
-  z-index: 6;
+  margin: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  height: 100dvh;
+  max-height: none;
+  padding: env(safe-area-inset-top) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  overflow: hidden;
   display: flex;
   align-items: flex-end;
   justify-content: center;
 }
 .shade section {
-  background: var(--base);
-  border-top: 1px solid var(--accent);
-  width: 100%;
-  max-width: var(--width);
-  padding: 22px var(--right) calc(12px + env(safe-area-inset-bottom)) var(--left);
+  position: relative;
+  background: radial-gradient(ellipse at top, var(--highlight), transparent 70%), var(--panel);
+  box-shadow:
+    inset 0 1px 1px #f0c98655,
+    0 -10px 48px #0004;
+  border-radius: 30px 30px 0 0;
+  width: min(100%, var(--width));
+  padding: 0 var(--right) calc(12px + env(safe-area-inset-bottom)) var(--left);
   text-align: center;
-  max-height: 95%;
+  max-height: 97%;
+  transform: translateY(calc(var(--drag, 0) * 100%));
+  transition: transform 0.28s var(--ease);
 }
-.shade .emblem {
-  width: 56px;
-  height: 56px;
+.sheetHandle {
+  touch-action: none;
+  padding: 12px 0 0;
+  cursor: grab;
+}
+.sheetHandle::before {
+  content: '';
+  display: block;
+  width: 40px;
+  height: 5px;
+  background: var(--muted);
+  opacity: 0.55;
+  border-radius: 10px;
+  margin: 0 auto 18px;
+}
+.sheetHandle :is(.emblem, .sigil) {
+  width: 52px;
+  height: 52px;
   margin-bottom: 6px;
+}
+.sheetHandle h2 {
+  font-size: 23px;
+  outline: none;
 }
 .shade .row {
   margin: 18px 0 0;
@@ -902,14 +1086,11 @@ details summary {
 .shade p b {
   color: var(--accent);
 }
-.stepper output {
-  min-width: 2ch;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
 .shade p {
   margin: 12px auto 23px;
   font-size: 15px;
+  line-height: 1.5;
+  text-wrap: pretty;
 }
 .shade .quiet {
   margin-top: 8px;
@@ -922,8 +1103,11 @@ details summary {
   width: max-content;
   max-width: 88%;
   bottom: calc(var(--bottom) + 12px);
-  border-left: 2px solid var(--accent);
-  background: var(--soft);
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  background: var(--panel);
+  text-align: center;
+  font-size: 14px;
   padding: 12px 18px;
   box-shadow: 0 4px 20px #0004;
 }
@@ -954,14 +1138,17 @@ details summary {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  main {
-    animation: arrive 0.34s var(--ease) backwards;
+  .rootPage {
+    animation: fade 0.18s var(--ease) backwards;
+  }
+  .detailPage {
+    animation: arrive 0.3s var(--ease) backwards;
   }
   .bot,
   .recent,
   header h1,
   .runDetails,
-  .shade section {
+  details[open] > :not(summary) {
     animation: rise 0.36s var(--ease) backwards;
   }
   .bot:nth-child(2) {
@@ -976,8 +1163,17 @@ details summary {
   .recent {
     animation-delay: 145ms;
   }
-  .shade {
-    animation: fade 0.18s backwards;
+  .shade[open]::backdrop {
+    animation: fade 0.2s backwards;
+  }
+  .shade:has(section[inert])::backdrop {
+    animation: dimOut 0.18s forwards;
+  }
+  .toast {
+    animation: fade 0.18s;
+  }
+  .shade[open] section {
+    animation: presentSheet 0.34s var(--ease) backwards;
   }
   .openBot:active .emblem,
   .recent:active .journalArt {
@@ -989,10 +1185,15 @@ details summary {
     transition: transform 0.22s var(--spring);
   }
 }
+@keyframes presentSheet {
+  from {
+    transform: translateY(100%);
+  }
+}
 @keyframes arrive {
   from {
     opacity: 0;
-    transform: translateX(calc(var(--direction) * 12px));
+    transform: translateX(24%);
   }
 }
 @keyframes rise {
@@ -1003,6 +1204,11 @@ details summary {
 }
 @keyframes fade {
   from {
+    opacity: 0;
+  }
+}
+@keyframes dimOut {
+  to {
     opacity: 0;
   }
 }
