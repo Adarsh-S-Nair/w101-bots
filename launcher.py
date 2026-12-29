@@ -46,7 +46,7 @@ from src.utils.game_session import GameSession, detect_game
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
-        "Questing": "Check main quest tracking or start with Merle Ambrose.",
+        "Questing": "Follow the Quest Helper arrow.",
         "Pets": "Plan a pet goal."}
 SECTIONS = ("Home", *BOTS, "Gear")
 GARDEN_STATUS = {
@@ -776,7 +776,7 @@ class Launcher(QWidget):
             self.refresh_game()
             self.game_timer.start()
         elif self.bot == "questing":
-            self.hint.setText("Face Merle Ambrose with the quest journal closed.")
+            self.hint.setText("Follow the Quest Helper arrow.")
         self.hint.setFixedHeight(20)
         self.action.setText("Start Questing" if self.bot == "questing" else f"Launch {name}")
         self.status_text("Ready")
@@ -1407,7 +1407,7 @@ class Launcher(QWidget):
     def finish(self, status, color="success", *, detail=""):
         if self.bot == "questing" and self.schedule.folder:
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
-            summary = "Main quest tracking verified" if outcome == "Done" else "First quest"
+            summary = "Quest destination reached" if outcome == "Done" else "Follow quest arrow"
             if outcome == "Failed":
                 summary += " · " + (self.run_problem.title if self.run_problem else status)
             record_task(self.schedule.folder.parent, "Questing", "Questing", outcome, summary)

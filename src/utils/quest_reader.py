@@ -1,4 +1,4 @@
-"""Visual checks for the opening Wizard City quest at 3440 × 1440, normal UI scale."""
+"""Quest Helper and quest journal recognition at 3440 × 1440, normal UI scale."""
 from dataclasses import dataclass
 import re
 
@@ -83,53 +83,67 @@ def journal(frame):
     return None
 
 
-def tracker(frame):
-    return cv2.countNonZero(_yellow(frame[1312:1349, 1240:2200])) > 150
+def caption(frame):
+    """Only the yellow Quest Helper line, above the XP bar."""
+    return cv2.inRange(frame[1312:1349, 1080:2360], (0, 200, 200), (60, 255, 255))
 
 
-def ambrose_target(frame):
-    text = _read(_yellow(frame[1312:1349, 1220:2220]))
-    return "ambrose" in text and "commons" in text
+def objective(mask):
+    text = _read(mask)
+    return text if sum(c.isalpha() for c in text) >= 4 else None
 
 
-def facing_forward(frame):
-    # Only move on the short, straight starting path. A sideways, backwards
-    # or missing arrow never authorizes a forward pulse.
-    arrow = _yellow(frame[1170:1300, 1630:1810])
-    return (cv2.countNonZero(arrow[10:42, 71:109]) > 460 and
-            cv2.countNonZero(arrow[65:112, 60:120]) > 1900 and
-            cv2.countNonZero(arrow[12:28, :44]) < 160 and
-            cv2.countNonZero(arrow[12:28, -44:]) < 160)
+def heading(frame):
+    """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
+    face = _yellow(frame[1140:1310, 1560:1880])
+    contours, _ = cv2.findContours(face, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    for contour in contours:
+        if not 5500 <= cv2.contourArea(contour) <= 12500:
+            continue
+        # The inside corners separate the triangular head from the shaft.
+        # Read the silhouette only, ignoring holes from the distance digits.
+        poly = cv2.approxPolyDP(contour, 5, True)
+        if len(poly) != 7:
+            continue
+        inside = sorted(set(range(7)) - set(cv2.convexHull(poly, returnPoints=False).ravel()))
+        if len(inside) != 2:
+            continue
+        i, j = inside
+        if j-i == 4:
+            i, j = j, i+7
+        if j-i != 3:
+            continue
+        # Undo the foreshortening of the tilted HUD plane before measuring yaw.
+        points = np.roll(poly[:, 0].astype(float), 2-i, axis=0) - (160, 80)
+        points = points * (1, 2.15) / (1 + .003 * points[:, 1:])
+        tip = points[0]
+        tail = points[3:5].mean(axis=0)
+        axis = tip-tail
+        length = np.linalg.norm(axis)
+        if not 175 < length < 265 or np.linalg.norm((tip+tail)/2) > 30:
+            continue
+        # Both wings must extend beyond the neck on opposite sides.
+        across = points @ np.array([-axis[1], axis[0]]) / length
+        if (across[1]*across[6] >= 0 or
+                any(abs(across[w]) < abs(across[n])+15 for w, n in ((1, 2), (6, 5)))):
+            continue
+        return float(np.degrees(np.arctan2(axis[0], -axis[1])))
 
 
-def chamber(frame):
-    # Red patterned walls on either side of the headmaster's desk.
-    return all(cv2.countNonZero(cv2.inRange(frame[190:450, x:x+530],
-                                            (0, 0, 63), (65, 58, 220))) > 26000
-               for x in (255, 2290))
-
-
-def prompt(frame):
-    banner = frame[780:1310, 1160:2280]
-    text = _read(_yellow(banner), 11) + _read(cv2.inRange(banner, (0, 0, 0), (85, 85, 85)), 11)
-    return "ambrose" in text and "pressx" in text and "talk" in text
-
-
-def dialogue_ink(frame):
-    return cv2.inRange(frame[980:1320, 1290:2150], (0, 0, 0), (57, 57, 57))
-
-
-def dialogue(frame):
-    """Recognize Ambrose's own pages. Never return or log captured dialogue."""
-    panel = frame[760:1430, 870:2570]
-    labels = _read(_yellow(panel), 11)
-    body = _read(cv2.inRange(panel, (0, 0, 0), (57, 57, 57)), 11)
-    if "ambrose" not in labels + body:
+def distance(frame):
+    """Read the fixed black label. Never accept a collapsed 11 as a single 1."""
+    ink = cv2.inRange(frame[1206:1239, 1665:1775], (0,)*3, (65,)*3)
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
+    digits = [i for i, (x, y, w, h, _) in enumerate(stats[1:], 1)
+              if 16 <= h <= 24 and 4 <= w <= 22 and abs(y+h/2-16) <= 3]
+    if not 1 <= len(digits) <= 5:
         return None
-    if "accept" in labels:
-        action = "accept"
-    elif "next" in labels and "decline" not in labels:
-        action = "next"
-    else:
+    mask = np.isin(labels, digits).astype(np.uint8)*255
+    x, y, w, h = cv2.boundingRect(mask)
+    if abs(x + w/2 - 55) > 5:
         return None
-    return action, ("unicornway" in body + labels or "privateconnelly" in body + labels)
+    for mode in (7, 8):
+        text = _read(mask[y:y+h, x:x+w], mode)
+        if text.isdecimal() and len(text) == len(digits):
+            return int(text)
+    return None

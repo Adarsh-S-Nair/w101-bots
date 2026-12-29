@@ -260,12 +260,7 @@ function startGame(ask) {
 }
 
 function launchQuest(ask) {
-  ask(
-    'questing',
-    null,
-    'Start Questing?',
-    'Use the selected wizard to check tracking or start the first quest with Merle Ambrose.',
-  )
+  ask('questing', null, 'Start Questing?', 'Follow the current Quest Helper arrow.')
 }
 
 function Home({ d, go, ask, locked }) {
@@ -324,7 +319,7 @@ function Home({ d, go, ask, locked }) {
         ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.')
         : null,
     ],
-    ['Questing', 'Questing', 'First quest · Merle Ambrose', gameLabel[d.game], () => launchQuest(ask)],
+    ['Questing', 'Questing', 'Follow quest arrow', gameLabel[d.game], () => launchQuest(ask)],
   ]
   return (
     <>
@@ -1130,12 +1125,8 @@ function Screen({ page, ...props }) {
       <Sheet>
         <div className="pet">
           <Emblem name="Questing" />
-          <h2>First quest</h2>
+          <h2>Follow quest arrow</h2>
         </div>
-        <p>
-          Face Merle Ambrose in the Headmaster’s Chambers with your journal closed. The bot stops once
-          the main quest is tracked.
-        </p>
         <Row label="Wizard101">{gameLabel[d.game]}</Row>
         <Run disabled={locked} onClick={() => launchQuest(ask)}>
           Start Questing

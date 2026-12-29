@@ -191,11 +191,7 @@ function Questing({ data }) {
           <Dial small />
           <Emblem name="Questing" />
         </div>
-        <h3>First quest · Headmaster’s Chambers</h3>
-        <p>
-          Face Merle Ambrose with your journal closed. The bot checks Quest Helper, starts the first
-          quest if needed and stops once the main quest is tracked. Press F8 to stop early.
-        </p>
+        <h3>Follow the Quest Helper arrow</h3>
         <Log data={data} />
       </div>
       <Launch data={data} hint={data.hint} />

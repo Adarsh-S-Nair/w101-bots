@@ -59,43 +59,68 @@ class QuestVisionTests(unittest.TestCase):
         image[258:293, 1830:2150] = (0, 0, 105)
         self.assertIsNone(read.journal(image))
 
-    def test_hud_requires_separate_objective_and_forward_arrow(self):
+    def test_arrow_at_every_heading(self):
         frame = screen()
-        frame[1318:1332, 1470:1940] = GOLD
-        self.assertTrue(read.tracker(frame))
-        self.assertFalse(read.facing_forward(frame))
+        for angle in range(-180, 180):
+            with self.subTest(angle=angle):
+                actual = read.heading(hud(frame, angle))
+                self.assertIsNotNone(actual)
+                self.assertLess(abs((actual-angle+180) % 360-180), 3)
+
+    def test_measured_arrow_and_caption(self):
+        frame = screen()
+        # Outline from the 3440 x 1440 screenshot with distance 16.
+        arrow = [(1646, 1212), (1683, 1211), (1668, 1290), (1786, 1284),
+                 (1751, 1209), (1785, 1205), (1712, 1179)]
+        cv2.fillPoly(frame, [np.array(arrow, np.int32)], GOLD)
+        cv2.putText(frame, "16", (1703, 1231), 0, .85, (0, 0, 0), 2)
+        cv2.putText(frame, "Talk To Zeke", (1610, 1337), 0, .85, GOLD, 2)
+        self.assertAlmostEqual(read.heading(frame), -4, delta=1)
+        with patch.object(read, "recognize", side_effect=["Talk To Zeke", "16"]):
+            self.assertEqual(read.objective(read.caption(frame)), "talktozeke")
+            self.assertEqual(read.distance(frame), 16)
+        frame[1160:1234, 1600:1830] = 0
+        self.assertIsNone(read.heading(frame))
         frame[1180:1280, 1680:1760] = GOLD
-        self.assertTrue(read.facing_forward(frame))
-        frame[1180:1270, 1640:1680] = GOLD
-        self.assertFalse(read.facing_forward(frame))
-        with patch.object(read, "recognize", return_value="Talk To Merle Ambrose in The Commons"):
-            self.assertTrue(read.ambrose_target(frame))
-        with patch.object(read, "recognize", return_value="Talk To Zeke in The Commons"):
-            self.assertFalse(read.ambrose_target(frame))
+        self.assertIsNone(read.heading(frame))
 
-    def test_dialogue_needs_speaker_and_recognized_action(self):
-        frame = screen()
-        with patch.object(read, "_read", side_effect=["accept", "other wizard unicornway"]):
-            self.assertIsNone(read.dialogue(frame))
-        with patch.object(read, "_read", side_effect=["merleambrose", "unicornway"]):
-            self.assertIsNone(read.dialogue(frame))
-        with patch.object(read, "_read", side_effect=["merleambroseaccept", "unicornway"]):
-            self.assertEqual(read.dialogue(frame), ("accept", True))
+    def test_two_digits_cannot_trigger_single_digit_arrival(self):
+        with patch.object(read, "recognize", return_value="1"):
+            self.assertIsNone(read.distance(hud(screen(), 0, 11)))
 
-    def test_failures_have_actionable_activity_without_raw_ocr(self):
+    def test_activity_without_raw_ocr(self):
         event = parse_event("[W101:ERROR:bot_framework:186] Custom module QuestingAutomation failed: "
-                            "Quest dialogue unverified")
-        self.assertEqual((event.level, event.code), ("error", "quest.dialogue_unknown"))
+                            "Quest arrow lost")
+        self.assertEqual((event.level, event.code), ("error", "quest.arrow"))
+        self.assertEqual(parse_event("Quest following arrow").code, "quest.follow")
+
+
+def hud(frame, angle, distance=16):
+    # A rotating arrow on a tilted plane with a stationary distance label.
+    a = np.radians(angle)
+    points = []
+    for x, f in [(0, 100), (76, 24), (37, 24), (48, -120), (-48, -120), (-37, 24), (-76, 24)]:
+        right = x*np.cos(a)+f*np.sin(a)
+        ahead = f*np.cos(a)-x*np.sin(a)
+        scale = 1/(1+.00155*ahead)
+        points.append((round(1720+scale*right), round(1220-.47*scale*ahead)))
+    frame[1140:1310, 1560:1880] = 0
+    cv2.fillPoly(frame, [np.array(points, np.int32)], (45, 232, 255))
+    text = str(distance)
+    width = cv2.getTextSize(text, 0, .85, 2)[0][0]
+    cv2.putText(frame, text, (1720-width//2, 1231), 0, .85, (0, 0, 0), 2)
+    return frame
 
 
 class FakeGame:
     area = (0, 0, 3440, 1440)
 
-    def __init__(self, kind, tracked=True, helper=True):
+    def __init__(self, kind="main", tracked=True, helper=True):
         self.keys = []
-        self.open = self.talking = False
+        self.open = False
+        self.now = 0
         self.kind, self.tracked, self.helper = kind, tracked, helper
-        self.world = screen()
+        self.world = hud(screen(), 0)
         template = cv2.imread(str(Path(__file__).resolve().parents[2] / "assets/templates/game/spellbook.png"))
         h, w = template.shape[:2]
         self.world[1250:1250+h, 3260:3260+w] = template
@@ -103,26 +128,29 @@ class FakeGame:
     def frame(self):
         if self.open:
             return book(self.kind, self.tracked)
-        self.world[1316:1333, 1490:1900] = GOLD if self.helper else 0
+        if not self.helper:
+            return self.world
+        self.world[1316:1333, 1490:1900] = GOLD
         return self.world
 
+    def clock(self):
+        return self.now
+
     def wait(self, seconds):
-        pass
+        self.now += seconds
 
     def tap(self, key):
         self.keys.append(key)
-        if key == "q":
-            self.open = not self.open
-        if key == "x":
-            self.talking = True
-        if key == " ":
-            self.kind = "main"
+        self.open = not self.open
 
     def enable(self):
         self.keys.append("ctrl+t")
         self.helper = not self.helper
+        hud(self.world, 0)
 
     def hold(self, key, seconds):
+        assert 0 < seconds <= .65
+        self.wait(seconds)
         self.keys.append(key)
 
     def select(self, card):
@@ -134,47 +162,73 @@ class QuestRunTests(unittest.TestCase):
     def setUp(self):
         from src.automation import questing_automation as quest
         self.quest = quest
+        self.game = FakeGame()
+        for name, value in (("objective", "talktozeke"), ("distance", 2)):
+            mock = patch.object(read, name, return_value=value)
+            setattr(self, name, mock.start())
+            self.addCleanup(mock.stop)
 
-    def test_tracked_story_does_not_move_or_toggle_the_helper(self):
-        game = FakeGame("main")
-        self.quest.first_quest(game)
-        self.assertEqual(game.keys, ["q", "q"])
+    def test_steers_to_current_objective_without_opening_book_or_interacting(self):
+        game = self.game
+        game.kind = "other"
+        self.distance.side_effect = [16, 16, 16, 11, 3, 3]
+        with patch.object(read, "heading", side_effect=[90, -25, 4, -7, 0, 0]):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["d", "a", "w", "w"])
+        self.objective.assert_called_once()
 
-    def test_untracked_story_enables_helper_once_and_selects_main_card(self):
+    def test_open_journal_closed_automatically(self):
+        self.game.open = True
+        self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, ["q"])
+
+    def test_missing_helper_selects_only_verified_card_and_enables_once(self):
         game = FakeGame("main", tracked=False, helper=False)
-        self.quest.first_quest(game)
-        self.assertEqual(game.keys, ["q", "q", "ctrl+t", "q", "main", "q"])
-
-    def test_unrecognized_card_or_wrong_target_never_moves(self):
-        game = FakeGame("other")
+        game.world[1140:1310, 1560:1880] = 0
+        self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["q", "main", "q", "ctrl+t"])
+        game = FakeGame("other", helper=False)
+        game.world[1140:1310, 1560:1880] = 0
         with self.assertRaisesRegex(RuntimeError, "card unverified"):
-            self.quest.first_quest(game)
-        self.assertEqual(game.keys, ["q", "q"])
-        game = FakeGame("finder")
-        with patch.object(read, "ambrose_target", return_value=False), self.assertRaisesRegex(
-                RuntimeError, "destination unverified"):
-            self.quest.first_quest(game)
+            self.quest.follow_quest(game)
         self.assertEqual(game.keys, ["q", "q"])
 
-    def test_first_quest_ends_only_after_the_starred_card_is_verified(self):
-        game = FakeGame("finder")
-        with patch.object(read, "ambrose_target", side_effect=lambda frame: game.kind == "finder"), \
-                patch.object(read, "prompt", side_effect=[False, True, True]), \
-                patch.object(read, "facing_forward", return_value=True), \
-                patch.object(read, "chamber", return_value=True), \
-                patch.object(read, "dialogue", return_value=("accept", True)):
-            self.quest.first_quest(game)
-        self.assertEqual(game.keys, ["q", "q", "w", "x", " ", "q", "q"])
+    def test_no_movement_if_caption_or_arrow_unreadable(self):
+        self.objective.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "objective unreadable"):
+            self.quest.follow_quest(self.game)
+        self.objective.return_value = "talktozeke"
+        self.game.world[1140:1310, 1560:1880] = 0
+        with self.assertRaisesRegex(RuntimeError, "arrow lost"):
+            self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, [])
 
-    def test_unknown_offer_and_stuck_dialogue_are_never_replayed(self):
-        game = FakeGame("finder")
-        with patch.object(read, "ambrose_target", return_value=True), \
-                patch.object(read, "dialogue", return_value=("accept", False)), \
-                self.assertRaisesRegex(RuntimeError, "offer unverified"):
-            self.quest._conversation(game)
-        self.assertEqual(game.keys, [])
-        with patch.object(read, "ambrose_target", return_value=True), \
-                patch.object(read, "dialogue", return_value=("next", False)), \
-                self.assertRaisesRegex(RuntimeError, "dialogue unverified"):
-            self.quest._conversation(game)
-        self.assertEqual(game.keys, [" "])
+    def test_changed_objective_stops_before_next_input(self):
+        self.objective.side_effect = ["talktozeke", "talktosybil"]
+        self.distance.return_value = 16
+        mask = read.caption(self.game.frame())
+        with patch.object(read, "caption", side_effect=[mask, mask, mask, 255-mask]), \
+                self.assertRaisesRegex(RuntimeError, "objective changed"):
+            self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, ["w"])
+
+    def test_stalled_or_missing_distance_cannot_walk_forever(self):
+        for value in (16, None):
+            game = FakeGame()
+            self.distance.return_value = value
+            with self.assertRaisesRegex(RuntimeError, "stalled"):
+                self.quest.follow_quest(game)
+            self.assertLessEqual(len(game.keys), 4)
+
+    def test_deadline_during_read_prevents_movement(self):
+        with patch.object(self.game, "clock", side_effect=[0, 119, 121]), \
+                self.assertRaisesRegex(RuntimeError, "time limit"):
+            self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, [])
+
+    def test_stalled_heading_cannot_spin_forever(self):
+        hud(self.game.world, -90)
+        self.distance.return_value = 16
+        with self.assertRaisesRegex(RuntimeError, "stalled"):
+            self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, ["a"]*6)

@@ -261,7 +261,7 @@ Each gem on Home represents one trivia quiz. The Gardening vine fills with
 estimated progress toward Elder. When the current Mature timer reaches 100%,
 Home and Gardening show the Elder artwork and **Elder (est.)** until a visit
 confirms the stage. Earlier scans keep their recorded artwork. Questing shows the game
-session and the first quest test.
+session and follows the Quest Helper arrow.
 
 When the Guide recommends training, the pet's saved portrait moves along the
 Home XP bar as its current XP changes. The gold stripes on desktop show the
@@ -1143,16 +1143,14 @@ To test an image offline without saving it, run
 ### Questing
 
 Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs or the Overview row.
-The **Start Questing** button runs the first quest test. Play All skips Questing.
+Choose **Start Questing** to follow the objective shown at the bottom of the screen.
+Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.
 
-For **Questing**, use the English game at 3440 × 1440 with the original interface scale.
-Stand in the Headmaster’s Chambers facing Merle Ambrose with the journal closed. Choose
-**Start Questing**.
-The worker uses the current or selected wizard. It checks Quest Helper and tracks a unique
-starred quest on the visible journal page. With only Quest Finder pointing to Ambrose, it
-tries the short walk and opening conversation, then checks the journal for a tracked main
-quest. It stops on unrecognized prompts and after verification. Press **F8** to stop early.
-There is no roaming or combat in this test.
+The bot reads Quest Helper, turns toward the arrow and walks until the displayed distance
+is 3 or less. If the helper is missing, it checks the journal for a unique starred quest or
+a lone Quest Finder card and can enable the helper. A visible objective takes priority,
+including a tracked side quest. Movement stops if the objective changes, the arrow disappears,
+progress stalls or two minutes pass. Press **F8** to stop early. Dialogue and combat are manual.
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 For the side-by-side form the bot checks a remembered username against

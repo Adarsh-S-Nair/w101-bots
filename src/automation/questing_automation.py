@@ -1,6 +1,5 @@
-"""A bounded first quest test. No generic conversation, travel or combat loop."""
+"""Follow the current Quest Helper objective using short, guarded steering inputs."""
 import cv2
-import numpy as np
 
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
@@ -12,7 +11,7 @@ from src.utils.logger import logger
 
 
 class QuestGame(NavigationGame):
-    allowed_keys = ("q", "x", "w", " ")
+    allowed_keys = ("q", "a", "d", "w")
 
     def tap(self, key):
         self.hold(key, .065)
@@ -50,124 +49,119 @@ def _world(frame):
             spellbook_scale(frame[1190:, 3160:]) is not None and not read.journal_open(frame))
 
 
-def _tracking(game, *, require_main=False):
+def _start(game):
     frame = game.frame()
-    if not _world(frame):
-        raise RuntimeError("Quest world unavailable")
+    if read.journal_open(frame):
+        game.tap("q")
+        frame = game.frame()
+    # Leave a visible objective alone. Don't toggle the helper just because
+    # OCR failed or the arrow was briefly covered.
+    for attempt in range(3):
+        if attempt:
+            game.wait(.25)
+            frame = game.frame()
+        if not _world(frame):
+            raise RuntimeError("Quest world unavailable")
+        if cv2.countNonZero(read.caption(frame)) > 150 or read.heading(frame) is not None:
+            return frame
+
     logger.info("Quest journal check")
     game.tap("q")
     page = game.frame()
     card = read.journal(page)
-    if not card or (require_main and card.kind != "main"):
+    if not card:
         if read.journal_open(page):
             game.tap("q")
         raise RuntimeError("Quest card unverified")
-    if not read.tracker(frame) and not read.tracker(page):
-        # Toggling with a visible arrow would turn it off. Check again after
-        # closing the book, since the HUD can take time to load on arrival.
-        game.tap("q")
-        frame = game.frame()
-        if not _world(frame):
-            raise RuntimeError("Quest world unavailable")
-        if not read.tracker(frame):
-            logger.info("Quest helper enable")
-            game.enable()
-        if not _world(game.frame()):
-            raise RuntimeError("Quest world unavailable")
-        game.tap("q")
-        current = read.journal(game.frame())
-        if not current or (current.kind, current.x, current.y) != (card.kind, card.x, card.y):
-            raise RuntimeError("Quest card unverified")
-        card = current
     if not card.tracked:
         game.select(card)
     if read.journal(game.frame()) != read.Card(card.kind, card.x, card.y, True):
         raise RuntimeError("Quest tracking unverified")
     game.tap("q")
     frame = game.frame()
-    if not _world(frame) or not read.tracker(frame):
-        raise RuntimeError("Quest tracking unverified")
-    return card.kind
-
-
-def _approach(game):
-    logger.info("Quest approaching Ambrose")
-    for step in range(11):
+    if not _world(frame):
+        raise RuntimeError("Quest world unavailable")
+    if cv2.countNonZero(read.caption(frame)) <= 150 and read.heading(frame) is None:
+        logger.info("Quest helper enable")
+        game.enable()
         frame = game.frame()
-        if not _world(frame) or not read.ambrose_target(frame):
-            raise RuntimeError("Quest destination unverified")
-        if read.prompt(frame):
-            fresh = game.frame()
-            if not _world(fresh) or not read.prompt(fresh) or not read.ambrose_target(fresh):
-                break
-            game.tap("x")
-            return
-        fresh = game.frame()
-        if (step == 10 or not _world(fresh) or not read.facing_forward(fresh)
-                or not read.chamber(fresh) or not read.ambrose_target(fresh)):
-            break
-        game.hold("w", .19)
-        game.wait(.24)
-    raise RuntimeError("Quest prompt unverified")
+    return frame
 
 
-def _conversation(game):
-    logger.info("Quest speaking to Ambrose")
-    story = False
-    previous = None
-    for _ in range(20):
-        frame = game.frame()
-        page = read.dialogue(frame)
-        if not page:
-            if previous is not None and _world(frame) and read.tracker(frame) and not read.ambrose_target(frame):
-                return
-            game.wait(.6)
-            continue
-        action, intro = page
-        story |= intro
-        if action == "accept" and not story:
-            raise RuntimeError("Quest offer unverified")
-        # Do not repeat a Space press on a delayed or unchanged page.
-        signature = read.dialogue_ink(frame)
-        if previous is not None and np.count_nonzero(cv2.absdiff(previous, signature)) < 600:
-            game.wait(.5)
-            continue
-        fresh = game.frame()
-        if (np.count_nonzero(cv2.absdiff(signature, read.dialogue_ink(fresh))) > 2000
-                or read.dialogue(fresh) != page):
-            game.wait(.3)
-            continue
-        previous = signature
-        game.tap(" ")
-        if action == "accept":
-            return
-    raise RuntimeError("Quest dialogue unverified")
-
-
-def first_quest(game):
+def follow_quest(game):
     if game.area[2:] != (3440, 1440):
         raise RuntimeError("Quest resolution unsupported")
-    if _tracking(game) == "finder":
-        _approach(game)
-        _conversation(game)
-        logger.info("Quest confirming story")
-        for _ in range(40):
-            game.wait(.5)
-            frame = game.frame()
-            if _world(frame) and read.tracker(frame) and not read.ambrose_target(frame):
-                break
+    frame = _start(game)
+    if not _world(frame):
+        raise RuntimeError("Quest world unavailable")
+    caption = read.caption(frame)
+    objective = read.objective(caption)
+    if not objective:
+        raise RuntimeError("Quest objective unreadable")
+
+    logger.info("Quest following arrow")
+    deadline = game.clock() + 120
+    last_distance = None
+    turns = stalled = missing = near = 0
+    while game.clock() < deadline:
+        frame = game.frame()
+        if not _world(frame):
+            raise RuntimeError("Quest world unavailable")
+        current = read.caption(frame)
+        # The caption is stationary. Only run OCR again if the lettering changes.
+        if cv2.countNonZero(cv2.absdiff(caption, current)) > .1 * cv2.countNonZero(caption):
+            text = read.objective(current)
+            if not text:
+                raise RuntimeError("Quest objective unreadable")
+            if text != objective:
+                raise RuntimeError("Quest objective changed")
+            caption = current
+        angle = read.heading(frame)
+        if angle is None:
+            missing += 1
+            if missing >= 4:
+                raise RuntimeError("Quest arrow lost")
+            game.wait(.2)
+            continue
+        missing = 0
+        distance = read.distance(frame)
+        if game.clock() >= deadline:
+            break
+        if distance is not None and distance <= 3:
+            near += 1
+            if near == 2:
+                logger.info("Quest destination reached")
+                return
+            game.wait(.15)
+            continue
+        near = 0
+        if abs(angle) > 10:
+            turns += 1
+            if turns > 6:
+                raise RuntimeError("Quest stalled")
+            game.hold("d" if angle > 0 else "a", min(.55, .85*abs(angle)/150))
         else:
-            raise RuntimeError("Quest tracking unverified")
-        _tracking(game, require_main=True)
-    logger.info("Quest main verified")
+            turns = 0
+            if distance is None or (last_distance is not None and distance >= last_distance):
+                stalled += 1
+                if stalled >= 4:
+                    raise RuntimeError("Quest stalled")
+            else:
+                stalled = 0
+            if distance is not None:
+                last_distance = distance
+            # Short steps near the target or if the digits are unclear.
+            game.hold("w", .15 if distance is None else min(.65, .035*distance))
+        game.wait(.12)
+    raise RuntimeError("Quest time limit")
 
 
 class QuestingAutomation(AutomationBase):
     def execute(self):
         try:
-            first_quest(QuestGame())
+            follow_quest(QuestGame())
         except OcrUnavailable:
             return ActionResult.failure_result("Quest OCR unavailable")
         except RuntimeError as exc:
             return ActionResult.failure_result(str(exc))
-        return ActionResult.success_result("Main quest tracking verified")
+        return ActionResult.success_result("Quest destination reached")

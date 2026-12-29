@@ -176,7 +176,7 @@ class BotTile(QPushButton):
             "unknown": ("Status unavailable", "warning", "Check Wizard101"),
         }[state]
         self.status.setStyleSheet("color: " + self.colors[tone])
-        self.display("First quest · Merle Ambrose", hint, title)
+        self.display("Follow quest arrow", hint, title)
 
     def show_pet(self, pets):
         count = len(pets.builds)
