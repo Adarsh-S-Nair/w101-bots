@@ -397,6 +397,24 @@ class SnackTests(unittest.TestCase):
             self.assertIsNone(read_reveal(frame, panel, LUCKY))
             read.assert_not_called()
 
+    def test_reveal_retries_nikki_at_double_size_but_requires_exact_title(self):
+        from src.utils.pet_snacks import read_reveal
+        baby = replace(LUCKY, name="Happy Nikki", age="Baby", talents=(), pool=())
+        frame = np.zeros((1040, 1120, 3), np.uint8)
+        frame[733:776, 410:830] = (0, 0, 80)
+        frame[824:865, 410:830] = (60, 30, 0)
+        panel = Panel(frame, 0, 0, 1)
+        misread = "HAPPY NIKKI! HAS LEVELED UP TO TEEN!"
+        with patch("src.utils.pet_snacks._text") as title, \
+                patch("src.utils.pet_snacks._lines", return_value=["FIRE- DEALER"]) as read:
+            title.side_effect = [misread, "HAPPY NIKKI HAS LEVELED UP TO TEEN!"]
+            self.assertEqual(read_reveal(frame, panel, baby), "Teen · Fire-Dealer")
+            self.assertEqual([call.args[0].shape for call in title.call_args_list], [(43, 800), (86, 1600)])
+            for retry in (misread, "HAPPY NICK HAS LEVELED UP TO TEEN!", "HAPPY NIKKI HAS LEVELED UP TO ADULT!"):
+                title.side_effect = [misread, retry]
+                self.assertIsNone(read_reveal(frame, panel, baby))
+            read.assert_called_once()
+
     def test_ancient_socket_unlock_reads_only_the_shifted_combat_talent(self):
         from src.utils.pet_snacks import read_reveal
         from tests.offline.test_pet_strategy import LEXIE

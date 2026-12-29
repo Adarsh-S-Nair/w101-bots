@@ -213,10 +213,16 @@ def read_reveal(frame, panel, pet):
     if (cv.inRange(red, (0, 0, 42), (35, 40, 160)).mean() < 100 or
             cv.inRange(blue, (35, 12, 0), (125, 80, 30)).mean() < 100):
         return None
-    title = _text(cv.inRange(field(150, 184, 800, 43), (0,)*3, (68,)*3))
-    # The same apostrophe in Lil' can read as a double quote at tray scale.
-    title = " ".join(title.replace("’", "'").replace('"', "'").split()).rstrip("!")
-    if title.casefold() != f"{pet.name} has leveled up to {age}".casefold():
+
+    def matches_title(mask):
+        # The same apostrophe in Lil' can read as a double quote at tray scale.
+        title = _text(mask).replace("’", "'").replace('"', "'")
+        return " ".join(title.split()).rstrip("!").casefold() == f"{pet.name} has leveled up to {age}".casefold()
+
+    # At tray scale OCR can append a stray ! to names ending in I (NIKKI!).
+    # Retry at double size, still requiring the full name and next age.
+    title = cv.inRange(field(150, 184, 800, 43), (0,)*3, (68,)*3)
+    if not matches_title(title) and not matches_title(cv.resize(title, None, fx=2, fy=2, interpolation=cv.INTER_CUBIC)):
         return None
     try:
         talent = _talent(_lines([cv.inRange(red, (0, 190, 214), (85, 255, 255))])[0])
