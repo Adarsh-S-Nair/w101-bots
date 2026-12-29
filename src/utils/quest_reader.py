@@ -83,11 +83,80 @@ def journal(frame):
     return None
 
 
+def _paper(patch):
+    paper = cv2.inRange(patch, (50, 100, 140), (215, 242, 255))
+    return cv2.countNonZero(paper) > .68 * paper.size
+
+
+def prompt_open(frame):
+    """The small interaction scroll lifts the entire Quest Helper by 251 px."""
+    return (_paper(frame[1140:1175, 1400:1980]) and _paper(frame[1195:1290, 1495:2010])
+            and not _paper(frame[1195:1290, 2100:2380]))
+
+
+def _black(patch):
+    return cv2.inRange(patch, (0,)*3, (70,)*3)
+
+
+def talk_target(frame, objective):
+    if not prompt_open(frame) or not objective.startswith("talkto"):
+        return None
+    name = _read(_black(frame[1140:1175, 1400:1980]))
+    if len(name) < 3 or not re.match("talkto" + name + r"(?:in|at|on|$)", objective):
+        return None
+    if (_read(_black(frame[1211:1266, 1825:2003])) == "totalk" and
+            _read(_black(frame[1215:1246, 1650:1685])) == "x"):
+        return name
+
+
+def dialogue_open(frame):
+    """Full conversation scroll, distinct from the small Press X prompt."""
+    return (_paper(frame[1117:1175, 1280:2300]) and
+            _paper(frame[1199:1368, 1314:2397]) and _paper(frame[1195:1290, 2100:2380]))
+
+
+def _dialogue_buttons(frame):
+    # The forward button may move when Back is also present.
+    strip = frame[1385:1434, 1280:2410]
+    red = cv2.inRange(strip, (0, 0, 70), (100, 70, 215))
+    for x, _, w, h, area in cv2.connectedComponentsWithStats(red)[2][1:]:
+        if 180 <= w <= 260 and h >= 32 and area >= 2500:
+            yield _yellow(strip[:, x:x+w])
+
+
+def dialogue_ink(frame):
+    # Ignore the animated portrait and scene. Only the printed page and
+    # action label should change between Space presses.
+    if not dialogue_open(frame):
+        return None
+    body = _black(frame[1199:1368, 1314:2397])
+    if cv2.countNonZero(body) < 100:
+        return None
+    buttons = list(_dialogue_buttons(frame))
+    if not buttons:
+        return None
+    return np.concatenate([_black(frame[1117:1175, 1280:2300]).ravel(),
+                           body.ravel(), *(b.ravel() for b in buttons)])
+
+
+def dialogue_action(frame, speaker=None):
+    if not dialogue_open(frame):
+        return None
+    name = _read(_black(frame[1117:1175, 1280:2300]))
+    if len(name) < 3 or (speaker and name != speaker):
+        return None
+    actions = [_read(button) for button in _dialogue_buttons(frame)]
+    forward = [a for a in actions if a not in ("back", "previous")]
+    if len(forward) == 1 and forward[0] in ("more", "next", "continue", "done", "finish", "complete", "accept"):
+        return forward[0]
+
+
 def caption(frame):
     """Only the yellow Quest Helper line, above the XP bar."""
     # The carpet and other scenery can also be gold. Keep the centered line
     # of bright lettering and discard disconnected patches outside the words.
-    ink = cv2.inRange(frame[1312:1349, 1080:2360], (0, 225, 225), (50, 255, 255))
+    offset = 251 if prompt_open(frame) else 0
+    ink = cv2.inRange(frame[1312-offset:1349-offset, 1080:2360], (0, 225, 225), (50, 255, 255))
     grouped = cv2.dilate(ink, np.ones((5, 31), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
     for i, (x, y, w, h, _) in enumerate(stats[1:], 1):
@@ -111,7 +180,9 @@ def objective(mask):
 
 def heading(frame):
     """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
-    patch = frame[1140:1310, 1560:1880]
+    raised = prompt_open(frame)
+    offset = 251 if raised else 0
+    patch = frame[1140-offset:1310-offset, 1560:1880]
     angle = _outline(_yellow(patch))
     if angle is not None:
         return angle
@@ -120,7 +191,15 @@ def heading(frame):
     gradient = cv2.morphologyEx(patch, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     faded = cv2.inRange(patch, (0, 98, 126), (155, 255, 255))
     faded[gradient.max(axis=2) >= 30] = 0
-    return _outline(faded)
+    angle = _outline(faded)
+    if angle is None and raised:
+        # At interaction range the robe shows through the arrow. The two
+        # horizontal shadow edges under its wings still identify straight ahead.
+        green = frame[951:967, :, 1].astype(np.int16)
+        if all(np.max(np.median(green[:-4, x:x+24] - green[4:, x:x+24], axis=1)) > 22
+               for x in (1656, 1757)):
+            return 0.
+    return angle
 
 
 def _outline(face):
@@ -160,9 +239,10 @@ def _outline(face):
 
 def distance(frame):
     """Read the fixed black label. Never accept a collapsed 11 as a single 1."""
-    patch = frame[1206:1239, 1665:1775]
+    offset = 251 if prompt_open(frame) else 0
+    patch = frame[1206-offset:1239-offset, 1665:1775]
     # The digits fade along with the arrow. Ignore shadows entering the crop.
-    for ceiling in ((65, 65, 65), (95, 100, 142)):
+    for ceiling in ((65, 65, 65), (95, 100, 142), (95, 95, 95)):
         digits = _digits(cv2.inRange(patch, (0,)*3, ceiling))
         if digits is None:
             continue

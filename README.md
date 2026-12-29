@@ -1146,12 +1146,16 @@ Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs o
 Choose **Start Questing** to follow the objective shown at the bottom of the screen.
 Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.
 
-The bot holds forward and steers with the arrow, pausing for sharp turns and stopping
-when the displayed distance is 3 or less. If the helper is missing, it checks the journal
-for a unique starred quest or a lone Quest Finder card and can enable the helper.
-A visible objective takes priority,
-including a tracked side quest. Movement stops if the objective changes, the arrow disappears,
-progress stalls or two minutes pass. Press **F8** to stop early. Dialogue and combat are manual.
+The bot holds forward and steers with the arrow, pausing for sharp turns. For a matching
+**Talk To** prompt it aims for about 2 meters when facing the NPC, checks the name again,
+then presses **X**. It can also resume from an open conversation. It presses **Space** once
+per recognized dialogue page, including a standard Accept button, and stops when Quest Helper
+returns. Unrecognized choices and combat need manual input. Other destinations stop at 3 meters.
+
+If the helper is missing, the bot checks the journal for a unique starred quest or a lone
+Quest Finder card and can enable the helper. A visible objective takes priority, including a
+tracked side quest. Movement stops if the objective changes, the arrow disappears, progress
+stalls or two minutes pass. Press **F8** to stop early.
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 For the side-by-side form the bot checks a remembered username against

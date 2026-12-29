@@ -13,7 +13,7 @@ from src.utils.logger import logger
 
 
 class QuestGame(NavigationGame):
-    allowed_keys = ("q", "a", "d", "w")
+    allowed_keys = ("q", "a", "d", "w", "x", " ")
 
     def tap(self, key):
         self.hold(key, .065)
@@ -47,12 +47,14 @@ class QuestGame(NavigationGame):
 
 
 def _world(frame):
-    return (frame.shape[:2] == (1440, 3440) and
+    return (frame.shape[:2] in ((1440, 3439), (1440, 3440)) and
             spellbook_scale(frame[1190:, 3160:]) is not None and not read.journal_open(frame))
 
 
 def _start(game):
     frame = game.frame()
+    if read.dialogue_open(frame):
+        return frame
     if read.journal_open(frame):
         game.tap("q")
         frame = game.frame()
@@ -114,7 +116,7 @@ def _walk(game, caption, distance, deadline):
             frame = game.frame()
             if not _world(frame):
                 raise RuntimeError("Quest world unavailable")
-            if not read.same_caption(caption, read.caption(frame)):
+            if read.prompt_open(frame) or not read.same_caption(caption, read.caption(frame)):
                 break
             angle = read.heading(frame)
             if angle is None or abs(angle) > 35:
@@ -140,10 +142,78 @@ def _walk(game, caption, distance, deadline):
                 last_steer = game.clock()
 
 
+def _same_page(previous, current):
+    return (previous is not None and current is not None and previous.shape == current.shape and
+            cv2.countNonZero(cv2.absdiff(previous, current)) < 120)
+
+
+def _conversation(game, speaker=None):
+    """Advance each confirmed page once, including an already-open conversation."""
+    logger.info("Quest reading dialogue")
+    previous = None
+    returned = 0
+    deadline = game.clock() + 8
+    pages = 0
+    while game.clock() < deadline:
+        frame = game.frame()
+        if not read.dialogue_open(frame):
+            if previous is not None and _world(frame) and cv2.countNonZero(read.caption(frame)) > 150:
+                returned += 1
+                if returned >= 3:
+                    logger.info("Quest dialogue complete")
+                    return
+            else:
+                returned = 0
+            game.wait(.2)
+            continue
+        returned = 0
+        ink = read.dialogue_ink(frame)
+        if ink is None or _same_page(previous, ink):
+            game.wait(.2)
+            continue
+        if not read.dialogue_action(frame, speaker if previous is None else None):
+            game.wait(.2)
+            continue
+        # A page transition or delayed game response must not consume another
+        # Space. Compare the text and button again after recognition.
+        if not _same_page(ink, read.dialogue_ink(game.frame())):
+            game.wait(.15)
+            continue
+        if pages >= 60:
+            break
+        game.tap(" ")
+        previous = ink
+        pages += 1
+        deadline = game.clock() + 8
+    raise RuntimeError("Quest dialogue unverified")
+
+
+def _talk(game, frame, objective):
+    speaker = read.talk_target(frame, objective)
+    if not speaker:
+        raise RuntimeError("Quest talk unverified")
+    distance = read.distance(frame)
+    angle = read.heading(frame)
+    # Already in interaction range. Take just one final approach when facing
+    # the target. The arrow can vanish completely at the wizard's feet.
+    if distance is not None and 2 < distance <= 6 and angle is not None and abs(angle) <= 20:
+        game.hold("w", .09 * (distance-2))
+        game.wait(.2)
+    fresh = game.frame()
+    if (not _world(fresh) or read.objective(read.caption(fresh)) != objective or
+            read.talk_target(fresh, objective) != speaker):
+        raise RuntimeError("Quest talk unverified")
+    logger.info("Quest starting dialogue")
+    game.tap("x")
+    _conversation(game, speaker)
+
+
 def follow_quest(game):
-    if game.area[2:] != (3440, 1440):
+    if game.area[2:] not in ((3439, 1440), (3440, 1440)):
         raise RuntimeError("Quest resolution unsupported")
     frame = _start(game)
+    if read.dialogue_open(frame):
+        return _conversation(game)
     if not _world(frame):
         raise RuntimeError("Quest world unavailable")
     caption = read.caption(frame)
@@ -172,6 +242,8 @@ def follow_quest(game):
                 continue
             caption = current
         changed = 0
+        if objective.startswith("talkto") and read.prompt_open(frame):
+            return _talk(game, frame, objective)
         angle = read.heading(frame)
         if angle is None:
             missing += 1

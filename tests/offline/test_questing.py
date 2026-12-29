@@ -196,6 +196,106 @@ class FakeGame:
         self.tracked = True
 
 
+def talk_prompt():
+    image = screen()
+    image[1138:1302, 1400:2050] = (115, 170, 205)
+    for text, origin in (("Zeke", (1410, 1168)), ("X", (1655, 1240)), ("to Talk", (1845, 1250))):
+        cv2.putText(image, text, origin, 0, .8, (0, 0, 0), 2)
+    cv2.putText(image, "Talk To Zeke", (1610, 1086), 0, .85, GOLD, 2)
+    image[950:959, 1656:1781] = (45, 160, 175)
+    image[959:985, 1656:1781] = (45, 125, 150)
+    cv2.putText(image, "4", (1710, 979), 0, .85, (30, 60, 85), 2)
+    return image
+
+
+def dialogue(text):
+    image = screen()
+    image[1110:1375, 1280:2400] = (115, 170, 205)
+    image[1385:1434, 2128:2355] = (35, 24, 130)
+    cv2.putText(image, "Zeke", (1300, 1160), 0, 1, (0, 0, 0), 3)
+    cv2.putText(image, text, (1340, 1250), 0, 1, (0, 0, 0), 3)
+    cv2.putText(image, "More", (2180, 1420), 0, 1, GOLD, 3)
+    return image
+
+
+class ConversationTests(unittest.TestCase):
+    def setUp(self):
+        from src.automation import questing_automation
+        self.quest = questing_automation
+
+    def test_prompt_raises_text_arrow_and_distance_together(self):
+        frame = talk_prompt()
+        self.assertTrue(read.prompt_open(frame))
+        self.assertFalse(read.dialogue_open(frame))
+        self.assertGreater(cv2.countNonZero(read.caption(frame)), 150)
+        self.assertEqual(read.heading(frame), 0)
+        with patch.object(read, "recognize", side_effect=["4", "Zeke", "to Talk", "X", "Zeke"]):
+            self.assertEqual(read.distance(frame), 4)
+            self.assertEqual(read.talk_target(frame, "talktozekeinthecommons"), "zeke")
+            self.assertIsNone(read.talk_target(frame, "talktosybil"))
+
+    def test_recognized_button_and_speaker_required(self):
+        frame = dialogue("First page")
+        self.assertFalse(read.prompt_open(frame))
+        self.assertTrue(read.dialogue_open(frame))
+        with patch.object(read, "recognize", side_effect=["Zeke", "More", "Zeke", "Zeke", "Buy"]):
+            self.assertEqual(read.dialogue_action(frame, "zeke"), "more")
+            self.assertIsNone(read.dialogue_action(frame, "sybil"))
+            self.assertIsNone(read.dialogue_action(frame))
+
+    def test_back_and_more_allowed_but_multiple_choices_pause(self):
+        frame = dialogue("First page")
+        frame[1385:1434, 1530:1757] = frame[1385:1434, 2128:2355]
+        with patch.object(read, "recognize", side_effect=["Zeke", "Back", "More", "Zeke", "Yes", "No"]):
+            self.assertEqual(read.dialogue_action(frame), "more")
+            self.assertIsNone(read.dialogue_action(frame))
+
+    def test_close_approach_talk_and_advance_once_per_distinct_page(self):
+        game = FakeGame()
+        prompt, first, second = talk_prompt(), dialogue("First page"), dialogue("Second page")
+        prompt[:, 3160:] = game.world[:, 3160:]
+        world = game.frame()
+        frames = [prompt]*3 + [first]*4 + [second]*2 + [world]*3
+        with patch.object(game, "frame", side_effect=frames), \
+                patch.object(read, "objective", return_value="talktozeke"), \
+                patch.object(read, "talk_target", return_value="zeke"), \
+                patch.object(read, "distance", return_value=4), \
+                patch.object(read, "dialogue_action", return_value="more"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["w", "x", " ", " "])
+
+    def test_prompt_lost_after_approach_never_presses_x(self):
+        game = FakeGame()
+        with patch.object(read, "talk_target", side_effect=["zeke", None]), \
+                patch.object(read, "objective", return_value="talktozeke"), \
+                patch.object(read, "distance", return_value=4), \
+                self.assertRaisesRegex(RuntimeError, "talk unverified"):
+            self.quest._talk(game, talk_prompt(), "talktozeke")
+        self.assertEqual(game.keys, ["w"])
+
+    def test_resume_open_dialogue_and_stop_on_unchanged_page(self):
+        game = FakeGame()
+        with patch.object(game, "frame", return_value=dialogue("Already open")), \
+                patch.object(read, "dialogue_action", return_value="more"), \
+                self.assertRaisesRegex(RuntimeError, "dialogue unverified"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, [" "])
+
+    def test_do_not_advance_a_choice_or_a_page_that_changed_during_ocr(self):
+        game = FakeGame()
+        first, second = dialogue("First page"), dialogue("Second page")
+        with patch.object(game, "frame", side_effect=lambda: first if not game.now else second), \
+                patch.object(read, "dialogue_action", return_value=None), \
+                self.assertRaisesRegex(RuntimeError, "dialogue unverified"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, [])
+        with patch.object(game, "frame", side_effect=[first, first, second] + [second]*50), \
+                patch.object(read, "dialogue_action", side_effect=["more"] + [None]*50), \
+                self.assertRaisesRegex(RuntimeError, "dialogue unverified"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, [])
+
+
 class QuestRunTests(unittest.TestCase):
     def setUp(self):
         from src.automation import questing_automation as quest
