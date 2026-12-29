@@ -103,16 +103,22 @@ class Gear:
         tmp.replace(folder / "energy-gear.json")
 
 
+def sampled_xp(samples, runs):
+    """Project cumulative XP from verified feeds, rounding down only once."""
+    return runs * sum(samples) // len(samples)
+
+
 def training_rounds(stage, end, progress, total, first, samples=()):
     """Yield the age, energy and XP for each round, carrying excess XP forward."""
     count, start = 0, SNACKS.index(first)
-    earned = sum(samples)
+    earned = 0
     for age in range(stage, end):
         required = total if age == stage else STAGE_XP[age]
         while progress < required:
             if samples:
-                # Round cumulative XP, keeping fractional gains between rounds.
-                gain = (count + 1) * earned // len(samples) - count * earned // len(samples)
+                cumulative = sampled_xp(samples, count + 1)
+                gain = cumulative - earned
+                earned = cumulative
             else:
                 gain = SNACKS[(start + count) % len(SNACKS)]
             yield age, 2 * (age + 1), gain

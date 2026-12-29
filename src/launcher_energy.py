@@ -4,7 +4,7 @@ import time
 
 from PySide6.QtCore import QObject, Signal
 
-from src.energy import Energy, Gear
+from src.energy import Energy, Gear, sampled_xp
 from src.pet_builds import pet_energy
 from src.training_forecast import milestones, recent_gains
 from src.utils.character_stats import Balances
@@ -114,9 +114,14 @@ class EnergyMonitor(QObject):
             projected["live"] = False
         elif projected["pet"] and not warning:
             projected["pet"]["reminder"] = training_reminder(forecast, projected["current"], now)
-            if reading and "spendable" in forecast and self.enabled:
+            if "spendable" in forecast and self.enabled:
                 samples = recent_gains(self.path.parent, pet) if self.path else ()
-                projected["pet"]["milestones"] = milestones(forecast, reading, pet, now, samples)
+                plan = projected["pet"]
+                if samples:
+                    # Match the Guide's XP estimate without changing the approved runs or energy.
+                    plan["gainNow"] = sampled_xp(samples, plan["runsNow"])
+                if reading:
+                    plan["milestones"] = milestones(forecast, reading, pet, now, samples)
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
 

@@ -19,6 +19,33 @@ GARDEN = PlantReading(100000, stage="Mature", progress=2, needs=("None currently
 
 
 class ForecastTests(unittest.TestCase):
+    @patch("src.launcher_energy.time.time", return_value=100000)
+    def test_xp_preview_and_next_age_use_same_feed_history_without_repricing_runs(self, clock):
+        from src.energy import Gear
+        from src.launcher_energy import EnergyMonitor
+
+        pet = SimpleNamespace(name="Happy Nikki", body="Enchanted Armament", age="Adult", xp=33, xp_max=525)
+        monitor = EnergyMonitor()
+        monitor.gear = Gear(regular=218)
+        monitor.pet, monitor.target = pet, "Epic"
+        monitor.due, monitor.garden_action, monitor.reading = next_visit(GARDEN), "care", GARDEN
+        with TemporaryDirectory() as directory:
+            monitor.path = Path(directory) / "energy.json"
+            monitor.state = Energy(rate=600).observe(66, clock.return_value)
+            fallback = monitor.snapshot()["pet"]
+            self.assertEqual(fallback["gainNow"], 490)
+            self.assertEqual(fallback["milestones"]["Ancient"]["runs"], 12)
+
+            save_gains(monitor.path.parent, pet, [41, 50, 41, 50, 45, 41, 50])
+            for energy, runs, gain in ((66, 11, 499), (60, 10, 454), (0, 0, 0)):
+                monitor.state = Energy(rate=600).observe(energy, clock.return_value)
+                plan = monitor.snapshot()["pet"]
+                eta = plan["milestones"]["Ancient"]
+                self.assertEqual((plan["runsNow"], plan["gainNow"]), (runs, gain))
+                self.assertEqual(plan["runCosts"], fallback["runCosts"][:runs])
+                self.assertEqual((eta["runs"], eta["energy"]), (11, 66))
+                self.assertEqual(plan["xp"] + gain >= plan["total"], eta["at"] == clock.return_value)
+
     def test_current_epic_bar_with_partial_tick_and_care(self):
         now = 106600
         state = Energy(rate=600, cap=218, value=2, anchor=104800, seen=104916)
