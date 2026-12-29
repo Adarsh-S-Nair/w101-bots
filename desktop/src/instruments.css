@@ -403,7 +403,7 @@
 .wallet .currency,
 .playQueue,
 .routeLine,
-.runAll {
+.homeLaunch {
   display: flex;
   align-items: center;
 }
@@ -445,43 +445,12 @@
   gap: clamp(6px, 3vw, 14px);
 }
 .vista {
-  position: relative;
-  isolation: isolate;
+  justify-content: space-between;
+  gap: 8px;
   display: flex;
   align-items: center;
   min-height: 102px;
   flex: none;
-}
-.skyline {
-  position: absolute;
-  height: 100%;
-  width: min(76%, 316px);
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
-  z-index: -1;
-  mask-image: radial-gradient(ellipse 43% 78% at 60% 52%, black 51%, transparent 93%);
-}
-.light .skyline {
-  --twilight: #e79975;
-  --hills: #a75b75;
-  opacity: 0.87;
-}
-.skyStar {
-  animation: starPulse 3s infinite alternate ease-in-out;
-}
-@keyframes starPulse {
-  from {
-    opacity: 0.32;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .skyStar {
-    animation: none;
-  }
 }
 .vista .energyDial {
   line-height: 1.2;
@@ -527,36 +496,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 14px;
-}
-.queueHeader .playBots {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--accent);
-  font-size: 13px;
-  font-weight: 800;
-  padding: 4px 10px;
-  border: 1px solid #d49b4d85;
-  border-radius: 18px;
-  background: #eeae4814;
-}
-.queueHeader .playBots:hover {
-  background: #eeae4829;
-}
-.playBots + .nextToggle {
-  min-height: 28px;
-  justify-content: center;
-}
-.queueHeader:has(.playBots) + .routeLine {
-  margin-top: 4px;
-}
-.phone .playBots {
-  min-height: 36px;
-}
-@media (max-width: 349px) {
-  .phone .playBots + .nextToggle .upNextLabel {
-    display: none;
-  }
 }
 .playQueue .nextToggle {
   flex-direction: column;
@@ -721,7 +660,12 @@
 .routeLine svg {
   color: var(--accent);
 }
-.runAll {
+.homeLaunch.startGame {
+  --launch-fill: linear-gradient(#526cca, #354498 56%, #222456);
+  text-shadow: 0 1px 1px #100d42;
+}
+.homeLaunch {
+  min-width: 140px;
   justify-content: center;
   gap: 7px;
   white-space: nowrap;
@@ -734,7 +678,7 @@
   border: 2px solid transparent;
   border-radius: 23px;
   background:
-    linear-gradient(#be364a, #96152e 56%, #660b22) padding-box,
+    var(--launch-fill, linear-gradient(#be364a, #96152e 56%, #660b22)) padding-box,
     linear-gradient(165deg, #fff5a6, #ffca57 30%, #a55b14 54%, #ffe481 80%, #bc7c2f) border-box;
   box-shadow:
     inset 0 0 0 1px #510d1b,
@@ -744,14 +688,14 @@
     transform 0.2s var(--spring),
     filter 0.2s;
 }
-.runAll:enabled:hover {
+.homeLaunch:enabled:hover {
   filter: brightness(1.17);
   transform: translateY(-1px);
 }
-.runAll:enabled:active {
+.homeLaunch:enabled:active {
   transform: scale(0.96);
 }
-.runAll:disabled {
+.homeLaunch:disabled {
   filter: grayscale(1);
   opacity: 0.53;
 }
@@ -765,22 +709,15 @@
   border-color: var(--edge);
   padding: 11px 0;
 }
-.phone .runAll {
+.phone .homeLaunch {
+  min-width: 136px;
   height: 44px;
   padding: 0 15px;
 }
 .phone .vista {
   min-height: 118px;
 }
-.phone .skyline {
-  width: 78%;
-}
 @media (max-width: 430px) {
-  .phone .skyline {
-    width: 74%;
-    height: auto;
-    bottom: 7px;
-  }
   .phone .energyTrack {
     width: 98px;
   }
@@ -788,8 +725,17 @@
     font-size: 11px;
     gap: 1px;
   }
-  .phone .runAll {
+  .phone .homeLaunch {
+    min-width: 130px;
     padding: 0 12px;
+  }
+}
+@media (max-width: 375px) {
+  .phone .homeLaunch {
+    min-width: 116px;
+    font-size: 13px;
+    padding: 0 10px;
+    gap: 4px;
   }
 }
 @media (max-width: 364px) {
@@ -803,12 +749,18 @@
   .phone .wallet .currency strong {
     font-size: 12px;
   }
-  .phone .runAll {
-    font-size: 13px;
-    padding: 0 10px;
-    gap: 4px;
-  }
   .phone .vista {
     min-height: 101px;
+  }
+}
+@media (max-width: 349px) {
+  .phone .vista .orbFrame {
+    width: 62px;
+  }
+  .phone .vista .smallOrb {
+    --size: 46px;
+  }
+  .phone .energyTrack {
+    width: 88px;
   }
 }
