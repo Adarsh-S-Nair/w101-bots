@@ -1,4 +1,5 @@
 """Offline quest-page recognition and bounded input tests. No game required."""
+from contextlib import contextmanager
 import math
 from pathlib import Path
 import unittest
@@ -88,6 +89,29 @@ class QuestVisionTests(unittest.TestCase):
         with patch.object(read, "recognize", return_value="1"):
             self.assertIsNone(read.distance(hud(screen(), 0, 11)))
 
+    def test_carpet_does_not_change_objective(self):
+        frame = screen()
+        cv2.putText(frame, "Talk To Zeke", (1610, 1337), 0, .85, GOLD, 2)
+        clean = read.caption(frame)
+        self.assertGreater(cv2.countNonZero(clean), 150)
+        cv2.putText(frame, "kr", (1170, 1337), 0, .85, GOLD, 2)
+        self.assertTrue(read.same_caption(clean, read.caption(frame)))
+        frame[1312:1349] = 0
+        cv2.putText(frame, "Talk To Sybil", (1610, 1337), 0, .85, GOLD, 2)
+        self.assertFalse(read.same_caption(clean, read.caption(frame)))
+
+    def test_translucent_arrow_on_gold_trim(self):
+        frame = screen()
+        frame[1140:1310, 1560:1880] = (30, 37, 102)
+        cv2.line(frame, (1560, 1180), (1879, 1320), (40, 170, 195), 20)
+        arrow = [(1646, 1210), (1684, 1210), (1662, 1289), (1780, 1287),
+                 (1752, 1209), (1790, 1208), (1716, 1179)]
+        cv2.fillPoly(frame, [np.array(arrow, np.int32)], (39, 138, 199))
+        cv2.putText(frame, "6", (1710, 1231), 0, .85, (20, 73, 105), 2)
+        self.assertAlmostEqual(read.heading(frame), -2, delta=2)
+        with patch.object(read, "recognize", return_value="6"):
+            self.assertEqual(read.distance(frame), 6)
+
     def test_activity_without_raw_ocr(self):
         event = parse_event("[W101:ERROR:bot_framework:186] Custom module QuestingAutomation failed: "
                             "Quest arrow lost")
@@ -117,6 +141,8 @@ class FakeGame:
 
     def __init__(self, kind="main", tracked=True, helper=True):
         self.keys = []
+        self.forward = False
+        self.steering = []
         self.open = False
         self.now = 0
         self.kind, self.tracked, self.helper = kind, tracked, helper
@@ -148,7 +174,19 @@ class FakeGame:
         self.helper = not self.helper
         hud(self.world, 0)
 
+    @contextmanager
+    def pressed(self, key):
+        assert key == "w" and not self.forward
+        self.forward = True
+        self.keys.append(key)
+        try:
+            yield
+        finally:
+            self.forward = False
+
     def hold(self, key, seconds):
+        if self.forward:
+            self.steering.append(key)
         assert 0 < seconds <= .65
         self.wait(seconds)
         self.keys.append(key)
@@ -171,10 +209,12 @@ class QuestRunTests(unittest.TestCase):
     def test_steers_to_current_objective_without_opening_book_or_interacting(self):
         game = self.game
         game.kind = "other"
-        self.distance.side_effect = [16, 16, 16, 11, 3, 3]
-        with patch.object(read, "heading", side_effect=[90, -25, 4, -7, 0, 0]):
+        self.distance.side_effect = [16, 6, 3, 3]
+        with patch.object(read, "heading", side_effect=[90, 4, -19, -7, 0, 0, 0, 0, 0]):
             self.quest.follow_quest(game)
-        self.assertEqual(game.keys, ["d", "a", "w", "w"])
+        self.assertEqual(game.keys, ["d", "w", "a"])
+        self.assertEqual(game.steering, ["a"])
+        self.assertFalse(game.forward)
         self.objective.assert_called_once()
 
     def test_open_journal_closed_automatically(self):
@@ -204,13 +244,40 @@ class QuestRunTests(unittest.TestCase):
         self.assertEqual(self.game.keys, [])
 
     def test_changed_objective_stops_before_next_input(self):
-        self.objective.side_effect = ["talktozeke", "talktosybil"]
+        self.objective.side_effect = ["talktozeke", "talktosybil", "talktosybil"]
         self.distance.return_value = 16
         mask = read.caption(self.game.frame())
-        with patch.object(read, "caption", side_effect=[mask, mask, mask, 255-mask]), \
+        with patch.object(read, "caption", side_effect=[mask, mask, mask] + [255-mask]*3), \
                 self.assertRaisesRegex(RuntimeError, "objective changed"):
             self.quest.follow_quest(self.game)
         self.assertEqual(self.game.keys, ["w"])
+
+    def test_one_noisy_read_does_not_fail_or_retarget(self):
+        self.objective.side_effect = ["talktozeke", "krtalktozeke"]
+        mask = read.caption(self.game.frame())
+        with patch.object(read, "caption", side_effect=[mask, mask, 255-mask, mask, mask]):
+            self.quest.follow_quest(self.game)
+        self.assertEqual(self.game.keys, [])
+
+    def test_continuous_walking_steers_both_ways_and_releases_for_sharp_turn(self):
+        caption = read.caption(self.game.frame())
+        self.distance.return_value = 16
+        with patch.object(read, "heading", side_effect=[15, 5, 0, 0, 0, 0, 0, -22, 0, 60]):
+            self.quest._walk(self.game, caption, 20, 120)
+        self.assertEqual(self.game.keys, ["w", "d", "a"])
+        self.assertEqual(self.game.steering, ["d", "a"])
+        self.assertFalse(self.game.forward)
+
+    def test_release_forward_on_input_stop_and_on_arrow_loss(self):
+        caption = read.caption(self.game.frame())
+        with patch.object(self.game, "frame", side_effect=RuntimeError("F8")), \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest._walk(self.game, caption, 20, 120)
+        self.assertFalse(self.game.forward)
+        with patch.object(read, "heading", return_value=None):
+            self.quest._walk(self.game, caption, 20, 120)
+        self.assertFalse(self.game.forward)
+        self.assertEqual(self.game.keys, ["w", "w"])
 
     def test_stalled_or_missing_distance_cannot_walk_forever(self):
         for value in (16, None):

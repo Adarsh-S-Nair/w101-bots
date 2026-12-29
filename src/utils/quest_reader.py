@@ -85,7 +85,23 @@ def journal(frame):
 
 def caption(frame):
     """Only the yellow Quest Helper line, above the XP bar."""
-    return cv2.inRange(frame[1312:1349, 1080:2360], (0, 200, 200), (60, 255, 255))
+    # The carpet and other scenery can also be gold. Keep the centered line
+    # of bright lettering and discard disconnected patches outside the words.
+    ink = cv2.inRange(frame[1312:1349, 1080:2360], (0, 225, 225), (50, 255, 255))
+    grouped = cv2.dilate(ink, np.ones((5, 31), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
+    for i, (x, y, w, h, _) in enumerate(stats[1:], 1):
+        if x <= 640 < x+w and h >= 15:
+            ink[labels != i] = 0
+            return ink
+    return np.zeros_like(ink)
+
+
+def same_caption(reference, current):
+    # Compare the location of the actual letters. An extra fleck of scenery
+    # is not evidence that the objective text moved or disappeared.
+    overlap = cv2.countNonZero(cv2.bitwise_and(reference, current))
+    return overlap >= .91 * max(cv2.countNonZero(reference), cv2.countNonZero(current), 1)
 
 
 def objective(mask):
@@ -95,7 +111,19 @@ def objective(mask):
 
 def heading(frame):
     """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
-    face = _yellow(frame[1140:1310, 1560:1880])
+    patch = frame[1140:1310, 1560:1880]
+    angle = _outline(_yellow(patch))
+    if angle is not None:
+        return angle
+    # Near the target the arrow becomes translucent. Cut the mask at sharp
+    # color transitions so the carpet underneath cannot join its outline.
+    gradient = cv2.morphologyEx(patch, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    faded = cv2.inRange(patch, (0, 98, 126), (155, 255, 255))
+    faded[gradient.max(axis=2) >= 30] = 0
+    return _outline(faded)
+
+
+def _outline(face):
     contours, _ = cv2.findContours(face, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     for contour in contours:
         if not 5500 <= cv2.contourArea(contour) <= 12500:
@@ -132,18 +160,29 @@ def heading(frame):
 
 def distance(frame):
     """Read the fixed black label. Never accept a collapsed 11 as a single 1."""
-    ink = cv2.inRange(frame[1206:1239, 1665:1775], (0,)*3, (65,)*3)
+    patch = frame[1206:1239, 1665:1775]
+    # The digits fade along with the arrow. Ignore shadows entering the crop.
+    for ceiling in ((65, 65, 65), (95, 100, 142)):
+        digits = _digits(cv2.inRange(patch, (0,)*3, ceiling))
+        if digits is None:
+            continue
+        mask, count = digits
+        for mode in (7, 8):
+            text = _read(mask, mode)
+            if text.isdecimal() and len(text) == count:
+                return int(text)
+        break
+    return None
+
+
+def _digits(ink):
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
     digits = [i for i, (x, y, w, h, _) in enumerate(stats[1:], 1)
-              if 16 <= h <= 24 and 4 <= w <= 22 and abs(y+h/2-16) <= 3]
+              if 0 < x and x+w < ink.shape[1] and 16 <= h <= 24 and 4 <= w <= 22 and abs(y+h/2-16) <= 3]
     if not 1 <= len(digits) <= 5:
         return None
     mask = np.isin(labels, digits).astype(np.uint8)*255
     x, y, w, h = cv2.boundingRect(mask)
     if abs(x + w/2 - 55) > 5:
         return None
-    for mode in (7, 8):
-        text = _read(mask[y:y+h, x:x+w], mode)
-        if text.isdecimal() and len(text) == len(digits):
-            return int(text)
-    return None
+    return mask[y:y+h, x:x+w], len(digits)

@@ -1,4 +1,6 @@
-"""Follow the current Quest Helper objective using short, guarded steering inputs."""
+"""Follow the current Quest Helper objective with continuous guarded steering."""
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 
 from src.core.action_result import ActionResult
@@ -88,6 +90,56 @@ def _start(game):
     return frame
 
 
+def _walk(game, caption, distance, deadline):
+    """Keep forward held through gentle bends. Check the HUD while OCR runs."""
+    start = game.clock()
+    # Close in on foot at roughly ten units per second. Leave a little
+    # braking room for the next capture, especially after a slow OCR read.
+    def approach_limit(sampled, remaining):
+        if remaining is None:
+            return sampled + .15
+        return sampled + max(0, remaining-3) * (.08 if remaining <= 6 else .1)
+
+    end = min(deadline, start + 12, approach_limit(start, distance))
+    last_steer = start - 1
+    best = distance
+    progress = start
+    pending = None
+    # Key-up must precede waiting for a slow OCR process on every exit path.
+    with ThreadPoolExecutor(max_workers=1) as pool, game.pressed("w"):
+        while game.clock() < end:
+            game.wait(min(.04, max(0, end-game.clock())))
+            if game.clock() >= end:
+                break
+            frame = game.frame()
+            if not _world(frame):
+                raise RuntimeError("Quest world unavailable")
+            if not read.same_caption(caption, read.caption(frame)):
+                break
+            angle = read.heading(frame)
+            if angle is None or abs(angle) > 35:
+                break
+
+            now = game.clock()
+            if pending is not None and pending.done():
+                remaining = pending.result()
+                pending = None
+                if remaining is not None:
+                    end = min(end, approach_limit(sampled, remaining))
+                    if best is None or remaining < best:
+                        best, progress = remaining, now
+                    elif remaining > best + 3:
+                        break
+            if now >= end or now-progress >= 1.25:
+                break
+            if pending is None and end-now > .24:
+                sampled = now
+                pending = pool.submit(read.distance, frame)
+            if abs(angle) > 8 and now-last_steer >= .25 and end-now > .15:
+                game.hold("d" if angle > 0 else "a", min(.15, .75*abs(angle)/150))
+                last_steer = game.clock()
+
+
 def follow_quest(game):
     if game.area[2:] != (3440, 1440):
         raise RuntimeError("Quest resolution unsupported")
@@ -102,20 +154,24 @@ def follow_quest(game):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
     last_distance = None
-    turns = stalled = missing = near = 0
+    turns = stalled = missing = near = changed = 0
     while game.clock() < deadline:
         frame = game.frame()
         if not _world(frame):
             raise RuntimeError("Quest world unavailable")
         current = read.caption(frame)
-        # The caption is stationary. Only run OCR again if the lettering changes.
-        if cv2.countNonZero(cv2.absdiff(caption, current)) > .1 * cv2.countNonZero(caption):
+        if not read.same_caption(caption, current):
+            # Recheck while stationary. A single bad frame during a turn
+            # must never change the tracked destination or fail the run.
             text = read.objective(current)
-            if not text:
-                raise RuntimeError("Quest objective unreadable")
             if text != objective:
-                raise RuntimeError("Quest objective changed")
+                changed += 1
+                if changed >= 2:
+                    raise RuntimeError("Quest objective changed" if text else "Quest objective unreadable")
+                game.wait(.15)
+                continue
             caption = current
+        changed = 0
         angle = read.heading(frame)
         if angle is None:
             missing += 1
@@ -135,7 +191,7 @@ def follow_quest(game):
             game.wait(.15)
             continue
         near = 0
-        if abs(angle) > 10:
+        if abs(angle) > (10 if distance is None or distance <= 6 else 30):
             turns += 1
             if turns > 6:
                 raise RuntimeError("Quest stalled")
@@ -144,14 +200,13 @@ def follow_quest(game):
             turns = 0
             if distance is None or (last_distance is not None and distance >= last_distance):
                 stalled += 1
-                if stalled >= 4:
+                if stalled >= (4 if distance is None else 2):
                     raise RuntimeError("Quest stalled")
             else:
                 stalled = 0
             if distance is not None:
                 last_distance = distance
-            # Short steps near the target or if the digits are unclear.
-            game.hold("w", .15 if distance is None else min(.65, .035*distance))
+            _walk(game, caption, distance, deadline)
         game.wait(.12)
     raise RuntimeError("Quest time limit")
 

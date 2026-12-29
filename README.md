@@ -1146,9 +1146,10 @@ Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs o
 Choose **Start Questing** to follow the objective shown at the bottom of the screen.
 Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.
 
-The bot reads Quest Helper, turns toward the arrow and walks until the displayed distance
-is 3 or less. If the helper is missing, it checks the journal for a unique starred quest or
-a lone Quest Finder card and can enable the helper. A visible objective takes priority,
+The bot holds forward and steers with the arrow, pausing for sharp turns and stopping
+when the displayed distance is 3 or less. If the helper is missing, it checks the journal
+for a unique starred quest or a lone Quest Finder card and can enable the helper.
+A visible objective takes priority,
 including a tracked side quest. Movement stops if the objective changes, the arrow disappears,
 progress stalls or two minutes pass. Press **F8** to stop early. Dialogue and combat are manual.
 
