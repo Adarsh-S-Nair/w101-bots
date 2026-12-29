@@ -680,6 +680,107 @@ class DesktopTests(unittest.TestCase):
             energy.assert_not_called()
             pets.assert_not_called()
 
+    def test_manual_backpack_visit_updates_both_overviews_without_save_exit(self):
+        from src.companion_controls import Controls
+        from src.launcher_backpack import BackpackMonitor
+        from src.launcher_energy import EnergyMonitor
+        from src.utils.backpack import COUNTER, TITLE
+        from src.utils.game_session import GameSession
+        from tests.offline.test_garden_backpack import book
+
+        w = self.window
+        self.command("select", "Home")
+        folder = w.pets.library.path.parent
+        frame = Mock(width=3440, height=1440, session=GameSession("client", 42),
+                     window=11, area=(0, 0, 3440, 1440))
+        screen = book("90/180")
+
+        def capture(rect):
+            x, y, width, height = rect
+            return screen[y:y+height, x:x+width]
+
+        frame.capture.side_effect = capture
+        with patch("src.utils.backpack._text", return_value="90/180") as ocr, \
+                patch.object(w.energy, "sample", return_value=None), \
+                patch.object(w.pets.library.watch, "sample", return_value=None), \
+                patch("src.companion_controls.readings", return_value=[]), \
+                patch("src.companion_controls.launcher_recent", return_value=None), \
+                patch("src.companion_controls.desktop_blocker", return_value=""):
+            observer, lookup = self.start_observer()
+            lookup.side_effect = lambda: ("focused", frame)
+            monitor = next(r.monitor for r in observer.readers if isinstance(r.monitor, BackpackMonitor))
+            self.wait_for(lambda: w.energy.backpack is not None)
+            self.assertEqual(ocr.call_count, 2)
+            self.assertIsNone(w.energy.last_exit)
+            self.assertFalse((folder / "character.json").exists())
+            saved = self.bridge.snapshot()["home"]["lastExit"]
+            self.assertEqual(saved["backpack"], dict(used=90, capacity=180, status="ok"))
+            self.assertNotIn("gold", saved)
+            self.assertEqual(Controls(w, folder).state()["balances"], saved)
+            self.assertEqual([c.args[0] for c in frame.capture.call_args_list
+                              if c.args[0] in (TITLE, COUNTER)], [TITLE, COUNTER]*2)
+            monitor.receive(monitor.sample(frame), saved["backpackSeen"] + 1)
+            self.assertEqual(ocr.call_count, 2)
+            frame.capture.reset_mock()
+            screen.fill(0)
+            monitor.receive(monitor.sample(frame), saved["backpackSeen"] + 2)
+            frame.capture.assert_called_once_with(TITLE)
+            self.assertIsNone(monitor.confirmed)
+            observer.stop()
+        restored = EnergyMonitor()
+        restored.start(folder)
+        self.assertEqual(restored.wallet(), saved)
+
+    def test_backpack_requires_two_stable_reads_and_notifies_once_per_threshold(self):
+        from src.launcher_backpack import BackpackMonitor
+        from src.launcher_exit import ExitWorker
+        from src.utils.backpack import Backpack
+        from src.utils.character_stats import Balances
+        from tests.offline.test_garden_backpack import book
+
+        w = self.window
+        folder = w.pets.library.path.parent
+        w.energy.start(folder)
+        original = Balances(100, 261, 5000, 525000, 500, 1000, Backpack(125, 180))
+        w.energy.record_exit(original, 60)
+        reader = BackpackMonitor(w)
+        frame = Mock(width=3440, height=1440)
+        pixels = book("170/180")
+
+        def capture(rect):
+            x, y, width, height = rect
+            return pixels[y:y+height, x:x+width]
+
+        frame.capture.side_effect = capture
+        with patch.object(w, "companion") as phone, patch("src.utils.backpack._text", return_value="170/180") as text:
+            reader.receive(reader.sample(frame), 1001)
+            frame.current.return_value = False
+            reader.receive(reader.sample(frame), 1002)
+            frame.current.return_value = True
+            reader.receive(reader.sample(frame), 1003)
+            self.assertEqual(w.energy.backpack, original.backpack)
+            reader.reset("background")
+            reader.receive(reader.sample(frame), 1004)
+            phone.notify.assert_not_called()
+            reader.receive(reader.sample(frame), 1005)
+            self.assertEqual(w.energy.wallet()["seen"], 1000)
+            self.assertEqual(w.energy.wallet()["backpackSeen"], 1005)
+            self.assertEqual(Balances.load(folder), original)
+            phone.notify.assert_called_once()
+            # Change a small part of one digit while the same page stays open.
+            pixels[1181:1185, 1340:1345] = 0
+            text.return_value = "171/180"
+            reader.receive(reader.sample(frame), 1006)
+            reader.receive(reader.sample(frame), 1007)
+            self.assertEqual(w.energy.backpack, Backpack(171, 180))
+            phone.notify.assert_called_once()
+            worker = ExitWorker(w.energy)
+            worker._record(Balances(96, 261, 5100, 525000, 500, 1010, Backpack(172, 180)), 42)
+            self.assertEqual(worker.backpack_alert, "")
+            w.energy.start(folder)
+            self.assertEqual(w.energy.backpack, Backpack(172, 180))
+            self.assertNotIn("backpackSeen", w.energy.wallet())
+
     def test_slow_pet_read_does_not_queue_or_block_energy_and_manual_scan_supersedes_it(self):
         from tests.offline.test_pet_strategy import LEXIE
         w = self.window

@@ -40,7 +40,7 @@ class CharacterTests(unittest.TestCase):
                 self.assertIsNone(stats.Balances.load(folder))
 
     def test_backpack_alert_only_on_entering_warning_or_full(self):
-        monitor = Mock(last_exit=None)
+        monitor = Mock(backpack=None)
         for used, alert in [(90, ""), (162, "nearly full"), (167, ""), (180, "full"), (185, ""),
                             (125, ""), (177, "nearly full")]:
             worker = leave.ExitWorker(monitor)
@@ -48,7 +48,7 @@ class CharacterTests(unittest.TestCase):
             worker._record(current, 243)
             self.assertEqual(bool(worker.backpack_alert), bool(alert))
             self.assertIn(alert, worker.backpack_alert)
-            monitor.last_exit = current
+            monitor.backpack = current.backpack
 
     def test_reader_requires_the_book_and_matching_hud(self):
         frame = np.full((900, 700, 3), 210, np.uint8)

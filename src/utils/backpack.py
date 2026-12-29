@@ -1,4 +1,4 @@
-"""Read only the Backpack controls and item counter on the calibrated farm layout."""
+"""Read the Backpack counter from a full frame or two small foreground regions."""
 from dataclasses import dataclass
 from functools import lru_cache
 import re
@@ -11,6 +11,8 @@ from src.utils.pet_reader import _text
 
 
 FRAME_SHAPE = (1440, 3440, 3)
+TITLE = (1615, 165, 210, 39)
+COUNTER = (1236, 1165, 328, 65)
 
 
 @dataclass(frozen=True)
@@ -18,11 +20,23 @@ class Backpack:
     used: int
     capacity: int
 
+    def __post_init__(self):
+        if (type(self.used) is not int or type(self.capacity) is not int
+                or not 0 <= self.used <= 999 or not 10 <= self.capacity <= 999):
+            raise ValueError("Invalid backpack count.")
+
     @property
     def status(self):
         if self.used >= self.capacity:
             return "full"
         return "low" if self.used * 10 >= self.capacity * 9 else "ok"
+
+    def alert(self, previous):
+        if self.status == "ok" or (previous and previous.status == self.status):
+            return ""
+        if self.status == "full":
+            return "Backpack full."
+        return f"Backpack nearly full · {self.capacity - self.used} free."
 
     def shortfall(self, slots):
         # A membership expiry can leave the wizard over capacity.
@@ -42,20 +56,40 @@ def _matches(sample, name):
             and cv.absdiff(sample, template).mean() < 15)
 
 
+def _crop(frame, rect):
+    x, y, w, h = rect
+    return frame[y:y+h, x:x+w]
+
+
+def _title(pixels):
+    return pixels is not None and _matches(cv.inRange(pixels, (0,)*3, (75,)*3), "title")
+
+
 def backpack_open(frame):
-    if frame.shape != FRAME_SHAPE:
-        return False
-    return _matches(cv.inRange(frame[165:204, 1615:1825], (0,)*3, (75,)*3), "title")
+    return frame.shape == FRAME_SHAPE and _title(_crop(frame, TITLE))
+
+
+def _field(counter):
+    if counter is None or not _matches(cv.cvtColor(counter[:, :62], cv.COLOR_BGR2GRAY), "bag"):
+        return None
+    return cv.inRange(counter[9:61, 82:], (0, 190, 200), (90, 255, 255))
+
+
+def visible_counter(game):
+    if (game.height, game.width, 3) == FRAME_SHAPE and _title(game.capture(TITLE)):
+        return _field(game.capture(COUNTER))
 
 
 def read_backpack(frame):
-    if not backpack_open(frame):
-        return None
-    if not _matches(cv.cvtColor(frame[1165:1230, 1236:1298], cv.COLOR_BGR2GRAY), "bag"):
+    if backpack_open(frame):
+        return read_count(_field(_crop(frame, COUNTER)))
+
+
+def read_count(field):
+    if field is None:
         return None
     # The page number is on the right. Only accept the yellow fraction
     # beside the bag, with a separate visible glyph for every digit.
-    field = cv.inRange(frame[1174:1226, 1318:1564], (0, 190, 200), (90, 255, 255))
     glyphs = sorted((int(x), int(w), int(h)) for x, y, w, h, size
                     in cv.connectedComponentsWithStats(field)[2][1:] if size > 8)
     if not 3 <= len(glyphs) <= 7 or any(not 32 <= h <= 46 for _, _, h in glyphs):

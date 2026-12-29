@@ -180,7 +180,7 @@ class ExitWorker(QThread):
 
     @Slot(object, object)
     def _record(self, balances, seconds):
-        previous = self.energy.last_exit
+        previous = self.energy.backpack
         try:
             self.energy.record_exit(balances, seconds)
         except ValueError as exc:
@@ -190,10 +190,8 @@ class ExitWorker(QThread):
         else:
             self.saved = True
             bag = balances.backpack
-            if (bag and bag.status != "ok"
-                    and not (previous and previous.backpack and previous.backpack.status == bag.status)):
-                self.backpack_alert = ("Backpack full." if bag.status == "full"
-                                       else f"Backpack nearly full · {bag.capacity - bag.used} free.")
+            if bag:
+                self.backpack_alert = bag.alert(previous)
 
     def _save(self, balances, seconds):
         self.reading.emit(balances, seconds)

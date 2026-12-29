@@ -8,6 +8,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from src.utils.game_capture import observe_window
 from src.utils.game_session import passive_client
+from src.launcher_backpack import BackpackMonitor
 from src.launcher_exit import ExitWorker
 
 
@@ -74,8 +75,12 @@ class GameObserver(QObject):
         lib = window.pets.library
         # Save & exit owns the final reading until the client has closed.
         self.subscribe(window.energy, lambda: not isinstance(window.process, ExitWorker))
-        self.subscribe(lib.watch, lambda: not (lib.worker or lib.error or window.process or window.debug.worker
-                                               or window.widget_preview.isVisible()))
+
+        def idle():
+            return not (lib.worker or window.process or window.debug.worker or window.widget_preview.isVisible())
+
+        self.subscribe(lib.watch, lambda: idle() and not lib.error)
+        self.subscribe(BackpackMonitor(window), idle)
         lib.busy.connect(self.wake)
         window.debug.worker_changed.connect(self.wake)
 

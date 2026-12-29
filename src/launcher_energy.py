@@ -10,7 +10,7 @@ from src.mega_snacks import projected_feeds
 from src.pet_builds import pet_energy
 from src.snack_balance import last_verified_counts
 from src.training_forecast import milestones, recent_gains
-from src.utils.character_stats import Balances
+from src.utils.character_stats import BackpackReading, Balances
 
 
 def training_reminder(forecast, current, now):
@@ -36,6 +36,7 @@ class EnergyMonitor(QObject):
         self.garden_action = self.reading = None
         self.state = Energy()
         self.last_exit = None
+        self.observed_bag = None
         self.gear = Gear()
         self.energy_pet = None
         self.gear_warning = ""
@@ -47,6 +48,9 @@ class EnergyMonitor(QObject):
     def start(self, folder):
         self.path = folder / "energy.json"
         self.last_exit = Balances.load(folder)
+        self.observed_bag = BackpackReading.load(folder)
+        if self.observed_bag and self.last_exit and self.observed_bag.seen <= self.last_exit.seen:
+            self.observed_bag = None
         self.state = Energy.load(self.path)
         try:
             self.gear = Gear.load(folder, self.state.cap)
@@ -134,6 +138,24 @@ class EnergyMonitor(QObject):
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
 
+    @property
+    def backpack(self):
+        reading = self.observed_bag or self.last_exit
+        return reading.backpack if reading else None
+
+    def wallet(self):
+        data = self.last_exit.snapshot() if self.last_exit else {}
+        if self.observed_bag:
+            bag = self.observed_bag.backpack
+            data["backpack"] = dict(used=bag.used, capacity=bag.capacity, status=bag.status)
+            data["backpackSeen"] = self.observed_bag.seen
+        return data or None
+
+    def record_backpack(self, bag, seen):
+        reading = BackpackReading(bag, seen)
+        reading.save(self.path.parent)
+        self.observed_bag = reading
+
     def record_exit(self, balances, seconds):
         if self.gear.energy and balances.cap != self.gear.energy:
             raise ValueError("Check Ctrl+3 and the Energy gear maximum on Home.")
@@ -153,6 +175,7 @@ class EnergyMonitor(QObject):
             raise OSError(self.warning)
         balances.save(self.path.parent)
         self.last_exit = balances
+        self.observed_bag = None
 
     def account_for_skip(self, before, cost):
         # Use the observed pre-click balance, never decrement the estimated HUD

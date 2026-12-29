@@ -118,7 +118,7 @@ function BackpackIcon() {
 function BackpackCount({ bag, timestamp }) {
   const free = bag && bag.capacity - bag.used
   const space = !bag
-    ? 'Use Save & Exit to check backpack space'
+    ? 'Open your Backpack in Wizard101 or use Save & Exit to check space'
     : free < 0
       ? -free + ' over capacity'
       : free === 0
@@ -139,18 +139,22 @@ function BackpackCount({ bag, timestamp }) {
   )
 }
 
-export function Balances({ saved }) {
-  const timestamp = saved?.seen
+function savedTime(seen) {
+  return seen
     ? 'Saved ' +
-      new Date(saved.seen * 1000).toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      })
+        new Date(seen * 1000).toLocaleString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
     : 'Use Save & Exit to record your balances'
+}
+
+export function Balances({ saved }) {
+  const timestamp = savedTime(saved?.seen)
   return (
-    <div className="balances" role="group" aria-label={timestamp}>
+    <div className="balances" role="group" aria-label="Balances and backpack">
       {['gold', 'crowns'].map((key) => (
         <div
           className="currency"
@@ -168,7 +172,7 @@ export function Balances({ saved }) {
           </div>
         </div>
       ))}
-      <BackpackCount bag={saved?.backpack} timestamp={timestamp} />
+      <BackpackCount bag={saved?.backpack} timestamp={savedTime(saved?.backpackSeen ?? saved?.seen)} />
     </div>
   )
 }

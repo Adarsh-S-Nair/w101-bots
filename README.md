@@ -130,11 +130,10 @@ if configured. The first verified reading sets an unknown maximum.
 On desktop and mobile, Home shows Energy alongside the last saved Gold,
 Crowns and Backpack count. Hover over Backpack on desktop for free slots
 and the save time. The count turns amber at 90% and red at or above capacity.
-With Run alerts enabled, your phone gets a warning when a save first shows
-low space or a full bag. The check reads two matching counts without selecting
-items. An unsupported layout or unreadable counter shows a dash instead.
-The count is a snapshot from Save & Exit. Gardening still checks live space
-before harvesting. Hover over Gold for its cap.
+With Run alerts enabled, your phone gets a warning when the backpack enters
+either range. Open **Backpack** in the game to refresh the count without
+exiting. Hover over Gold for its cap. Gardening still checks live space
+before harvesting.
 The launcher uses the refill countdown when readable.
 It writes the numbers to `character.json` alongside the energy settings,
 closes the book, then uses **Esc → Quit → Exit**. If verification or saving
@@ -148,6 +147,16 @@ own switch. The observer stops when both are off. When the game is closed it
 checks again after about five seconds. When the game is in the background it
 checks again after about two seconds. Only one focused, visible game client
 can supply screen regions. The observer sends no mouse or keyboard input.
+
+With either Energy or Pets monitoring enabled, opening **Backpack** during
+manual play also updates Home on desktop and mobile. On the calibrated
+3440 × 1440 layout, keep the Backpack title and counter visible for a
+moment. The launcher verifies two matching counts, then watches for changes
+until you close the page. It saves only the numbers and their time in
+`backpack.json`. This works before your first Save & Exit and leaves the
+Gold, Crowns and energy readings alone. Closing the page or switching away
+before confirmation leaves the last reading intact. Save & Exit still does
+its own check and shows a dash if the count cannot be verified.
 
 Readers due together share a window check and reuse identical regions within
 that pass. The observer keeps at most one read in progress per feature. A slow

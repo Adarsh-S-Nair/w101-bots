@@ -37,10 +37,7 @@ class Balances:
                 or not 0 <= self.gold <= self.gold_max < 10**9 or self.gold_max == 0
                 or not 0 <= self.crowns < 10**9 or not 0 < self.seen <= 4102444800):
             raise ValueError("Invalid character balances.")
-        bag = self.backpack
-        if bag is not None and (not isinstance(bag, Backpack) or type(bag.used) is not int
-                                or type(bag.capacity) is not int or not 0 <= bag.used <= 999
-                                or not 10 <= bag.capacity <= 999):
+        if self.backpack is not None and not isinstance(self.backpack, Backpack):
             raise ValueError("Invalid backpack count.")
 
     def snapshot(self):
@@ -62,6 +59,28 @@ class Balances:
                 data["backpack"] = Backpack(**data["backpack"])
             return cls(**data)
         except (OSError, ValueError, TypeError):
+            return None
+
+
+@dataclass(frozen=True)
+class BackpackReading:
+    """A manual visit may precede the first Save & Exit."""
+    backpack: Backpack
+    seen: int
+
+    def save(self, folder):
+        tmp = folder / "backpack.tmp"
+        tmp.write_text(json.dumps(asdict(self)), encoding="utf-8")
+        tmp.replace(folder / "backpack.json")
+
+    @classmethod
+    def load(cls, folder):
+        try:
+            data = json.loads((folder / "backpack.json").read_text(encoding="utf-8"))
+            seen = data["seen"]
+            if type(seen) is int and 0 < seen <= 4102444800:
+                return cls(Backpack(**data["backpack"]), seen)
+        except (OSError, ValueError, TypeError, KeyError):
             return None
 
 
