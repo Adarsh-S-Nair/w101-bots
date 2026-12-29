@@ -187,6 +187,56 @@ class EggTests(TestCase):
             with patch.object(bag, "_text", return_value=text), self.assertRaises(Unreadable):
                 bag._price(prompt)
 
+    def test_gray_name_retries_at_double_size_but_needs_an_exact_match(self):
+        from src.utils import backpack_egg as bag
+        egg = replace(self.egg, name="Happy Nikki")
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[648:670, 1920:2090] = 100
+        with patch.object(bag, "_pets", return_value=True), \
+                patch.object(bag, "_text", side_effect=["HAPPY NIKKI!", "HAPPY NIKKI"]) as read:
+            self.assertEqual(bag.egg_row(frame, egg), 659)
+            self.assertEqual([c.args[0].shape for c in read.call_args_list], [(36, 440), (72, 880)])
+        with patch.object(bag, "_pets", return_value=True), \
+                patch.object(bag, "_text", return_value="HAPPY NIKKI!"), self.assertRaises(Unreadable):
+            bag.egg_row(frame, egg)
+
+    def test_search_from_middle_checks_each_page_once_and_selects_on_last(self):
+        from src.utils import backpack_egg as bag
+        game, report = Mock(), Mock()
+        with patch.object(bag, "_page_number", return_value=(2, 4)), \
+                patch.object(bag, "_turn_page", side_effect=[1, 2, 3, 4]) as turn, \
+                patch.object(bag, "egg_row", side_effect=[None, None, None, 659]) as scan:
+            self.assertEqual(bag._find_egg(game, 2, self.egg, report), (4, 659))
+            self.assertEqual([c.args[0] for c in scan.call_args_list], [2, 1, 3, 4])
+            self.assertEqual([c.args[-1] for c in turn.call_args_list], [-1, 1, 1, 1])
+        with patch.object(bag, "_page_number", return_value=(2, 2)), \
+                patch.object(bag, "_turn_page", return_value=1) as turn, \
+                patch.object(bag, "egg_row", return_value=None), self.assertRaisesRegex(Unreadable, "fee"):
+            bag._find_egg(game, 2, self.egg, report)
+        turn.assert_called_once_with(game, 2, 2, 2, -1)
+
+    def test_page_turn_requires_arrow_and_expected_counter_without_double_click(self):
+        from src.utils import backpack_egg as bag
+        game = Mock(area=(0, 0, 3440, 1440))
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        game.frame.return_value = frame
+        with patch.object(bag, "_pets", return_value=True), \
+                patch.object(screen, "_red_arrow", return_value=False) as arrow, \
+                patch.object(bag, "_text", return_value="1/2"):
+            self.assertIsNone(bag._page_number(frame))
+            with self.assertRaisesRegex(Unreadable, "screen changed"):
+                bag._turn_page(game, frame, 1, 2, 1)
+            game._click_at_cursor.assert_not_called()
+            arrow.side_effect = lambda f, x, y, d: d == "right"
+            self.assertEqual(bag._page_number(frame), (1, 2))
+            with self.assertRaisesRegex(Unreadable, "page turn"):
+                bag._turn_page(game, frame, 1, 2, 1)
+            game._click_at_cursor.assert_called_once_with(bag.NEXT)
+            with patch.object(bag, "_page_number", side_effect=[(2, 3), (1, 2)]):
+                arrow.side_effect = lambda f, x, y, d: d == "left"
+                self.assertIs(bag._turn_page(game, frame, 2, 2, -1), frame)
+            game._click_at_cursor.assert_called_with(bag.PREVIOUS)
+
     def test_clicks_verified_name_despite_hover_and_rechecks_after_parking(self):
         from src.utils import backpack_egg as bag
         from unittest.mock import call
@@ -220,7 +270,7 @@ class EggTests(TestCase):
             bag._select_egg(game, before, self.egg, Mock())
         game._click_at_cursor.assert_not_called()
         with patch.object(bag, "_pets", return_value=True), patch.object(bag, "_icon", return_value=False), \
-                patch.object(bag, "_text", side_effect=[self.egg.name, "Other"]), self.assertRaises(Unreadable):
+                patch.object(bag, "_text", side_effect=[self.egg.name, "Other", "Other"]), self.assertRaises(Unreadable):
             bag._select_egg(game, before, self.egg, Mock())
         game._click_at_cursor.assert_called_once_with((2000, 743))
 

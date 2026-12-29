@@ -473,11 +473,12 @@ run. A partial match stays on screen.
 After submission, Find Partner waits for the egg creation notice. It saves the
 name, egg type, parents and natural hatch time to `pet-eggs.json` before
 closing the notice and kiosk and opening the Backpack. On the 3440 × 1440 layout
-the bot selects Backpack → Pets, looks for one matching name on the visible
-page and checks the green egg button. **Hatch Egg Now costs up to 24,000
+the bot selects Backpack → Pets and checks the visible names. It retries
+unclear gray egg names at twice the size. If the egg is missing, it searches
+the other pages using the page counter and arrows. It verifies the selected
+name and green egg button. **Hatch Egg Now costs up to 24,000
 additional gold.** The bot checks the question, currency and fee before
 clicking Yes once. It stops for ambiguous names, unexpected prompts or higher fees.
-If the name is on a different page, show that Backpack page and use the Guide.
 
 A saved egg replaces Find Partner in its project. **Hatch egg** on desktop or
 phone resumes from the open game without paying for another kiosk pairing.

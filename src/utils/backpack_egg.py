@@ -30,6 +30,8 @@ PETS = (1866, 300)
 HATCH = (1756, 1202)
 YES = (1733, 881)
 NO = (1982, 881)
+PREVIOUS = (1804, 1110)
+NEXT = (2200, 1110)
 
 
 def _icon(frame, name, point):
@@ -59,23 +61,32 @@ def _row_mask(frame, y):
     return screen._button_text(row)
 
 
-def egg_row(frame, egg):
+def egg_row(frame, egg, *, allow_missing=False):
     if not _pets(frame):
         raise Unreadable("Select the Pets tab in the Backpack.")
     matches = []
     dim = 0
+    target = name_key(egg.name)
     for i in range(8):
         y = 408 + round(i*83.7)
         field = _row_mask(frame, y)
         if field.mean() > 2:
-            if np.ptp(frame[y-18:y+18, 1785:2225], axis=2).mean() < 12:
+            gray = np.ptp(frame[y-18:y+18, 1785:2225], axis=2).mean() < 12
+            if gray:
                 dim += 1
-            if name_key(_text(field)) == name_key(egg.name):
+            name = name_key(_text(field))
+            if gray and name != target:
+                # Thin gray letters can pick up punctuation at native size.
+                # Re-read the pixels, never strip characters to force a match.
+                name = name_key(_text(cv.resize(field, None, fx=2, fy=2, interpolation=cv.INTER_CUBIC)))
+            if name == target:
                 matches.append(y)
     if dim > 1:
         raise Unreadable("Multiple dimmed rows. Verify the egg in the Backpack before paying.")
+    if not matches and allow_missing:
+        return None
     if len(matches) != 1:
-        raise Unreadable(f"Show the Backpack page with exactly one {egg.name}. No gold spent.")
+        raise Unreadable(f"Couldn’t verify exactly one {egg.name} on this page. No early hatch fee paid.")
     return matches[0]
 
 
@@ -90,8 +101,60 @@ def _park(game):
     game.wait(.25)
 
 
+def _page_number(frame):
+    # The counter and both paging arrows are absent on a single-page list.
+    text = _text(_ink(frame[1070:1148, 1880:2120])).replace(" ", "")
+    match = re.fullmatch(r"([1-9]\d?)/([1-9]\d?)", text)
+    if match:
+        page, total = map(int, match.groups())
+        if (page <= total and (page > 1) == screen._red_arrow(frame, *PREVIOUS, "left")
+                and (page < total) == screen._red_arrow(frame, *NEXT, "right")):
+            return page, total
+
+
+def _turn_page(game, frame, page, total, step):
+    point, direction = (NEXT, "right") if step > 0 else (PREVIOUS, "left")
+    counter = np.s_[1070:1148, 1880:2120]
+
+    def unchanged(live):
+        return (_pets(live) and np.array_equal(_ink(frame[counter]), _ink(live[counter]))
+                and screen._red_arrow(live, *point, direction))
+
+    _click(game, point, "Backpack page", verify=unchanged)
+    _park(game)
+    return _wait(game, lambda f: _pets(f) and _page_number(f) == (page + step, total),
+                 "Couldn’t verify the Backpack page turn. No early hatch fee paid.")
+
+
+def _find_egg(game, frame, egg, report):
+    y = egg_row(frame, egg, allow_missing=True)
+    if y is not None:
+        return frame, y
+    pages = _page_number(frame)
+    if pages:
+        start, total = pages
+        page = start
+        # Start on any page. Visit the nearer end first, then the other
+        # end, crossing previously checked pages without rescanning them.
+        ends = (1, total) if start - 1 <= total - start else (total, 1)
+        seen = {start}
+        for end in ends:
+            step = 1 if end > page else -1
+            while page != end:
+                frame = _turn_page(game, frame, page, total, step)
+                page += step
+                if page in seen:
+                    continue
+                seen.add(page)
+                report(f"Looking for {egg.name} · Backpack page {page}/{total}")
+                y = egg_row(frame, egg, allow_missing=True)
+                if y is not None:
+                    return frame, y
+    raise Unreadable(f"Couldn’t verify {egg.name} in Backpack → Pets. No early hatch fee paid.")
+
+
 def _select_egg(game, frame, egg, report):
-    y = egg_row(frame, egg)
+    frame, y = _find_egg(game, frame, egg, report)
     label = _row_mask(frame, y)
     if _same_selection(frame, y, label) and _icon(frame, "green", HATCH):
         return frame, y, label
