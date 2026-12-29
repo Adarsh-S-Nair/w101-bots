@@ -636,6 +636,11 @@ function Pets({ d, ask, locked }) {
               {t.xp.toLocaleString()} / {t.total.toLocaleString()} XP
             </Row>
             <Row label={'Est. ' + t.nextStage}>{eta ? stamp(eta.at) : 'Waiting for readings'}</Row>
+            {t.nextSnack && (
+              <Row label="Est. next snack">
+                {t.nextSnack.name} · ~{t.nextSnack.xp} XP
+              </Row>
+            )}
             <Row label="Garden reserve">{e.reserve} energy</Row>
           </>
         )}
@@ -1097,7 +1102,7 @@ function Energy({ d, ask, locked }) {
               }}
             >
               <label htmlFor={k}>
-                {['Gear maximum', 'Plant count', 'Care reserve', 'XP per snack'][i]}
+                {['Gear maximum', 'Plant count', 'Care reserve', 'Fallback snack XP'][i]}
               </label>
               <input
                 id={k}

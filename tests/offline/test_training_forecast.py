@@ -1,5 +1,6 @@
 """Offline tests for the Guide's energy-ready times."""
 from dataclasses import replace
+from itertools import islice
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from src.energy import Energy, garden_action
 from src.garden_auto import next_visit
 from src.garden_status import PlantReading
+from src.mega_snacks import projected_feeds
 from src.training_forecast import _visits, milestones, recent_gains, save_gains
 
 
@@ -19,6 +21,40 @@ GARDEN = PlantReading(100000, stage="Mature", progress=2, needs=("None currently
 
 
 class ForecastTests(unittest.TestCase):
+    def test_tray_repeats_largest_stack_then_breaks_ties_left_to_right(self):
+        counts = {"Captain Canteloupe": 9, "Fancy Yogurt": 11, "Golden Wheat Bread": 9}
+        feeds = projected_feeds(40, (50, 41, 52), counts)
+        self.assertEqual(list(islice(feeds, 5)), [
+            ("Fancy Yogurt", 52), ("Fancy Yogurt", 52), ("Captain Canteloupe", 45),
+            ("Fancy Yogurt", 52), ("Golden Wheat Bread", 41)])
+        self.assertEqual(counts["Fancy Yogurt"], 11)
+
+    @patch("src.launcher_energy.time.time", return_value=100000)
+    def test_tray_projects_each_feed_and_level_before_falling_back_to_average(self, clock):
+        from src.energy import Gear
+        from src.launcher_energy import EnergyMonitor
+
+        pet = SimpleNamespace(name="Happy Nikki", body="Enchanted Armament", age="Adult", xp=481, xp_max=525)
+        monitor = EnergyMonitor()
+        monitor.gear = Gear(regular=218)
+        monitor.pet, monitor.target = pet, "Epic"
+        monitor.due, monitor.garden_action, monitor.reading = next_visit(GARDEN), "care", GARDEN
+        with TemporaryDirectory() as directory:
+            monitor.path = Path(directory) / "energy.json"
+            save_gains(monitor.path.parent, pet, [41, 50, 41, 50, 45, 41, 50])
+            counts = {"Fancy Yogurt": 91, "Captain Canteloupe": 91, "Golden Wheat Bread": 92}
+            monitor.state = Energy(rate=600).observe(6, clock.return_value)
+            with patch("src.launcher_energy.last_verified_counts", return_value=counts):
+                plan = monitor.snapshot()["pet"]
+                self.assertEqual(plan["nextSnack"], dict(name="Golden Wheat Bread", xp=41))
+                self.assertEqual(plan["gainNow"], 41)
+                self.assertEqual(plan["milestones"]["Ancient"]["runs"], 2)
+                monitor.state = Energy(rate=600).observe(12, clock.return_value)
+                self.assertEqual(monitor.snapshot()["pet"]["gainNow"], 91)
+            plan = monitor.snapshot()["pet"]
+            self.assertNotIn("nextSnack", plan)
+            self.assertEqual(plan["milestones"]["Ancient"]["runs"], 1)
+
     @patch("src.launcher_energy.time.time", return_value=100000)
     def test_xp_preview_and_next_age_use_same_feed_history_without_repricing_runs(self, clock):
         from src.energy import Gear

@@ -395,6 +395,13 @@ XP gain on **Feeding Reward**. It stops if it cannot verify all three stacks, th
 selection, or the reward. Check the game before restarting an interrupted
 run. Verified XP and stats update the collection.
 
+Overview and the Guide predict each feed from the last verified stack counts
+and tray order. They use the pet's latest normal XP gain for each snack,
+or its base XP until the pet has tried it. After a recorded Elder harvest
+or when counts are unavailable, the forecast uses the pet's recent average
+or the rotation in Energy settings. Each new verified tray refreshes the
+prediction. The forecast does not increase the approved training budget.
+
 If training stops on a count mismatch after paying for a skip, leave **Feed
 Your Pet** open and restart training for the same pet within an hour. The
 Guide checks the game session, stats, XP and disputed quantity, then reads

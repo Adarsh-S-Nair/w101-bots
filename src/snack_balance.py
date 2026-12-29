@@ -23,8 +23,11 @@ def snack_report(path):
             line = row["message"]
             matches = [re.search(re.escape(name) + r" (\d{1,3})\b", line) for name in SNACKS]
             if all(matches):
-                result = dict(counts={name: int(m[1]) for name, m in zip(SNACKS, matches)},
+                ordered = sorted(zip(SNACKS, matches), key=lambda pair: pair[1].start())
+                result = dict(counts={name: int(m[1]) for name, m in ordered},
                               when=row.get("time"), verified=False)
+            else:
+                result = None
         elif result and row.get("event") == "feed_verified" and not result["verified"]:
             name = row.get("snack")
             if name in SNACKS and result["counts"][name] > 0:
@@ -60,6 +63,8 @@ def _batches(folder):
                 end = int(_stamp(rows[-1]))
                 batches[end] = dict(start=int(_stamp(rows[0])), end=end, used=used,
                                     stock=sum(tray["counts"].values()) if tray else None)
+                if tray and tray["verified"]:
+                    batches[end]["counts"] = tray["counts"]
         except INVALID:
             pass
     return sorted(batches.values(), key=lambda b: b["end"])
@@ -83,12 +88,16 @@ def archive_training(folder):
         pass  # Optional history must never block a run.
 
 
-def _harvests(folder, plants, now):
-    """Group retries on one plot. Manual passes also log a total after the stops."""
+def _harvest_runs(folder, now, since=0):
+    """Manual passes also log a total after the stops."""
     runs = {}
     today = date.fromtimestamp(now)
+    earliest = max(now - WINDOW, since)
     for offset in range(15):
-        path = folder / "gardening" / f"{today - timedelta(days=offset)}.jsonl"
+        day = today - timedelta(days=offset)
+        if day < date.fromtimestamp(earliest):
+            break
+        path = folder / "gardening" / f"{day}.jsonl"
         for row in _rows(path):
             code, run = row.get("code"), row.get("run")
             if code not in ("garden.elder_stop", "garden.elder_pass", "garden.harvested") or not isinstance(run, str):
@@ -100,24 +109,54 @@ def _harvests(folder, plants, now):
                 at = _stamp(row)
             except INVALID:
                 continue
-            if now - WINDOW <= at <= now:
+            if earliest <= at <= now:
                 event = runs.setdefault(run, dict(at=at, stops=0))
                 event["at"] = max(at, event["at"])
                 if code != "garden.elder_stop":
                     event["total"] = int(match[1])
                 else:
                     event["stops"] += int(match[1])
-    crops = []
-    for event in sorted(runs.values(), key=lambda r: r["at"]):
+    for event in runs.values():
         count = event.get("total", event["stops"])
-        if not count:
-            continue
-        at = event["at"]
+        if count:
+            yield event["at"], count
+
+
+def _harvests(folder, plants, now):
+    """Group retries on one plot."""
+    crops = []
+    for at, count in sorted(_harvest_runs(folder, now)):
         if crops and at - crops[-1][0] < DAY:
             at, previous = crops.pop()
             count += previous
         crops.append((at, min(plants, count)))
     return crops
+
+
+def last_verified_counts(folder):
+    """Reuse a verified tray across previews, but never across an Elder harvest."""
+    now = int(time.time())
+    today = date.fromtimestamp(now)
+    paths = (folder / "pet-train-latest.jsonl", folder / HISTORY, folder / "gardening" / f"{today}.jsonl")
+    try:
+        revisions = tuple(p.stat().st_mtime_ns if p.exists() else None for p in paths)
+        return _last_counts(folder, now // 60, revisions)
+    except INVALID:
+        return None
+
+
+@lru_cache(maxsize=4)
+def _last_counts(folder, minute, revisions):
+    now = time.time()
+    batch = next((b for b in reversed(_batches(folder)) if b["used"] or b.get("stock") is not None), None)
+    if not batch or not now - WINDOW <= batch["end"] <= now:
+        return None
+    counts = batch.get("counts")
+    if (not isinstance(counts, dict) or set(counts) != set(SNACKS)
+            or any(type(n) is not int or not 0 < n <= 999 for n in counts.values())):
+        return None
+    if not any(_harvest_runs(folder, now, since=batch["end"])):
+        return counts
 
 
 def snack_balance(folder, plants, reading):

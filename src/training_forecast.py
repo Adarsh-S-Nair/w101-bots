@@ -154,7 +154,7 @@ def _timeline(e, now, rounds, visits):
         replants += int(replant)
 
 
-def milestones(e, reading, pet, now, samples=()):
+def milestones(e, reading, pet, now, samples=(), counts=None):
     """Return cumulative times to the next age and any later Guide target."""
     plan = e.get("pet")
     if (not plan or not e["enabled"] or "spendable" not in e
@@ -166,7 +166,7 @@ def milestones(e, reading, pet, now, samples=()):
     except (ImportError, OSError, KeyError, AttributeError, TypeError, ValueError, OverflowError):
         return {}
     rounds = list(training_rounds(STAGES.index(pet.age), STAGES.index(plan["target"]),
-                                  plan["xp"], plan["total"], e["snack"], samples))
+                                  plan["xp"], plan["total"], e["snack"], samples, counts))
     result = {}
     for milestone in _timeline(e, now, rounds, visits):
         milestone.update(sampleSize=len(samples), average=round(sum(samples)/len(samples), 1) if samples else None)

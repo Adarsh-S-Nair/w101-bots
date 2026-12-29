@@ -6,6 +6,7 @@ import re
 import cv2 as cv
 import numpy as np
 
+from src.mega_snacks import SNACK_XP as SNACKS
 from src.navigation.vision import MapReference, _near
 from src.pet_collection import AGES, RARITIES
 from src.utils.pet_menu import Unreadable, _lines, _read_number, _talent
@@ -18,7 +19,6 @@ _REGION = (1160, 200, 2280, 1240)
 _ANCHORS = (("xp", 1304, 852.5), ("strength", 1871, 361.5))
 FEED = MapReference("Feed Your Pet", _MASKS, (("feed", 1718, 245), *_ANCHORS), _REGION)
 REWARD = MapReference("Feeding Reward", _MASKS, (("reward", 1718, 245), *_ANCHORS), _REGION)
-SNACKS = {"Fancy Yogurt": 50, "Captain Canteloupe": 45, "Golden Wheat Bread": 40}
 _SLOTS = (132, 341, 556, 767, 980)
 
 

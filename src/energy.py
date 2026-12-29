@@ -6,9 +6,9 @@ import math
 import time
 
 from src.garden_status import growth_estimate, mature_check_at, stage_check_at
+from src.mega_snacks import ROTATION as SNACKS, projected_feeds
 
 
-SNACKS = (40, 45, 50)
 STAGES = ("Baby", "Teen", "Adult", "Ancient", "Epic", "Mega")
 # Only used beyond the bar visible in the scan, for multi-age Guide steps.
 STAGE_XP = (125, 250, 525, 1050, 2125)
@@ -103,27 +103,15 @@ class Gear:
         tmp.replace(folder / "energy-gear.json")
 
 
-def sampled_xp(samples, runs):
-    """Project cumulative XP from verified feeds, rounding down only once."""
-    return runs * sum(samples) // len(samples)
-
-
-def training_rounds(stage, end, progress, total, first, samples=()):
+def training_rounds(stage, end, progress, total, first, samples=(), counts=None):
     """Yield the age, energy and XP for each round, carrying excess XP forward."""
-    count, start = 0, SNACKS.index(first)
-    earned = 0
+    feeds = projected_feeds(first, samples, counts)
     for age in range(stage, end):
         required = total if age == stage else STAGE_XP[age]
         while progress < required:
-            if samples:
-                cumulative = sampled_xp(samples, count + 1)
-                gain = cumulative - earned
-                earned = cumulative
-            else:
-                gain = SNACKS[(start + count) % len(SNACKS)]
+            _, gain = next(feeds)
             yield age, 2 * (age + 1), gain
             progress += gain
-            count += 1
         progress -= required
 
 

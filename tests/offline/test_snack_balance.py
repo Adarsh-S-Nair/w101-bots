@@ -7,7 +7,7 @@ import unittest
 
 from src.activity_timeline import archive_pet
 from src.garden_status import PlantReading, growth_estimate
-from src.snack_balance import DAY, HISTORY, archive_training, snack_balance
+from src.snack_balance import DAY, HISTORY, archive_training, last_verified_counts, snack_balance
 
 
 class SnackBalanceTests(unittest.TestCase):
@@ -40,6 +40,31 @@ class SnackBalanceTests(unittest.TestCase):
         at = self.now - ago
         path = self.garden / (datetime.fromtimestamp(at).date().isoformat() + ".jsonl")
         self.write(path, at, code=code, run=run, title=f"Stop · {count} X presses")
+
+    def test_ordered_counts_survive_preview_until_elder_harvest_and_refresh(self):
+        self.harvest(200, "first", 40)
+        self.write(self.path, self.now-100, event="start")
+        self.write(self.path, self.now-99, event="step",
+                   message="Mega snacks Captain Canteloupe 21 / Fancy Yogurt 20 / Golden Wheat Bread 20")
+        self.assertIsNone(last_verified_counts(self.folder))
+        self.write(self.path, self.now-98, event="feed_verified", snack="Captain Canteloupe")
+        expected = [("Captain Canteloupe", 20), ("Fancy Yogurt", 20), ("Golden Wheat Bread", 20)]
+        self.assertEqual(list(last_verified_counts(self.folder).items()), expected)
+        archive_training(self.folder)
+        self.path.write_text("")
+        self.write(self.path, self.now-80, event="start")
+        self.assertEqual(list(last_verified_counts(self.folder).items()), expected)
+        self.harvest(60, "retry", 5)
+        self.assertIsNone(last_verified_counts(self.folder))
+        self.feed(30, stock=45)
+        self.assertEqual(last_verified_counts(self.folder)["Fancy Yogurt"], 44)
+
+    def test_unconfirmed_new_tray_does_not_reuse_previous_counts(self):
+        self.feed(120)
+        archive_training(self.folder)
+        self.write(self.path, self.now-10, event="step",
+                   message="Mega snacks Fancy Yogurt 19 / Captain Canteloupe 20 / Golden Wheat Bread 20")
+        self.assertIsNone(last_verified_counts(self.folder))
 
     def test_one_harvest_uses_full_cycle_and_verified_feeds_including_failed_runs(self):
         self.harvest(3*DAY, "first", 69)

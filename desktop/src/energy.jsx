@@ -352,9 +352,11 @@ export function TrainingEstimate({ e, warning, ready }) {
               : 'You can finish before the next paid garden visit and cover its reserve.'}
           </div>
           <div>
-            {eta.average
-              ? `${eta.average} XP per run over the last ${eta.sampleSize} verified ${eta.sampleSize === 1 ? 'feed' : 'feeds'}.`
-              : 'Using the snack rotation in Energy settings.'}{' '}
+            {p.nextSnack
+              ? `Expected next · ${p.nextSnack.name} (~${p.nextSnack.xp} XP). Based on the last verified snack counts.`
+              : eta.average
+                ? `${eta.average} XP per run over the last ${eta.sampleSize} verified ${eta.sampleSize === 1 ? 'feed' : 'feeds'}.`
+                : 'Using the snack rotation in Energy settings.'}{' '}
             Assumes one energy every {e.rate === 450 ? '7m 30s' : '10m'} and training as energy becomes
             available. You start each batch.
           </div>
@@ -527,7 +529,11 @@ export function Energy({ e, back }) {
           <div className="row">
             <span>Snack XP</span>
             <small className="grow">
-              {estimate?.average ? 'Run preview · ETA uses recent XP' : 'Skip game · No bonus'}
+              {p.nextSnack
+                ? 'Forecast uses snack counts'
+                : estimate?.average
+                  ? 'Forecast uses recent XP'
+                  : 'Skip game · No bonus'}
             </small>
             <Dropdown
               label={rotation}

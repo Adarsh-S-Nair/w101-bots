@@ -6,6 +6,7 @@ import re
 import time
 
 from src.energy import CARE_COSTS
+from src.mega_snacks import SNACK_XP
 from src.trivia_stats import load_attempts
 
 LIMIT = 100
@@ -14,7 +15,7 @@ SPELLS = {"garden.water": ("Downpour", CARE_COSTS["Water"]),
           "garden.pests": ("Gusty Winds", CARE_COSTS["Pests"])}
 AIM_FAILURES = {"garden.aim_changed", "garden.aim_unverified", "garden.aim_off_center"}
 PET_TASKS = {"train": "Pet training", "scan": "Pet scan", "kiosk": "Kiosk search"}
-SNACKS = ("Fancy Yogurt", "Captain Canteloupe", "Golden Wheat Bread")
+SNACKS = tuple(SNACK_XP)
 INVALID = (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError)
 
 

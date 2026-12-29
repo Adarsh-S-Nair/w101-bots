@@ -1,11 +1,14 @@
 """Energy settings, confirmation and forecasts for the desktop observer."""
 from dataclasses import replace
+from itertools import islice
 import time
 
 from PySide6.QtCore import QObject, Signal
 
-from src.energy import Energy, Gear, sampled_xp
+from src.energy import Energy, Gear
+from src.mega_snacks import projected_feeds
 from src.pet_builds import pet_energy
+from src.snack_balance import last_verified_counts
 from src.training_forecast import milestones, recent_gains
 from src.utils.character_stats import Balances
 
@@ -116,12 +119,18 @@ class EnergyMonitor(QObject):
             projected["pet"]["reminder"] = training_reminder(forecast, projected["current"], now)
             if "spendable" in forecast and self.enabled:
                 samples = recent_gains(self.path.parent, pet) if self.path else ()
+                counts = last_verified_counts(self.path.parent) if self.path else None
                 plan = projected["pet"]
-                if samples:
+                if counts or samples:
                     # Match the Guide's XP estimate without changing the approved runs or energy.
-                    plan["gainNow"] = sampled_xp(samples, plan["runsNow"])
+                    runs = plan["runsNow"]
+                    feeds = list(islice(projected_feeds(forecast["snack"], samples, counts), max(runs, 1)))
+                    plan["gainNow"] = sum(gain for _, gain in feeds[:runs])
+                    if counts:
+                        name, gain = feeds[0]
+                        plan["nextSnack"] = dict(name=name, xp=gain)
                 if reading:
-                    plan["milestones"] = milestones(forecast, reading, pet, now, samples)
+                    plan["milestones"] = milestones(forecast, reading, pet, now, samples, counts)
         return dict(projected, warning=warning, monitor=self.status,
                     gear=self.gear.active, maximum=self.gear.maximum)
 
