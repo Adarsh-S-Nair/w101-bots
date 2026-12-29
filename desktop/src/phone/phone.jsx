@@ -1161,14 +1161,20 @@ function App() {
     [busy, working] = useState(false),
     [error, report] = useState(''),
     [light, theme] = useState(localStorage.theme === 'light')
-  const generation = useRef(0),
+  const content = useRef(null),
+    generation = useRef(0),
     refreshing = useRef(false),
     sending = useRef(false)
   const go = (name) => {
-    if (name !== page)
-      slide(tabs.indexOf(tabFor(name)) < tabs.indexOf(tabFor(page)) || name === tabFor(page) ? -1 : 1)
+    if (name === page) {
+      content.current?.scrollTo({
+        top: 0,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      })
+      return
+    }
+    slide(tabs.indexOf(tabFor(name)) < tabs.indexOf(tabFor(page)) || name === tabFor(page) ? -1 : 1)
     change(name)
-    window.scrollTo(0, 0)
   }
   async function refresh() {
     const id = ++generation.current
@@ -1224,7 +1230,7 @@ function App() {
     }
   }, [error, pairing])
   useEffect(() => {
-    document.querySelector('meta[name="theme-color"]').content = light ? '#fff8ea' : '#0e0e0e'
+    document.querySelector('meta[name="theme-color"]').content = light ? '#fff8ea' : '#231a14'
     localStorage.theme = light ? 'light' : 'dark'
   }, [light])
   async function submit(fn) {
@@ -1310,6 +1316,7 @@ function App() {
           </header>
           <main
             key={page}
+            ref={content}
             style={{ '--direction': direction }}
             className={page === 'Home' ? 'overview' : undefined}
           >
