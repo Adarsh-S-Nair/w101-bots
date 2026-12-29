@@ -1328,6 +1328,61 @@ details[open] p {
   gap: 10px;
   margin: 0 0 8px;
 }
+.battleReport {
+  color: var(--text);
+  background: var(--soft);
+  border: 1px solid var(--track);
+  border-radius: 14px;
+  padding: 14px;
+  margin-bottom: 14px;
+}
+.battleHeading,
+.battleOdds {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 700;
+}
+.battleHeading strong {
+  font-size: 15px;
+}
+.battleHeading span,
+.battleReport summary {
+  color: var(--accent);
+}
+.battleOdds {
+  margin: 12px 0 6px;
+}
+.battleOdds b,
+.battleReport small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.battleOdds b {
+  font-size: 17px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.battleReport summary {
+  margin-top: 12px;
+  cursor: pointer;
+  font-weight: 800;
+}
+.battleReport table {
+  width: 100%;
+  margin: 10px 0;
+  font-size: 12px;
+  text-align: right;
+}
+.battleReport td {
+  padding: 4px 0;
+  border-top: 1px solid var(--track);
+}
+.battleReport :is(th, td):first-child {
+  text-align: left;
+}
 .questArt {
   height: 158px;
   display: grid;

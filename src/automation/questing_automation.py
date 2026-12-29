@@ -1,22 +1,22 @@
 """Follow successive Quest Helper objectives with continuous guarded steering."""
 from concurrent.futures import ThreadPoolExecutor
-import re
 
 import cv2
 
+from src.automation.quest_preparation import SOULS, prepare
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.quest_combat import ATTACKS
 from src.utils import combat_reader as combat
-from src.utils import quest_reader as read
+from src.utils import pve_reader, quest_reader as read
 from src.utils.garden_reentry import spellbook_scale
 from src.utils.local_ocr import OcrUnavailable
 from src.utils.logger import logger
 
 
 class QuestGame(NavigationGame):
-    allowed_keys = ("q", "a", "d", "w", "x", " ")
+    allowed_keys = ("c", "p", "q", "a", "d", "w", "x", " ")
 
     def tap(self, key):
         self.hold(key, .065)
@@ -69,6 +69,16 @@ def _start(game):
     frame = game.frame()
     if read.dialogue_open(frame):
         return frame
+    if pve_reader.deck_open(frame):
+        game.tap("p")
+        frame = game.frame()
+        if pve_reader.deck_open(frame):
+            raise RuntimeError("Quest deck changed")
+    elif pve_reader.book_open(frame):
+        game.tap("c")
+        frame = game.frame()
+        if pve_reader.book_open(frame):
+            raise RuntimeError("Quest world unavailable")
     if read.journal_open(frame):
         game.tap("q")
         frame = game.frame()
@@ -228,27 +238,35 @@ def _combat_turn(game, frame):
     """Commit one card. Never click again until this selection phase has ended."""
     logger.info("Quest checking hand")
     # Pass can light up while the hand is still sliding into place.
-    turn = combat.read_turn(frame)
-    if not turn or not turn.plan():
+    battle = getattr(game, "battle", None)
+    images = battle.images if battle else None
+    turn = combat.read_turn(frame, images)
+    if not turn or not turn.plan(battle):
         game.wait(.35)
         frame = game.frame()
-        turn = combat.read_turn(frame)
+        turn = combat.read_turn(frame, images)
     if not turn:
         raise RuntimeError("Quest combat unverified")
-    move = turn.plan()
+    if battle:
+        counts = combat.counter(frame, turn.centers)
+        if counts and (counts[1] != battle.size or counts[0] + len(turn.centers) > battle.size):
+            raise RuntimeError("Quest deck changed")
+    move = turn.plan(battle)
     if not move:
         raise RuntimeError("Quest no attack")
-    attack = ATTACKS[turn.names[move.card]]
+    attack = (battle.spells if battle else ATTACKS)[turn.names[move.card]]
     x = turn.centers[move.card]
     if turn.enemy.threat is not None and turn.health <= turn.enemy.threat:
         logger.info("Quest combat danger")
     # Re-read before moving the mouse. Hovering enlarges a card and hides its title.
     fresh = game.frame()
-    if (combat.read_turn(fresh) != turn or combat.time_left(game.frame()) < 6
+    if (combat.read_turn(fresh, images) != turn or combat.time_left(game.frame()) < 6
             or not combat.same_card(fresh, game.frame(), x)):
         raise RuntimeError("Quest combat changed")
     logger.info(f"Quest playing attack {attack.name} hp={turn.enemy.health} pips={turn.enemy.pips}")
     game.combat_click((x, 711), combat.choosing)
+    if battle:
+        battle.mana -= attack.cost
     if not attack.area:
         deadline = game.clock() + 3
         while game.clock() < deadline:
@@ -285,7 +303,8 @@ def _next_objective(game, previous, objective, reason):
     logger.info("Quest waiting for helper")
     deadline = game.clock() + 60
     candidate = None
-    lost_souls = re.fullmatch(r"defeatlostsoulinunicornway[01]of2", objective or "")
+    lost_souls = SOULS.fullmatch(objective or "")
+    steps = 0
     while game.clock() < deadline:
         game.wait(.25)
         frame = game.frame()
@@ -309,7 +328,8 @@ def _next_objective(game, previous, objective, reason):
             candidate = None
             continue
         same = previous is not None and read.same_caption(previous, current)
-        text = objective if same else read.objective(current)
+        # The counter alone may change, leaving the caption almost identical.
+        text = objective if same and not lost_souls else read.objective(current)
         if not text or (reason == "talked" and text == objective):
             # The completed objective may briefly reappear after Space.
             candidate = None
@@ -319,6 +339,20 @@ def _next_objective(game, previous, objective, reason):
             continue
         if read.talk_target(frame, text):
             return current, text
+        if reason == "arrived" and lost_souls and text == objective and steps < 12:
+            # At the marker mobs can be patrolling just outside contact range.
+            target = combat.street_target(frame)
+            if target is not None:
+                fresh = game.frame()
+                if (_world(fresh) and read.same_caption(current, read.caption(fresh))
+                        and not combat.choosing(fresh) and not read.dialogue_open(fresh)):
+                    offset = target - frame.shape[1]//2
+                    if abs(offset) > 225:
+                        game.hold("d" if offset > 0 else "a", min(.16, abs(offset)/5200))
+                    else:
+                        game.hold("w", .22)
+                    steps += 1
+            continue
         if read.heading(frame) is None:
             continue
         # A waypoint can redirect the arrow to a new distance without
@@ -420,6 +454,9 @@ def follow_quest(game):
             raise RuntimeError("Quest objective unreadable")
 
     while True:
+        game.battle = prepare(game, objective)
+        if objective.startswith("defeat") and not game.battle:
+            raise RuntimeError("Quest enemy unsupported")
         reason = _follow_objective(game, caption, objective)
         caption, objective = _next_objective(game, caption, objective, reason)
 

@@ -184,16 +184,133 @@ function Trivia({ data }) {
   )
 }
 
+function BattleReport({ battle }) {
+  const percent = (n) => (100 * n).toFixed(1) + '%'
+  const win = (n) => (n === 1 ? 'All trials' : percent(n))
+  const date = new Date(battle.seen * 1000)
+  return (
+    <div className="battleReport">
+      <div className="battleHeading">
+        <strong>Lost Soul · 55 HP</strong>
+        <span>{battle.safe ? 'Ready at last check' : 'High risk'}</span>
+      </div>
+      <small>
+        Last check {date.toLocaleString()} · {battle.hp} HP · {battle.mana} mana
+      </small>
+      <div className="battleOdds">
+        <div>
+          You first<b>{win(battle.first)}</b>
+        </div>
+        <div>
+          Enemy first<b>{win(battle.second)}</b>
+        </div>
+        <div>
+          Opening KO<b>{percent(battle.after)}</b>
+        </div>
+      </div>
+      <small>
+        Estimated wins over {battle.trials.toLocaleString()} trials per order ·{' '}
+        {battle.rounds.toFixed(2)} rounds on average
+      </small>
+      <details>
+        <summary>
+          Starter Deck · {battle.size} active · {Math.min(7, battle.size)} drawn
+        </summary>
+        {battle.after > battle.before && (
+          <p>
+            Turning off {battle.disabled?.join(', ')} raised the opening KO estimate from{' '}
+            {percent(battle.before)} to {percent(battle.after)}.
+          </p>
+        )}
+        <table>
+          <thead>
+            <tr>
+              <th>Spell</th>
+              <th>Pips</th>
+              <th>Effect</th>
+              <th>Miss</th>
+              <th>Draw</th>
+            </tr>
+          </thead>
+          <tbody>
+            {battle.cards.map((c) => (
+              <tr key={c.name}>
+                <td>
+                  {c.count}× {c.name}
+                  <small>
+                    {c.school}
+                    {c.measured ? ' · scanned' : ''}
+                  </small>
+                </td>
+                <td>{c.cost}</td>
+                <td>
+                  {c.effect}
+                  {c.bonus > 0 && <small>+{c.bonus}% included</small>}
+                </td>
+                <td>{c.fizzle}%</td>
+                <td>{Math.round(c.draw * 100)}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <small>
+          Draw counts at least one copy in the opening hand. Unscanned spells use starter estimates.
+          Heartbeat is reserved and never cast.
+        </small>
+      </details>
+      <details>
+        <summary>Lost Soul · possible attacks</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>Spell</th>
+              <th>Pips</th>
+              <th>Base hit</th>
+              <th>Accuracy</th>
+              <th>Resist</th>
+            </tr>
+          </thead>
+          <tbody>
+            {battle.enemy?.map((c) => (
+              <tr key={c.name}>
+                <td>{c.name}</td>
+                <td>{c.cost}</td>
+                <td>{c.damage}</td>
+                <td>{c.accuracy}%</td>
+                <td>{c.resist}%</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <small>
+          The enemy hand is hidden. Trials assume one opponent using a strong affordable direct attack
+          each round. Resist comes from your Character book.
+        </small>
+      </details>
+    </div>
+  )
+}
+
 function Questing({ data }) {
   return (
     <>
       <Section name="Questing" />
       <div className="scroll">
-        <div className="questArt">
-          <Dial small />
-          <Emblem name="Questing" />
-        </div>
-        <h3>Follow the Quest Helper arrow</h3>
+        {data.battle ? (
+          <BattleReport battle={data.battle} />
+        ) : (
+          <div className="questArt">
+            <Dial small />
+            <Emblem name="Questing" />
+          </div>
+        )}
+        <h3>{data.battle ? 'Quest activity' : 'Follow the Quest Helper arrow'}</h3>
+        {!data.battle && (
+          <p>
+            For solo Lost Souls, Questing checks your stats, simulates the fight and temporarily adjusts
+            Starter Deck item cards.
+          </p>
+        )}
         <Log data={data} />
       </div>
       <Launch data={data} hint={data.hint} />

@@ -256,6 +256,9 @@ class Bridge(QObject):
                         activity=self.activity[1])
             if w.bot == "gardening":
                 data["garden"] = garden_state(w)
+            elif w.bot == "questing":
+                from src.automation.quest_preparation import last_report
+                data["battle"] = last_report(data.get("wizardId"))
             elif w.bot == "trivia":
                 r = w.recent
                 if self.history is None:

@@ -1158,18 +1158,34 @@ lone Quest Finder card and can enable the helper. A visible objective takes prio
 tracked side quest. Movement stops if the arrow is lost, progress stalls or the game loses focus.
 The bot waits up to one minute for the next step.
 
-**Experimental combat** runs inside Questing when the tracked objective is to defeat two
-Lost Souls in Unicorn Way. Start outside battle with the objective visible. When the hand
-appears, the bot checks for a single Lost Soul panel, reads health and pips, and compares
-the enabled direct hits. It favors a reliable finish over excess damage, verifies the
-target highlight for single hits, and reads the hand again each round. Activity shows
-the chosen spell and enemy stats. Leave the mouse still and use **F8** to stop.
+**Experimental solo PvE** supports the Unicorn Way objective to defeat two Lost Souls.
+Start outside battle with the objective visible. Questing can close an open Character
+or Spell Deck page. Before approaching each fight it checks the active wizard, current
+HP and mana, school damage, resist and accuracy, then reads the Starter Deck and hovers
+active wand cards. The supported layout has 14 trained slots with Frost Beetle copies
+and the eight starter wand cards. Crossed-out items stay disabled.
 
-The initial catalog covers the seven starter hits, Sunbird and Meteor Strike. Damage and
-accuracy use base estimates. Gear, enchantments and item-card variants may differ. Enemy
-risk uses possible starter hits and visible pips. The game does not show the enemy's hand.
-Other mobs, multiple enemies, deck editing, healing and complex effects still need manual
-input. An unreadable hand or target stops the run without guessing or discarding.
+The desktop Questing page shows the last check for this wizard. It includes estimated
+opening draw and knockout odds, damage ranges, fizzle chances and possible enemy hits.
+The model samples 1,500 duels per turn order with shuffled draws, refills, pip and mana
+costs, misses and direct attacks. Both simulated win rates must reach 99% before moving.
+The enemy hand is hidden. Trials use a historical set of possible starter hits and
+favor strong affordable attacks. Unreadable tooltips on recognized icons use catalog
+estimates. The model omits criticals, power pip bonuses, cheats and other special effects.
+
+Questing compares subsets of active item attacks and can temporarily turn some off
+when the opening knockout chance improves by at least one percentage point and
+neither simulated win rate falls. It keeps a full opening hand, leaves trained cards
+and Heartbeat alone, and checks each toggle before and after clicking. It restores
+its changes on the next objective. **F8** stops input immediately. After an interruption,
+restart Questing on the same wizard to resume or restore from the saved toggle record.
+If the layout or wizard changed, check the item row before continuing.
+
+At the marker, Questing can approach a visible Lost Soul. During battle it checks
+for one 55-HP opponent, reads the hand and pips again each round, and confirms the
+target highlight before clicking. Leave the mouse still. Other defeat objectives,
+multiple enemies, unfamiliar decks and unclear targets stop the run. Healing,
+bosses and general deck construction are outside this first combat model.
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 For the side-by-side form the bot checks a remembered username against

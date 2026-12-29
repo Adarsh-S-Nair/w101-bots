@@ -31,6 +31,9 @@ STEPS = {
     "Quest reading dialogue": ("quest.dialogue", "Advancing dialogue"),
     "Quest dialogue complete": ("quest.dialogue_done", "Conversation finished"),
     "Quest waiting for helper": ("quest.wait", "Waiting for the next quest step"),
+    "Quest checking setup": ("quest.setup", "Reading character stats and Starter Deck"),
+    "Quest checking toggles": ("quest.toggles", "Checking temporary item cards"),
+    "Quest tuning deck": ("quest.prune", "Improving the opening hand for Lost Soul"),
     "Quest checking hand": ("quest.hand", "Checking spells and pips"),
     "Quest combat danger": ("quest.danger", "Low health · A hit could defeat you"),
     "Quest destination reached": ("quest.arrived", "Quest destination reached"),
@@ -131,6 +134,11 @@ FAILURES = {
     "Quest tracking unverified": ("quest.tracker", "Couldn’t verify Quest Helper and the tracked quest"),
     "Quest objective unreadable": ("quest.objective", "Couldn’t read the Quest Helper objective"),
     "Quest handoff stalled": ("quest.handoff", "No next quest step detected. Check Quest Helper or finish the current step manually."),
+    "Quest stats unverified": ("quest.stats", "Check the active wizard and Character stats page"),
+    "Quest deck unverified": ("quest.deck", "Couldn’t confirm the Starter Deck and wand cards"),
+    "Quest deck changed": ("quest.deck_changed", "Review the deck and item card toggles before continuing"),
+    "Quest enemy unsupported": ("quest.enemy", "No verified fight model for this objective"),
+    "Quest high risk": ("quest.risk", "Low simulated win rate · Check health, mana and deck"),
     "Quest combat unverified": ("quest.battle", "Couldn’t verify a solo Lost Soul fight"),
     "Quest no attack": ("quest.hand_unknown", "No recognized playable attack in hand"),
     "Quest combat changed": ("quest.turn", "Check the hand or turn timer before continuing"),
@@ -233,6 +241,10 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
+    forecast = re.fullmatch(r"Quest forecast (\d{1,2}) cards first=([01]\.\d{4}) second=([01]\.\d{4})", line)
+    if forecast:
+        return event("info", "quest.forecast", f"Lost Soul simulation · {forecast[1]} cards",
+                     f"Win estimates · Going first {float(forecast[2]):.1%} · Going second {float(forecast[3]):.1%}")
     attack = re.fullmatch(r"Quest playing attack ([A-Za-z ]+) hp=(\d{1,2}) pips=([0-7])", line)
     if attack and attack[1] in ATTACKS:
         return event("info", "quest.attack", f"Casting {attack[1]} on Lost Soul",

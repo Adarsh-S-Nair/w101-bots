@@ -1,5 +1,5 @@
 """Read solo Unicorn Way turns at the original 3440 x 1440 game UI scale."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -9,14 +9,12 @@ import cv2
 import numpy as np
 
 from src.quest_combat import ATTACKS, Enemy, choose_attack
+from src.quest_pve import LOST_SOUL
 from src.utils.local_ocr import recognize
 
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "assets/templates/farming"
-NAMES = (*ATTACKS, "Fireblade", "Epic", "Sharpened Blade")
-# Conservative starter threat estimate, not a prediction of the hidden hand.
-# https://shaddowclaw.wordpress.com/tag/unicorn-way/ (historical spell list)
-LOST_SOUL_HITS = tuple(attack for attack in ATTACKS.values() if attack.cost == 1)
+NAMES = (*ATTACKS, "Heartbeat", "Fireblade", "Epic", "Sharpened Blade")
 
 
 @dataclass(frozen=True)
@@ -28,9 +26,36 @@ class Turn:
     names: tuple
     enabled: tuple[bool, ...]
 
-    def plan(self):
-        hand = [ATTACKS.get(name) if active else None for name, active in zip(self.names, self.enabled)]
-        return choose_attack(hand, self.pips, self.health, [self.enemy])
+    def plan(self, battle=None):
+        spells = battle.spells if battle else ATTACKS
+        hand = [spells.get(name) if active else None for name, active in zip(self.names, self.enabled)]
+        available = min(self.pips, battle.mana) if battle else self.pips
+        return choose_attack(hand, available, self.health, [self.enemy])
+
+
+def counter(frame, slots):
+    x = slots[0] - 125
+    ink = cv2.inRange(frame[724:751, x-54:x+54], (0, 190, 190), (60, 255, 255))
+    match = re.fullmatch(r"(\d+)\s*of\s*(\d+)", _text(ink, 2).lower())
+    if match:
+        remaining, total = map(int, match.groups())
+        if 0 <= remaining <= total <= 100:
+            return remaining, total
+
+
+def street_target(frame):
+    """Require a yellow Lost Soul nameplate with the smaller rank line below."""
+    ink = cv2.inRange(frame[:850, 500:2940], (0, 195, 210), (75, 255, 255))
+    grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
+    labels = cv2.connectedComponentsWithStats(grouped)[2][1:]
+    for x, y, w, h, _ in sorted(labels, key=lambda box: -box[1]):
+        if not (100 < w < 360 and 16 < h < 68 and 4.6 < w/h < 7.5):
+            continue
+        rank = ink[y+h:y+2*h, x:x+w]
+        if cv2.countNonZero(rank) < .04*w*h:
+            continue
+        if _letters(_text(ink[y:y+h, x:x+w], 2)) == "lostsoul":
+            return int(x+w//2+500)
 
 
 @lru_cache(maxsize=4)
@@ -113,7 +138,7 @@ def lost_soul(frame):
     name = _letters(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
     hp = _hp(frame[69:103, 215:427])
     if name == "lostsoul" and hp and hp[1] == 55:
-        return Enemy("Lost Soul", hp[0], _pips(frame, 222, 14), LOST_SOUL_HITS)
+        return replace(LOST_SOUL, health=hp[0], pips=_pips(frame, 222, 14))
 
 
 def centers(frame):
@@ -158,7 +183,25 @@ def enabled(frame, x):
     return np.mean(np.ptp(frame[665:729, x-30:x+30], axis=2) > 40) > .25
 
 
-def read_turn(frame):
+def identify(frame, slots, titles, images):
+    """Back up tiny title OCR with a unique match from the verified deck."""
+    names = []
+    for x, title in zip(slots, titles):
+        art = cv2.cvtColor(frame[656:747, x-48:x+49], cv2.COLOR_BGR2GRAY)
+        matches = [name for name, patch in images.items()
+                   if any(cv2.matchTemplate(art, cv2.resize(patch, (w, w)),
+                                            cv2.TM_CCOEFF_NORMED).max() > .76
+                          for w in (64, 62, 66, 56, 58))]
+        if not matches:
+            names.append(title)
+        elif len(matches) == 1 and title in (None, matches[0]):
+            names.append(matches[0])
+        else:
+            names.append(None)
+    return tuple(names)
+
+
+def read_turn(frame, images=None):
     if not choosing(frame):
         return None
     slots = centers(frame)
@@ -168,7 +211,9 @@ def read_turn(frame):
         return None
     fire = cv2.inRange(frame[1365:1421, 2593:2649], (0, 0, 160), (64, 75, 255))
     pips = _pips(frame, 2705, 1405, cv2.countNonZero(fire) > .08*fire.size)
-    return Turn(hp[0], pips, enemy, slots, hand(frame, slots), tuple(enabled(frame, x) for x in slots))
+    titles = hand(frame, slots)
+    names = identify(frame, slots, titles, images) if images else titles
+    return Turn(hp[0], pips, enemy, slots, names, tuple(enabled(frame, x) for x in slots))
 
 
 def highlighted(frame, x):

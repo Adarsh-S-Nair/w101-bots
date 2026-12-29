@@ -1,0 +1,222 @@
+"""Solo PvE planning and reversible Starter Deck edits, without game input."""
+from dataclasses import replace
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from src import quest_pve as pve
+from src.automation import quest_preparation as prep
+from src.automation import questing_automation as quest
+from src.launcher_activity import parse_event
+from src.quest_combat import ATTACKS, Enemy
+from src.utils import combat_reader, pve_reader as reader
+from src.wizard_profiles import Wizard
+
+
+DECK = pve.Deck(("Frost Beetle",)*3, tuple(i[0] for i in reader.ICONS))
+STATS = pve.Stats(500, 15, accuracy=(5,)*8)
+QUEST = "defeatlostsoulinunicornway0of2"
+
+
+class Plans(unittest.TestCase):
+    def test_exact_opening_and_disabled_item_cards(self):
+        self.assertAlmostEqual(pve.draw_chance(11, 1), 7/11)
+        self.assertAlmostEqual(pve.draw_chance(11, 4), 329/330)
+        self.assertAlmostEqual(pve.opening(DECK, STATS, pve.LOST_SOUL), .9306060606)
+        for current in (DECK, DECK.disable([6])):
+            plan = pve.plan(current, STATS)
+            self.assertTrue(plan.forecast.safe)
+            self.assertEqual(plan.deck.trained, current.trained)
+            self.assertIn("Heartbeat", plan.deck.items)
+            self.assertEqual(len(plan.deck.names), 7)
+            self.assertTrue(all(current.items[i] for i in plan.disabled))
+            self.assertAlmostEqual(plan.after, .95)
+            self.assertFalse(pve.plan(plan.deck, STATS).disabled)
+            report = pve.report(plan, STATS)
+            self.assertEqual(next(c["effect"] for c in report["cards"] if c["name"] == "Scarab"), "55–95")
+
+    def test_turn_order_is_material_and_unsafe_decks_are_left_alone(self):
+        enemy = Enemy("Test", 55, 1, (replace(ATTACKS["Imp"], accuracy=100),))
+        weak = replace(STATS, health=1, accuracy=(30,)*8)
+        p = pve.plan(DECK, weak, enemy)
+        self.assertEqual((p.forecast.first, p.forecast.second), (1, 0))
+        self.assertFalse(p.forecast.safe)
+        self.assertFalse(p.disabled)
+        self.assertFalse(pve.simulate(DECK, replace(STATS, mana=0), trials=5).safe)
+        self.assertFalse(pve.simulate(pve.Deck((), ("Heartbeat",)), STATS, trials=5).safe)
+        with self.assertRaises(ValueError):
+            pve.simulate(DECK, STATS, Enemy("Unknown", 100, 2))
+
+    def test_spending_and_refilling_with_multiple_rounds(self):
+        enemy = replace(pve.LOST_SOUL, health=120)
+        stats = replace(STATS, accuracy=(30,)*8, resist=(100,)*8)
+        deck = pve.Deck(("Frost Beetle",)*8, ())
+        forecast = pve.simulate(deck, stats, enemy, trials=10)
+        self.assertTrue(forecast.safe)
+        self.assertEqual(forecast.rounds, 2)
+        self.assertFalse(pve.simulate(deck, replace(stats, mana=1), enemy, trials=10).safe)
+        self.assertFalse(pve.simulate(pve.Deck(("Frost Beetle",), ()), stats, enemy, trials=10).safe)
+        # A three-pip spell needs two rounds of saving.
+        self.assertEqual(pve.simulate(pve.Deck(("Sunbird",), ()), stats, trials=10).rounds, 3)
+
+    def test_tooltip_and_school_modifiers_drive_both_live_and_simulated_policy(self):
+        stats = replace(STATS, damage=(0, 100) + (0,)*6)
+        deck = replace(DECK, variants=(replace(ATTACKS["Imp"], accuracy=60),))
+        spells = deck.spells(stats)
+        self.assertEqual(spells["Frost Beetle"].damage[0], 130)
+        self.assertEqual(spells["Imp"].accuracy, 65)
+        turn = combat_reader.Turn(500, 1, pve.LOST_SOUL, (1, 2, 3),
+                                  ("Heartbeat", "Frost Beetle", "Imp"), (True,)*3)
+        battle = prep.Battle(spells, 1, 11, "ice-test")
+        self.assertEqual(turn.plan(battle).card, 1)
+        battle.mana = 0
+        self.assertIsNone(turn.plan(battle))
+        self.assertLess(pve.opening(deck, stats, pve.LOST_SOUL), pve.opening(DECK, stats, pve.LOST_SOUL))
+
+    def test_reader_rejects_partial_numbers_and_red_art(self):
+        patch_image = np.zeros((52, 52, 3), np.uint8)
+        patch_image[12:42, 22:30, 2] = 240
+        self.assertFalse(reader._crossed(patch_image))
+        for i in range(52):
+            patch_image[i, max(0, i-6):i+7, 2] = 220
+            patch_image[i, max(0, 51-i-6):51-i+7, 2] = 220
+        self.assertTrue(reader._crossed(patch_image))
+        mask = np.zeros((1440, 3440), np.uint8)
+        mask[550:570, 1730:1745] = mask[550:570, 1870:1885] = 255
+        with patch.object(reader, "_text", return_value="22\n10"):
+            self.assertEqual(reader._row(mask, 560, 250), (22, 0, 10, 0, 0, 0, 0, 0))
+        with patch.object(reader, "_text", return_value="22"), self.assertRaises(ValueError):
+            reader._row(mask, 560, 250)
+
+    def test_missing_and_conflicting_ocr_on_live_hand(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        patch = np.random.default_rng(0).integers(0, 255, (52, 52), dtype=np.uint8)
+        frame[670:734, 1418:1482] = cv2.resize(patch, (64, 64))[:, :, None]
+        images = {"Scarab": patch}
+        self.assertEqual(combat_reader.identify(frame, [1450], [None], images), ("Scarab",))
+        self.assertEqual(combat_reader.identify(frame, [1450], ["Imp"], images), (None,))
+        images["Other"] = patch
+        self.assertEqual(combat_reader.identify(frame, [1450], [None], images), (None,))
+
+    def test_quest_progress_when_only_one_character_changes(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        previous = quest.read.caption(game.frame())
+        current = QUEST.replace("0of", "1of")
+        with patch.object(quest.read, "same_caption", return_value=True), \
+                patch.object(quest.read, "objective", return_value=current):
+            self.assertEqual(quest._next_objective(game, previous, QUEST, "combat")[1], current)
+
+    def test_forecast_event(self):
+        event = parse_event("Quest forecast 7 cards first=1.0000 second=0.9940")
+        self.assertIn("99.4%", event.detail)
+        self.assertIn("7 cards", event.title)
+
+
+class Game:
+    area = (0, 0, 3440, 1440)
+
+    def __init__(self):
+        self.deck = DECK.disable([6])
+        self.clicks = []
+        self.menu = None
+
+    def tap(self, key):
+        self.menu = None if self.menu == key else key
+
+    def frame(self):
+        return self.deck if self.menu == "p" else self.menu
+
+    def wait(self, seconds):
+        pass
+
+    def move(self, point, seconds):
+        pass
+
+    def combat_click(self, point, verify):
+        if not verify(self.frame()):
+            raise RuntimeError("Changed")
+        i = reader.COLUMNS.index(point[0])
+        self.clicks.append(i)
+        items = list(self.deck.items)
+        items[i] = None if items[i] else DECK.items[i]
+        self.deck = replace(self.deck, items=tuple(items))
+
+
+class Preparation(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name)
+        self.game = Game()
+        self.wizard = Wizard("Example", "Ice", 1)
+        self.objective = QUEST
+        for obj, name, method in (
+            (prep, "data_folder", lambda: self.path),
+            (reader, "character", lambda f: (self.wizard, STATS) if f == "c" else None),
+            (reader, "starter", lambda f: f),
+            (reader, "thumbnails", lambda *args: {}),
+            (reader, "tooltip", lambda *args: None),
+            (reader, "book_open", lambda f: f == "c"),
+            (reader, "deck_open", lambda f: isinstance(f, pve.Deck)),
+            (prep.quest_reader, "caption", lambda f: f),
+            (prep.quest_reader, "objective", lambda f: self.objective),
+        ):
+            change = patch.object(obj, name, method)
+            change.start()
+            self.addCleanup(change.stop)
+
+    def test_prepares_each_fight_and_only_restores_our_changes(self):
+        original = self.game.deck
+        self.game.battle = prep.prepare(self.game, QUEST)
+        self.assertEqual(self.game.battle.size, 7)
+        self.assertIsNone(self.game.menu)
+        self.assertEqual(len(self.game.clicks), 3)
+        self.assertIsNone(prep.last_report("fire-other"))
+        self.assertEqual(prep.last_report(self.wizard.key)["size"], 7)
+        self.objective = QUEST.replace("0of", "1of")
+        self.game.battle = prep.prepare(self.game, self.objective)
+        self.assertEqual(len(self.game.clicks), 3)
+        self.objective = "talktoexample"
+        prep.prepare(self.game, self.objective)
+        self.assertNotIn(6, self.game.clicks)
+        self.assertEqual(self.game.deck, original)
+        self.assertFalse((self.path / "quest_toggles.json").exists())
+
+    def test_wrong_profile_and_unexpected_edit_block_recovery(self):
+        prep.prepare(self.game, QUEST)
+        self.objective = "talktoexample"
+        original = self.wizard
+        self.wizard = Wizard("Other", "Ice", 1)
+        with self.assertRaisesRegex(RuntimeError, "deck changed"):
+            prep.prepare(self.game, self.objective)
+        self.wizard = original
+        self.game.menu = None
+        self.game.deck = self.game.deck.disable([1])
+        with self.assertRaisesRegex(RuntimeError, "deck changed"):
+            prep.prepare(self.game, self.objective)
+        self.assertEqual(len(self.game.clicks), 3)
+
+    def test_interrupted_click_recovery_never_enables_ignored_slots(self):
+        self.game.menu = "p"
+        path = self.path / "pending.json"
+        original = self.game.deck
+        with patch.object(self.game, "combat_click", side_effect=RuntimeError("stop")):
+            with self.assertRaisesRegex(RuntimeError, "stop"):
+                prep._apply(self.game, path, self.wizard.key, original, (3, 4))
+        prep._recover(self.game, path, self.wizard.key, original, True)
+        self.assertFalse(self.game.clicks)
+        self.assertFalse(path.exists())
+
+    def test_unsupported_defeat_objective_stops_before_walking(self):
+        self.objective = "defeatanunknownboss"
+        with patch.object(quest, "_start"), patch.object(quest, "_world", return_value=True), \
+                patch.object(quest.read, "dialogue_open", return_value=False), \
+                patch.object(quest, "_follow_objective") as walk, \
+                self.assertRaisesRegex(RuntimeError, "enemy unsupported"):
+            quest.follow_quest(self.game)
+        walk.assert_not_called()
