@@ -1,5 +1,5 @@
 """Solo PvE planning and reversible Starter Deck edits, without game input."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -85,12 +85,26 @@ class Plans(unittest.TestCase):
             patch_image[i, max(0, i-6):i+7, 2] = 220
             patch_image[i, max(0, 51-i-6):51-i+7, 2] = 220
         self.assertTrue(reader._crossed(patch_image))
+        self.assertTrue(reader._crossed(np.roll(patch_image, (2, -2), axis=(0, 1))))
+        patch_image[:, :, 2] = 230
+        self.assertFalse(reader._crossed(patch_image))
         mask = np.zeros((1440, 3440), np.uint8)
         mask[550:570, 1730:1745] = mask[550:570, 1870:1885] = 255
         with patch.object(reader, "_text", return_value="22\n10"):
             self.assertEqual(reader._row(mask, 560, 250), (22, 0, 10, 0, 0, 0, 0, 0))
         with patch.object(reader, "_text", return_value="22"), self.assertRaises(ValueError):
             reader._row(mask, 560, 250)
+
+    def test_heading_cache_requires_identical_mask(self):
+        reader._label.cache_clear()
+        self.addCleanup(reader._label.cache_clear)
+        patch_image = np.full((40, 300, 3), 200, dtype=np.uint8)
+        with patch.object(reader, "_text", side_effect=["STARTER DECK", "OTHER"]) as ocr:
+            self.assertEqual(reader._heading(patch_image), "STARTER DECK")
+            self.assertEqual(reader._heading(patch_image.copy()), "STARTER DECK")
+            patch_image[:, :100] = 0
+            self.assertEqual(reader._heading(patch_image), "OTHER")
+            self.assertEqual(ocr.call_count, 2)
 
     def test_missing_and_conflicting_ocr_on_live_hand(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
@@ -137,7 +151,7 @@ class Game:
     def move(self, point, seconds):
         pass
 
-    def combat_click(self, point, verify):
+    def combat_click(self, point, verify, *, deck=False):
         if not verify(self.frame()):
             raise RuntimeError("Changed")
         i = reader.COLUMNS.index(point[0])
@@ -186,6 +200,53 @@ class Preparation(unittest.TestCase):
         self.assertNotIn(6, self.game.clicks)
         self.assertEqual(self.game.deck, original)
         self.assertFalse((self.path / "quest_toggles.json").exists())
+
+    def test_reset_after_third_toggle_resumes_with_a_single_sweep(self):
+        self.game.deck = DECK
+        path = self.path / "quest_toggles.json"
+        prep._save(path, dict(wizard=self.wizard.key, original=asdict(DECK), slots=[6, 3, 0]))
+        with patch.object(self.game, "move") as move:
+            result = prep.prepare(self.game, QUEST)
+            self.assertEqual(result.size, 7)
+            self.assertEqual(self.game.clicks, [6, 4, 3, 0])
+            self.assertTrue(all(call.args[0][1] >= 1080 for call in move.call_args_list))
+
+    def test_delayed_display_is_polled_without_a_second_click(self):
+        self.game.menu = "p"
+        before = self.game.deck
+        after = before.disable([4])
+        with patch.object(self.game, "frame", side_effect=[before, before, None, after]):
+            self.assertTrue(prep._toggle(self.game, before, after, 4))
+        self.assertEqual(self.game.clicks, [4])
+
+    def test_missed_click_replans_and_only_restores_confirmed_changes(self):
+        initial = self.game.deck
+        click = self.game.combat_click
+
+        def miss_second(point, verify, *, deck):
+            if len(self.game.clicks) == 1:
+                self.game.clicks.append(reader.COLUMNS.index(point[0]))
+                return
+            click(point, verify, deck=deck)
+
+        with patch.object(self.game, "combat_click", side_effect=miss_second):
+            result = prep.prepare(self.game, QUEST)
+        self.assertEqual(self.game.clicks, [4, 3])
+        self.assertEqual(result.size, len(initial.names)-1)
+        self.assertIn("Fire Cat", result.spells)
+        self.assertNotIn("Blood Bat", result.spells)
+        self.objective = "talktoexample"
+        prep.prepare(self.game, self.objective)
+        self.assertEqual(self.game.clicks, [4, 3, 4])
+        self.assertEqual(self.game.deck, initial)
+
+    def test_unrelated_change_stops_instead_of_accepting_a_missed_click(self):
+        self.game.menu = "p"
+        before = self.game.deck
+        with patch.object(self.game, "frame", side_effect=[before, before.disable([3, 4])]), \
+                self.assertRaisesRegex(RuntimeError, "deck changed"):
+            prep._toggle(self.game, before, before.disable([4]), 4)
+        self.assertEqual(self.game.clicks, [4])
 
     def test_wrong_profile_and_unexpected_edit_block_recovery(self):
         prep.prepare(self.game, QUEST)

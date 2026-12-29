@@ -1,4 +1,5 @@
 """Guard the book reads, temporary item-card toggles and return to the world."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 import json
 import re
@@ -38,22 +39,33 @@ def last_report(key):
         return None
 
 
+def _clear_hover(game, slot):
+    game.move((game.area[0]+reader.COLUMNS[slot], game.area[1]+1200), seconds=.045)
+    game.wait(.055)
+
+
 def _scan(game, deck):
-    variants = []
+    # Only the main thread moves the pointer and captures frames. Read the
+    # previous tooltip while the game is displaying the next one.
+    pending = []
     left, top = game.area[:2]
-    for i, name in enumerate(deck.items):
-        if not name:
-            continue
-        game.move((left+reader.COLUMNS[i], top+1080), seconds=.12)
-        game.wait(.22)
-        reading = reader.tooltip(game.frame(), i, name)
-        if name == "Heartbeat":
-            if reading and reading != (90, 245):
-                raise RuntimeError("Quest deck unverified")
-        elif reading:
-            variants.append(reading)
-    game.move((left+1720, top+310), seconds=.15)
-    game.wait(.2)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for i, name in enumerate(deck.items):
+            if not name:
+                continue
+            game.move((left+reader.COLUMNS[i], top+1080), seconds=.05)
+            game.wait(.085)
+            pending.append((i, name, pool.submit(reader.tooltip, game.frame(), i, name)))
+        if pending:
+            _clear_hover(game, pending[-1][0])
+        variants = []
+        for _, name, future in pending:
+            reading = future.result()
+            if name == "Heartbeat":
+                if reading and reading != (90, 245):
+                    raise RuntimeError("Quest deck unverified")
+            elif reading:
+                variants.append(reading)
     if reader.starter(game.frame()) != deck:
         raise RuntimeError("Quest deck changed")
     return replace(deck, variants=tuple(variants))
@@ -61,18 +73,45 @@ def _scan(game, deck):
 
 def _toggle(game, before, after, i):
     point = reader.COLUMNS[i], 1080
-    game.combat_click(point, lambda frame: reader.starter(frame) == before)
-    game.wait(.25)
-    if reader.starter(game.frame()) != after:
-        raise RuntimeError("Quest deck changed")
+    game.combat_click(point, lambda frame: reader.starter(frame) == before, deck=True)
+    # A click can take several frames to appear. Never repeat it blindly.
+    unchanged = 0
+    for attempt in range(8):
+        if attempt == 2:
+            _clear_hover(game, i)
+        game.wait(.045 if attempt < 3 else .09)
+        current = reader.starter(game.frame())
+        if current == after:
+            return True
+        if current is not None and current != before:
+            break
+        unchanged = unchanged + 1 if current == before else 0
+    else:
+        if unchanged >= 3:
+            logger.info(f"Quest item unchanged slot={i+1}")
+            return False
+    logger.info(f"Quest item verification failed slot={i+1}")
+    raise RuntimeError("Quest deck changed")
 
 
 def _apply(game, path, key, deck, slots):
-    # Write intent before each click. If stopped mid-click, recovery accepts
-    # only the exact before or after state of that particular transition.
-    for n, i in enumerate(slots):
-        _save(path, dict(wizard=key, original=asdict(deck), slots=slots[:n+1]))
-        _toggle(game, deck.disable(slots[:n]), deck.disable(slots[:n+1]), i)
+    # The scan ends on the right. Sweep back once, saving intent before
+    # each click for recovery if the process is interrupted.
+    ordered = tuple(sorted(slots, reverse=True))
+    for n, i in enumerate(ordered):
+        applied = ordered[:n]
+        attempted = ordered[:n+1]
+        _save(path, dict(wizard=key, original=asdict(deck), slots=attempted))
+        if not _toggle(game, deck.disable(applied), deck.disable(attempted), i):
+            # Only accept a missed click if the entire prior deck is stable.
+            # Replan with those exact cards before allowing movement.
+            if applied:
+                _save(path, dict(wizard=key, original=asdict(deck), slots=applied))
+            else:
+                path.unlink()
+            return applied
+    _clear_hover(game, ordered[-1])
+    return ordered
 
 
 def _recover(game, path, key, current, restore):
@@ -99,8 +138,11 @@ def _recover(game, path, key, current, restore):
         _save(path, dict(wizard=key, original=asdict(original), slots=slots))
         i = slots.pop()
         after = original.disable(slots)
-        _toggle(game, current, after, i)
+        if not _toggle(game, current, after, i):
+            raise RuntimeError("Quest deck changed")
         current = after
+        if not slots:
+            _clear_hover(game, i)
     path.unlink()
 
 
@@ -142,7 +184,10 @@ def prepare(game, objective):
         setup = pve.plan(scanned, stats, allow_changes=not path.exists())
         if setup.disabled:
             logger.info("Quest tuning deck")
-            _apply(game, path, wizard.key, deck, setup.disabled)
+            applied = _apply(game, path, wizard.key, deck, setup.disabled)
+            if len(applied) != len(setup.disabled):
+                actual = pve.plan(scanned.disable(applied), stats, allow_changes=False)
+                setup = replace(actual, before=setup.before, disabled=applied)
         details = pve.report(setup, stats)
         details["disabled"] = [deck.items[i] for i in setup.disabled]
         _save(path.with_name("quest_battle.json"), dict(details, wizard=wizard.key, seen=int(time.time())))

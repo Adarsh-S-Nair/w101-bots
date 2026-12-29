@@ -1,6 +1,7 @@
 """Read the default-scale character book and the 14-slot Starter Deck."""
 from dataclasses import replace
 from difflib import SequenceMatcher
+from functools import lru_cache
 import os
 import re
 
@@ -71,10 +72,21 @@ def character(frame):
         return None
 
 
+@lru_cache(maxsize=4)
+def _label(shape, pixels):
+    # The two static headings are checked on every frame. Only rerun
+    # Tesseract if their actual foreground masks change.
+    return _text(np.frombuffer(pixels, np.uint8).reshape(shape))
+
+
+def _heading(patch):
+    mask = cv2.inRange(patch, (0,)*3, (70,)*3)
+    return _label(mask.shape, mask.tobytes())
+
+
 def deck_open(frame):
     b, g, r = frame[362:367, 1160:1540].mean(axis=(0, 1))
-    return b > 110 and b > g+50 and g > r and _text(
-        cv2.inRange(frame[172:214, 1520:1900], (0,)*3, (70,)*3)) == "SPELL DECK"
+    return b > 110 and b > g+50 and g > r and _heading(frame[172:214, 1520:1900]) == "SPELL DECK"
 
 
 def tooltip(frame, slot, expected):
@@ -105,10 +117,19 @@ def tooltip(frame, slot, expected):
             return replace(WAND[expected], accuracy=accuracy, damage=tuple(range(low, high+1, 10)))
 
 
+# Score both diagonals over a band so a few pixels of movement or hover
+# scaling cannot hide a cross. Reject solid red patches and red card art.
+_y, _x = np.indices((52, 52)) - 25.5
+_diagonal = np.abs(np.abs(_x) - np.abs(_y))
+_ARMS = tuple((_diagonal < 8) & (_x * sx > 3) & (_y * sy > 3)
+              for sx in (-1, 1) for sy in (-1, 1))
+_GAPS = _diagonal > 15
+
+
 def _crossed(patch):
     red = cv2.inRange(patch, (0, 0, 110), (55, 75, 255))
-    return all(red[y-4:y+4, x-4:x+4].mean() > 150 for x, y in
-               ((26, 26), (13, 13), (13, 39), (39, 13), (39, 39)))
+    return (red[20:32, 20:32].mean() > 128 and red[_GAPS].mean() < 90
+            and all(red[arm].mean() > 72 for arm in _ARMS))
 
 
 def _matches(patch, signature, color):
@@ -139,8 +160,7 @@ def thumbnails(frame, deck):
 
 
 def starter(frame):
-    if not deck_open(frame) or _text(cv2.inRange(
-            frame[400:443, 1175:1555], (0,)*3, (70,)*3)) != "STARTER DECK":
+    if not deck_open(frame) or _heading(frame[400:443, 1175:1555]) != "STARTER DECK":
         return None
 
     def patch(x, y):
@@ -162,7 +182,8 @@ def starter(frame):
         card = patch(x, 1080)
         if _crossed(card):
             items.append(None)
-        elif _matches(card, signature, color):
+        elif (_matches(card, signature, color) or
+              _matches(frame[1051:1109, x-29:x+29], signature, color)):  # Enlarged on hover
             items.append(name)
         else:
             return None

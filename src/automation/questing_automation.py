@@ -22,16 +22,17 @@ class QuestGame(NavigationGame):
         self.hold(key, .065)
         self.wait(.55)
 
-    def combat_click(self, point, verify):
+    def combat_click(self, point, verify, *, deck=False):
         import pyautogui
         import win32gui
         target = self.area[0]+point[0], self.area[1]+point[1]
-        self.move(target, seconds=.16)
+        self.move(target, seconds=.055 if deck else .16)
         if not verify(self.frame()) or win32gui.WindowFromPoint(target) != self.window:
-            raise RuntimeError("Quest combat changed")
+            raise RuntimeError("Quest deck changed" if deck else "Quest combat changed")
         self.wait(0)
         pyautogui.click(_pause=False)
-        self.move((self.area[0]+1720, self.area[1]+310), seconds=.15)
+        if not deck:
+            self.move((self.area[0]+1720, self.area[1]+310), seconds=.15)
 
     def enable(self):
         import pyautogui
