@@ -1,4 +1,4 @@
-"""Follow the current Quest Helper objective with continuous guarded steering."""
+"""Follow successive Quest Helper objectives with continuous guarded steering."""
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
@@ -92,7 +92,7 @@ def _start(game):
     return frame
 
 
-def _walk(game, caption, distance, deadline):
+def _walk(game, caption, distance, deadline, *, leaving_prompt=False):
     """Keep forward held through gentle bends. Check the HUD while OCR runs."""
     start = game.clock()
     # Close in on foot at roughly ten units per second. Leave a little
@@ -114,9 +114,10 @@ def _walk(game, caption, distance, deadline):
             if game.clock() >= end:
                 break
             frame = game.frame()
-            if not _world(frame):
-                raise RuntimeError("Quest world unavailable")
-            if read.prompt_open(frame) or not read.same_caption(caption, read.caption(frame)):
+            if not _world(frame) or read.dialogue_open(frame):
+                break
+            # An unrelated prompt may linger as we leave the previous NPC.
+            if read.prompt_open(frame) != leaving_prompt or not read.same_caption(caption, read.caption(frame)):
                 break
             angle = read.heading(frame)
             if angle is None or abs(angle) > 35:
@@ -152,11 +153,15 @@ def _conversation(game, speaker=None):
     logger.info("Quest reading dialogue")
     previous = None
     returned = 0
-    deadline = game.clock() + 8
     pages = 0
-    while game.clock() < deadline:
+    last_page = game.clock()
+    # A zone change after Accept can take longer than a normal page turn.
+    while game.clock() - last_page < 60:
         frame = game.frame()
-        if not read.dialogue_open(frame):
+        opened = read.dialogue_open(frame)
+        if (previous is None or opened) and game.clock() - last_page >= 8:
+            break
+        if not opened:
             if previous is not None and _world(frame) and cv2.countNonZero(read.caption(frame)) > 150:
                 returned += 1
                 if returned >= 3:
@@ -184,14 +189,11 @@ def _conversation(game, speaker=None):
         game.tap(" ")
         previous = ink
         pages += 1
-        deadline = game.clock() + 8
+        last_page = game.clock()
     raise RuntimeError("Quest dialogue unverified")
 
 
-def _talk(game, frame, objective):
-    speaker = read.talk_target(frame, objective)
-    if not speaker:
-        raise RuntimeError("Quest talk unverified")
+def _talk(game, frame, objective, speaker):
     distance = read.distance(frame)
     angle = read.heading(frame)
     # Already in interaction range. Take just one final approach when facing
@@ -208,50 +210,90 @@ def _talk(game, frame, objective):
     _conversation(game, speaker)
 
 
-def follow_quest(game):
-    if game.area[2:] not in ((3439, 1440), (3440, 1440)):
-        raise RuntimeError("Quest resolution unsupported")
-    frame = _start(game)
-    if read.dialogue_open(frame):
-        return _conversation(game)
-    if not _world(frame):
-        raise RuntimeError("Quest world unavailable")
-    caption = read.caption(frame)
-    objective = read.objective(caption)
-    if not objective:
-        raise RuntimeError("Quest objective unreadable")
+def _next_objective(game, previous, objective, reason):
+    """Confirm the next step while stationary, without toggling Quest Helper."""
+    logger.info("Quest waiting for helper")
+    deadline = game.clock() + 60
+    candidate = None
+    while game.clock() < deadline:
+        game.wait(.25)
+        frame = game.frame()
+        if read.dialogue_open(frame):
+            _conversation(game)
+            reason = "talked"
+            deadline = game.clock() + 60
+            candidate = None
+            continue
+        if not _world(frame):
+            candidate = None
+            continue
+        current = read.caption(frame)
+        if cv2.countNonZero(current) <= 150:
+            candidate = None
+            continue
+        same = previous is not None and read.same_caption(previous, current)
+        text = objective if same else read.objective(current)
+        if not text or (reason == "talked" and text == objective):
+            # The completed objective may briefly reappear after Space.
+            candidate = None
+            continue
+        if text != candidate:
+            candidate = text
+            continue
+        if read.talk_target(frame, text):
+            return current, text
+        if read.heading(frame) is None:
+            continue
+        # A waypoint can redirect the arrow to a new distance without
+        # changing the helper text. Ignore jitter at the same waypoint.
+        if reason == "arrived" and text == objective and (read.distance(frame) or 0) <= 4:
+            continue
+        return current, text
+    raise RuntimeError("Quest handoff stalled")
 
+
+def _follow_objective(game, caption, objective):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
     last_distance = None
-    turns = stalled = missing = near = changed = 0
+    turns = stalled = near = 0
+    missing_since = None
+    changed = False
     while game.clock() < deadline:
         frame = game.frame()
+        if read.dialogue_open(frame):
+            _conversation(game)
+            return "talked"
         if not _world(frame):
-            raise RuntimeError("Quest world unavailable")
+            return "loading"
         current = read.caption(frame)
         if not read.same_caption(caption, current):
             # Recheck while stationary. A single bad frame during a turn
             # must never change the tracked destination or fail the run.
             text = read.objective(current)
             if text != objective:
-                changed += 1
-                if changed >= 2:
-                    raise RuntimeError("Quest objective changed" if text else "Quest objective unreadable")
+                if changed:
+                    return "changed"
+                changed = True
                 game.wait(.15)
                 continue
             caption = current
-        changed = 0
-        if objective.startswith("talkto") and read.prompt_open(frame):
-            return _talk(game, frame, objective)
+        changed = False
+        prompt = read.prompt_open(frame)
+        if prompt and objective.startswith("talkto"):
+            speaker = read.talk_target(frame, objective)
+            if speaker:
+                _talk(game, frame, objective, speaker)
+                return "talked"
         angle = read.heading(frame)
         if angle is None:
-            missing += 1
-            if missing >= 4:
+            if missing_since is None:
+                missing_since = game.clock()
+            if game.clock() - missing_since >= 3:
                 raise RuntimeError("Quest arrow lost")
             game.wait(.2)
             continue
-        missing = 0
+        missing_since = None
         distance = read.distance(frame)
         if game.clock() >= deadline:
             break
@@ -259,7 +301,7 @@ def follow_quest(game):
             near += 1
             if near == 2:
                 logger.info("Quest destination reached")
-                return
+                return "arrived"
             game.wait(.15)
             continue
         near = 0
@@ -277,10 +319,32 @@ def follow_quest(game):
             else:
                 stalled = 0
             if distance is not None:
+                if last_distance is not None and distance < last_distance:
+                    deadline = game.clock() + 120
                 last_distance = distance
-            _walk(game, caption, distance, deadline)
+            _walk(game, caption, distance, deadline, leaving_prompt=prompt)
         game.wait(.12)
     raise RuntimeError("Quest time limit")
+
+
+def follow_quest(game):
+    if game.area[2:] not in ((3439, 1440), (3440, 1440)):
+        raise RuntimeError("Quest resolution unsupported")
+    frame = _start(game)
+    if read.dialogue_open(frame):
+        _conversation(game)
+        caption, objective = _next_objective(game, None, None, "talked")
+    else:
+        if not _world(frame):
+            raise RuntimeError("Quest world unavailable")
+        caption = read.caption(frame)
+        objective = read.objective(caption)
+        if not objective:
+            raise RuntimeError("Quest objective unreadable")
+
+    while True:
+        reason = _follow_objective(game, caption, objective)
+        caption, objective = _next_objective(game, caption, objective, reason)
 
 
 class QuestingAutomation(AutomationBase):
@@ -291,4 +355,3 @@ class QuestingAutomation(AutomationBase):
             return ActionResult.failure_result("Quest OCR unavailable")
         except RuntimeError as exc:
             return ActionResult.failure_result(str(exc))
-        return ActionResult.success_result("Quest destination reached")

@@ -280,22 +280,23 @@ class ConversationTests(unittest.TestCase):
         prompt, first, second = talk_prompt(), dialogue("First page"), dialogue("Second page")
         prompt[:, 3160:] = game.world[:, 3160:]
         world = game.frame()
-        frames = [prompt]*3 + [first]*4 + [second]*2 + [world]*3
+        frames = [prompt]*2 + [first]*4 + [second]*2 + [world]*3
         with patch.object(game, "frame", side_effect=frames), \
                 patch.object(read, "objective", return_value="talktozeke"), \
                 patch.object(read, "talk_target", return_value="zeke"), \
                 patch.object(read, "distance", return_value=4), \
                 patch.object(read, "dialogue_action", return_value="more"):
-            self.quest.follow_quest(game)
+            result = self.quest._follow_objective(game, read.caption(prompt), "talktozeke")
+        self.assertEqual(result, "talked")
         self.assertEqual(game.keys, ["w", "x", " ", " "])
 
     def test_prompt_lost_after_approach_never_presses_x(self):
         game = FakeGame()
-        with patch.object(read, "talk_target", side_effect=["zeke", None]), \
+        with patch.object(read, "talk_target", return_value=None), \
                 patch.object(read, "objective", return_value="talktozeke"), \
                 patch.object(read, "distance", return_value=4), \
                 self.assertRaisesRegex(RuntimeError, "talk unverified"):
-            self.quest._talk(game, talk_prompt(), "talktozeke")
+            self.quest._talk(game, talk_prompt(), "talktozeke", "zeke")
         self.assertEqual(game.keys, ["w"])
 
     def test_resume_open_dialogue_and_stop_on_unchanged_page(self):
@@ -331,12 +332,18 @@ class QuestRunTests(unittest.TestCase):
             setattr(self, name, mock.start())
             self.addCleanup(mock.stop)
 
+    def follow_until_arrival(self, game):
+        with patch.object(self.quest, "_next_objective", side_effect=RuntimeError("F8")) as handoff, \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(handoff.call_args.args[-1], "arrived")
+
     def test_steers_to_current_objective_without_opening_book_or_interacting(self):
         game = self.game
         game.kind = "other"
         self.distance.side_effect = [16, 6, 3, 3]
         with patch.object(read, "heading", side_effect=[90, 4, -19, -7, 0, 0, 0, 0, 0]):
-            self.quest.follow_quest(game)
+            self.follow_until_arrival(game)
         self.assertEqual(game.keys, ["d", "w", "a"])
         self.assertEqual(game.steering, ["a"])
         self.assertFalse(game.forward)
@@ -344,13 +351,13 @@ class QuestRunTests(unittest.TestCase):
 
     def test_open_journal_closed_automatically(self):
         self.game.open = True
-        self.quest.follow_quest(self.game)
+        self.follow_until_arrival(self.game)
         self.assertEqual(self.game.keys, ["q"])
 
     def test_missing_helper_selects_only_verified_card_and_enables_once(self):
         game = FakeGame("main", tracked=False, helper=False)
         game.world[1140:1310, 1560:1880] = 0
-        self.quest.follow_quest(game)
+        self.follow_until_arrival(game)
         self.assertEqual(game.keys, ["q", "main", "q", "ctrl+t"])
         game = FakeGame("other", helper=False)
         game.world[1140:1310, 1560:1880] = 0
@@ -368,20 +375,133 @@ class QuestRunTests(unittest.TestCase):
             self.quest.follow_quest(self.game)
         self.assertEqual(self.game.keys, [])
 
-    def test_changed_objective_stops_before_next_input(self):
-        self.objective.side_effect = ["talktozeke", "talktosybil", "talktosybil"]
+    def test_changed_objective_confirmed_before_resuming_walk(self):
+        game = self.game
         self.distance.return_value = 16
-        mask = read.caption(self.game.frame())
-        with patch.object(read, "caption", side_effect=[mask, mask, mask] + [255-mask]*3), \
-                self.assertRaisesRegex(RuntimeError, "objective changed"):
-            self.quest.follow_quest(self.game)
-        self.assertEqual(self.game.keys, ["w"])
+        mask = read.caption(game.frame())
+        self.objective.side_effect = lambda current: "talktozeke" if current is mask else "talktosybil"
+
+        def caption(frame):
+            if len(game.keys) == 2:
+                raise RuntimeError("F8")
+            return 255-mask if game.keys else mask
+
+        with patch.object(read, "caption", side_effect=caption), self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["w", "w"])
+        self.assertFalse(game.forward)
+        self.assertGreaterEqual(game.now, .5)
+
+    def test_resume_open_dialogue_then_continue_past_two_minutes(self):
+        game = self.game
+        world, page, loading = game.frame(), dialogue("Welcome"), screen()
+        self.distance.return_value = 10
+
+        def capture():
+            if not game.keys:
+                return page
+            walks = game.keys.count("w")
+            if walks == 3:
+                raise RuntimeError("F8")
+            # Each new zone hides the HUD for 45 seconds.
+            return loading if game.now < 45 * (walks + 1) else world
+
+        with patch.object(game, "frame", side_effect=capture), \
+                patch.object(read, "dialogue_action", return_value="more"), \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, [" ", "w", "w", "w"])
+        self.assertGreater(game.now, 120)
+        self.assertFalse(game.forward)
+
+    def test_arrival_waits_for_late_prompt_without_restarting_journal(self):
+        game = self.game
+        old = game.frame()
+        prompt = talk_prompt()
+        prompt[:, 3160:] = old[:, 3160:]
+        with patch.object(game, "frame", side_effect=lambda: old if game.now < 2 else prompt), \
+                patch.object(read, "talk_target", side_effect=lambda f, _: "zeke" if f is prompt else None), \
+                patch.object(self.quest, "_conversation", side_effect=RuntimeError("F8")), \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["x"])
+
+    def test_no_next_step_stops_without_repeating_interaction(self):
+        game = self.game
+        prompt = talk_prompt()
+        prompt[:, 3160:] = game.world[:, 3160:]
+        with patch.object(game, "frame", return_value=prompt), \
+                patch.object(read, "talk_target", return_value="zeke"), \
+                patch.object(self.quest, "_conversation"), \
+                self.assertRaisesRegex(RuntimeError, "handoff stalled"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["x"])
+        self.assertGreaterEqual(game.now, 60)
+
+    def test_loading_during_walk_releases_forward_then_resumes_same_objective(self):
+        game = self.game
+        world, loading = game.frame(), screen()
+        self.distance.return_value = 16
+
+        def capture():
+            if len(game.keys) >= 2:
+                raise RuntimeError("F8")
+            if game.keys and game.now < 5:
+                if game.now > .1:
+                    self.assertFalse(game.forward)
+                return loading
+            return world
+
+        with patch.object(game, "frame", side_effect=capture), self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["w", "w"])
+        self.assertFalse(game.forward)
+        self.assertGreaterEqual(game.now, 5)
+
+    def test_chain_dialogues_across_loading_and_old_prompt_until_stopped(self):
+        game = self.game
+        start, lingering, destination = talk_prompt(), talk_prompt(), talk_prompt()
+        for image in (start, lingering, destination):
+            image[:, 3160:] = game.world[:, 3160:]
+        for image in (lingering, destination):
+            image[1061:1098, 1400:1600] = GOLD
+        first, second, loading = dialogue("Welcome"), dialogue("Hello again"), screen()
+        old = read.caption(start)
+        self.objective.side_effect = lambda m: "talktozeke" if read.same_caption(old, m) else "talktoconnelly"
+        self.distance.side_effect = lambda f: 10 if f is lingering else 2
+
+        def capture():
+            if game.keys.count(" ") == 2:
+                raise RuntimeError("F8")
+            if game.keys.count("x") == 2:
+                return second
+            if " " in game.keys:
+                if game.now < 10:
+                    return loading
+                if game.now < 12:
+                    return start
+                return destination if "w" in game.keys else lingering
+            return first if game.keys else start
+
+        def target(image, objective):
+            if image is start and objective == "talktozeke":
+                return "zeke"
+            if image is destination and objective == "talktoconnelly":
+                return "connelly"
+
+        with patch.object(game, "frame", side_effect=capture), \
+                patch.object(read, "talk_target", side_effect=target), \
+                patch.object(read, "dialogue_action", return_value="more"), \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["x", " ", "w", "x", " "])
+        self.assertFalse(game.forward)
 
     def test_one_noisy_read_does_not_fail_or_retarget(self):
         self.objective.side_effect = ["talktozeke", "krtalktozeke"]
         mask = read.caption(self.game.frame())
         with patch.object(read, "caption", side_effect=[mask, mask, 255-mask, mask, mask]):
-            self.quest.follow_quest(self.game)
+            self.follow_until_arrival(self.game)
         self.assertEqual(self.game.keys, [])
 
     def test_continuous_walking_steers_both_ways_and_releases_for_sharp_turn(self):
