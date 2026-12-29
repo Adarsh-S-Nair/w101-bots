@@ -128,7 +128,7 @@ FAILURES = {
     "Quest objective changed": ("quest.changed_target", "Quest objective changed"),
     "Quest talk unverified": ("quest.talk_unknown", "Couldn’t match the talk prompt to the quest"),
     "Quest dialogue unverified": ("quest.dialogue_unknown", "Check the conversation for a choice or a stalled page"),
-    "Quest arrow lost": ("quest.arrow", "Quest arrow out of view"),
+    "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
     "Quest stalled": ("quest.stalled", "No progress toward the quest destination"),
     "Quest time limit": ("quest.timeout", "Reached the two-minute walking limit"),
     "Quest OCR unavailable": ("quest.ocr", "Check the Tesseract installation"),

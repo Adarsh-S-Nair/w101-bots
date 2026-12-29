@@ -1,5 +1,6 @@
 """Quest Helper and quest journal recognition at 3440 × 1440, normal UI scale."""
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 
 import cv2
@@ -183,6 +184,8 @@ def heading(frame):
     raised = prompt_open(frame)
     offset = 251 if raised else 0
     patch = frame[1140-offset:1310-offset, 1560:1880]
+    if patch.shape[:2] != (170, 320):
+        return None
     angle = _outline(_yellow(patch))
     if angle is not None:
         return angle
@@ -192,6 +195,8 @@ def heading(frame):
     faded = cv2.inRange(patch, (0, 98, 126), (155, 255, 255))
     faded[gradient.max(axis=2) >= 30] = 0
     angle = _outline(faded)
+    if angle is None:
+        angle = _faded_heading(patch)
     if angle is None and raised:
         # At interaction range the robe shows through the arrow. The two
         # horizontal shadow edges under its wings still identify straight ahead.
@@ -200,6 +205,50 @@ def heading(frame):
                for x in (1656, 1757)):
             return 0.
     return angle
+
+
+@lru_cache(maxsize=1)
+def _arrow_edges():
+    """Precompute paired samples just inside and outside each projected edge."""
+    # Rotate the seven vertices in the plane of the HUD arrow before applying
+    # perspective. The end closest to the camera is wider than the far end.
+    angles = np.radians(np.arange(-180, 180, 2))[:, None]
+    x, y = np.array([(0, 100), (76, 24), (37, 24), (48, -120),
+                     (-48, -120), (-37, 24), (-76, 24)]).T
+    right = x*np.cos(angles) + y*np.sin(angles)
+    ahead = y*np.cos(angles) - x*np.sin(angles)
+    projected = np.stack((right, -.47*ahead), axis=-1)
+    points = projected / (1 + .00155*ahead[..., None]) + (160, 80)
+    edges = np.roll(points, -1, axis=1) - points
+    inward = np.stack((-edges[..., 1], edges[..., 0]), axis=-1)
+    inward /= np.linalg.norm(edges, axis=-1, keepdims=True)
+    # Skip corners where a sample may land on the neighboring edge.
+    samples = points[:, :, None, :] + edges[:, :, None, :] * np.linspace(.12, .88, 13)[:, None]
+
+    def indices(offset):
+        positions = np.rint(samples + offset*inward[:, :, None, :]).astype(np.intp)
+        return positions[..., 1], positions[..., 0]
+
+    return indices(4), indices(-4)
+
+
+def _faded_heading(patch):
+    # A gold stripe can join the arrow to the floor or split it in two.
+    # Score contrast across the expected edges instead of requiring a single
+    # connected region. Cap each sample so one bright stripe cannot dominate.
+    inside, outside = _arrow_edges()
+    green = patch[:, :, 1].astype(np.int16)
+    contrast = green[inside] - green[outside]
+    support = np.clip(contrast, 0, 36).mean(axis=2) / 36
+    scores = support.mean(axis=1)
+    best = scores.argmax()
+    if scores[best] < .74 or np.count_nonzero(support[best] > .35) < 6:
+        return None
+    face = patch[inside[0][best], inside[1][best]]
+    yellow = cv2.inRange(face, (0, 90, 124), (160, 255, 255))
+    if cv2.countNonZero(yellow) < .7 * yellow.size:
+        return None
+    return float(2*best - 180)
 
 
 def _outline(face):

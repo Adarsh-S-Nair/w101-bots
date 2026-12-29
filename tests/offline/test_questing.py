@@ -77,6 +77,7 @@ class QuestVisionTests(unittest.TestCase):
         cv2.putText(frame, "16", (1703, 1231), 0, .85, (0, 0, 0), 2)
         cv2.putText(frame, "Talk To Zeke", (1610, 1337), 0, .85, GOLD, 2)
         self.assertAlmostEqual(read.heading(frame), -4, delta=1)
+        self.assertIsNone(read.heading(frame[:1280]))
         with patch.object(read, "recognize", side_effect=["Talk To Zeke", "16"]):
             self.assertEqual(read.objective(read.caption(frame)), "talktozeke")
             self.assertEqual(read.distance(frame), 16)
@@ -112,10 +113,34 @@ class QuestVisionTests(unittest.TestCase):
         with patch.object(read, "recognize", return_value="6"):
             self.assertEqual(read.distance(frame), 6)
 
+    def test_faded_arrow_across_moving_carpet_stripes(self):
+        image = screen()
+        patch = image[1140:1310, 1560:1880]
+        # Outline measured at 7 m. The gold stripe remains visible through
+        # the translucent face and continues across the edge of the shaft.
+        arrow = [(84, 79), (121, 74), (126, 155), (240, 138),
+                 (188, 66), (223, 61), (142, 40)]
+        face = np.zeros_like(patch)
+        cv2.fillPoly(face, [np.array(arrow, np.int32)], (40, 235, 255))
+        mask = face[:, :, 2] > 0
+        for y in (60, 85, 100, 120, 136):
+            with self.subTest(stripe=y):
+                patch[:] = (26, 35, 105)
+                cv2.line(patch, (0, y-35), (319, y+35), (40, 185, 215), 22)
+                cv2.GaussianBlur(patch, (11, 11), 2.5, dst=patch)
+                self.assertIsNone(read.heading(image))
+                patch[mask] = cv2.addWeighted(patch, .5, face, .5, 0)[mask]
+                self.assertAlmostEqual(read.heading(image), -11, delta=3)
+                patch[:] = cv2.flip(patch, 1)
+                self.assertAlmostEqual(read.heading(image), 11, delta=3)
+                patch[:80] = 0
+                self.assertIsNone(read.heading(image))
+
     def test_activity_without_raw_ocr(self):
         event = parse_event("[W101:ERROR:bot_framework:186] Custom module QuestingAutomation failed: "
                             "Quest arrow lost")
         self.assertEqual((event.level, event.code), ("error", "quest.arrow"))
+        self.assertIn("direction", event.title)
         self.assertEqual(parse_event("Quest following arrow").code, "quest.follow")
 
 
