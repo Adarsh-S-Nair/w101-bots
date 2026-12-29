@@ -31,6 +31,8 @@ def current_job(w):
     if w.process:
         if w.bot == "home":
             return "Start W101"
+        if w.bot == "farming" and w.settings["farming"] == "Questing":
+            return "Questing"
         return "PvE" if w.bot == "farming" else w.bot.title()
     if w.gear.enabled:
         return "Gear scan"

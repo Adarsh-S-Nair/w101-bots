@@ -46,6 +46,9 @@ class ModularBot:
             FarmingAutomation
         ])
         
+        from src.automation.questing_automation import QuestingAutomation
+        self.registry.register_automation_type("questing", [QuestingAutomation])
+
         # Future automation types can be added here
         # self.registry.register_automation_type("fishing", [
         #     HousingNavigationAutomation,

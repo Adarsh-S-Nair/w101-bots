@@ -162,6 +162,8 @@ def home_action(w, name, energy):
     elif name == "Gardening":
         return w.dashboard.garden_action
     elif name == "Farming":
+        if w.settings["farming"] == "Questing":
+            return "Start Questing"
         return "Launch PvE · " + w.settings["farming"]
     elif name == "Pets":
         if not w.pets.library.pets and not w.pets.library.error:
@@ -387,8 +389,12 @@ class Bridge(QObject):
                 w.gear.save(arg)
             elif w.bot == "gear" and action == "gearDiscard":
                 w.gear.discard()
-            elif (action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "farming")
+            elif (action == "run" and w.bot in ("trivia", "gardening", "farming")
                   and not w.action.isHidden()):
+                # A late click from the other PvE tab must never launch its replacement.
+                questing = w.bot == "farming" and w.settings["farming"] == "Questing"
+                if arg != ("questing" if questing else w.bot):
+                    return
                 self.history = None
                 w.toggle_run()
             elif action == "copy":

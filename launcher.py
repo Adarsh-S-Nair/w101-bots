@@ -53,6 +53,7 @@ HELP = {
     "Full workflow": "Open the game, sign in and run the bot.",
     "Already in game": "Reuse your wizard or sign in if the game is closed.",
     "Game startup only": "Open the game and sign in without running bot tasks.",
+    "Questing": "Check the main quest or start with Merle Ambrose.",
 }
 GARDEN_STATUS = {
     "closed": "Wizard101 is closed. It will open automatically.",
@@ -789,7 +790,8 @@ class Launcher(QWidget):
             self.mode.set_value(self.settings[self.bot])
             self.hint.setText(HELP[self.settings[self.bot]])
         self.hint.setFixedHeight(20)
-        self.action.setText(f"Launch {section_label(name)}")
+        self.action.setText("Start Questing" if self.bot == "farming" and self.settings["farming"] == "Questing"
+                            else f"Launch {section_label(name)}")
         self.status_text("Ready")
         if self.bot == "gardening":
             self.show_missed_run()
@@ -961,6 +963,7 @@ class Launcher(QWidget):
     def change(self, mode):
         self.settings[self.bot] = mode
         self.hint.setText(HELP[mode])
+        self.action.setText("Start Questing" if mode == "Questing" else "Launch PvE")
         try:
             save_settings(self.settings)
         except OSError:
@@ -1126,7 +1129,7 @@ class Launcher(QWidget):
         self.log.start_run()
         self.game_timer.stop()
         mode = self.settings["farming"] if self.bot == "farming" else None
-        label = "Wizard101" if start_game else section_label(self.bot.title())
+        label = "Wizard101" if start_game else "Questing" if mode == "Questing" else section_label(self.bot.title())
         self.log.add(Event("info", f"Starting {label}", "run.start",
                            detail="Scheduled check" if automatic else mode or "Manual launch"))
         if self.bot == "trivia":
@@ -1136,7 +1139,7 @@ class Launcher(QWidget):
             self.description.setText("Checking plants and tending your garden…")
             self.garden.show_index(0)
         visible = self.game_monitor.present(
-            "Wizard101" if start_game else self.bot, self.colors, self.screen(),
+            label if start_game or mode == "Questing" else self.bot, self.colors, self.screen(),
             run_timer=self.run_timer if self.bot == "trivia" else None)
         self.hide()
         if not visible:
@@ -1431,7 +1434,8 @@ class Launcher(QWidget):
             summary = self.settings["farming"]
             if outcome == "Failed":
                 summary += " · " + (self.run_problem.title if self.run_problem else status)
-            record_task(self.schedule.folder.parent, "Farming", "PvE", outcome, summary)
+            title = "Questing" if self.settings["farming"] == "Questing" else "PvE"
+            record_task(self.schedule.folder.parent, "Farming", title, outcome, summary)
         if self.desktop:
             self.desktop.bridge.history = None
             self.desktop.bridge.timeline = None
@@ -1478,6 +1482,8 @@ class Launcher(QWidget):
             detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
         bot = "Wizard101" if self.bot == "home" else section_label(self.bot.title())
+        if self.bot == "farming" and self.settings["farming"] == "Questing":
+            bot = "Questing"
         if self.bot == "home":
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
             if color == "success":

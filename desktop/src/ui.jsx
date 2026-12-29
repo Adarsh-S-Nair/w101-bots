@@ -346,6 +346,7 @@ function Log({ data }) {
 
 function Launch({ data, hint }) {
   if (!data.action && data.status[1] !== 'error') return null
+  const task = data.page === 'farming' && data.mode === 'Questing' ? 'questing' : data.page
   return (
     <div className="footer">
       <span className="status">
@@ -353,7 +354,7 @@ function Launch({ data, hint }) {
         {data.status[0]}
       </span>
       {data.action && (
-        <button className="primary" aria-description={hint} onClick={() => send('run', data.page)}>
+        <button className="primary" aria-description={hint} onClick={() => send('run', task)}>
           <Play size={14} fill="currentColor" />
           {data.action}
         </button>

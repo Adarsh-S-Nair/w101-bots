@@ -255,7 +255,7 @@ export function OverviewRow({ name, row, energy, index }) {
       <button className="summary" data-session={row.session} onClick={() => nav(name)}>
         <Emblem name={name} />
         <div className="grow">
-          <strong>{pageLabel(name)}</strong>
+          <strong>{name === 'Farming' ? 'PvE & Questing' : pageLabel(name)}</strong>
           {name === 'Trivia' && <TriviaStreak streak={row.streak} compact />}
           {allowance && (
             <span

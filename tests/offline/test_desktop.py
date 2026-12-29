@@ -2476,6 +2476,33 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(refreshed["ready"], 1000)
             self.assertEqual(LEXIE.xp, 10)
 
+    def test_questing_launches_a_separate_worker_and_never_starts_play_all(self):
+        w = self.window
+        with patch("launcher.save_settings"), patch("launcher.start_process") as launch, \
+                patch.object(w, "reveal"), patch.object(w.game_monitor, "present", return_value=False), \
+                patch("launcher.record_task"):
+            self.command("select", "Farming")
+            self.assertIn("Questing", self.bridge.snapshot()["modes"])
+            self.command("mode", "Questing")
+            self.assertEqual(self.bridge.snapshot()["action"], "Start Questing")
+            self.command("select", "Home")
+            self.assertEqual(self.bridge.snapshot()["home"]["Farming"]["action"], "Start Questing")
+            self.command("select", "Farming")
+            self.command("run", "farming")
+            launch.assert_not_called()
+            self.command("run", "questing")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0][-2:], ["--type", "questing"])
+            self.assertFalse(w.play_all.active)
+            w.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+            self.assertEqual(self.bridge.snapshot()["action"], "Start Questing")
+            self.command("mode", "Full workflow")
+            self.assertEqual(self.bridge.snapshot()["action"], "Launch PvE")
+            self.command("run", "questing")
+            launch.assert_called_once()
+
     def test_invalid_farming_mode_and_auto_arguments_are_ignored(self):
         self.command("select", "Farming")
         self.assertEqual(self.bridge.snapshot()["page"], "farming")

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SETTINGS = ROOT / "data" / "launcher.json"
 # Both farming modes now resume a running client and can recover a closed game.
 MODES = {"Full workflow": [], "Already in game": [],
-         "Game startup only": ["--core-only"]}
+         "Game startup only": ["--core-only"], "Questing": []}
 OPTIONS = {"farming": tuple(MODES),
            "theme": ("Dark", "Light", "System")}
 
@@ -43,6 +43,8 @@ def bot_command(bot, mode=None):
     python = Path(sys.executable)
     if python.name.lower() == "pythonw.exe":
         python = python.with_name("python.exe")
+    if bot == "farming" and mode == "Questing":
+        bot = "questing"
     args = [str(python), "-u", "main.py", "--desktop", "--type", bot]
     if bot == "trivia":
         args.append("--custom-only")

@@ -1143,7 +1143,20 @@ To test an image offline without saving it, run
 
 ### PvE
 
-**PvE** (formerly Farming) runs battles continuously until stopped. Its run modes are listed below.
+Open **PvE & Questing** from Overview. The **Farming** tab runs battles continuously until stopped.
+The **Questing** tab runs a separate first-quest test. The launcher remembers the selected mode,
+including for the Overview play button. Play All skips both modes.
+
+For **Questing**, use the English game at 3440 × 1440 with the original interface scale.
+Stand in the Headmaster’s Chambers facing Merle Ambrose with the journal closed. Choose
+**Questing → Start Questing**. On the phone, select **Questing** under **Mode** first.
+The worker uses the current or selected wizard. It checks Quest Helper and tracks a unique
+starred quest on the visible journal page. With only Quest Finder pointing to Ambrose, it
+tries the short walk and opening conversation, then checks the journal for a tracked main
+quest. It stops on unrecognized prompts and after verification. Press **F8** to stop early.
+There is no roaming or combat in this test.
+
+Farming modes
 
 | Run mode | What it does |
 | --- | --- |

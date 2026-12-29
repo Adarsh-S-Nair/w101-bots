@@ -95,7 +95,7 @@ class BotFramework:
             
             # An existing game session and browser-only runs need no game launcher.
             self.started_client = None
-            track_startup = self.bot_type in ("gardening", "training", "farming")
+            track_startup = self.bot_type in ("gardening", "training", "farming", "questing")
             if track_startup or self.bot_type == "start":
                 # Recheck at launch. The game may have changed since the UI preview.
                 session = detect_game()

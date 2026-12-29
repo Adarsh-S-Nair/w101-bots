@@ -22,6 +22,12 @@ class ProgressEvent(Event):
 # Never pass arbitrary stdout, UI text, answers, file paths or exceptions to
 # the activity feed or the copyable report. The original file logger is separate.
 STEPS = {
+    "Quest journal check": ("quest.journal", "Checking the quest journal"),
+    "Quest helper enable": ("quest.helper", "Turning on Quest Helper"),
+    "Quest approaching Ambrose": ("quest.approach", "Looking for Merle Ambrose’s talk prompt"),
+    "Quest speaking to Ambrose": ("quest.dialogue", "Talking to Merle Ambrose"),
+    "Quest confirming story": ("quest.confirm", "Checking for the first main quest"),
+    "Quest main verified": ("quest.tracked", "Main quest tracking verified"),
     "Opening Chrome browser": ("browser.open", "Opening Chrome"),
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
     "Dismissed Chrome Restore pages": ("login.restore_closed", "Closed Chrome’s restore prompt"),
@@ -112,6 +118,16 @@ STEPS = {
     "Starting continuous farming": ("farm.start", "Starting the battle loop"),
 }
 FAILURES = {
+    "Quest resolution unsupported": ("quest.size", "Use 3440 × 1440 with the original interface scale"),
+    "Quest world unavailable": ("quest.world", "Close open menus and leave the spellbook visible"),
+    "Quest card unverified": ("quest.card", "Open All Worlds quests and check for a starred quest or Quest Finder"),
+    "Quest journal changed": ("quest.changed", "The journal changed before selection"),
+    "Quest tracking unverified": ("quest.tracker", "Couldn’t verify Quest Helper and the tracked quest"),
+    "Quest destination unverified": ("quest.target", "Quest Finder must point to Merle Ambrose in The Commons"),
+    "Quest prompt unverified": ("quest.prompt", "Face Merle Ambrose and move closer to his talk prompt"),
+    "Quest dialogue unverified": ("quest.dialogue_unknown", "Check Ambrose’s dialogue before continuing"),
+    "Quest offer unverified": ("quest.offer", "Check the quest offer · Couldn’t confirm Unicorn Way"),
+    "Quest OCR unavailable": ("quest.ocr", "Check the Tesseract installation"),
     "Lost the farm view during the harvest route": (
         "garden.harvest_view", "Lost sight of the farm controls · Restart Gardening to check the plot"),
     "Cannot verify remaining Elder plants and seeds": (

@@ -130,6 +130,7 @@ const parchment = ['#fffef1', '#ffe5a2', '#e9ad52']
 const emblems = {
   Home: [Cottage, ['#aaeafa', '#1585aa', '#0a4163'], parchment],
   Trivia: [Book, ['#80cdff', '#3466bf', '#142557'], parchment],
+  Questing: [Book, ['#ffcc79', '#c34727', '#65112a'], parchment],
   Gardening: [Sprout, ['#89faff', '#0ca7aa', '#064854'], ['#e4ff76', '#94e537', '#33a018']],
   Farming: [Swords, ['#be82ff', '#6835aa', '#33154f'], ['#ffffff', '#ebf9ff', '#a6c1ed']],
   Pets: [Paw, ['#ff94b1', '#b72859', '#5c123d'], ['#fff8d9', '#ffcd9f', '#fa827c']],

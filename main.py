@@ -50,7 +50,7 @@ def main():
     parser.add_argument(
         "--type", 
         default="gardening",
-        choices=["gardening", "trivia", "farming", "start"],
+        choices=["gardening", "trivia", "farming", "questing", "start"],
         help="Type of automation to run (default: gardening)"
     )
     parser.add_argument(

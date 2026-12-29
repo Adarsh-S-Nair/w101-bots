@@ -261,6 +261,13 @@ function startGame(ask) {
 }
 
 function launchFarm(d, ask) {
+  if (d.mode === 'Questing')
+    return ask(
+      'farming',
+      null,
+      'Start Questing?',
+      'Use the selected wizard to check tracking or start the first quest with Merle Ambrose. Face him in the Headmaster’s Chambers.',
+    )
   ask(
     'farming',
     null,
@@ -327,7 +334,7 @@ function Home({ d, go, ask, locked }) {
         ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.')
         : null,
     ],
-    ['Farming', 'PvE', d.mode, gameLabel[d.game], () => launchFarm(d, ask)],
+    ['Farming', 'PvE & Questing', d.mode, gameLabel[d.game], () => launchFarm(d, ask)],
   ]
   return (
     <>
@@ -1133,8 +1140,8 @@ function Screen({ page, ...props }) {
       <>
         <Sheet>
           <div className="pet">
-            <Emblem name="Farming" />
-            <h2>Farming</h2>
+            <Emblem name={d.mode === 'Questing' ? 'Questing' : 'Farming'} />
+            <h2>{d.mode === 'Questing' ? 'Questing' : 'Farming'}</h2>
           </div>
           <Select
             label="Mode"
@@ -1145,7 +1152,7 @@ function Screen({ page, ...props }) {
           />
           <Row label="Wizard101">{gameLabel[d.game]}</Row>
           <Run disabled={locked} onClick={() => launchFarm(d, ask)}>
-            Launch PvE
+            {d.mode === 'Questing' ? 'Start Questing' : 'Launch PvE'}
           </Run>
         </Sheet>
       </>

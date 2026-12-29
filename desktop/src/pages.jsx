@@ -12,6 +12,7 @@ import {
   Ring,
   Dial,
   Section,
+  Tabs,
   Log,
   Launch,
 } from './ui'
@@ -196,24 +197,48 @@ function Trivia({ data }) {
 }
 
 function Farm({ data }) {
+  const questing = data.mode === 'Questing'
+  const modes = data.modes.filter((mode) => mode !== 'Questing')
+  const [lastFarm, setLastFarm] = useState(questing ? modes[0] : data.mode)
+  function switchBot(bot) {
+    if (!questing) setLastFarm(data.mode)
+    if (questing !== (bot === 'Questing')) send('mode', questing ? lastFarm : 'Questing')
+  }
   return (
     <>
       <Section name={pageLabel('Farming')} />
+      <Tabs
+        items={['Farming', 'Questing']}
+        value={questing ? 'Questing' : 'Farming'}
+        change={switchBot}
+      />
       <div className="scroll">
         <div className="farm">
           <Dial small />
-          <Emblem name="Farming" />
+          <Emblem name={questing ? 'Questing' : 'Farming'} />
         </div>
-        <div className="row">
-          <h3>Run mode</h3>
-          <Dropdown
-            custom
-            label={data.mode}
-            options={data.modes}
-            choose={(i) => send('mode', data.modes[i])}
-          />
-        </div>
-        <p>{data.hint}</p>
+        {questing ? (
+          <>
+            <h3>First quest · Headmaster’s Chambers</h3>
+            <p>
+              Face Merle Ambrose with your new wizard. This test checks Quest Helper, approaches Ambrose
+              and stops after verifying the first main quest. Press F8 to stop.
+            </p>
+          </>
+        ) : (
+          <>
+            <div className="row">
+              <h3>Run mode</h3>
+              <Dropdown
+                custom
+                label={data.mode}
+                options={modes}
+                choose={(i) => send('mode', modes[i])}
+              />
+            </div>
+            <p>{data.hint}</p>
+          </>
+        )}
         <Log data={data} />
       </div>
       <Launch data={data} hint={data.hint} />
