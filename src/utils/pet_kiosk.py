@@ -56,9 +56,15 @@ class KioskPage:
 
     def owned_key(self):
         panel = self.panels[0]
-        name, body = _lines([cv2.inRange(panel[:46, 73:463], (0,)*3, (68,)*3),
-                             cv2.inRange(panel[80:137, 65:524], (0, 190, 214), (85, 255, 255))])
-        return _name(name).casefold(), _name(body).casefold()
+        try:
+            name, body = _lines([cv2.inRange(panel[:46, 73:463], (0,)*3, (68,)*3),
+                                 cv2.inRange(panel[80:137, 65:524], (0, 190, 214), (85, 255, 255))])
+            return _name(name).casefold(), _name(body).casefold()
+        except Unreadable:
+            # The two-line read can mistake the apostrophe in Lil' for a
+            # double quote. Retry the same frame with the full panel context.
+            pet = self.owned()
+            return pet.name.casefold(), pet.body.casefold()
 
 
 def find_comparison(tabs, width, height, capture):

@@ -15,7 +15,7 @@ from src.pet_strategy import rank_partner, search_body
 from src.utils import kiosk_screen as screen
 from src.utils.partner_search import (KioskGame, _find_elf, _open_catalog, _scan, _select_parent,
                                       _turn_catalog_page, _wait, saved_search)
-from src.utils.pet_kiosk import Comparison
+from src.utils.pet_kiosk import Comparison, KioskPage
 from src.utils.pet_menu import Unreadable
 from src.utils.pet_reader import PetReading
 from tests.offline.test_pet_kiosk import PAIR, comparison as comparison_frame
@@ -161,6 +161,30 @@ class SearchTests(TestCase):
             game.interact.assert_not_called()
             game.choose.assert_not_called()
 
+    def test_back_to_browse_requires_both_arrowheads(self):
+        button = np.zeros((80, 80, 3), np.uint8)
+        button[:, :, 2] = 175
+        page = KioskPage((), (135, -1022))
+        arrow = cv.resize(screen.masks()["left"][10:50, 10:50], (32, 32))
+        button[24:56, 9:41] = arrow[:, :, None]
+        self.assertFalse(screen._back_to_browse(button, page))
+        button[24:56, 32:64] = arrow[:, :, None]
+        self.assertTrue(screen._back_to_browse(button, page))
+
+    def test_retry_from_comparison_returns_to_catalog_for_tome_check(self):
+        game = Mock()
+        current = comparison(PAIR.donor)
+        catalog = screen.Page((0, 0), 1, {}, (True, True, False, b""))
+        with patch.object(screen, "comparison", return_value=current), \
+                patch.object(screen, "home", return_value=None), \
+                patch.object(screen, "catalog", side_effect=[None, None, catalog, catalog]):
+            with self.assertRaisesRegex(Unreadable, "Go back"):
+                _open_catalog(game, Mock(), Mock())
+            game.choose.assert_not_called()
+            current.controls["back to Browse Pets"] = (-95, 1062)
+            self.assertIs(_open_catalog(game, Mock(), Mock()), catalog)
+            game.choose.assert_called_once_with(current, "back to Browse Pets")
+
     def test_catalog_requires_absent_tome_and_verified_selection(self):
         page = screen.Page((0, 0), 1, {"Sparkling Elf": (1, 1)}, (True, True, False, 0))
         game = Mock()
@@ -280,6 +304,23 @@ class SearchTests(TestCase):
                 with self.assertRaises(Unreadable):
                     KioskGame.choose(game, page, action)
         game._click_at_cursor.assert_not_called()
+
+    def test_misread_apostrophe_retries_full_panel_before_paging_to_lexie(self):
+        game = Mock()
+        page = comparison(PAIR.donor)
+        page.comparison = KioskPage((comparison_frame()[76:1099, 211:751],))
+        header = ['LIL" SASHA', LEXIE.body]
+        full = ["LIL' SASHA", LEXIE.body, "TALENTS 4/5", "FIRE-GIVER", "SPELL-PROOF",
+                "SPELL-DEFYING", "ARMOR BREAKER", "MY PET"]
+        lexie = comparison(PAIR.donor)
+        with patch("src.utils.pet_kiosk._lines", side_effect=[header, full]), \
+                patch("src.utils.pet_kiosk._text", return_value="254 249 259 259 250"), \
+                patch("src.utils.partner_search._wait", return_value=lexie):
+            self.assertEqual(_select_parent(game, page, LEXIE, Mock()), (lexie, PAIR.owned))
+            game.choose.assert_called_once_with(page, "next parent")
+        with patch("src.utils.pet_kiosk._lines", side_effect=[header, full[:-1] + ["KIOSK PET"]]):
+            with self.assertRaisesRegex(Unreadable, "kiosk labels"):
+                page.comparison.owned_key()
 
     def test_parent_mismatch_and_stuck_page_stop(self):
         game = Mock()

@@ -43,7 +43,7 @@ class KioskGame(TrainingGame):
     stopped_message = "Search stopped."
 
     def choose(self, page, action):
-        # Only header arrows on comparison pages. A live re-read after moving
+        # Only browsing arrows on comparison pages. A live re-read after moving
         # catches a changed client screen, a relocated control or a new pet.
         detect = screen.comparison if page.comparison else (
             screen.home if page.state == "home" else screen.catalog)
@@ -112,9 +112,18 @@ def _open_catalog(game, report, trace):
     if catalog:
         return catalog
     home = screen.home(frame)
-    if not home:
-        if screen.comparison(frame):
+    current = None if home else screen.comparison(frame)
+    if current:
+        # A retry can start on the previous pair. Recheck Pet Tome
+        # eligibility through the catalog before considering any hatch.
+        if "back to Browse Pets" not in current.controls:
             raise Unreadable("Go back to Browse Pets so I can verify the Pet Tome first.")
+        report("Returning to Browse Pets to check the Pet Tome…")
+        game.choose(current, "back to Browse Pets")
+        home = _wait(game, lambda f: screen.catalog(f) or screen.home(f), "Browse Pets")
+        if home.state != "home":
+            return home
+    if not home:
         navigate(game, HATCHMAKING_KIOSK, report=report, trace=trace)
         report("Opening the Hatchmaking Kiosk…")
         if not HATCHMAKING_KIOSK.arrived(game.frame()):

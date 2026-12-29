@@ -129,6 +129,18 @@ def catalog(frame):
         return Page(origin, scale, controls, (exclusive, selected, eligible, (labels > 48).tobytes()))
 
 
+def _back_to_browse(frame, page):
+    # The double-left arrow is outside the two panels, below My Pet.
+    x, y = page.origin
+    origin = x - 135*page.scale, y + 1022*page.scale
+    button = _box(frame, origin, page.scale, (80, 80))
+    if button is None or cv.inRange(button, (0, 0, 133), (120, 152, 255)).mean() < 50:
+        return False
+    gray = _gray(button)
+    arrow = masks()["left"][10:50, 10:50]
+    return all(_near(gray, arrow, .8, (cx, 40), 5)[0] > .60 for cx in (25, 48))
+
+
 def comparison(frame):
     def capture(box):
         x, y, w, h = box
@@ -152,4 +164,6 @@ def comparison(frame):
             # A white tooltip under this arrow covers part of the type banner.
             if white[95:140, x-15:x+25].mean() > 128:
                 tooltip = name
+    if _back_to_browse(frame, page):
+        controls["back to Browse Pets"] = (-95, 1062)
     return Page(page.origin, page.scale, controls, page.signature(), page, tooltip)
