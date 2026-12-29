@@ -121,14 +121,20 @@ mana and energy orbs in a single foreground game. Keep Energy or Pets
 monitoring on. You have 30 seconds to switch to the launcher after the
 last sighting. Bring the game forward again if the action disappears.
 Leave the mouse still. The launcher equips the Gardening set and its saved
-pet with **Ctrl+3**, releases Ctrl and opens character stats
+pet with **Ctrl+3**, releases Ctrl, checks backpack space with **B** on
+the calibrated 3440 × 1440 layout, then opens character stats
 with **C**. It checks two readings of energy, gold and Crowns against each
 other, checks energy against the orb and verifies your Energy gear maximum
 if configured. The first verified reading sets an unknown maximum.
 
-On desktop and mobile, Home shows Energy alongside the last saved Gold
-and Crowns. On desktop, hover over either balance for the save time or
-over Gold for its cap.
+On desktop and mobile, Home shows Energy alongside the last saved Gold,
+Crowns and Backpack count. Hover over Backpack on desktop for free slots
+and the save time. The count turns amber at 90% and red at or above capacity.
+With Run alerts enabled, your phone gets a warning when a save first shows
+low space or a full bag. The check reads two matching counts without selecting
+items. An unsupported layout or unreadable counter shows a dash instead.
+The count is a snapshot from Save & Exit. Gardening still checks live space
+before harvesting. Hover over Gold for its cap.
 The launcher uses the refill countdown when readable.
 It writes the numbers to `character.json` alongside the energy settings,
 closes the book, then uses **Esc → Quit → Exit**. If verification or saving

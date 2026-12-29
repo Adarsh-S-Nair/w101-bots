@@ -23,7 +23,8 @@ import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
 
 function ExitBar() {
-  const hint = 'Equip Ctrl+3, save energy, the refill timer, gold and Crowns, then close Wizard101'
+  const hint =
+    'Equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
       <button aria-description={hint} onClick={() => send('saveExit')}>

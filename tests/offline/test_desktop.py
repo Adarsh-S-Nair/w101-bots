@@ -988,12 +988,13 @@ class DesktopTests(unittest.TestCase):
             result.assert_called_once_with("Saved · Exit stopped", "Quit unavailable", "error")
 
     def test_automatic_save_exit_keeps_client_identity_and_updates_home(self):
+        from src.utils.backpack import Backpack
         from src.utils.character_stats import Balances
         from src.utils.game_session import GameSession
         w = self.window
         folder = w.pets.library.path.parent
         w.energy.start(folder)
-        reading = Balances(150, 261, 12345, 500000, 6150, 5000)
+        reading = Balances(150, 261, 12345, 500000, 6150, 5000, Backpack(168, 180))
         session = GameSession("client", 42)
         w.pets.library.train_result = dict(level="success", title="Trained", detail="1 run")
         def simulate(game, save, report, *, rate):
@@ -1009,6 +1010,8 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for(lambda: w.process is None)
                 self.assertEqual(game.call_args.kwargs["expected_session"], session)
                 self.assertEqual(Balances.load(folder), reading)
+                self.assertEqual(self.bridge.snapshot()["home"]["lastExit"]["backpack"],
+                                 dict(used=168, capacity=180, status="low"))
             self.assertEqual(save.call_count, 2)
             result.assert_called_once()
             finish.assert_called_once()

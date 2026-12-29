@@ -140,7 +140,7 @@ class Controls(QObject):
                     canExit=not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
                     prompt=w.confirm.text() if job == "Trivia" and w.confirm.isVisible() else "",
-                    energy=energy, balances=asdict(w.energy.last_exit) if w.energy.last_exit else None,
+                    energy=energy, balances=w.energy.last_exit.snapshot() if w.energy.last_exit else None,
                     garden=dict(plant=asdict(plant) if plant else None, auto=w.schedule.enabled,
                                 snacks=snack_balance(self.folder, w.energy.state.plants, plant),
                                 reason=w.schedule.reason, quit=w.schedule.quit_after_auto,

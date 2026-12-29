@@ -1228,10 +1228,12 @@ function Navigation(props) {
           </button>
         )}
         <h1>{{ Home: 'Overview', Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
-        {page === 'Home' && <Wallet saved={d.balances} />}
-        <small aria-label={offline ? 'Offline' : 'Connected'} className={offline ? 'lost' : 'online'}>
-          {offline ? 'Offline' : 'Connected'}
-        </small>
+        <div className="headerStatus">
+          {page === 'Home' && <Wallet saved={d.balances} />}
+          <small aria-label={offline ? 'Offline' : 'Connected'} className={offline ? 'lost' : 'online'}>
+            {offline ? 'Offline' : 'Connected'}
+          </small>
+        </div>
       </header>
       <main ref={page === tab ? content : null} className={page === 'Home' ? 'overview' : undefined}>
         {offline ? (

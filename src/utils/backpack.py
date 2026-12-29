@@ -10,10 +10,19 @@ from src.utils.garden_reentry import TEMPLATES
 from src.utils.pet_reader import _text
 
 
+FRAME_SHAPE = (1440, 3440, 3)
+
+
 @dataclass(frozen=True)
 class Backpack:
     used: int
     capacity: int
+
+    @property
+    def status(self):
+        if self.used >= self.capacity:
+            return "full"
+        return "low" if self.used * 10 >= self.capacity * 9 else "ok"
 
     def shortfall(self, slots):
         # A membership expiry can leave the wizard over capacity.
@@ -34,7 +43,7 @@ def _matches(sample, name):
 
 
 def backpack_open(frame):
-    if frame.shape != (1440, 3440, 3):
+    if frame.shape != FRAME_SHAPE:
         return False
     return _matches(cv.inRange(frame[165:204, 1615:1825], (0,)*3, (75,)*3), "title")
 

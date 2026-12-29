@@ -97,6 +97,48 @@ export function CurrencyIcon({ currency }) {
   )
 }
 
+function BackpackIcon() {
+  return (
+    <Medallion enamel={['#7ee6d5', '#228e92', '#103955']} face={['#ffdb84', '#d47b31', '#813914']}>
+      <g stroke="#44200f" strokeWidth="3">
+        <path d="M24 19C23 7 41 7 40 19" fill="none" strokeWidth="6" />
+        <path d="M24 19C23 7 41 7 40 19" fill="none" stroke="#ffcd68" strokeWidth="2.5" />
+        <path d="M17 28Q10 30 11 44L19 46M47 28Q54 30 53 44L45 46" fill="#ab511c" />
+        <path d="M17 24Q15 14 32 15Q49 14 47 24L49 45Q49 52 32 52Q15 52 15 45Z" />
+        <rect x="21" y="33" width="22" height="14" rx="4" fill="#a7441a" />
+        <path d="M15 24Q14 15 32 15T49 24L45 32Q32 37 19 32Z" />
+        <path d="M20 22Q25 17 40 20" fill="none" stroke="#ffe79b" />
+        <path d="M32 25L39 32L32 40L25 32Z" fill="#ffdc52" strokeWidth="2.5" />
+        <path d="M32 29L35 32L32 36L29 32Z" fill="#47ffed" stroke="none" />
+      </g>
+    </Medallion>
+  )
+}
+
+function BackpackCount({ bag, timestamp }) {
+  const free = bag && bag.capacity - bag.used
+  const space = !bag
+    ? 'Use Save & Exit to check backpack space'
+    : free < 0
+      ? -free + ' over capacity'
+      : free === 0
+        ? 'Backpack full'
+        : free + (free === 1 ? ' slot free' : ' slots free')
+  return (
+    <div
+      className="currency backpack"
+      data-status={bag?.status}
+      aria-description={bag ? space + ' · ' + timestamp : space}
+    >
+      <BackpackIcon />
+      <div>
+        <small>Backpack</small>
+        <strong>{bag ? bag.used + '/' + bag.capacity : '—'}</strong>
+      </div>
+    </div>
+  )
+}
+
 export function Balances({ saved }) {
   const timestamp = saved?.seen
     ? 'Saved ' +
@@ -126,6 +168,7 @@ export function Balances({ saved }) {
           </div>
         </div>
       ))}
+      <BackpackCount bag={saved?.backpack} timestamp={timestamp} />
     </div>
   )
 }

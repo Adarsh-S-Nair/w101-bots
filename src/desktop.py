@@ -174,7 +174,7 @@ def home_action(w, name, energy):
 def home_state(w):
     result = {"energy": w.energy.snapshot(),
               "canExit": w.dashboard.rows["Farming"].session == "client" and w.observer.world_session is not None,
-              "lastExit": asdict(w.energy.last_exit) if w.energy.last_exit else None}
+              "lastExit": w.energy.last_exit.snapshot() if w.energy.last_exit else None}
     result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():
         data = dict(status=row.status.text(), value=row.value.text(),

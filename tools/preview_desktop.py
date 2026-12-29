@@ -18,6 +18,7 @@ from src.garden_status import PlantReading
 from src.launcher import default_settings
 from src.trivia_history import Recent
 from src.trivia_stats import Attempt
+from src.utils.backpack import Backpack
 from src.utils.character_stats import Balances
 from src.utils.game_session import GameSession
 
@@ -42,7 +43,7 @@ def render(app, folder, theme, hover=False):
             patch("launcher.start_process",side_effect=AssertionError("No bots in preview")), \
             patch("src.launcher_pets.save_builds",side_effect=AssertionError("No writes in preview")):
         w = Launcher()
-        w.energy.last_exit = Balances(114, 150, 145530, 525000, 8230, int(time.time()))
+        w.energy.last_exit = Balances(114, 150, 145530, 525000, 82420, int(time.time()), Backpack(143, 180))
         w.energy.gear = Gear(regular=150)
         w.energy.state = Energy(rate=600).observe(114, int(time.time()))
         w.setAttribute(Qt.WA_DontShowOnScreen)
@@ -129,10 +130,11 @@ def render(app, folder, theme, hover=False):
             const bounds = selector => home.querySelector(selector).getBoundingClientRect()
             const balances = bounds('.hero .wallet')
             const activity = bounds('.activityLink')
-            const [gold, crowns] = [...home.querySelectorAll('.balances .currency')].map(el => el.getBoundingClientRect())
+            const [gold, crowns, bag] = [...home.querySelectorAll('.balances .currency')].map(el => el.getBoundingClientRect())
             return home.scrollHeight <= home.clientHeight && home.scrollWidth <= home.clientWidth &&
                 bounds('h1').right <= balances.left && balances.bottom <= bounds('.vista').top &&
-                gold.right <= crowns.left && bounds('.energyDial').bottom <= bounds('.playQueue').top &&
+                gold.right <= crowns.left && crowns.right <= bag.left && bag.right <= bounds('.hero').right &&
+                bounds('.energyDial').bottom <= bounds('.playQueue').top &&
                 bounds('.energyDial .smallOrb').width > 2 * bounds('.currency svg').width &&
                 !home.querySelector('.exitBar') && activity.bottom <= innerHeight
         })()""", layout.append)

@@ -408,8 +408,9 @@
   align-items: center;
 }
 .wallet .balances {
-  gap: 16px;
+  gap: 13px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .wallet .currency {
   gap: 5px;
@@ -434,6 +435,12 @@
   color: var(--text);
   font-weight: 800;
 }
+.wallet .backpack[data-status='low'] strong {
+  color: var(--amber);
+}
+.wallet .backpack[data-status='full'] strong {
+  color: var(--red);
+}
 .phone .wallet .currency small {
   position: absolute;
   clip-path: inset(50%);
@@ -442,7 +449,19 @@
   overflow: hidden;
 }
 .phone .wallet .balances {
-  gap: clamp(6px, 3vw, 14px);
+  gap: clamp(6px, 1.9vw, 12px);
+}
+.phone .wallet .currency {
+  gap: 3px;
+}
+@media (max-width: 420px) {
+  .phone .wallet .currency strong {
+    font-size: 12px;
+  }
+  .phone .wallet .currency svg {
+    width: 19px;
+    height: 19px;
+  }
 }
 .vista {
   justify-content: space-between;
@@ -772,12 +791,6 @@
   .phone .wallet .currency svg {
     width: 17px;
     height: 17px;
-  }
-  .phone .wallet .currency {
-    gap: 3px;
-  }
-  .phone .wallet .currency strong {
-    font-size: 12px;
   }
   .phone .vista {
     min-height: 101px;

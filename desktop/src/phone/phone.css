@@ -278,19 +278,35 @@ header {
 header.mast {
   height: auto;
   position: relative;
+  flex-wrap: wrap;
+  gap: 7px;
   padding-block: 20px 9px;
   justify-content: space-between;
 }
 header.mast h1 {
-  font-size: clamp(22px, 6.65vw, 30px);
+  font-size: clamp(20px, 6vw, 30px);
 }
-header.mast > small {
+.headerStatus {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 7px;
+}
+header.mast .headerStatus > small {
   margin-left: 0;
   font-size: 0;
   gap: 0;
 }
-header.mast .wallet {
-  margin-left: auto;
+@media (max-width: 374px) {
+  header.mast .headerStatus {
+    width: 100%;
+  }
+  header.mast .wallet {
+    flex: 1;
+  }
+  header.mast .balances {
+    justify-content: space-between;
+  }
 }
 @media (max-height: 830px) {
   header.mast {

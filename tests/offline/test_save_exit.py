@@ -1,5 +1,6 @@
 """Exercise the character reader and guarded exit without touching Wizard101."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,12 +13,43 @@ from src import launcher_exit as leave
 from src.energy import Gear
 from src.launcher_energy import EnergyMonitor
 from src.utils import character_stats as stats
+from src.utils.backpack import Backpack
 
 
 SAMPLE = stats.Balances(150, 255, 12345, 500000, 6150, 5000)
 
 
 class CharacterTests(unittest.TestCase):
+    def test_backpack_snapshot_and_legacy_balances(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder / "character.json"
+            SAMPLE.save(folder)
+            old = json.loads(path.read_text())
+            del old["backpack"]
+            path.write_text(json.dumps(old))
+            self.assertEqual(stats.Balances.load(folder), SAMPLE)
+            for used, status in [(0, "ok"), (161, "ok"), (162, "low"), (180, "full"), (187, "full")]:
+                reading = replace(SAMPLE, backpack=Backpack(used, 180))
+                reading.save(folder)
+                saved = stats.Balances.load(folder)
+                self.assertEqual(saved, reading)
+                self.assertEqual(saved.snapshot()["backpack"], dict(used=used, capacity=180, status=status))
+            for invalid in [False, dict(used=True, capacity=180), dict(used=1, capacity=0)]:
+                path.write_text(json.dumps(dict(old, backpack=invalid)))
+                self.assertIsNone(stats.Balances.load(folder))
+
+    def test_backpack_alert_only_on_entering_warning_or_full(self):
+        monitor = Mock(last_exit=None)
+        for used, alert in [(90, ""), (162, "nearly full"), (167, ""), (180, "full"), (185, ""),
+                            (125, ""), (177, "nearly full")]:
+            worker = leave.ExitWorker(monitor)
+            current = replace(SAMPLE, backpack=Backpack(used, 180))
+            worker._record(current, 243)
+            self.assertEqual(bool(worker.backpack_alert), bool(alert))
+            self.assertIn(alert, worker.backpack_alert)
+            monitor.last_exit = current
+
     def test_reader_requires_the_book_and_matching_hud(self):
         frame = np.full((900, 700, 3), 210, np.uint8)
         self.assertIsNone(stats.read_balances(frame, 5000))
@@ -102,6 +134,48 @@ class SaveExitTests(unittest.TestCase):
             call.press(g, "C"), call.press(g, "3", ctrl=True), call.press(g, "C"),
             call.save(SAMPLE, 243), call.press(g, "C"), call.key("esc"),
             call.quit(g, "quit", 8), call.quit(g, "exit", 45)])
+
+    def test_verified_backpack_before_character_and_exit(self):
+        from tests.offline.test_garden_backpack import book
+        bag = book("90/180")
+        world = np.zeros_like(bag)
+        g = self.game
+        g.frame.side_effect = [world, bag, bag, bag, bag, world, world, world, world]
+        with patch("src.utils.backpack._text", side_effect=["91/180", "90/180", "90/180"]):
+            self.run_exit()
+        self.assertEqual(self.actions.mock_calls, [
+            call.press(g, "3", ctrl=True), call.press(g, "B"), call.press(g, "B"), call.press(g, "C"),
+            call.save(replace(SAMPLE, backpack=Backpack(90, 180)), 243), call.press(g, "C"),
+            call.key("esc"), call.quit(g, "quit", 8), call.quit(g, "exit", 45)])
+
+    def test_unreadable_backpack_does_not_invent_a_count_or_block_balances(self):
+        from tests.offline.test_garden_backpack import book
+        bag = book("90/180")
+        world = np.zeros_like(bag)
+        self.game.frame.side_effect = [world] + [bag]*7 + [world]*4
+        with patch("src.utils.backpack._text", side_effect=["90/180", "9/180"]*3):
+            self.run_exit()
+        self.actions.save.assert_called_once_with(SAMPLE, 243)
+
+    def test_stuck_backpack_does_not_send_quit(self):
+        from tests.offline.test_garden_backpack import book
+        bag = book("90/180")
+        self.game.frame.side_effect = [np.zeros_like(bag)] + [bag]*8
+        with patch("src.utils.backpack._text", return_value="90/180"), self.assertRaisesRegex(
+                RuntimeError, "closed"):
+            self.run_exit()
+        self.actions.save.assert_not_called()
+        self.actions.quit.assert_not_called()
+
+    def test_backpack_ocr_timeout_closes_bag_before_mandatory_checks(self):
+        from tests.offline.test_garden_backpack import book
+        bag = book("90/180")
+        world = np.zeros_like(bag)
+        self.game.frame.side_effect = [world, bag, bag] + [world]*4
+        with patch("src.utils.backpack._text", side_effect=leave.OcrUnavailable):
+            self.run_exit()
+        self.actions.save.assert_called_once_with(SAMPLE, 243)
+        self.assertEqual([c.args[1] for c in self.actions.press.call_args_list], ["3", "B", "B", "C", "C"])
 
     def test_more_in_retries_unreadable_timer_and_rollover(self):
         leave.read_balances.side_effect = [

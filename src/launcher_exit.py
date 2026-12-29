@@ -5,6 +5,7 @@ import psutil
 
 from PySide6.QtCore import QThread, Qt, Signal, Slot
 
+from src.utils.backpack import FRAME_SHAPE, backpack_open, read_backpack
 from src.utils.character_stats import BOOK, hud_energy, read_balances
 from src.utils.focused_game import FocusedGame
 from src.utils.game_session import detect_game
@@ -19,7 +20,7 @@ def _press(game, key, *, ctrl=False):
     import win32con
 
     keys = (win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
-            win32con.VK_LWIN, win32con.VK_RWIN, ord("3"), ord("C"))
+            win32con.VK_LWIN, win32con.VK_RWIN, ord("3"), ord("C"), ord("B"))
     if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in keys):
         raise RuntimeError("Release the keyboard and try again.")
     held = []
@@ -35,14 +36,38 @@ def _press(game, key, *, ctrl=False):
             win32api.keybd_event(vk, scan, win32con.KEYEVENTF_KEYUP, 0)
 
 
-def _close_book(game):
-    _press(game, "C")
+def _close_book(game, key="C"):
+    _press(game, key)
     for _ in range(5):
         game.wait(.22)
         frame = game.frame()
-        if not BOOK.locate(frame) and hud_energy(frame) is not None:
+        if not backpack_open(frame) and not BOOK.locate(frame) and hud_energy(frame) is not None:
             return
-    raise RuntimeError("Couldn’t confirm the character book closed.")
+    raise RuntimeError("Couldn’t confirm the book closed.")
+
+
+def _check_backpack(game):
+    """Only toggle B. Never select an item or enter the garden's sale flow."""
+    _press(game, "B")
+    previous = None
+    verified = None
+    for _ in range(6):
+        game.wait(.18)
+        try:
+            current = read_backpack(game.frame())
+        except OcrUnavailable:
+            # Close the bag after a timeout. The mandatory character read
+            # will still stop the exit if OCR remains unavailable.
+            break
+        if current is not None and current == previous:
+            verified = current
+            break
+        previous = current
+    # A missed shortcut must not reopen the bag. Character stats still
+    # require their own verified screen and HUD before we can save or quit.
+    if backpack_open(game.frame()):
+        _close_book(game, "B")
+    return verified
 
 
 def _confirmed_balances(game, rate=600):
@@ -102,16 +127,24 @@ def save_and_exit(game, save, report, *, rate=600):
     frame = game.frame()
     if hud_energy(frame) is None:
         raise RuntimeError("Enter the world with the energy orb and spellbook visible.")
-    if BOOK.locate(frame):
+    if backpack_open(frame):
+        _close_book(game, "B")
+    elif BOOK.locate(frame):
         _close_book(game)
     report("Equipping energy gear with Ctrl+3…")
     _press(game, "3", ctrl=True)
     game.wait(.65)
+    bag = None
+    if frame.shape == FRAME_SHAPE:
+        report("Checking backpack space…")
+        bag = _check_backpack(game)
     _press(game, "C")
     report("Checking energy, refill timer, gold and Crowns…")
-    reading = _confirmed_balances(game, rate)
+    balances, seconds = _confirmed_balances(game, rate)
+    if bag is not None:
+        balances = replace(balances, backpack=bag)
     game.wait(0)
-    save(*reading)
+    save(balances, seconds)
     report("Saved. Closing Wizard101…")
     game.wait(0)
     _close_book(game)
@@ -140,12 +173,14 @@ class ExitWorker(QThread):
         self.expected_session = expected_session
         self.recovered = recovered
         self.saved = False
+        self.backpack_alert = ""
         self.error = ""
         # The main thread must finish writing the snapshot before any quit input.
         self.reading.connect(self._record, Qt.BlockingQueuedConnection)
 
     @Slot(object, object)
     def _record(self, balances, seconds):
+        previous = self.energy.last_exit
         try:
             self.energy.record_exit(balances, seconds)
         except ValueError as exc:
@@ -154,6 +189,11 @@ class ExitWorker(QThread):
             self.error = "Couldn’t save the readings locally. Check file permissions."
         else:
             self.saved = True
+            bag = balances.backpack
+            if (bag and bag.status != "ok"
+                    and not (previous and previous.backpack and previous.backpack.status == bag.status)):
+                self.backpack_alert = ("Backpack full." if bag.status == "full"
+                                       else f"Backpack nearly full · {bag.capacity - bag.used} free.")
 
     def _save(self, balances, seconds):
         self.reading.emit(balances, seconds)

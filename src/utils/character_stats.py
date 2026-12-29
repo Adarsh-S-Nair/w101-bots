@@ -3,11 +3,13 @@ from dataclasses import asdict, dataclass
 import json
 from pathlib import Path
 import re
+from typing import Optional
 
 import cv2
 import numpy as np
 
 from src.navigation.vision import MapReference
+from src.utils.backpack import Backpack
 from src.utils.energy_reader import playing
 from src.utils.garden_reentry import spellbook_scale
 from src.utils.pet_reader import _text
@@ -26,13 +28,26 @@ class Balances:
     gold_max: int
     crowns: int
     seen: int
+    backpack: Optional[Backpack] = None
 
     def __post_init__(self):
-        if (not all(type(n) is int for n in asdict(self).values())
+        if (not all(type(n) is int for n in (self.energy, self.cap, self.gold, self.gold_max,
+                                              self.crowns, self.seen))
                 or not 0 <= self.energy <= self.cap <= 999 or self.cap == 0
                 or not 0 <= self.gold <= self.gold_max < 10**9 or self.gold_max == 0
                 or not 0 <= self.crowns < 10**9 or not 0 < self.seen <= 4102444800):
             raise ValueError("Invalid character balances.")
+        bag = self.backpack
+        if bag is not None and (not isinstance(bag, Backpack) or type(bag.used) is not int
+                                or type(bag.capacity) is not int or not 0 <= bag.used <= 999
+                                or not 10 <= bag.capacity <= 999):
+            raise ValueError("Invalid backpack count.")
+
+    def snapshot(self):
+        data = asdict(self)
+        if self.backpack:
+            data["backpack"]["status"] = self.backpack.status
+        return data
 
     def save(self, folder):
         tmp = folder / "character.tmp"
@@ -42,7 +57,10 @@ class Balances:
     @classmethod
     def load(cls, folder):
         try:
-            return cls(**json.loads((folder / "character.json").read_text(encoding="utf-8")))
+            data = json.loads((folder / "character.json").read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("backpack") is not None:
+                data["backpack"] = Backpack(**data["backpack"])
+            return cls(**data)
         except (OSError, ValueError, TypeError):
             return None
 

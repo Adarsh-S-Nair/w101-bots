@@ -506,8 +506,14 @@ class Launcher(QWidget):
         worker, self.process = self.process, None
         if self.repairs and worker.error and self.exit_source == "home" and not worker.isInterruptionRequested():
             self.repairs.finished("exit", "error", "Save & Exit did not finish.")
-        if self.companion and self.exit_source == "home":
-            self.companion.notify("Save & Exit stopped." if worker.error else "Balances saved. Game closed.")
+        if self.companion:
+            message = ""
+            if self.exit_source == "home":
+                message = "Save & Exit stopped." if worker.error else "Balances saved. Game closed."
+            if worker.backpack_alert:
+                message = f"{message} {worker.backpack_alert}".strip()
+            if message:
+                self.companion.notify(message)
         if self.schedule.folder and self.exit_source != "pets":
             record_task(self.schedule.folder.parent, "Home", "Save & Exit",
                         "Check" if worker.error else "Done",
