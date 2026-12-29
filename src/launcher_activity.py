@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime
 import re
 
+from src.quest_combat import ATTACKS
+
 
 @dataclass(frozen=True)
 class Event:
@@ -29,6 +31,8 @@ STEPS = {
     "Quest reading dialogue": ("quest.dialogue", "Advancing dialogue"),
     "Quest dialogue complete": ("quest.dialogue_done", "Conversation finished"),
     "Quest waiting for helper": ("quest.wait", "Waiting for the next quest step"),
+    "Quest checking hand": ("quest.hand", "Checking spells and pips"),
+    "Quest combat danger": ("quest.danger", "Low health · A hit could defeat you"),
     "Quest destination reached": ("quest.arrived", "Quest destination reached"),
     "Opening Chrome browser": ("browser.open", "Opening Chrome"),
     "W101 Logo found": ("browser.loaded", "Trivia page loaded"),
@@ -127,6 +131,10 @@ FAILURES = {
     "Quest tracking unverified": ("quest.tracker", "Couldn’t verify Quest Helper and the tracked quest"),
     "Quest objective unreadable": ("quest.objective", "Couldn’t read the Quest Helper objective"),
     "Quest handoff stalled": ("quest.handoff", "No next quest step detected. Check Quest Helper or finish the current step manually."),
+    "Quest combat unverified": ("quest.battle", "Couldn’t verify a solo Lost Soul fight"),
+    "Quest no attack": ("quest.hand_unknown", "No recognized playable attack in hand"),
+    "Quest combat changed": ("quest.turn", "Check the hand or turn timer before continuing"),
+    "Quest target unverified": ("quest.target", "Couldn’t verify the highlighted Lost Soul"),
     "Quest talk unverified": ("quest.talk_unknown", "Couldn’t match the talk prompt to the quest"),
     "Quest dialogue unverified": ("quest.dialogue_unknown", "Check the conversation for a choice or a stalled page"),
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
@@ -225,6 +233,10 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
+    attack = re.fullmatch(r"Quest playing attack ([A-Za-z ]+) hp=(\d{1,2}) pips=([0-7])", line)
+    if attack and attack[1] in ATTACKS:
+        return event("info", "quest.attack", f"Casting {attack[1]} on Lost Soul",
+                     f"{attack[2]} HP · {attack[3]} enemy pip" + ("" if attack[3] == "1" else "s"))
     remaining = re.fullmatch(r"Elder recovery remaining=(\d{1,3})", line)
     if remaining:
         return event("info", "garden.remaining", f"Resuming harvest · {remaining[1]} plants left"

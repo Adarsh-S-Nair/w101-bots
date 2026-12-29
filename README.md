@@ -1156,8 +1156,20 @@ There is no quest count or overall time limit. Press **F8** to stop.
 If the helper is missing at startup, the bot checks the journal for a unique starred quest or a
 lone Quest Finder card and can enable the helper. A visible objective takes priority, including a
 tracked side quest. Movement stops if the arrow is lost, progress stalls or the game loses focus.
-The bot waits up to one minute for the next step. Combat, unrecognized choices and other
-unsupported interactions still need manual input.
+The bot waits up to one minute for the next step.
+
+**Experimental combat** runs inside Questing when the tracked objective is to defeat two
+Lost Souls in Unicorn Way. Start outside battle with the objective visible. When the hand
+appears, the bot checks for a single Lost Soul panel, reads health and pips, and compares
+the enabled direct hits. It favors a reliable finish over excess damage, verifies the
+target highlight for single hits, and reads the hand again each round. Activity shows
+the chosen spell and enemy stats. Leave the mouse still and use **F8** to stop.
+
+The initial catalog covers the seven starter hits, Sunbird and Meteor Strike. Damage and
+accuracy use base estimates. Gear, enchantments and item-card variants may differ. Enemy
+risk uses possible starter hits and visible pips. The game does not show the enemy's hand.
+Other mobs, multiple enemies, deck editing, healing and complex effects still need manual
+input. An unreadable hand or target stops the run without guessing or discarding.
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 For the side-by-side form the bot checks a remembered username against

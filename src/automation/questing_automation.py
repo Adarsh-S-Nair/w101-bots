@@ -1,11 +1,14 @@
 """Follow successive Quest Helper objectives with continuous guarded steering."""
 from concurrent.futures import ThreadPoolExecutor
+import re
 
 import cv2
 
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
+from src.quest_combat import ATTACKS
+from src.utils import combat_reader as combat
 from src.utils import quest_reader as read
 from src.utils.garden_reentry import spellbook_scale
 from src.utils.local_ocr import OcrUnavailable
@@ -18,6 +21,17 @@ class QuestGame(NavigationGame):
     def tap(self, key):
         self.hold(key, .065)
         self.wait(.55)
+
+    def combat_click(self, point, verify):
+        import pyautogui
+        import win32gui
+        target = self.area[0]+point[0], self.area[1]+point[1]
+        self.move(target, seconds=.16)
+        if not verify(self.frame()) or win32gui.WindowFromPoint(target) != self.window:
+            raise RuntimeError("Quest combat changed")
+        self.wait(0)
+        pyautogui.click(_pause=False)
+        self.move((self.area[0]+1720, self.area[1]+310), seconds=.15)
 
     def enable(self):
         import pyautogui
@@ -210,14 +224,77 @@ def _talk(game, frame, objective, speaker):
     _conversation(game, speaker)
 
 
-def _next_objective(game, previous, objective, reason):
-    """Confirm the next step while stationary, without toggling Quest Helper."""
-    logger.info("Quest waiting for helper")
-    deadline = game.clock() + 60
-    candidate = None
+def _combat_turn(game, frame):
+    """Commit one card. Never click again until this selection phase has ended."""
+    logger.info("Quest checking hand")
+    # Pass can light up while the hand is still sliding into place.
+    turn = combat.read_turn(frame)
+    if not turn or not turn.plan():
+        game.wait(.35)
+        frame = game.frame()
+        turn = combat.read_turn(frame)
+    if not turn:
+        raise RuntimeError("Quest combat unverified")
+    move = turn.plan()
+    if not move:
+        raise RuntimeError("Quest no attack")
+    attack = ATTACKS[turn.names[move.card]]
+    x = turn.centers[move.card]
+    if turn.enemy.threat is not None and turn.health <= turn.enemy.threat:
+        logger.info("Quest combat danger")
+    # Re-read before moving the mouse. Hovering enlarges a card and hides its title.
+    fresh = game.frame()
+    if (combat.read_turn(fresh) != turn or combat.time_left(game.frame()) < 6
+            or not combat.same_card(fresh, game.frame(), x)):
+        raise RuntimeError("Quest combat changed")
+    logger.info(f"Quest playing attack {attack.name} hp={turn.enemy.health} pips={turn.enemy.pips}")
+    game.combat_click((x, 711), combat.choosing)
+    if not attack.area:
+        deadline = game.clock() + 3
+        while game.clock() < deadline:
+            game.wait(.12)
+            selected = game.frame()
+            if not combat.targeting(selected, x):
+                continue
+            if (combat.lost_soul(selected) != turn.enemy or combat.time_left(selected) < 2
+                    or combat.centers(selected) != turn.centers):
+                raise RuntimeError("Quest combat changed")
+            game.combat_click((1215, 414), lambda image: combat.highlighted(image, x))
+            break
+        else:
+            raise RuntimeError("Quest target unverified")
+
+    # A dim Pass button also appears while targeting. Require the card row
+    # to disappear before arming a new turn, even after a fizzle.
+    deadline = game.clock() + 40
+    absent = 0
     while game.clock() < deadline:
         game.wait(.25)
         frame = game.frame()
+        if not combat.choosing(frame) and not combat.centers(frame):
+            absent += 1
+            if absent >= 3:
+                return
+        else:
+            absent = 0
+    raise RuntimeError("Quest combat changed")
+
+
+def _next_objective(game, previous, objective, reason):
+    """Handle supported battles and confirm the next step without toggling Quest Helper."""
+    logger.info("Quest waiting for helper")
+    deadline = game.clock() + 60
+    candidate = None
+    lost_souls = re.fullmatch(r"defeatlostsoulinunicornway[01]of2", objective or "")
+    while game.clock() < deadline:
+        game.wait(.25)
+        frame = game.frame()
+        if lost_souls and combat.choosing(frame):
+            _combat_turn(game, frame)
+            reason = "combat"
+            candidate = None
+            deadline = game.clock() + 60
+            continue
         if read.dialogue_open(frame):
             _conversation(game)
             reason = "talked"
@@ -264,7 +341,7 @@ def _follow_objective(game, caption, objective):
         if read.dialogue_open(frame):
             _conversation(game)
             return "talked"
-        if not _world(frame):
+        if not _world(frame) or combat.choosing(frame):
             return "loading"
         current = read.caption(frame)
         if not read.same_caption(caption, current):
