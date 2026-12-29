@@ -21,9 +21,7 @@ export function Helmet({ size = 17, ...props }) {
   )
 }
 
-const pages = ['Home', 'Trivia', 'Gardening', 'Farming', 'Pets', 'Gear']
-// Keep the worker and saved settings key stable.
-export const pageLabel = (name) => (name === 'Farming' ? 'PvE' : name)
+const pages = ['Home', 'Trivia', 'Gardening', 'Questing', 'Pets', 'Gear']
 const fmt = (seconds, hours = false) => {
   const t = Math.max(0, Math.ceil(seconds || 0))
   const values = [Math.floor(t / 60) % 60, t % 60]
@@ -346,7 +344,6 @@ function Log({ data }) {
 
 function Launch({ data, hint }) {
   if (!data.action && data.status[1] !== 'error') return null
-  const task = data.page === 'farming' && data.mode === 'Questing' ? 'questing' : data.page
   return (
     <div className="footer">
       <span className="status">
@@ -354,7 +351,7 @@ function Launch({ data, hint }) {
         {data.status[0]}
       </span>
       {data.action && (
-        <button className="primary" aria-description={hint} onClick={() => send('run', task)}>
+        <button className="primary" aria-description={hint} onClick={() => send('run', data.page)}>
           <Play size={14} fill="currentColor" />
           {data.action}
         </button>

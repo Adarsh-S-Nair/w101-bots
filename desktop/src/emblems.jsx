@@ -24,6 +24,22 @@ function Book({ compact }) {
   )
 }
 
+function QuestScroll({ compact }) {
+  return (
+    <g stroke="#4c210e" strokeWidth="2.4" transform="rotate(9 32 32)">
+      <path
+        d="M18 14H48Q54 14 52 23H46V45Q46 51 40 51H15Q9 51 11 42H17V21Q14 16 18 14Z"
+        fill="#ce762e"
+      />
+      <path d="M16 14H48Q43 15 44 23L46 45Q47 51 41 51H16Q21 50 18 42V22Q18 17 16 14Z" />
+      <path d="M11 42H38Q36 49 42 51H16Q9 51 11 42Z" fill="#ffca62" />
+      <path d="M27 22Q31 18 35 22L33 32H29Z" fill="#be2919" strokeWidth="1.8" />
+      <circle cx="31" cy="37" r="2.6" fill="#be2919" strokeWidth="1.6" />
+      {!compact && <path d="M20 17H40M15 46H33" stroke="#fff9d6" strokeWidth="1.6" />}
+    </g>
+  )
+}
+
 function Sprout({ compact }) {
   return (
     <g stroke="#113319" strokeWidth="3">
@@ -130,7 +146,7 @@ const parchment = ['#fffef1', '#ffe5a2', '#e9ad52']
 const emblems = {
   Home: [Cottage, ['#aaeafa', '#1585aa', '#0a4163'], parchment],
   Trivia: [Book, ['#80cdff', '#3466bf', '#142557'], parchment],
-  Questing: [Book, ['#ffcc79', '#c34727', '#65112a'], parchment],
+  Questing: [QuestScroll, ['#ffcc79', '#c34727', '#65112a'], parchment],
   Gardening: [Sprout, ['#89faff', '#0ca7aa', '#064854'], ['#e4ff76', '#94e537', '#33a018']],
   Farming: [Swords, ['#be82ff', '#6835aa', '#33154f'], ['#ffffff', '#ebf9ff', '#a6c1ed']],
   Pets: [Paw, ['#ff94b1', '#b72859', '#5c123d'], ['#fff8d9', '#ffcd9f', '#fa827c']],

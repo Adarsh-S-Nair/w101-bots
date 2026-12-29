@@ -159,10 +159,13 @@ def _gardens(folder):
 
 def _archive(folder):
     for item in _rows(folder / "activity.jsonl"):
-        if (item.get("bot") in ("Pets", "Farming", "Home", "Gear")
+        if (item.get("bot") in ("Pets", "Farming", "Questing", "Home", "Gear")
                 and all(isinstance(item.get(k), str) for k in ("id", "title", "status", "summary"))
                 and type(item.get("at")) is int and type(item.get("seconds")) is int
                 and isinstance(item.get("details"), list) and all(isinstance(d, str) for d in item["details"])):
+            # Legacy quest runs shared the Farming page. Keep actual battle history intact.
+            if item["bot"] == "Farming" and item["title"] == "Questing":
+                item = dict(item, bot="Questing")
             yield item
 
 

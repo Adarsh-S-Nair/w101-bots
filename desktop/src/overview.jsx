@@ -7,7 +7,7 @@ import { send } from './bridge'
 import { HatchClock, useHatchWait } from './hatch'
 import { elderEstimated, GardenArt } from './garden-art'
 import { gardenBalance, gardenCost, trainingAllowance } from './energy'
-import { Countdown, Spark, date, nav, pageLabel, prettyTime } from './ui'
+import { Countdown, Spark, date, nav, prettyTime } from './ui'
 
 // A small arc of stars in the space between the date and the energy dial.
 export function MoonTrail() {
@@ -239,7 +239,7 @@ export function OverviewRow({ name, row, energy, index }) {
     name === 'Gardening' && elderEstimated(row.stage, row.fraction) ? 'Elder (est.)' : row.value
   let subtitle = [value, row.status].filter(Boolean).join(' · ')
   let subtitleHint
-  if (name === 'Farming' || (name === 'Gardening' && row.action)) subtitle = value
+  if (name === 'Questing' || (name === 'Gardening' && row.action)) subtitle = value
   if (cooling && row.step) subtitle = `${row.step.label} · ${row.step.name}`
   if (name === 'Pets' && pet) {
     const eta = pet.milestones?.[pet.nextStage]
@@ -255,7 +255,7 @@ export function OverviewRow({ name, row, energy, index }) {
       <button className="summary" data-session={row.session} onClick={() => nav(name)}>
         <Emblem name={name} />
         <div className="grow">
-          <strong>{name === 'Farming' ? 'PvE & Questing' : pageLabel(name)}</strong>
+          <strong>{name}</strong>
           {name === 'Trivia' && <TriviaStreak streak={row.streak} compact />}
           {allowance && (
             <span
@@ -282,7 +282,7 @@ export function OverviewRow({ name, row, energy, index }) {
           ) : (
             <PetProgress row={row} pet={pet} />
           )
-        ) : name === 'Farming' ? (
+        ) : name === 'Questing' ? (
           <div className="readout">
             <b className="sessionLight">{row.status}</b>
           </div>

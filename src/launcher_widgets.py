@@ -21,6 +21,8 @@ PATHS = {
                  '<path d="M13.5 5.5Q14 9 17 10q-3 .6-3.5 4.5Q13 11 10 10q3-.8 3.5-4.5Z" fill="currentColor" stroke="none"/>'),
     "sprout": ('<path d="M12 20v-7Q10 4 21 3q0 10-9 10Zm0 4Q3 17 3 8q9 0 9 9ZM6 21h12"/>'
                '<path d="M6 1v4M4 3h4" stroke-width="1.4"/>'),
+    "quest": ('<path d="M6 3h13c-2 0-2 2-2 4v11a3 3 0 0 0 3 3H5c-2 0-3-2-3-4h11M6 3v14M19 3q3 0 3 4h-5"/>'
+              '<path d="M11.5 7v4m0 2.5v.5"/>'),
     "swords": ('<path d="M16 18 4 6 3 3l3 1 12 12m-4 4 6-6m-3 3 4 4"/>'
                '<path d="M14 9l5-5 3-1-1 3-5 5M4 14l6 6m-3-3-4 4m3-5 3-3m-1 5 3-3"/>'),
     "familiar": ('<ellipse cx="8.5" cy="5" rx="1.9" ry="2.8"/><ellipse cx="15.5" cy="5" rx="1.9" ry="2.8"/>'
@@ -274,17 +276,13 @@ class TitleBar(QWidget):
             super().mouseDoubleClickEvent(event)
 
 
-def section_label(name):
-    return "PvE" if name == "Farming" else name
-
-
 class Sidebar(QWidget):
     """Clip the fixed-width navigation as it slides out from the main panel."""
     selected = Signal(str)
     WIDTH = 184
     INSET = 16
     GUTTER = 12
-    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Farming": "swords",
+    ICONS = {"Home": "house", "Trivia": "grimoire", "Gardening": "sprout", "Questing": "quest",
              "Pets": "familiar", "Gear": "helmet"}
 
     def __init__(self, sections, parent):
@@ -309,8 +307,8 @@ class Sidebar(QWidget):
         layout.addSpacing(4)
         self.items = {}
         for name in sections:
-            item = button("navItem", "  " + section_label(name), lambda checked, key=name: self.selected.emit(key))
-            item.setAccessibleName(section_label(name))
+            item = button("navItem", "  " + name, lambda checked, key=name: self.selected.emit(key))
+            item.setAccessibleName(name)
             item.setCheckable(True)
             item.setFixedHeight(34)
             item.setIconSize(QSize(18, 18))

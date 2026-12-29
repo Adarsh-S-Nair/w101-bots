@@ -4,7 +4,7 @@ On Windows, double-click **Launch W101.bat**. The launcher uses the project's
 `venv` or `.venv` and opens on **Home**. Selecting a dashboard row opens its
 section without starting a bot. Gardening Auto-run keeps its existing schedule.
 Use the left navigation to switch between **Home**, **Trivia**, **Gardening**,
-**PvE** and **Pets**. Drag the top bar to move the window. The main screens
+**Questing**, **Pets** and **Gear**. Drag the top bar to move the window. The main screens
 use React inside Qt WebEngine. Everything loads from the local build without a
 web server. Windows account settings, garden debug tools, compact monitors
 and interactive sign-in prompts stay in Qt. Credentials never enter React.
@@ -22,7 +22,7 @@ Another program using the same shortcut or exclusive fullscreen can prevent it
 from opening.
 
 Hold **Ctrl** in Wizard101 and drag a live widget. Release the mouse to save.
-Pet notices, scans, Gardening and PvE share the position relative to the
+Pet notices, scans, Gardening and Questing share the position relative to the
 game window. Release Ctrl to resume click-through. Trivia keeps its separate
 top-right position. When no widget is showing, **Settings → In-game widget →
 Move widget** opens a preview. Right-click the preview to cancel or use
@@ -246,8 +246,7 @@ the saved history. As old runs roll off, the tracker keeps their completion date
 Home. It checks a due garden first, then trains the Guide pet with the available
 energy after the gardening reserve. It checks the orb again after gardening,
 so the number of training runs can change. Unfinished Trivia runs last in Chrome
-and can pause for sign-in or a CAPTCHA. PvE has no play button and stays out
-of the queue.
+and can pause for sign-in or a CAPTCHA. Questing runs separately from its own tab or the Overview play button.
 
 Play All remembers the game the bot opened across failed runs and launcher
 restarts. Before Trivia, even on a Trivia-only retry, it checks the process ID
@@ -261,8 +260,8 @@ step or a stop request ends the queue. Use **F8** on the PC or
 Each gem on Home represents one trivia quiz. The Gardening vine fills with
 estimated progress toward Elder. When the current Mature timer reaches 100%,
 Home and Gardening show the Elder artwork and **Elder (est.)** until a visit
-confirms the stage. Earlier scans keep their recorded artwork. PvE shows the game
-session and selected run mode.
+confirms the stage. Earlier scans keep their recorded artwork. Questing shows the game
+session and the first quest test.
 
 When the Guide recommends training, the pet's saved portrait moves along the
 Home XP bar as its current XP changes. The gold stripes on desktop show the
@@ -306,7 +305,7 @@ The timeline shows up to 100 results, ten at a time. It reads existing Trivia
 history, the 14 most recent gardening report files and the latest pet reports.
 The launcher keeps up to 100 additional local summaries in
 `%LOCALAPPDATA%\W101 Bot Launcher\activity.jsonl` for replaced pet reports,
-PvE, gear scans and Save & Exit. Previously overwritten pet reports
+Questing, gear scans and Save & Exit. Previously overwritten pet reports
 cannot be recovered. Viewing the timeline never starts a bot.
 
 The energy orb shows the time until full at the selected regeneration rate,
@@ -818,7 +817,7 @@ Manual sign-in does not establish which saved account to update.
 
 ## Manage the shared Wizard101 account
 
-Trivia, Gardening and PvE share one username and password for automatic
+Trivia, Gardening and Questing share one username and password for automatic
 sign-in, including runs started from the command line. The launcher keeps
 the original Windows Credential Manager entry `W101 Bot Launcher/Trivia`
 so an account you already saved works for all three bots. To replace
@@ -902,7 +901,7 @@ only the center seed and `plant_all` resumes from one planted seed. These
 overrides apply only to manual visits. Check `empty_house_items` with the
 bed empty if you change decorations.
 
-During Gardening and PvE, a compact in-game panel shows the current
+During Gardening and Questing, a compact in-game panel shows the current
 step and elapsed time. Clicks pass through to the application behind it.
 Use **F8** to stop. The full launcher returns when the run ends. The widget
 shows the result for six seconds, or ten seconds for warnings and failures.
@@ -918,7 +917,7 @@ stays exact. Keep the target window in front and the mouse still while a
 bot is moving. A change of focus or unexpected pointer movement interrupts
 the approach before the click.
 
-When Wizard101 is closed, Gardening and PvE use the official launcher.
+When Wizard101 is closed, Gardening and Questing use the official launcher.
 If `Wizard101.exe` starts `WizardLauncher.exe`, the bot verifies that the
 new executable is in the same installation under `PatchClient\BankA` or
 `PatchClient\BankB` and has a valid KingsIsle signature before sending
@@ -1141,28 +1140,19 @@ wizards on this PC. The scanner stores no screenshots or raw OCR text.
 To test an image offline without saving it, run
 `python -m tools.scan_garden --image "path-to-screenshot.png"`.
 
-### PvE
+### Questing
 
-Open **PvE & Questing** from Overview. The **Farming** tab runs battles continuously until stopped.
-The **Questing** tab runs a separate first-quest test. The launcher remembers the selected mode,
-including for the Overview play button. Play All skips both modes.
+Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs or the Overview row.
+The **Start Questing** button runs the first quest test. Play All skips Questing.
 
 For **Questing**, use the English game at 3440 × 1440 with the original interface scale.
 Stand in the Headmaster’s Chambers facing Merle Ambrose with the journal closed. Choose
-**Questing → Start Questing**. On the phone, select **Questing** under **Mode** first.
+**Start Questing**.
 The worker uses the current or selected wizard. It checks Quest Helper and tracks a unique
 starred quest on the visible journal page. With only Quest Finder pointing to Ambrose, it
 tries the short walk and opening conversation, then checks the journal for a tracked main
 quest. It stops on unrecognized prompts and after verification. Press **F8** to stop early.
 There is no roaming or combat in this test.
-
-Farming modes
-
-| Run mode | What it does |
-| --- | --- |
-| Full workflow | Starts the game, signs in and runs the bot |
-| Already in game | Skips startup and runs the bot in the current game window |
-| Game startup only | Starts the game and signs in without running bot tasks |
 
 When game startup requires sign-in, keep the Wizard101 launcher in front.
 For the side-by-side form the bot checks a remembered username against
@@ -1173,9 +1163,8 @@ or saves the crop. While waiting for Play, switching away pauses input
 until the same launcher window returns to the foreground. The 15-minute
 timeout still applies. Game login supports printable ASCII characters. If the
 form cannot be verified, sign in yourself and launch Gardening again.
-For PvE, choose **Already in game** after signing in yourself.
 
-The launcher saves the theme and PvE mode in `data/launcher.json` using the existing `farming` key.
+The launcher saves the theme in `data/launcher.json`.
 Advanced bot settings are in [config](config/README.md).
 
 ## Setup and command line

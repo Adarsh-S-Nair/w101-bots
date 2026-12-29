@@ -137,7 +137,7 @@ class Repairs:
     def context(self):
         w = self.w
         state = w.energy.state
-        return [w.settings["farming"], w.schedule.enabled, w.schedule.quit_after_auto,
+        return [w.schedule.enabled, w.schedule.quit_after_auto,
                 w.schedule.due, w.schedule.reason, state.rate, state.reserve, state.plants]
 
     def finished(self, task, level, issue, *, safe=False, automatic=False, arg=None, events=None):
@@ -159,7 +159,7 @@ class Repairs:
                 (e["code"].startswith("login.") or SENSITIVE.search(e["title"]))
                 for e in events or [] if e["level"] in ("error", "warning"))
             allowed = bool(safe and not sensitive and session.kind in ("closed", "client")
-                           and task in ("gardening", "trivia", "farming", "train"))
+                           and task in ("gardening", "trivia", "train"))
             self.plan = dict(task=task, automatic=automatic, arg=arg, session=asdict(session),
                              context=self.context(), expires=time.time()+900)
             label = "Scheduled gardening" if automatic else repair.TASKS[task]

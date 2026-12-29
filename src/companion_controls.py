@@ -13,7 +13,6 @@ from src.companion_api import Unavailable
 from src.energy import garden_action, TrainingBudget
 from src.garden_auto import desktop_blocker
 from src.garden_status import readings
-from src.launcher import OPTIONS
 from src.launcher_exit import ExitWorker
 from src.pet_strategy import HATCH_GOLD
 from src.pet_eggs import EARLY_HATCH_LIMIT
@@ -31,9 +30,7 @@ def current_job(w):
     if w.process:
         if w.bot == "home":
             return "Start W101"
-        if w.bot == "farming" and w.settings["farming"] == "Questing":
-            return "Questing"
-        return "PvE" if w.bot == "farming" else w.bot.title()
+        return w.bot.title()
     if w.gear.enabled:
         return "Gear scan"
     if getattr(w, "play_all", None) and w.play_all.active:
@@ -102,7 +99,7 @@ class Controls(QObject):
         job = current_job(w)
         # A stop must never apply to a different worker. Invalidate open confirmation sheets too.
         return (job, id(w.process), id(w.pets.library.worker), w.schedule.run, w.schedule.due,
-                w.schedule.enabled, w.schedule.quit_after_auto, w.settings["farming"],
+                w.schedule.enabled, w.schedule.quit_after_auto,
                 w.pets.original, w.reward_request, w.confirm.isVisible(), w.energy.state.rate,
                 w.energy.state.reserve, w.energy.state.plants, w.observer.world_session)
 
@@ -151,7 +148,7 @@ class Controls(QObject):
                                 progress=garden.meter.fraction),
                     trivia=dict(done=len(recent.completed), total=recent.total or DAILY_LIMIT, streak=daily_streak(),
                                 reset=recent.next_change if recent.full else None) if recent else None,
-                    mode=w.settings["farming"], modes=OPTIONS["farming"], timeline=self.timeline,
+                    timeline=self.timeline,
                     gear=[row["name"] for row in w.gear.saved["sets"]],
                     pets=dict(goal=goal.name if goal else "", goals=[b.name for b in w.pets.builds],
                               route=plan.route if plan else "", name=target, train=training,
@@ -208,10 +205,6 @@ class Controls(QObject):
                 w.energy.configure(arg)
             except (ValueError, TypeError):
                 raise Unavailable("Check the energy setting.") from None
-        elif name == "mode" and arg in OPTIONS["farming"]:
-            w.select("Farming")
-            w.mode.set_value(arg)
-            w.change(arg)
         elif name == "goal" and isinstance(arg, str) and any(g.name == arg for g in w.pets.builds):
             w.pets.choose_goal(next(g for g in w.pets.builds if g.name == arg))
         else:
@@ -260,7 +253,7 @@ class Controls(QObject):
             step = pet_step(w)
             if not step or step["id"] != arg or not start_pet_step(w, step):
                 raise Unavailable("The pet step changed. Refresh the Guide.")
-        elif name in ("gardening", "farming"):
+        elif name in ("gardening", "questing"):
             w.select(name.title())
             w.toggle_run()
         elif name == "gear":

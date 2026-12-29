@@ -122,8 +122,8 @@ class WindowTests(unittest.TestCase):
         from src.pet_builds import EXAMPLE
         from src.trivia_history import Recent
         w = self.window
-        garden, trivia, farm, pets = (w.dashboard.rows[name] for name in
-                                      ("Gardening", "Trivia", "Farming", "Pets"))
+        garden, trivia, quest, pets = (w.dashboard.rows[name] for name in
+                                      ("Gardening", "Trivia", "Questing", "Pets"))
         with patch("launcher.time.time", return_value=4600) as now:
             self.plants.return_value = [PlantReading(1000, "Young", progress=50,
                 needs=("None currently",), pests="None currently")]
@@ -143,7 +143,7 @@ class WindowTests(unittest.TestCase):
             for kind in ("launcher", "client", "multiple", "unknown", "closed"):
                 self.detect.return_value.kind = kind
                 w.refresh_game()
-                self.assertEqual(farm.session, kind)
+                self.assertEqual(quest.session, kind)
             now.return_value = 60000
             w.refresh_overview(reuse=True)
             self.assertAlmostEqual(garden.meter.fraction, .1628)
@@ -260,10 +260,10 @@ class WindowTests(unittest.TestCase):
 
     def test_back_from_each_section_returns_home_without_starting_a_worker(self):
         w = self.window
-        for section in ("Trivia", "Gardening", "Farming", "Pets", "Gear"):
+        for section in ("Trivia", "Gardening", "Questing", "Pets", "Gear"):
             w.select(section)
             self.assertTrue(w.back.isVisible())
-            self.assertEqual(w.heading.text(), "PvE" if section == "Farming" else section)
+            self.assertEqual(w.heading.text(), section)
             w.back.click()
             self.assertEqual(w.bot, "home")
             self.assertTrue(w.back.isHidden())
@@ -842,7 +842,6 @@ class WindowTests(unittest.TestCase):
 
     def test_sidebar_and_game_mode(self):
         w = self.window
-        self.assertFalse(w.mode.isVisible())
         self.assertTrue(w.progress.isVisible())
         self.assertFalse(hasattr(w, "delay"))
 
@@ -851,19 +850,15 @@ class WindowTests(unittest.TestCase):
         self.app.processEvents()
         QTest.keyClick(w.sidebar.items["Trivia"], Qt.Key_Down)
         QTest.keyClick(w.sidebar.items["Gardening"], Qt.Key_Down)
-        self.assertTrue(w.sidebar.items["Farming"].hasFocus())
-        QTest.keyClick(w.sidebar.items["Farming"], Qt.Key_Return)
+        self.assertTrue(w.sidebar.items["Questing"].hasFocus())
+        QTest.keyClick(w.sidebar.items["Questing"], Qt.Key_Return)
         w.slide.setCurrentTime(0)
         self.assertTrue(w.sidebar.isHidden())
-        self.assertTrue(w.sidebar.items["Farming"].isChecked())
-        self.assertEqual(w.bot, "farming")
-        self.assertEqual(w.mode.label.text(), "Already in game")
-        self.assertTrue(w.mode.isVisible())
+        self.assertTrue(w.sidebar.items["Questing"].isChecked())
+        self.assertEqual(w.bot, "questing")
+        self.assertEqual(w.action.text(), "Start Questing")
         self.assertFalse(w.progress.isVisible())
-        w.mode.set_value("Full workflow")
-        w.mode.changed.emit("Full workflow")
-        self.assertEqual(w.settings["farming"], "Full workflow")
-        self.save_settings.assert_called_once()
+        self.save_settings.assert_not_called()
         w.action.click()
         self.assertFalse(w.bar.menu.isEnabled())
         w.action.click()
@@ -880,7 +875,7 @@ class WindowTests(unittest.TestCase):
         panel = w.game_monitor
         with patch("launcher.detect_game", return_value=GameSession("closed")), \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True):
-            for bot in ("Gardening", "Farming"):
+            for bot in ("Gardening", "Questing"):
                 w.select(bot)
                 pos = w.pos()
                 w.action.click()
@@ -888,7 +883,7 @@ class WindowTests(unittest.TestCase):
                 self.assertTrue(w.isHidden())
                 self.assertFalse(w.isMinimized())
                 self.assertTrue(panel.timer.isActive())
-                self.assertEqual(panel.title.text(), "PvE" if bot == "Farming" else bot)
+                self.assertEqual(panel.title.text(), bot)
                 for flag in (Qt.WindowTransparentForInput, Qt.WindowStaysOnTopHint, Qt.WindowDoesNotAcceptFocus):
                     self.assertTrue(panel.windowFlags() & flag)
                 w.output.put("Waiting for original Wizard101 launcher focus")
@@ -911,7 +906,7 @@ class WindowTests(unittest.TestCase):
     def test_game_panel_stays_out_of_captures_if_exclusion_fails(self):
         w = self.window
         with patch("src.launcher_monitor.exclude_from_capture", return_value=False):
-            w.select("Farming")
+            w.select("Questing")
             w.action.click()
             self.assertTrue(w.game_monitor.isHidden())
             self.assertFalse(w.game_monitor.timer.isActive())
@@ -965,7 +960,6 @@ class WindowTests(unittest.TestCase):
         w = self.window
         with patch("launcher.detect_game", return_value=GameSession("closed")) as detect:
             w.select("Gardening")
-            self.assertTrue(w.mode.isHidden())
             self.assertTrue(w.game_timer.isActive())
             self.assertIn("closed", w.hint.text())
             detect.return_value = GameSession("client", 42)
@@ -978,9 +972,9 @@ class WindowTests(unittest.TestCase):
             w.output.put(None)
             w.poll()
             self.assertTrue(w.game_timer.isActive())
-            w.select("Farming")
+            w.select("Questing")
             self.assertFalse(w.game_timer.isActive())
-            self.assertTrue(w.mode.isVisible())
+            self.assertEqual(w.action.text(), "Start Questing")
 
     def test_debug_tools_keep_gardening_idle_and_restore_the_view(self):
         from src.garden_status import PlantReading
@@ -1709,7 +1703,7 @@ class WindowTests(unittest.TestCase):
 
     def test_settings_preserve_size_and_back_returns_to_previous_bot(self):
         w = self.window
-        w.select("Farming")
+        w.select("Questing")
         self.assertFalse(w.bar.settings.icon().isNull())
         self.assertEqual(w.bar.settings.text(), "")
         self.assertEqual(w.colors["primary"], "#ffffff")
@@ -1734,7 +1728,7 @@ class WindowTests(unittest.TestCase):
             w.account.back.click()
             self.assertTrue(w.isVisible())
             self.assertTrue(w.bar.settings.isVisible())
-            self.assertEqual(w.bot, "farming")
+            self.assertEqual(w.bot, "questing")
             self.assertFalse(w.account.password.text())
             w.bar.settings.click()
             self.app.processEvents()
@@ -1885,7 +1879,7 @@ class WindowTests(unittest.TestCase):
             self.assertTrue(w.countdown.isVisible())
             self.assertFalse(timer.tick.isActive())
             self.assertEqual(timer.display, "01:00:06")
-            w.select("Farming")
+            w.select("Questing")
             self.assertTrue(timer.isHidden())
             self.read_history.return_value = Recent(2)
             w.select("Trivia")
@@ -1895,11 +1889,11 @@ class WindowTests(unittest.TestCase):
     def test_ctrl_r_reloads_the_current_section_in_place(self, launch):
         import launcher
         w = self.window
-        w.select("Farming")
+        w.select("Questing")
         w.move(105, 97)
         w.activateWindow()
         self.app.processEvents()
-        args = [str(launcher.ROOT / "launcher.py"), "--reload", "Farming", str(w.x()), str(w.y())]
+        args = [str(launcher.ROOT / "launcher.py"), "--reload", "Questing", str(w.x()), str(w.y())]
         QTest.keyClick(w, Qt.Key_R, Qt.ControlModifier)
         launch.assert_called_once_with(launcher.sys.executable, args, str(launcher.ROOT))
         self.assertFalse(w.isVisible())
@@ -1980,10 +1974,10 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(w.progress.completed, 2)
             self.start_process.assert_called_once()
             self.assertNotIn("--retry-completed", self.start_process.call_args.args[0])
-            w.select("Farming")
+            w.select("Questing")
             self.assertTrue(w.countdown.isHidden())
             self.assertTrue(w.action.isVisible())
-            self.assertEqual(w.action.text(), "Launch PvE")
+            self.assertEqual(w.action.text(), "Start Questing")
             w.select("Trivia")
             clock.return_value += 1
             w.update_reset()

@@ -392,7 +392,7 @@ nav::before {
   content: '';
   position: absolute;
   inset: 4px auto 4px 4px;
-  width: calc((100% - 8px) / 4);
+  width: calc((100% - 8px) / var(--tabs));
   border-radius: 28px;
   background: linear-gradient(#ffca6c30, #e7a6541f);
   box-shadow:

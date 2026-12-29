@@ -927,7 +927,7 @@ class DesktopTests(unittest.TestCase):
         w.select("Home")
         home = self.bridge.snapshot()["home"]
         self.assertEqual(home["Trivia"]["action"], "Run Trivia")
-        self.assertIn("PvE", home["Farming"]["action"])
+        self.assertEqual(home["Questing"]["action"], "Start Questing")
         now = time.time()
         fresh = PlantReading(now, stage="Young", progress=1,
                              needs=("None currently",), pests="None currently")
@@ -939,16 +939,11 @@ class DesktopTests(unittest.TestCase):
                 home = self.bridge.snapshot()["home"]
                 self.assertIsNone(home["Gardening"]["action"])
                 self.assertIsNone(home["Trivia"]["action"])
-            w.settings["farming"] = "Already in game"
+            self.command("quickRun", "Farming")
             start.assert_not_called()
-            self.command("quickRun", "Farming")
+            self.command("quickRun", "Questing")
             start.assert_called_once_with()
-            self.assertEqual(w.bot, "farming")
-            start.reset_mock()
-            self.command("select", "Home")
-            w.settings["farming"] = "Full workflow"
-            self.command("quickRun", "Farming")
-            start.assert_called_once_with()
+            self.assertEqual(w.bot, "questing")
             start.reset_mock()
             self.command("select", "Home")
             self.command("quickRun", "Trivia")
@@ -960,7 +955,7 @@ class DesktopTests(unittest.TestCase):
         w = self.window
         w.account.password.setText("ignore-this-example")
         w.account.username.setText("private-example")
-        for page in ("Home", "Gardening", "Trivia", "Farming", "Pets"):
+        for page in ("Home", "Gardening", "Trivia", "Questing", "Pets"):
             self.command("select", page)
             state = self.bridge.snapshot()
             self.assertEqual(state["page"], page.lower())
@@ -987,7 +982,7 @@ class DesktopTests(unittest.TestCase):
             self.command("scan")
             scan.assert_called_once()
         with patch.object(p.library, "worker", True), patch.object(self.window, "stop") as stop:
-            self.command("select", "Farming")
+            self.command("select", "Questing")
             self.assertEqual(self.window.bot, "pets")
             self.command("scanStop")
             stop.assert_called_once()
@@ -1042,7 +1037,7 @@ class DesktopTests(unittest.TestCase):
             observer.world = _observe(None)[2]
             self.assertEqual(observer.world_session, frame.session)
             self.assertFalse(self.bridge.snapshot()["home"]["canExit"])
-            self.window.dashboard.rows["Farming"].session = "client"
+            self.window.dashboard.rows["Questing"].session = "client"
             self.assertTrue(self.bridge.snapshot()["home"]["canExit"])
             probe.return_value = ("background", None)
             observer.world = _observe(observer.world)[2]
@@ -2464,7 +2459,7 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(home["Pets"]["route"], "train")
             self.assertEqual(home["energy"]["fullAt"], 1000 + 251 * 450)
             self.assertEqual(home["Trivia"]["segments"], self.window.dashboard.rows["Trivia"].meter.segments)
-            self.assertEqual(home["Farming"]["session"], self.window.dashboard.rows["Farming"].session)
+            self.assertEqual(home["Questing"]["session"], self.window.dashboard.rows["Questing"].session)
             plan = home["energy"]["pet"]
             self.assertEqual((plan["nextStage"], plan["xp"], plan["total"]), ("Ancient", 10, 525))
             self.assertEqual((plan["name"], plan["target"]), (LEXIE.name, "Ancient"))
@@ -2481,13 +2476,19 @@ class DesktopTests(unittest.TestCase):
         with patch("launcher.save_settings"), patch("launcher.start_process") as launch, \
                 patch.object(w, "reveal"), patch.object(w.game_monitor, "present", return_value=False), \
                 patch("launcher.record_task"):
-            self.command("select", "Farming")
-            self.assertIn("Questing", self.bridge.snapshot()["modes"])
-            self.command("mode", "Questing")
-            self.assertEqual(self.bridge.snapshot()["action"], "Start Questing")
+            w.settings["farming"] = "Full workflow"
             self.command("select", "Home")
-            self.assertEqual(self.bridge.snapshot()["home"]["Farming"]["action"], "Start Questing")
+            self.assertNotIn("Farming", self.bridge.snapshot()["home"])
+            self.assertNotIn("Farming", w.sidebar.items)
             self.command("select", "Farming")
+            self.assertEqual(w.bot, "home")
+            self.command("select", "Questing")
+            self.assertEqual(self.bridge.snapshot()["page"], "questing")
+            self.assertNotIn("modes", self.bridge.snapshot())
+            self.assertEqual(self.bridge.snapshot()["action"], "Start Questing")
+            self.assertEqual(w.sidebar.items["Questing"].accessibleName(), "Questing")
+            self.command("mode", "Already in game")
+            self.assertEqual(w.settings["farming"], "Full workflow")
             self.command("run", "farming")
             launch.assert_not_called()
             self.command("run", "questing")
@@ -2498,22 +2499,8 @@ class DesktopTests(unittest.TestCase):
             w.output.put(None)
             w.poll()
             self.assertEqual(self.bridge.snapshot()["action"], "Start Questing")
-            self.command("mode", "Full workflow")
-            self.assertEqual(self.bridge.snapshot()["action"], "Launch PvE")
-            self.command("run", "questing")
-            launch.assert_called_once()
 
-    def test_invalid_farming_mode_and_auto_arguments_are_ignored(self):
-        self.command("select", "Farming")
-        self.assertEqual(self.bridge.snapshot()["page"], "farming")
-        self.assertEqual(self.bridge.snapshot()["action"], "Launch PvE")
-        self.assertEqual(self.window.dashboard.rows["Farming"].title.text(), "PvE")
-        self.assertEqual(self.window.sidebar.items["Farming"].accessibleName(), "PvE")
-        with patch.object(self.window, "change") as change:
-            self.command("mode", "unrecognized")
-            change.assert_not_called()
-            self.command("mode", "Already in game")
-            change.assert_called_once_with("Already in game")
+    def test_invalid_auto_arguments_are_ignored(self):
         self.command("select", "Gardening")
         with patch.object(self.window, "toggle_auto") as auto:
             self.command("auto", "false")

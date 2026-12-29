@@ -33,20 +33,19 @@ import './phone.css'
 
 const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') || ''
 if (location.hash) history.replaceState(null, '', '/')
-const tabs = ['Home', 'Activity', 'Game', 'Settings']
+const tabs = ['Home', 'Questing', 'Activity', 'Game', 'Settings']
 const confirmations = {
   startGame: 'Start W101',
   playAll: 'Play All',
   exit: 'Save & Exit',
   energy: 'Save settings',
-  mode: 'Change mode',
   goal: 'Switch goal',
   preview: 'Preview training',
   skip: 'Skip once',
   scan: 'Scan pets',
   gardening: 'Check garden',
   trivia: 'Start trivia',
-  farming: 'Launch PvE',
+  questing: 'Start Questing',
   gear: 'Scan gear',
 }
 
@@ -67,7 +66,7 @@ function ActionIcon({ name }) {
     return <Emblem name="Pets" />
   if (['gardening', 'auto', 'quit'].includes(name)) return <Emblem name="Gardening" />
   if (name === 'trivia') return <Emblem name="Trivia" />
-  if (name === 'farming') return <Emblem name="Farming" />
+  if (name === 'questing') return <Emblem name="Questing" />
   return <Sigil />
 }
 
@@ -83,7 +82,7 @@ function DockIcon({ name }) {
         <Settings x="12" y="12" width="40" height="40" color="#ffe1a1" />
       </Medallion>
     )
-  return <Emblem compact name={name === 'Game' ? 'Gear' : 'Home'} />
+  return <Emblem compact name={name === 'Game' ? 'Gear' : name} />
 }
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const day = (t) => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' })
@@ -260,21 +259,12 @@ function startGame(ask) {
   ask('startGame', null, 'Start W101?', 'Sign in on your PC and stop at character selection.')
 }
 
-function launchFarm(d, ask) {
-  if (d.mode === 'Questing')
-    return ask(
-      'farming',
-      null,
-      'Start Questing?',
-      'Use the selected wizard to check tracking or start the first quest with Merle Ambrose. Face him in the Headmaster’s Chambers.',
-    )
+function launchQuest(ask) {
   ask(
-    'farming',
+    'questing',
     null,
-    'Launch PvE?',
-    d.mode === 'Game startup only'
-      ? 'Open Wizard101 and enter the world.'
-      : 'Open or resume Wizard101 and farm until stopped.',
+    'Start Questing?',
+    'Use the selected wizard to check tracking or start the first quest with Merle Ambrose.',
   )
 }
 
@@ -334,7 +324,7 @@ function Home({ d, go, ask, locked }) {
         ? () => ask('trivia', null, 'Start trivia?', 'Chrome will open on your PC.')
         : null,
     ],
-    ['Farming', 'PvE & Questing', d.mode, gameLabel[d.game], () => launchFarm(d, ask)],
+    ['Questing', 'Questing', 'First quest · Merle Ambrose', gameLabel[d.game], () => launchQuest(ask)],
   ]
   return (
     <>
@@ -399,7 +389,7 @@ function Home({ d, go, ask, locked }) {
                     className={
                       bot === 'Gardening' && g.urgent
                         ? 'urgent'
-                        : bot === 'Farming' && d.game === 'client'
+                        : bot === 'Questing' && d.game === 'client'
                           ? 'activeGame'
                           : ''
                     }
@@ -904,7 +894,7 @@ function History({ d, go, ask, locked }) {
                 toggle={() => open(active === run.id ? null : run.id)}
                 preview={preview}
               />
-              {active === run.id && run.status !== 'Done' && (
+              {active === run.id && run.status !== 'Done' && run.bot !== 'Farming' && (
                 <button
                   className="quiet"
                   onClick={() => go(['Gear', 'Home'].includes(run.bot) ? 'Game' : run.bot)}
@@ -1135,27 +1125,22 @@ function Energy({ d, ask, locked }) {
 
 function Screen({ page, ...props }) {
   const { d, ask, locked } = props
-  if (page === 'Farming')
+  if (page === 'Questing')
     return (
-      <>
-        <Sheet>
-          <div className="pet">
-            <Emblem name={d.mode === 'Questing' ? 'Questing' : 'Farming'} />
-            <h2>{d.mode === 'Questing' ? 'Questing' : 'Farming'}</h2>
-          </div>
-          <Select
-            label="Mode"
-            value={d.mode}
-            options={d.modes}
-            change={(v) => ask('mode', v, 'Change PvE mode?', v)}
-            disabled={locked}
-          />
-          <Row label="Wizard101">{gameLabel[d.game]}</Row>
-          <Run disabled={locked} onClick={() => launchFarm(d, ask)}>
-            {d.mode === 'Questing' ? 'Start Questing' : 'Launch PvE'}
-          </Run>
-        </Sheet>
-      </>
+      <Sheet>
+        <div className="pet">
+          <Emblem name="Questing" />
+          <h2>First quest</h2>
+        </div>
+        <p>
+          Face Merle Ambrose in the Headmaster’s Chambers with your journal closed. The bot stops once
+          the main quest is tracked.
+        </p>
+        <Row label="Wizard101">{gameLabel[d.game]}</Row>
+        <Run disabled={locked} onClick={() => launchQuest(ask)}>
+          Start Questing
+        </Run>
+      </Sheet>
     )
   if (page === 'Trivia')
     return (
@@ -1234,7 +1219,7 @@ function Navigation(props) {
             <ChevronLeft size={24} />
           </button>
         )}
-        <h1>{{ Home: 'Overview', Farming: 'PvE', Pets: 'Pets & training' }[page] || page}</h1>
+        <h1>{{ Home: 'Overview', Pets: 'Pets & training' }[page] || page}</h1>
         <div className="headerStatus">
           {page === 'Home' && <Wallet saved={d.balances} />}
           <small aria-label={offline ? 'Offline' : 'Connected'} className={offline ? 'lost' : 'online'}>
@@ -1298,7 +1283,7 @@ function Navigation(props) {
           </DetailPage>
         )}
       </div>
-      <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab) }}>
+      <nav aria-label="Main" style={{ '--tab': tabs.indexOf(tab), '--tabs': tabs.length }}>
         {tabs.map((name) => (
           <button
             key={name}

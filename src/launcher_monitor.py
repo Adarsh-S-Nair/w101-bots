@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.launcher_progress import format_run_time
 from src.launcher_theme import GoldFrame, body_font
-from src.launcher_widgets import section_label
 from src.widget_position import client_rect
 
 
@@ -229,7 +228,7 @@ class GameMonitor(GoldFrame):
         self.dismiss()
         self.stop_hint.show()
         self._theme(colors)
-        self.title.setText("Pet scan" if bot == "pets" else section_label(bot.title()))
+        self.title.setText("Pet scan" if bot == "pets" else bot.title())
         if self.meters is not None:
             self.meters.setVisible(bot == "trivia")
             if bot == "trivia":

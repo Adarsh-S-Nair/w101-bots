@@ -39,7 +39,7 @@ class Dashboard(QWidget):
         box.setSpacing(0)
         self.rows = {}
         self.garden_stage = None
-        for name in ("Trivia", "Gardening", "Farming", "Pets"):
+        for name in ("Trivia", "Gardening", "Questing", "Pets"):
             if self.rows:
                 divider(box)
             row = BotTile(name, lambda checked, key=name: self.selected.emit(key))
@@ -152,13 +152,13 @@ class Dashboard(QWidget):
             mode = "Auto-run on" if schedule.due else "Paused"
         tile.display(value if reading else "Couch Potatoes", note, mode)
 
-    def refresh(self, recent, schedule, reading, mode, pets, scan_missed, now=None):
+    def refresh(self, recent, schedule, reading, pets, scan_missed, now=None):
         now = time.time() if now is None else now
         self._trivia(recent, now)
         self.refresh_garden(reading, schedule, scan_missed, now)
         self.rows["Pets"].show_pet(pets)
-        farming = self.rows["Farming"]
-        farming.session_changed(farming.session, mode)
+        questing = self.rows["Questing"]
+        questing.session_changed(questing.session)
 
 
 class Week(QWidget):

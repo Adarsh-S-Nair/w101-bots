@@ -97,10 +97,10 @@ body {
     radial-gradient(circle at 33px 82px, var(--flecks) 0.65px, transparent 1.2px) 0 0 / 269px 103px;
   mask-image: linear-gradient(100deg, #000, #0003 36%, #0005 70%, #000);
 }
-.light :is(.hero h1, .section h1, .farm .dial) {
+.light :is(.hero h1, .section h1, .questArt .dial) {
   color: var(--gold);
 }
-.dark :is(.headingStars, .farm .dial) {
+.dark :is(.headingStars, .questArt .dial) {
   display: none;
 }
 .light nav::after {
@@ -1328,19 +1328,19 @@ details[open] p {
   gap: 10px;
   margin: 0 0 8px;
 }
-.farm {
+.questArt {
   height: 158px;
   display: grid;
   place-items: center;
   position: relative;
 }
-.farm .dial {
+.questArt .dial {
   width: 150px;
   height: 150px;
   top: 4px;
   right: calc(50% - 75px);
 }
-.farm .emblem {
+.questArt .emblem {
   width: 78px;
   height: 78px;
   z-index: 1;

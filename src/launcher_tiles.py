@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from src.launcher_theme import DARK
-from src.launcher_widgets import Sidebar, pixmap, section_label
+from src.launcher_widgets import Sidebar, pixmap
 from src.pet_builds import ATTRIBUTES
 
 
@@ -80,7 +80,7 @@ class BotTile(QPushButton):
         head.setSpacing(8)
         self.symbol = QLabel()
         self.symbol.setFixedSize(20, 20)
-        self.title = label("botTitle", section_label(name))
+        self.title = label("botTitle", name)
         self.arrow = QLabel()
         self.status = label("tileStatus")
         head.addWidget(self.symbol)
@@ -128,7 +128,7 @@ class BotTile(QPushButton):
             foot.addWidget(self.value)
             foot.addStretch()
             foot.addWidget(self.note)
-        if name == "Farming":
+        if name == "Questing":
             self.session = "unknown"
         box.addLayout(foot)
         for child in self.findChildren(QWidget):
@@ -166,7 +166,7 @@ class BotTile(QPushButton):
         fields.extend([value, note])
         self.setAccessibleName(". ".join(filter(None, fields)))
 
-    def session_changed(self, state, mode):
+    def session_changed(self, state):
         self.session = state
         title, tone, hint = {
             "closed": ("Game closed", "muted", "Will open Wizard101"),
@@ -176,7 +176,7 @@ class BotTile(QPushButton):
             "unknown": ("Status unavailable", "warning", "Check Wizard101"),
         }[state]
         self.status.setStyleSheet("color: " + self.colors[tone])
-        self.display(mode, hint, title)
+        self.display("First quest · Merle Ambrose", hint, title)
 
     def show_pet(self, pets):
         count = len(pets.builds)
@@ -203,8 +203,8 @@ class BotTile(QPushButton):
             self.primary.setStyleSheet("color: " + colors[self.tone])
             self.meter.colors = colors
             self.meter.update()
-        elif self.name == "Farming":
-            self.session_changed(self.session, self.value.text())
+        elif self.name == "Questing":
+            self.session_changed(self.session)
         else:
             for icon, name in zip(self.icons, ATTRIBUTES):
                 icon.setPixmap(pixmap(name, colors["muted"], 17))

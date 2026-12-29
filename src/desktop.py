@@ -11,7 +11,7 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from src.launcher import OPTIONS, ROOT
+from src.launcher import ROOT
 from src.activity_timeline import load_timeline, preview_path
 from src.snack_balance import snack_balance, snack_inventory
 from src.energy import TrainingBudget, garden_action
@@ -161,10 +161,8 @@ def home_action(w, name, energy):
             return "Resume" if w.recent.completed else "Run Trivia"
     elif name == "Gardening":
         return w.dashboard.garden_action
-    elif name == "Farming":
-        if w.settings["farming"] == "Questing":
-            return "Start Questing"
-        return "Launch PvE · " + w.settings["farming"]
+    elif name == "Questing":
+        return "Start Questing"
     elif name == "Pets":
         if not w.pets.library.pets and not w.pets.library.error:
             return "Scan collection"
@@ -175,7 +173,7 @@ def home_action(w, name, energy):
 
 def home_state(w):
     result = {"energy": w.energy.snapshot(),
-              "canExit": w.dashboard.rows["Farming"].session == "client" and w.observer.world_session is not None,
+              "canExit": w.dashboard.rows["Questing"].session == "client" and w.observer.world_session is not None,
               "lastExit": w.energy.wallet()}
     result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():
@@ -188,7 +186,7 @@ def home_state(w):
             step = result["playAll"]["petStep"]
             if step:
                 data.update(step=step, action=step["label"])
-        elif name == "Farming":
+        elif name == "Questing":
             data["session"] = row.session
         elif name == "Trivia":
             data["segments"] = row.meter.segments
@@ -253,8 +251,6 @@ class Bridge(QObject):
                         activity=self.activity[1])
             if w.bot == "gardening":
                 data["garden"] = garden_state(w)
-            elif w.bot == "farming":
-                data.update(mode=w.settings["farming"], modes=OPTIONS["farming"])
             elif w.bot == "trivia":
                 r = w.recent
                 if self.history is None:
@@ -363,7 +359,7 @@ class Bridge(QObject):
                 if step and step["id"] == arg:
                     self.history = None
                     start_pet_step(w, step)
-            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Pets", "Farming"):
+            elif w.bot == "home" and action == "quickRun" and arg in ("Gardening", "Trivia", "Pets", "Questing"):
                 w.refresh_overview()
                 w.refresh_game()
                 if not home_action(w, arg, w.energy.snapshot()):
@@ -376,7 +372,7 @@ class Bridge(QObject):
                     w.pets.library.start()
                 elif arg != "Pets" and w.bot == arg.lower():
                     w.toggle_run()
-            elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Farming", "Pets", "Gear"):
+            elif action == "select" and arg in ("Home", "Trivia", "Gardening", "Questing", "Pets", "Gear"):
                 self.history = None
                 w.select(arg)
             elif w.bot == "gear" and action == "gearScan":
@@ -389,21 +385,14 @@ class Bridge(QObject):
                 w.gear.save(arg)
             elif w.bot == "gear" and action == "gearDiscard":
                 w.gear.discard()
-            elif (action == "run" and w.bot in ("trivia", "gardening", "farming")
+            elif (action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "questing")
                   and not w.action.isHidden()):
-                # A late click from the other PvE tab must never launch its replacement.
-                questing = w.bot == "farming" and w.settings["farming"] == "Questing"
-                if arg != ("questing" if questing else w.bot):
-                    return
                 self.history = None
                 w.toggle_run()
             elif action == "copy":
                 w.log.copy_details()
             elif action == "clear":
                 w.log.clear()
-            elif w.bot == "farming" and action == "mode" and arg in OPTIONS["farming"]:
-                w.mode.set_value(arg)
-                w.change(arg)
             elif w.bot == "gardening":
                 if action == "auto" and type(arg) is bool:
                     w.toggle_auto(arg)

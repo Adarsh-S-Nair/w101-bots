@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-TASKS = {"gardening": "Gardening", "train": "Pet training", "farming": "PvE", "trivia": "Trivia",
+TASKS = {"gardening": "Gardening", "train": "Pet training", "questing": "Questing", "trivia": "Trivia",
          "scan": "Pet scan", "kiosk": "Partner search", "exit": "Save & Exit", "gear": "Gear scan"}
 
 

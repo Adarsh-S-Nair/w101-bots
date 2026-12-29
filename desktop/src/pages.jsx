@@ -1,21 +1,7 @@
 import React, { useState } from 'react'
 import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
-import {
-  nav,
-  pageLabel,
-  fmt,
-  date,
-  prettyTime,
-  Countdown,
-  Dropdown,
-  Ring,
-  Dial,
-  Section,
-  Tabs,
-  Log,
-  Launch,
-} from './ui'
+import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
@@ -54,11 +40,11 @@ function Home({ home }) {
         go={nav}
         open={() => showEnergy(true)}
         queue={home.playAll}
-        startGame={['closed', 'launcher'].includes(home.Farming?.session) && (() => send('startGame'))}
+        startGame={['closed', 'launcher'].includes(home.Questing?.session) && (() => send('startGame'))}
         run={() => send('playAll', home.playAll?.petStep?.id)}
       />
       <div className="overview">
-        {['Gardening', 'Pets', 'Trivia', 'Farming']
+        {['Gardening', 'Pets', 'Trivia', 'Questing']
           .filter((name) => home[name])
           .map((name, i) => (
             <OverviewRow key={name} name={name} index={i} row={home[name]} energy={home.energy} />
@@ -196,49 +182,20 @@ function Trivia({ data }) {
   )
 }
 
-function Farm({ data }) {
-  const questing = data.mode === 'Questing'
-  const modes = data.modes.filter((mode) => mode !== 'Questing')
-  const [lastFarm, setLastFarm] = useState(questing ? modes[0] : data.mode)
-  function switchBot(bot) {
-    if (!questing) setLastFarm(data.mode)
-    if (questing !== (bot === 'Questing')) send('mode', questing ? lastFarm : 'Questing')
-  }
+function Questing({ data }) {
   return (
     <>
-      <Section name={pageLabel('Farming')} />
-      <Tabs
-        items={['Farming', 'Questing']}
-        value={questing ? 'Questing' : 'Farming'}
-        change={switchBot}
-      />
+      <Section name="Questing" />
       <div className="scroll">
-        <div className="farm">
+        <div className="questArt">
           <Dial small />
-          <Emblem name={questing ? 'Questing' : 'Farming'} />
+          <Emblem name="Questing" />
         </div>
-        {questing ? (
-          <>
-            <h3>First quest · Headmaster’s Chambers</h3>
-            <p>
-              Face Merle Ambrose with your new wizard. This test checks Quest Helper, approaches Ambrose
-              and stops after verifying the first main quest. Press F8 to stop.
-            </p>
-          </>
-        ) : (
-          <>
-            <div className="row">
-              <h3>Run mode</h3>
-              <Dropdown
-                custom
-                label={data.mode}
-                options={modes}
-                choose={(i) => send('mode', modes[i])}
-              />
-            </div>
-            <p>{data.hint}</p>
-          </>
-        )}
+        <h3>First quest · Headmaster’s Chambers</h3>
+        <p>
+          Face Merle Ambrose with your journal closed. The bot checks Quest Helper, starts the first
+          quest if needed and stops once the main quest is tracked. Press F8 to stop early.
+        </p>
         <Log data={data} />
       </div>
       <Launch data={data} hint={data.hint} />
@@ -246,4 +203,4 @@ function Farm({ data }) {
   )
 }
 
-export { Home, Trivia, Garden, Farm }
+export { Home, Trivia, Garden, Questing }

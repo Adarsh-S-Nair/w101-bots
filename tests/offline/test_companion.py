@@ -226,6 +226,18 @@ class CompanionTests(TempPairing):
         self.w.stop.assert_not_called()
         self.w.toggle_run.assert_not_called()
 
+    def test_phone_starts_questing_directly_and_rejects_legacy_farming_controls(self):
+        c = self.controls
+        self.assertNotIn("modes", c.state())
+        for action in ("farming", "mode"):
+            with self.assertRaisesRegex(api.Unavailable, "Unknown action"):
+                c.action(dict(ticket=c.state()["ticket"], name=action, arg="Full workflow"))
+        self.w.toggle_run.assert_not_called()
+        c.action(dict(ticket=c.state()["ticket"], name="questing"))
+        self.w.toggle_run.assert_called_once_with()
+        self.assertEqual(self.w.bot, "questing")
+        self.assertEqual(c.state()["job"], "Questing")
+
     def test_phone_kiosk_requires_current_pair_and_price_before_search(self):
         from tests.offline.test_pet_strategy import LEXIE, B, C
         self.game.return_value = Mock(kind="closed")

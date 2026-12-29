@@ -1,14 +1,21 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
-import { pages, nav, pageLabel } from './ui'
+import { pages, nav } from './ui'
 import { Emblem } from './emblems'
-import { Home, Trivia, Garden, Farm } from './pages'
+import { Home, Trivia, Garden, Questing } from './pages'
 import { Pets } from './pets'
 import { Gear } from './gear'
 import { backend, connect } from './bridge'
 import './styles.css'
 
-const screens = { home: Home, trivia: Trivia, gardening: Garden, farming: Farm, pets: Pets, gear: Gear }
+const screens = {
+  home: Home,
+  trivia: Trivia,
+  gardening: Garden,
+  questing: Questing,
+  pets: Pets,
+  gear: Gear,
+}
 
 function Navigation({ current, disabled }) {
   const [hovered, setHovered] = useState(null)
@@ -19,7 +26,7 @@ function Navigation({ current, disabled }) {
       {pages.map((page, index) => (
         <button
           aria-current={index === active ? 'page' : undefined}
-          aria-label={pageLabel(page)}
+          aria-label={page}
           key={page}
           disabled={disabled}
           onPointerEnter={() => setHovered(index)}
@@ -27,7 +34,7 @@ function Navigation({ current, disabled }) {
           onClick={() => nav(page)}
         >
           <Emblem name={page} compact />
-          <span aria-hidden>{pageLabel(page)}</span>
+          <span aria-hidden>{page}</span>
         </button>
       ))}
     </nav>

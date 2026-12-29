@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, 
 
 from src.account_settings import AccountSettings
 from src.launcher_companion import Companion
-from src.launcher import (OPTIONS, ROOT, bot_command, load_settings, save_settings,
+from src.launcher import (ROOT, bot_command, load_settings, save_settings,
                           start_process)
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
@@ -39,22 +39,16 @@ from src.launcher_overlay import GameOverlay
 from src.garden_status import readings
 from src.launcher_progress import RunTimer, TriviaProgress, format_run_time
 from src.launcher_theme import GoldFrame, colors_for, stylesheet
-from src.launcher_widgets import AutoSwitch, RingButton, Selector, Sidebar, TitleBar, button, pixmap, section_label
+from src.launcher_widgets import AutoSwitch, RingButton, Selector, Sidebar, TitleBar, button, pixmap
 from src.trivia_history import Recent, launcher_recent
 from src.utils.game_session import GameSession, detect_game
 
 TITLE = "W101 Bot Launcher"
 BOTS = {"Trivia": "Answer quizzes in Chrome.",
         "Gardening": "Tend, harvest and replant crops.",
-        "Farming": "Repeat battles until stopped.",
+        "Questing": "Check main quest tracking or start with Merle Ambrose.",
         "Pets": "Plan a pet goal."}
 SECTIONS = ("Home", *BOTS, "Gear")
-HELP = {
-    "Full workflow": "Open the game, sign in and run the bot.",
-    "Already in game": "Reuse your wizard or sign in if the game is closed.",
-    "Game startup only": "Open the game and sign in without running bot tasks.",
-    "Questing": "Check the main quest or start with Merle Ambrose.",
-}
 GARDEN_STATUS = {
     "closed": "Wizard101 is closed. It will open automatically.",
     "launcher": "Wizard101 launcher open. Sign-in will resume there.",
@@ -245,9 +239,6 @@ class Launcher(QWidget):
         self.quit_switch.clicked.connect(self.toggle_garden_quit)
         quit_row.addWidget(self.quit_switch)
         content.addWidget(self.quit_row)
-        self.mode = Selector("Run mode", OPTIONS["farming"])
-        self.mode.changed.connect(self.change)
-        content.addWidget(self.mode)
         self.hint = QLabel(objectName="muted", wordWrap=True)
         content.addSpacing(8)
         content.addWidget(self.hint)
@@ -683,8 +674,7 @@ class Launcher(QWidget):
                 self.recent = None
         records = readings()
         reading = records[0] if records else None
-        self.dashboard.refresh(self.recent, self.schedule, reading,
-                               self.settings["farming"], self.pets, bool(self.scan_warning))
+        self.dashboard.refresh(self.recent, self.schedule, reading, self.pets, bool(self.scan_warning))
         self.energy.update_plan(self.pets, self.dashboard.garden_visit,
                                 garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
 
@@ -722,7 +712,7 @@ class Launcher(QWidget):
             self.select("Home")
 
     def select(self, name, *, preserve_run=False):
-        if self.pets.library.worker:
+        if name not in SECTIONS or self.pets.library.worker:
             return
         if self.bar.menu.isChecked():
             self.toggle_sidebar(False)
@@ -732,7 +722,7 @@ class Launcher(QWidget):
         self.escape.setEnabled(name != "Home" and not self.desktop)
         entering_pets = name == "Pets" and self.bot != "pets"
         self.bot = name.lower()
-        self.heading.setText(section_label(name))
+        self.heading.setText(name)
         self.sidebar.set_current(name)
         self.dashboard.setVisible(self.bot == "home")
         self.history_button.setVisible(self.bot == "trivia" and not self.process)
@@ -774,7 +764,6 @@ class Launcher(QWidget):
         trivia = self.bot == "trivia"
         self.last_reward.hide()
         self.progress.setVisible(trivia)
-        self.mode.setVisible(self.bot == "farming")
         self.garden.setVisible(self.bot == "gardening")
         self.debug_button.setVisible(self.bot == "gardening")
         self.mock_log.setVisible(self.bot == "gardening")
@@ -786,12 +775,10 @@ class Launcher(QWidget):
         if self.bot == "gardening":
             self.refresh_game()
             self.game_timer.start()
-        elif self.bot == "farming":
-            self.mode.set_value(self.settings[self.bot])
-            self.hint.setText(HELP[self.settings[self.bot]])
+        elif self.bot == "questing":
+            self.hint.setText("Face Merle Ambrose with the quest journal closed.")
         self.hint.setFixedHeight(20)
-        self.action.setText("Start Questing" if self.bot == "farming" and self.settings["farming"] == "Questing"
-                            else f"Launch {section_label(name)}")
+        self.action.setText("Start Questing" if self.bot == "questing" else f"Launch {name}")
         self.status_text("Ready")
         if self.bot == "gardening":
             self.show_missed_run()
@@ -805,10 +792,10 @@ class Launcher(QWidget):
 
     def refresh_game(self):
         if self.bot == "home" and not self.process and self.account.isHidden() and self.history.isHidden():
-            tile = self.dashboard.rows["Farming"]
+            tile = self.dashboard.rows["Questing"]
             state = self.observer.kind or detect_game().kind
             if state != tile.session:
-                tile.session_changed(state, self.settings["farming"])
+                tile.session_changed(state)
             return
         if self.bot == "gardening" and not self.process and self.account.isHidden():
             state = self.observer.kind or detect_game().kind
@@ -959,16 +946,6 @@ class Launcher(QWidget):
         hours, seconds = divmod(remaining, 3600)
         minutes, seconds = divmod(seconds, 60)
         self.countdown.setText(f"Est. reset in  {hours:02}:{minutes:02}:{seconds:02}")
-
-    def change(self, mode):
-        self.settings[self.bot] = mode
-        self.hint.setText(HELP[mode])
-        self.action.setText("Start Questing" if mode == "Questing" else "Launch PvE")
-        try:
-            save_settings(self.settings)
-        except OSError:
-            self.log.add(Event("warning", "Couldn’t save preferences", "settings.write"))
-            self.set_log(True)
 
     def status_text(self, text, color="success"):
         self.current_status = text, color
@@ -1128,10 +1105,9 @@ class Launcher(QWidget):
         self.action.setText("Stop   F8")
         self.log.start_run()
         self.game_timer.stop()
-        mode = self.settings["farming"] if self.bot == "farming" else None
-        label = "Wizard101" if start_game else "Questing" if mode == "Questing" else section_label(self.bot.title())
+        label = "Wizard101" if start_game else self.bot.title()
         self.log.add(Event("info", f"Starting {label}", "run.start",
-                           detail="Scheduled check" if automatic else mode or "Manual launch"))
+                           detail="Scheduled check" if automatic else "Manual launch"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
             self.run_timer.start()
@@ -1139,7 +1115,7 @@ class Launcher(QWidget):
             self.description.setText("Checking plants and tending your garden…")
             self.garden.show_index(0)
         visible = self.game_monitor.present(
-            label if start_game or mode == "Questing" else self.bot, self.colors, self.screen(),
+            label if start_game else self.bot, self.colors, self.screen(),
             run_timer=self.run_timer if self.bot == "trivia" else None)
         self.hide()
         if not visible:
@@ -1150,7 +1126,7 @@ class Launcher(QWidget):
         self.exited_at = None
         self.eof = False
         try:
-            command = bot_command("start" if start_game else self.bot, mode)
+            command = bot_command("start" if start_game else self.bot)
             if self.early_run:
                 command.append("--retry-completed")
             # An unattended retry must never enable manual-only Quick Sell or Elder modes.
@@ -1179,7 +1155,7 @@ class Launcher(QWidget):
         self.mock_log.setVisible(not busy and self.bot == "gardening")
         if busy:
             self.reset_sidebar()
-        for widget in (self.back, self.bar.menu, self.mode, self.bar.settings, self.auto_switch, self.quit_switch):
+        for widget in (self.back, self.bar.menu, self.bar.settings, self.auto_switch, self.quit_switch):
             widget.setDisabled(busy)
         restyle(self.action, "busy", busy)
         if sys.platform == "win32":
@@ -1429,13 +1405,12 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success", *, detail=""):
-        if self.bot == "farming" and self.schedule.folder:
+        if self.bot == "questing" and self.schedule.folder:
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
-            summary = self.settings["farming"]
+            summary = "Main quest tracking verified" if outcome == "Done" else "First quest"
             if outcome == "Failed":
                 summary += " · " + (self.run_problem.title if self.run_problem else status)
-            title = "Questing" if self.settings["farming"] == "Questing" else "PvE"
-            record_task(self.schedule.folder.parent, "Farming", title, outcome, summary)
+            record_task(self.schedule.folder.parent, "Questing", "Questing", outcome, summary)
         if self.desktop:
             self.desktop.bridge.history = None
             self.desktop.bridge.timeline = None
@@ -1481,9 +1456,7 @@ class Launcher(QWidget):
             color = "warning"
             detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
-        bot = "Wizard101" if self.bot == "home" else section_label(self.bot.title())
-        if self.bot == "farming" and self.settings["farming"] == "Questing":
-            bot = "Questing"
+        bot = "Wizard101" if self.bot == "home" else self.bot.title()
         if self.bot == "home":
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
             if color == "success":

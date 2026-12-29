@@ -99,6 +99,13 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(row["details"], ["Interrupted"])
         self.assertEqual(load_timeline(None), [])
 
+    def test_questing_history_includes_legacy_quests_and_preserves_old_battles(self):
+        record_task(self.folder, "Farming", "PvE", "Done", "Old battle")
+        record_task(self.folder, "Farming", "Questing", "Failed", "Old quest")
+        record_task(self.folder, "Questing", "Questing", "Done", "First quest")
+        runs = {r["summary"]: r["bot"] for r in load_timeline(self.folder)}
+        self.assertEqual(runs, {"Old battle": "Farming", "Old quest": "Questing", "First quest": "Questing"})
+
     def test_history_and_archive_are_bounded(self):
         with patch("src.activity_timeline.LIMIT", 2), patch("src.activity_timeline.time.time", side_effect=[1, 2, 3]):
             for n in range(3):
