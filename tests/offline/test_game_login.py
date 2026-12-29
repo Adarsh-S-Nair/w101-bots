@@ -548,10 +548,11 @@ class GameLoginTests(unittest.TestCase):
 
     def test_existing_launcher_reuses_login_or_signed_in_play(self):
         self.processes("Wizard101.exe")
-        for signed_in in (False, True):
-            with self.subTest(signed_in=signed_in):
-                framework = self.framework("gardening")
+        for mode, signed_in in (("gardening", False), ("gardening", True), ("start", False), ("start", True)):
+            with self.subTest(mode=mode, signed_in=signed_in):
+                framework = self.framework(mode)
                 launcher, login, enter = framework.core_modules
+                self.assertEqual(enter.selection_only, mode == "start")
                 login.is_logged_in = Mock(return_value=signed_in)
                 launcher.is_launcher_ready = Mock(return_value=True)
                 ok = ActionResult.success_result("ok")
@@ -664,6 +665,42 @@ class GameLoginTests(unittest.TestCase):
         enter.wait_for_spellbook = Mock(return_value=ActionResult.success_result("ok"))
         self.detector.is_element_present.return_value = False
         return enter
+
+    def test_manual_start_only_advances_title_and_keeps_selection_for_player(self):
+        enter = self.fresh_game(None, "title_screen", "title_screen", "play_button")
+        framework = self.framework("start")
+        launcher, login, entry = framework.core_modules
+        entry.click_element = enter.click_element
+        entry.wait_for_spellbook = enter.wait_for_spellbook
+        ok = ActionResult.success_result("ok")
+        def launch():
+            launcher.launcher_process = object()
+            return ok
+        launcher.execute = launch
+        login.submit_login = Mock(return_value=ok)
+        login.wait_for_login_completion = Mock(return_value=ok)
+        login.click_play_button = Mock(return_value=ok)
+        login.play_pid = 10
+        with patch("src.core.bot_framework.detect_game", return_value=GameSession("closed")), \
+                patch("src.automation.enter_game_automation.remember_client") as remember:
+            result = framework.run_core_workflow()
+        self.assertTrue(result.success, result.error)
+        login.submit_login.assert_called_once()
+        login.click_play_button.assert_called_once()
+        self.gui.press.assert_called_once_with("space")
+        entry.click_element.assert_not_called()
+        entry.wait_for_spellbook.assert_not_called()
+        self.shop.assert_not_called()
+        remember.assert_not_called()
+        self.assertIsNone(framework.started_client)
+
+    def test_manual_start_leaves_existing_client_untouched(self):
+        self.processes("WizardGraphicalClient.exe")
+        framework = self.framework("start")
+        with patch.object(framework, "_resume_game") as resume:
+            self.assertFalse(framework.run_core_workflow().success)
+        resume.assert_not_called()
+        self.gui.press.assert_not_called()
 
     def test_fresh_intro_starts_only_in_client_and_can_skip_title_entirely(self):
         enter = self.fresh_game(None, None, "play_button")

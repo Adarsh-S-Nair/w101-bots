@@ -50,7 +50,7 @@ def main():
     parser.add_argument(
         "--type", 
         default="gardening",
-        choices=["gardening", "trivia", "farming"],  # Add more types as they're implemented
+        choices=["gardening", "trivia", "farming", "start"],
         help="Type of automation to run (default: gardening)"
     )
     parser.add_argument(
@@ -106,10 +106,18 @@ def main():
             control = DesktopControl()
             control.start()
 
-        if args.garden_auto:
+        if args.garden_auto or args.type == "start":
             from config import config
             from src.utils.game_session import guard_scheduled_input
             guard_scheduled_input(config.LAUNCHER_PATH)
+
+        if args.type == "start":
+            from src.core.bot_framework import BotFramework
+            result = BotFramework("start").run_core_workflow()
+            if not result.success:
+                logger.error("Wizard101 startup failed: %s", result.message)
+                return 1
+            return 0
 
         # Create and run the bot
         bot = ModularBot(args.type)

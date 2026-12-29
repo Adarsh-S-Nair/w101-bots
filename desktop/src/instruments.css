@@ -11,8 +11,8 @@
   transition: width 0.5s var(--ease);
 }
 .xpForecast {
-  background: linear-gradient(90deg, #63e5ab66, #75eeb04d);
-  box-shadow: inset -1px 0 #99f2bfaa;
+  background: linear-gradient(#fff19b, #f8ce39 48%, #dfa020);
+  box-shadow: inset -1px 0 #fff4a5;
 }
 .xpTrack i {
   background: linear-gradient(90deg, #178b6f, #75eeb0);
@@ -527,6 +527,36 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 2px 14px;
+}
+.queueHeader .playBots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border: 1px solid #d49b4d85;
+  border-radius: 18px;
+  background: #eeae4814;
+}
+.queueHeader .playBots:hover {
+  background: #eeae4829;
+}
+.playBots + .nextToggle {
+  min-height: 28px;
+  justify-content: center;
+}
+.queueHeader:has(.playBots) + .routeLine {
+  margin-top: 4px;
+}
+.phone .playBots {
+  min-height: 36px;
+}
+@media (max-width: 349px) {
+  .phone .playBots + .nextToggle .upNextLabel {
+    display: none;
+  }
 }
 .playQueue .nextToggle {
   flex-direction: column;

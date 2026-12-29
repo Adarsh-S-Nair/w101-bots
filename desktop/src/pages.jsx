@@ -23,7 +23,7 @@ import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
 
 function ExitBar() {
-  const hint = 'Equip Ctrl+3, save energy, gold and Crowns, then close Wizard101'
+  const hint = 'Equip Ctrl+3, save energy, the refill timer, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
       <button aria-description={hint} onClick={() => send('saveExit')}>
@@ -52,6 +52,7 @@ function Home({ home }) {
         go={nav}
         open={() => showEnergy(true)}
         queue={home.playAll}
+        startGame={['closed', 'launcher'].includes(home.Farming?.session) && (() => send('startGame'))}
         run={() => send('playAll', home.playAll?.petStep?.id)}
       />
       <div className="overview">

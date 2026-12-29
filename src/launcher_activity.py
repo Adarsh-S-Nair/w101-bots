@@ -52,6 +52,7 @@ STEPS = {
     "Waiting for game to load (enabled play button)": ("game.patch", "Waiting for Play"),
     "Play button clicked successfully - game starting": ("game.play", "Starting the game"),
     "Skipping Wizard101 intro screens": ("game.intro", "Skipping the startup screens"),
+    "Waiting for wizard selection": ("game.selection", "Choose your wizard"),
     "Title screen detected successfully": ("game.title", "Reached the title screen"),
     "Play button detected - clicking it": ("game.character", "Entering the selected wizard"),
     "Spellbook detected successfully": ("game.ready", "Confirmed the game is open"),

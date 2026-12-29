@@ -42,7 +42,7 @@ class BotFramework:
             self.core_modules = [
                 LauncherAutomation(self.ui_detector),
                 LoginAutomation(self.ui_detector),
-                EnterGameAutomation(self.ui_detector),
+                EnterGameAutomation(self.ui_detector, selection_only=self.bot_type == "start"),
             ]
             logger.info(f"Initialized {len(self.core_modules)} core automation modules")
     
@@ -96,9 +96,11 @@ class BotFramework:
             # An existing game session and browser-only runs need no game launcher.
             self.started_client = None
             track_startup = self.bot_type in ("gardening", "training", "farming")
-            if track_startup:
+            if track_startup or self.bot_type == "start":
                 # Recheck at launch. The game may have changed since the UI preview.
                 session = detect_game()
+                if self.bot_type == "start" and session.kind == "client":
+                    return ActionResult.failure_result("Wizard101 is already open")
                 if session.kind != "closed":
                     config.setup_directories()
                     result = self._resume_game(session)

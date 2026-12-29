@@ -139,8 +139,10 @@ class EnergyMonitor(QObject):
             raise ValueError("Check Ctrl+3 and the Energy gear maximum on Home.")
         gear = replace(self.gear, active="energy", energy=balances.cap)
         state = self.state.observe(balances.energy, balances.seen)
-        if seconds and 0 < seconds <= state.rate:
-            state = replace(state, anchor=balances.seen - state.rate + seconds)
+        if balances.energy < balances.cap and seconds and 0 < seconds <= state.rate:
+            state = replace(state, anchor=balances.seen - state.rate + seconds, synced=True)
+        else:
+            state = replace(state, synced=False)
         gear.save(self.path.parent)
         self.gear = gear
         self.gear_warning = ""
@@ -191,6 +193,8 @@ class EnergyMonitor(QObject):
         if key not in ("enabled", "rate", "reserve", "snack", "plants"):
             return
         state = replace(self.state, **change)
+        if key == "rate" and state.rate != self.state.rate:
+            state = replace(state, anchor=state.seen, synced=False)
         self.store(state)
         if key == "enabled":
             self.reset()

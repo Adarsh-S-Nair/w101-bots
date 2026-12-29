@@ -45,9 +45,9 @@ def _close_book(game):
     raise RuntimeError("Couldn’t confirm the character book closed.")
 
 
-def _confirmed_balances(game):
+def _confirmed_balances(game, rate=600):
     previous = None
-    for _ in range(6):
+    for attempt in range(6):
         game.wait(.2)
         frame = game.frame()
         reading = read_balances(frame, int(time.time()))
@@ -55,10 +55,15 @@ def _confirmed_balances(game):
             balances, seconds = reading
             before, old_seconds = previous
             if replace(before, seen=balances.seen) == balances:
-                # A ticking clock can differ across frames. Ignore an uncertain timer.
-                if not old_seconds or not seconds or abs(old_seconds - seconds - (balances.seen - before.seen)) > 2:
-                    seconds = None
-                return balances, seconds
+                if balances.energy == balances.cap:
+                    return balances, None
+                # Compare absolute deadlines. At a rollover the book can
+                # briefly show 10:01 or 0:00. Let it settle and verify again.
+                if (seconds and old_seconds and 0 < seconds <= rate and seconds <= old_seconds
+                        and abs((balances.seen + seconds) - (before.seen + old_seconds)) <= 1):
+                    return balances, seconds
+                if attempt == 5:
+                    return balances, None
         previous = reading
     raise RuntimeError("Couldn’t verify energy, gold and Crowns. Check the character page.")
 
@@ -89,7 +94,7 @@ def _click_control(game, action, timeout):
     pyautogui.click(button="left", _pause=False)
 
 
-def save_and_exit(game, save, report):
+def save_and_exit(game, save, report, *, rate=600):
     if garden_menu_open(game.session, game.area):
         raise RuntimeError("Gardening is still open.")
     if locate_control(game, "exit"):
@@ -103,8 +108,8 @@ def save_and_exit(game, save, report):
     _press(game, "3", ctrl=True)
     game.wait(.65)
     _press(game, "C")
-    report("Checking energy, gold and Crowns…")
-    reading = _confirmed_balances(game)
+    report("Checking energy, refill timer, gold and Crowns…")
+    reading = _confirmed_balances(game, rate)
     game.wait(0)
     save(*reading)
     report("Saved. Closing Wizard101…")
@@ -178,7 +183,7 @@ class ExitWorker(QThread):
                     raise RuntimeError("Return to the world before Save & Exit.")
                 if remembered_client() != game.session:
                     raise RuntimeError("The saved Wizard101 session changed. Skipped Save & Exit.")
-            save_and_exit(game, self._save, self.step.emit)
+            save_and_exit(game, self._save, self.step.emit, rate=self.energy.state.rate)
         except OcrUnavailable:
             self.error = "Check your Tesseract installation and retry."
         except RuntimeError as exc:

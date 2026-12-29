@@ -52,6 +52,15 @@ class CharacterTests(unittest.TestCase):
             self.assertFalse(monitor.skip_pending)
             self.assertEqual(restored.state.forecast(now=5242)["current"], 150)
             self.assertEqual(restored.state.forecast(now=5243)["current"], 151)
+            self.assertTrue(restored.state.synced)
+            with patch("src.launcher_energy.time.time", return_value=5242):
+                self.assertEqual(restored.snapshot()["nextAt"], 5243)
+            # A late first HUD sample on reopening must not reset the clock.
+            restored.accept((1, 151), 5399)
+            restored.accept((1, 151), 5400)
+            with patch("src.launcher_energy.time.time", return_value=5400):
+                self.assertEqual(restored.snapshot()["nextAt"], 5693)
+            self.assertFalse(restored.state.observe(144, 5420).synced)
             with self.assertRaisesRegex(ValueError, "Ctrl"):
                 restored.record_exit(replace(SAMPLE, cap=190), 90)
             self.assertEqual(stats.Balances.load(folder), SAMPLE)
@@ -93,6 +102,16 @@ class SaveExitTests(unittest.TestCase):
             call.press(g, "C"), call.press(g, "3", ctrl=True), call.press(g, "C"),
             call.save(SAMPLE, 243), call.press(g, "C"), call.key("esc"),
             call.quit(g, "quit", 8), call.quit(g, "exit", 45)])
+
+    def test_more_in_retries_unreadable_timer_and_rollover(self):
+        leave.read_balances.side_effect = [
+            (SAMPLE, None), (SAMPLE, 601), (SAMPLE, 601), (replace(SAMPLE, seen=5001), 600)]
+        self.assertEqual(leave._confirmed_balances(self.game), (replace(SAMPLE, seen=5001), 600))
+        self.assertEqual(leave.read_balances.call_count, 4)
+
+    def test_bad_timer_does_not_block_saving_verified_balances(self):
+        leave.read_balances.side_effect = [(SAMPLE, 440), (SAMPLE, 220)] * 3
+        self.assertEqual(leave._confirmed_balances(self.game), (SAMPLE, None))
 
     def test_changed_session_after_save_cannot_receive_quit(self):
         leave.detect_game.return_value = Mock()

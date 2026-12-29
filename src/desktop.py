@@ -349,6 +349,8 @@ class Bridge(QObject):
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":
                 w.save_exit()
+            elif w.bot == "home" and action == "startGame":
+                w.toggle_run(start_game=True)
             elif w.bot == "home" and action == "playAll":
                 self.history = None
                 w.overlay.leave()

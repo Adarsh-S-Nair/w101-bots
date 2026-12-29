@@ -119,7 +119,18 @@ export function Wallet({ saved }) {
   )
 }
 
-export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset, hatch, go }) {
+export function HomeBanner({
+  energy,
+  open,
+  queue,
+  run,
+  startGame,
+  locked,
+  gardenRow,
+  reset,
+  hatch,
+  go,
+}) {
   const [expanded, expand] = useState(false)
   // A quiet launcher can go hours without a new snapshot. Refresh local day labels too.
   const [, refresh] = useState(0)
@@ -139,6 +150,17 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
   const description = steps.join(' → ')
   const idle = !stage && !steps.length
   const showAgenda = !stage && !!next
+  const canStart = startGame && !locked && !stage
+  const playAll = steps.length > 0 && !stage && !locked && (
+    <button
+      className="playBots"
+      onClick={() => run(description)}
+      aria-description={petStep ? description + ' · ' + petStep.name + '. ' + petStep.hint : description}
+    >
+      <Play size={11} fill="currentColor" aria-hidden="true" />
+      Play All
+    </button>
+  )
   return (
     <>
       <div className="vista">
@@ -148,21 +170,23 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
       <div className="playQueue">
         <div className="queueText">
           <div className="queueHeader">
-            {(!idle || !showAgenda) && (
-              <strong>
-                {stage ? 'Play All in progress' : steps.length ? 'Ready to run' : 'Nothing due'}
-              </strong>
-            )}
+            {playAll ||
+              ((!idle || !showAgenda) && (
+                <strong>
+                  {stage ? 'Play All in progress' : steps.length ? 'Ready to run' : 'Nothing due'}
+                </strong>
+              ))}
             {showAgenda && (
               <button
                 className="nextToggle"
                 aria-controls="upcoming"
+                aria-label="Up next"
                 aria-expanded={expanded}
                 onClick={() => expand(!expanded)}
               >
                 <span>
                   <Clock3 size={13} />
-                  Up next
+                  <span className="upNextLabel">Up next</span>
                   <ChevronDown size={14} />
                 </span>
                 {idle && (
@@ -186,16 +210,14 @@ export function HomeBanner({ energy, open, queue, run, locked, gardenRow, reset,
             </div>
           )}
         </div>
-        {steps.length > 0 && !stage && !locked && (
+        {canStart && (
           <button
             className="runAll"
-            onClick={() => run(description)}
-            aria-description={
-              petStep ? description + ' · ' + petStep.name + '. ' + petStep.hint : description
-            }
+            onClick={startGame}
+            aria-description="Sign in and stop at character selection"
           >
             <Play size={14} fill="currentColor" aria-hidden="true" />
-            Play All
+            Start W101
           </button>
         )}
       </div>

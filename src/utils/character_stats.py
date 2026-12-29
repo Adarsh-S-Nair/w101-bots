@@ -80,6 +80,16 @@ def read_balances(frame, seen):
         balances = Balances(energy, cap, amount, limit, crowns, seen)
     except ValueError:
         return None
-    timer = re.fullmatch(r"([0-9]{1,2}):([0-5][0-9])", _text(mask[724:777, 399:516]))
-    seconds = 60 * int(timer[1]) + int(timer[2]) if timer and energy < cap else None
+    if energy == cap:
+        return balances, None
+    clock = mask[724:777, 399:516]
+    seconds = None
+    # Small colons can disappear or get spaces on either side. Try a larger
+    # rendering before giving up, without guessing missing digits.
+    for scale in (1, 2):
+        image = clock if scale == 1 else cv2.resize(clock, None, fx=scale, fy=scale)
+        timer = re.fullmatch(r"([0-9]{1,2})\s*:\s*([0-5][0-9])", _text(image))
+        if timer:
+            seconds = 60 * int(timer[1]) + int(timer[2])
+            break
     return balances, seconds

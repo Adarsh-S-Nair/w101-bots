@@ -333,6 +333,19 @@ class CompanionTests(TempPairing):
         self.w.schedule.due -= 3700
         self.assertEqual(self.controls.state()["garden"]["action"], "Check now")
 
+    def test_phone_start_game_uses_dedicated_job_and_rechecks_client(self):
+        from src.utils.game_session import GameSession
+        c = self.controls
+        self.game.return_value = GameSession("client", 42)
+        with self.assertRaises(api.Unavailable):
+            c.action(dict(ticket=c.state()["ticket"], name="startGame"))
+        self.w.toggle_run.assert_not_called()
+        self.game.return_value = GameSession("closed")
+        self.w.toggle_run.side_effect = lambda **kw: setattr(self.w, "process", object())
+        result = c.action(dict(ticket=c.state()["ticket"], name="startGame"))
+        self.assertEqual(result["message"], "Start W101 started")
+        self.w.toggle_run.assert_called_once_with(start_game=True)
+
     def test_save_exit_and_settings(self):
         import time
         from src.utils.game_session import GameSession

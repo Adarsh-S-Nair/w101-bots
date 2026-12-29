@@ -52,6 +52,28 @@ class DesktopTests(unittest.TestCase):
     def command(self, name, value=None):
         self.bridge.command(name, json.dumps(value))
 
+    def test_start_game_is_separate_from_play_all_and_leaves_focus_on_game(self):
+        from src.utils.game_session import GameSession
+        w = self.window
+        with patch("launcher.start_process") as launch, patch.object(w, "reveal") as reveal, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(w, "showMinimized") as minimize:
+            self.command("select", "Home")
+            with patch("launcher.detect_game", return_value=GameSession("client", 22)):
+                self.command("startGame")
+            launch.assert_not_called()
+            self.command("startGame")
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0][-2:], ["--type", "start"])
+            self.assertFalse(w.play_all.active)
+            self.assertFalse(w.schedule.run)
+            w.process.poll.return_value = 0
+            w.output.put(None)
+            w.poll()
+            self.assertIsNone(w.process)
+            minimize.assert_called_once()
+            reveal.assert_not_called()
+
     def test_play_all_rechecks_energy_and_finishes_in_order(self):
         self._play_garden_and_train(owned=True)
 
@@ -924,7 +946,8 @@ class DesktopTests(unittest.TestCase):
         reading = Balances(150, 255, 12345, 500000, 6150, 5000)
         saved = []
 
-        def simulate(game, save, report):
+        def simulate(game, save, report, *, rate):
+            self.assertEqual(rate, w.energy.state.rate)
             save(reading, 243)
             saved.append(Balances.load(folder))
             raise RuntimeError("Quit unavailable")
@@ -956,7 +979,8 @@ class DesktopTests(unittest.TestCase):
         reading = Balances(150, 261, 12345, 500000, 6150, 5000)
         session = GameSession("client", 42)
         w.pets.library.train_result = dict(level="success", title="Trained", detail="1 run")
-        def simulate(game, save, report):
+        def simulate(game, save, report, *, rate):
+            self.assertEqual(rate, w.energy.state.rate)
             report("Equipping energy gear with Ctrl+3…")
             save(reading, 243)
 

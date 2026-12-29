@@ -21,6 +21,7 @@ import { XPBar, xpForecast } from '../xp-bar'
 import { Sigil } from './art'
 import { GardenBudget, MoonTrail, Growth, QuizGems, TriviaStreak } from '../overview'
 import { HomeBanner, Wallet } from '../home'
+import { Countdown } from '../ui'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
 import { elderEstimated, GardenArt } from '../garden-art'
@@ -34,6 +35,7 @@ const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') || '
 if (location.hash) history.replaceState(null, '', '/')
 const tabs = ['Home', 'Activity', 'Game', 'Settings']
 const confirmations = {
+  startGame: 'Start W101',
   playAll: 'Play All',
   exit: 'Save & Exit',
   energy: 'Save settings',
@@ -254,6 +256,10 @@ function RunPicker({ n, limit, set }) {
   )
 }
 
+function startGame(ask) {
+  ask('startGame', null, 'Start W101?', 'Sign in on your PC and stop at character selection.')
+}
+
 function launchFarm(d, ask) {
   ask(
     'farming',
@@ -332,6 +338,7 @@ function Home({ d, go, ask, locked }) {
         hatch={p.hatchTimer}
         go={go}
         queue={d.playAll}
+        startGame={['closed', 'launcher'].includes(d.game) && (() => startGame(ask))}
         locked={locked}
         open={() => go('Energy')}
         run={(order) =>
@@ -970,6 +977,11 @@ function Game({ d, ask, locked }) {
           Refreshes every three seconds while visible. Only the foreground game window can be viewed.
         </p>
       </Sheet>
+      {['closed', 'launcher'].includes(d.game) && (
+        <Run disabled={locked} onClick={() => startGame(ask)}>
+          Start W101
+        </Run>
+      )}
       {d.canExit && (
         <Run
           disabled={locked}
@@ -1046,6 +1058,11 @@ function Energy({ d, ask, locked }) {
         <Row label={e.live ? 'Live energy' : 'Estimated energy'}>
           {e.current == null ? '—' : e.cap ? e.current + ' / ' + e.cap : e.value + ' last seen'}
         </Row>
+        {e.nextAt && (
+          <Row label={e.synced ? 'Next point in' : 'Est. next point in'}>
+            <Countdown end={e.nextAt} />
+          </Row>
+        )}
         <Row label="Full by">
           {e.fullAt ? stamp(e.fullAt) : e.cap && e.current != null ? 'Full' : 'Unknown'}
         </Row>

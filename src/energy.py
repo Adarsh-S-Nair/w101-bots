@@ -204,10 +204,11 @@ class Energy:
     seen: int = 0
     anchor: int = 0
     plants: int = 69
+    synced: bool = False  # Refill timing verified from the book's More In clock.
 
     def __post_init__(self):
         numbers = (self.rate, self.cap, self.reserve, self.snack, self.value, self.seen, self.anchor)
-        if (type(self.enabled) is not bool or not all(type(n) is int for n in numbers)
+        if (type(self.enabled) is not bool or type(self.synced) is not bool or not all(type(n) is int for n in numbers)
                 or self.rate not in (450, 600) or self.snack not in SNACKS
                 or not 0 <= self.value <= 999 or not 0 <= self.reserve <= 999
                 or type(self.plants) is not int or not 1 <= self.plants <= 999
@@ -231,10 +232,13 @@ class Energy:
         tmp.replace(path)
 
     def observe(self, value, now):
-        # Keep the tick origin across repeat frames, unless the predicted tick
-        # didn't happen (at cap, spending, or after a long gap).
-        same_tick = self.seen and value == self.value and 0 <= now - self.anchor < self.rate
-        return replace(self, value=value, seen=now, anchor=self.anchor if same_tick else now,
+        # A HUD sample can arrive minutes after a refill. Keep a verified
+        # clock if the number of points gained matches the elapsed intervals.
+        gained = value - self.value
+        matches = (self.seen > 0 and now >= self.seen and 0 <= gained == (now - self.anchor) // self.rate
+                   and (gained == 0 or self.synced))
+        anchor = self.anchor + gained * self.rate if matches else now
+        return replace(self, value=value, seen=now, anchor=anchor, synced=self.synced and matches,
                        cap=self.cap if value <= self.cap else 0)
 
     def forecast(self, due=None, pet=None, xp=None, now=None, *, target=None, action=None, reading=None):
@@ -249,7 +253,7 @@ class Energy:
         reserve = sum(CARE_COSTS[n] for n in needs) if needs else self.reserve
         if action == "replant":
             reserve = self.plants * ENERGY_PER_SEED
-        result.update(due=due, current=None, fullAt=None, gardenAction=action, careNeeds=needs,
+        result.update(due=due, current=None, fullAt=None, nextAt=None, gardenAction=action, careNeeds=needs,
                       reserve=reserve, careBudget=self.reserve, perSeed=ENERGY_PER_SEED)
         if not self.seen or now < self.seen:
             result["pet"] = training(pet, self.snack, xp, target)
@@ -263,6 +267,7 @@ class Energy:
         result.update(current=current, live=now - self.seen <= 20 and self.enabled and current == self.value)
         if self.cap and current < self.cap:
             result["fullAt"] = self.anchor + (self.cap - self.value) * self.rate
+            result["nextAt"] = self.anchor + (current - self.value + 1) * self.rate
         budget = None
         # Spending now can make room for ticks that would otherwise be lost
         # at the cap. A full orb starts a new interval after the first spend.

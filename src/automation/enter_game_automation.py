@@ -20,8 +20,9 @@ from config import config
 class EnterGameAutomation(AutomationBase):
     """Handles entering Wizard101 game from any state"""
     
-    def __init__(self, ui_detector):
+    def __init__(self, ui_detector, *, selection_only=False):
         super().__init__(ui_detector)
+        self.selection_only = selection_only
         self.startup_session = None
         self.starting_patcher = None
     
@@ -31,6 +32,9 @@ class EnterGameAutomation(AutomationBase):
         try:
             logger.info("Starting enter game automation")
             
+            if self.selection_only:
+                return self.wait_and_click_play_button()
+
             # Use the initial state passed from bot framework
             if self.initial_game_state:
                 logger.info("Game is already running - checking for crown shop and spellbook")
@@ -191,8 +195,8 @@ class EnterGameAutomation(AutomationBase):
                     continue
                 session = candidate
                 self.startup_session = session
-                # Bound speculative taps. Slow loads can still advance on a confirmed title.
-                skip_until = tick + 30.0
+                # Only advance a recognized title when the user will choose the wizard.
+                skip_until = 0 if self.selection_only else tick + 30.0
                 logger.info("Skipping Wizard101 intro screens")
             else:
                 area = game_area(session)
@@ -206,12 +210,17 @@ class EnterGameAutomation(AutomationBase):
             if current != area:
                 continue  # Resolution changed while loading. Discard the stale frame.
             if state == "in_game":
+                if self.selection_only:
+                    return ActionResult.failure_result("Wizard101 is already in the world")
                 return ActionResult.success_result("Already in game", data={"book_visible": True})
             if state == "selection":
+                if self.selection_only:
+                    logger.info("Waiting for wizard selection")
+                    return ActionResult.success_result("Character selection ready")
                 logger.info("Play button detected - clicking it (%.1fs after launch, %d Space taps)",
                             time.monotonic() - started, taps)
                 return self.click_element(button)
-            if state == "advance":
+            if state == "advance" and (not self.selection_only or not taps):
                 pyautogui.press("space")
                 taps += 1
             time.sleep(max(0, 0.45 - (time.monotonic() - tick)))

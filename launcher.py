@@ -1068,8 +1068,14 @@ class Launcher(QWidget):
             if self.game_monitor.timer.isActive():
                 self.game_monitor.show()
 
-    def toggle_run(self, *, automatic=False):
-        if self.bot in ("home", "pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
+    def toggle_run(self, *, automatic=False, start_game=False):
+        if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
+            return
+        if start_game != (self.bot == "home"):
+            return
+        if start_game and (self.process or self.pets.library.worker or self.play_all.active or self.closing
+                           or self.reloading or automatic or detect_game().kind not in ("closed", "launcher")):
+            self.refresh_game()
             return
         if self.process:
             if not automatic:
@@ -1111,7 +1117,8 @@ class Launcher(QWidget):
         self.log.start_run()
         self.game_timer.stop()
         mode = self.settings["farming"] if self.bot == "farming" else None
-        self.log.add(Event("info", f"Starting {section_label(self.bot.title())}", "run.start",
+        label = "Wizard101" if start_game else section_label(self.bot.title())
+        self.log.add(Event("info", f"Starting {label}", "run.start",
                            detail="Scheduled check" if automatic else mode or "Manual launch"))
         if self.bot == "trivia":
             self.description.setText("Starting Chrome…")
@@ -1120,7 +1127,7 @@ class Launcher(QWidget):
             self.description.setText("Checking plants and tending your garden…")
             self.garden.show_index(0)
         visible = self.game_monitor.present(
-            self.bot, self.colors, self.screen(),
+            "Wizard101" if start_game else self.bot, self.colors, self.screen(),
             run_timer=self.run_timer if self.bot == "trivia" else None)
         self.hide()
         if not visible:
@@ -1131,7 +1138,7 @@ class Launcher(QWidget):
         self.exited_at = None
         self.eof = False
         try:
-            command = bot_command(self.bot, mode)
+            command = bot_command("start" if start_game else self.bot, mode)
             if self.early_run:
                 command.append("--retry-completed")
             # An unattended retry must never enable manual-only Quick Sell or Elder modes.
@@ -1461,8 +1468,14 @@ class Launcher(QWidget):
             color = "warning"
             detail = " ".join(filter(None, (detail, self.garden_menu_warning)))
         self.status_text(summary, color)
-        bot = section_label(self.bot.title())
-        if self.repairs:
+        bot = "Wizard101" if self.bot == "home" else section_label(self.bot.title())
+        if self.bot == "home":
+            outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
+            if color == "success":
+                summary = "Choose your wizard"
+            if self.schedule.folder:
+                record_task(self.schedule.folder.parent, "Home", "Start W101", outcome, summary)
+        elif self.repairs:
             from src.launcher_repair import safe_events
             issue = self.run_problem.title if self.run_problem else summary
             outcome = "warning" if status == "Stopped" or self.garden_review else color
@@ -1483,6 +1496,10 @@ class Launcher(QWidget):
             self.play_all.end("" if color == "success" else "Play All stopped at Trivia.")
         if show_result:
             self.game_monitor.show_run_result(bot, summary, detail, color)
+        if self.bot == "home" and color == "success":
+            # Leave focus on character selection so the user can play immediately.
+            self.showMinimized()
+            return
         self.reveal()
         if detail and color in ("error", "warning"):
             self.description.setText(detail)

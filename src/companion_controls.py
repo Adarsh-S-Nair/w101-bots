@@ -29,6 +29,8 @@ def current_job(w):
     if isinstance(w.process, ExitWorker):
         return "Save & Exit"
     if w.process:
+        if w.bot == "home":
+            return "Start W101"
         return "PvE" if w.bot == "farming" else w.bot.title()
     if w.gear.enabled:
         return "Gear scan"
@@ -241,7 +243,12 @@ class Controls(QObject):
             raise Unavailable("Check the open Wizard101 windows first.")
         if name in ("exit", "gear") and game != "client":
             raise Unavailable("Open Wizard101 first.")
-        if name == "exit":
+        if name == "startGame":
+            if game not in ("closed", "launcher"):
+                raise Unavailable("Wizard101 is already open.")
+            w.select("Home")
+            w.toggle_run(start_game=True)
+        elif name == "exit":
             if session != w.observer.world_session:
                 raise Unavailable("Enter the world and show the energy orb first.")
             w.select("Home")

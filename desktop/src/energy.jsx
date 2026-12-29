@@ -73,7 +73,6 @@ export function EnergyOrb({ e, mini = false }) {
 function EnergyLevel({ e }) {
   const { value, ratio } = gauge(e)
   const full = ratio === 1
-  const next = e.anchor + (e.current - e.value + 1) * e.rate
   return (
     <div className="energyLevel">
       <EnergyOrb e={e} />
@@ -90,7 +89,7 @@ function EnergyLevel({ e }) {
             'Energy full'
           ) : (
             <>
-              Next point in <Countdown end={next} />
+              {e.synced ? 'Next point in' : 'Est. next point in'} <Countdown end={e.nextAt} />
             </>
           )}
         </div>
