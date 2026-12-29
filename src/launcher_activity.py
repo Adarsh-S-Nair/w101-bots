@@ -31,6 +31,7 @@ STEPS = {
     "Quest reading dialogue": ("quest.dialogue", "Advancing dialogue"),
     "Quest dialogue complete": ("quest.dialogue_done", "Conversation finished"),
     "Quest waiting for helper": ("quest.wait", "Waiting for the next quest step"),
+    "Quest approaching Lost Soul": ("quest.approach", "Following a visible Lost Soul into battle"),
     "Quest checking setup": ("quest.setup", "Reading character stats and Starter Deck"),
     "Quest checking toggles": ("quest.toggles", "Checking temporary item cards"),
     "Quest tuning deck": ("quest.prune", "Improving the opening hand for Lost Soul"),

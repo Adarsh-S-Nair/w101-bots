@@ -186,6 +186,34 @@ def objective(mask):
     return text if sum(c.isalpha() for c in text) >= 4 else None
 
 
+def sidewalk(frame):
+    """Look for continuous pale paving between grass and a golden curb."""
+    strip = cv2.resize(frame[520:720, 360:3080], (340, 25), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
+    grass = cv2.inRange(hsv, (32, 80, 70), (65, 255, 255))
+    stone = cv2.inRange(hsv, (12, 26, 150), (25, 112, 255))
+    curb = cv2.inRange(hsv, (13, 120, 90), (26, 255, 255))
+    candidates = []
+    for direction in (1, -1):
+        centers = []
+        for y in (4, 10, 16, 22):
+            lawn, paving, edge = (m[y-1:y+2, ::direction] for m in (grass, stone, curb))
+            for x in np.flatnonzero(edge.mean(axis=0) > 150):
+                if x < 28 or x+5 >= edge.shape[1] or edge[:, x:x+5].mean() < 130:
+                    continue
+                if paving[:, x-18:x].mean() < 175:
+                    continue
+                # Find the outer boundary. Occlusion by the wizard or an
+                # intersection should give control back to the quest arrow.
+                starts = np.flatnonzero(lawn[:, :x-18].mean(axis=0) > 150)
+                if len(starts) and 20 <= x-starts[-1] <= 110 and paving[:, starts[-1]+1:x].mean() > 155:
+                    centers.append((int(starts[-1])+int(x))//2)
+                    break
+        if len(centers) >= 3 and max(centers)-min(centers) < 90:
+            candidates.append((int(np.median(centers))-170)*8*direction)
+    return min(candidates, key=abs) if candidates else None
+
+
 def heading(frame):
     """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
     raised = prompt_open(frame)

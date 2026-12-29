@@ -131,6 +131,32 @@ class Plans(unittest.TestCase):
         self.assertIn("7 cards", event.title)
 
 
+class StreetNavigation(unittest.TestCase):
+    def test_mob_overrides_stale_marker_and_releases_forward_on_combat(self):
+        from tests.offline.test_questing import FakeGame
+        from tests.offline.test_quest_combat import selection
+        game = FakeGame()
+        game.battle = True
+        world, hand = game.frame(), selection()
+        game.frame = lambda: world if game.clock() < .18 else hand
+        with patch.object(combat_reader, "street_target", return_value=1587), \
+                patch.object(quest.read, "distance", return_value=8) as distance:
+            result = quest._follow_objective(game, quest.read.caption(world), QUEST)
+        self.assertEqual(result, "loading")
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        distance.assert_not_called()
+
+    def test_sidewalk_requires_grass_paving_and_curb(self):
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        image[:, :830] = (65, 150, 100)
+        image[:, 830:1340] = (145, 185, 218)
+        self.assertIsNone(quest.read.sidewalk(image))
+        image[:, 1340:1430] = (45, 149, 200)
+        self.assertLess(quest.read.sidewalk(image), 0)
+        self.assertGreater(quest.read.sidewalk(image[:, ::-1]), 0)
+
+
 class Game:
     area = (0, 0, 3440, 1440)
 

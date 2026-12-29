@@ -43,12 +43,19 @@ def counter(frame, slots):
             return remaining, total
 
 
-def street_target(frame):
+def street_target(frame, previous=None):
     """Require a yellow Lost Soul nameplate with the smaller rank line below."""
     ink = cv2.inRange(frame[:850, 500:2940], (0, 195, 210), (75, 255, 255))
     grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
     labels = cv2.connectedComponentsWithStats(grouped)[2][1:]
-    for x, y, w, h, _ in sorted(labels, key=lambda box: -box[1]):
+    # Favor a large, centered nameplate. Track the same one as it moves
+    # rather than switching whenever two patrolling mobs pass each other.
+    aim = (previous if previous is not None else frame.shape[1]//2) - 500
+    def priority(box):
+        x, _, w, h, _ = box
+        return abs(x + w/2 - aim) - 18*h
+
+    for x, y, w, h, _ in sorted(labels, key=priority):
         if not (100 < w < 360 and 16 < h < 68 and 4.6 < w/h < 7.5):
             continue
         rank = ink[y+h:y+2*h, x:x+w]

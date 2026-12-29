@@ -127,7 +127,9 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False):
             return sampled + .15
         return sampled + max(0, remaining-3) * (.08 if remaining <= 6 else .1)
 
-    end = min(deadline, start + 12, approach_limit(start, distance))
+    # Recheck moving targets frequently as we enter a combat area.
+    hunting = getattr(game, "battle", None) is not None
+    end = min(deadline, start + (1.1 if hunting else 12), approach_limit(start, distance))
     last_steer = start - 1
     best = distance
     progress = start
@@ -163,6 +165,13 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False):
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
+            if (not leaving_prompt and best is not None and best > 18 and abs(angle) <= 12
+                    and now-last_steer >= .4 and end-now > .3):
+                offset = read.sidewalk(frame)
+                if offset is not None:
+                    # A small bias on straight stretches. Don't override a
+                    # bend or turn away from the final approach to a target.
+                    angle += max(-12, min(12, offset/40))
             if abs(angle) > 8 and now-last_steer >= .25 and end-now > .15:
                 game.hold("d" if angle > 0 else "a", min(.15, .75*abs(angle)/150))
                 last_steer = game.clock()
@@ -299,13 +308,33 @@ def _combat_turn(game, frame):
     raise RuntimeError("Quest combat changed")
 
 
+def _approach_mob(game, caption, target):
+    """Take one short step and reacquire the moving nameplate on the next frame."""
+    def ready(frame):
+        return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
+                and not read.prompt_open(frame) and read.same_caption(caption, read.caption(frame)))
+
+    frame = game.frame()
+    if not ready(frame):
+        return
+    offset = target - frame.shape[1]//2
+    if abs(offset) > 190:
+        game.hold("d" if offset > 0 else "a", min(.18, abs(offset)/5100))
+        return
+    end = game.clock() + .38
+    with game.pressed("w"):
+        while game.clock() < end:
+            game.wait(.05)
+            if not ready(game.frame()):
+                break
+
+
 def _next_objective(game, previous, objective, reason):
     """Handle supported battles and confirm the next step without toggling Quest Helper."""
     logger.info("Quest waiting for helper")
     deadline = game.clock() + 60
     candidate = None
     lost_souls = SOULS.fullmatch(objective or "")
-    steps = 0
     while game.clock() < deadline:
         game.wait(.25)
         frame = game.frame()
@@ -340,21 +369,12 @@ def _next_objective(game, previous, objective, reason):
             continue
         if read.talk_target(frame, text):
             return current, text
-        if reason == "arrived" and lost_souls and text == objective and steps < 12:
-            # At the marker mobs can be patrolling just outside contact range.
-            target = combat.street_target(frame)
-            if target is not None:
-                fresh = game.frame()
-                if (_world(fresh) and read.same_caption(current, read.caption(fresh))
-                        and not combat.choosing(fresh) and not read.dialogue_open(fresh)):
-                    offset = target - frame.shape[1]//2
-                    if abs(offset) > 225:
-                        game.hold("d" if offset > 0 else "a", min(.16, abs(offset)/5200))
-                    else:
-                        game.hold("w", .22)
-                    steps += 1
-            continue
+        if lost_souls and text == objective and reason == "arrived":
+            if combat.street_target(frame) is not None:
+                return current, text
         if read.heading(frame) is None:
+            if SOULS.fullmatch(text) and combat.street_target(frame) is not None:
+                return current, text
             continue
         # A waypoint can redirect the arrow to a new distance without
         # changing the helper text. Ignore jitter at the same waypoint.
@@ -369,6 +389,9 @@ def _follow_objective(game, caption, objective):
     deadline = game.clock() + 120
     last_distance = None
     turns = stalled = near = 0
+    hunting = bool(SOULS.fullmatch(objective) and getattr(game, "battle", None))
+    target = None
+    steps = 0
     missing_since = None
     changed = False
     while game.clock() < deadline:
@@ -397,6 +420,25 @@ def _follow_objective(game, caption, objective):
             if speaker:
                 _talk(game, frame, objective, speaker)
                 return "talked"
+        if hunting and not prompt:
+            visible = combat.street_target(frame, target)
+            if visible is not None:
+                if steps >= 32:
+                    raise RuntimeError("Quest stalled")
+                if target is None:
+                    logger.info("Quest approaching Lost Soul")
+                target = visible
+                steps += 1
+                turns = stalled = near = 0
+                last_distance = missing_since = None
+                _approach_mob(game, current, target)
+                game.wait(.08)
+                continue
+            if target is not None:
+                # The nameplate can vanish as the duel circle forms.
+                target = None
+                game.wait(.45)
+                continue
         angle = read.heading(frame)
         if angle is None:
             if missing_since is None:
