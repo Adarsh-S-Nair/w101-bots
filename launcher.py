@@ -183,7 +183,7 @@ class Launcher(QWidget):
         self.pets.library.detail_changed.connect(self.pet_status)
         self.pets.resized.connect(self.fit_window)
         self.pets.library.busy.connect(self.pet_scan_busy)
-        self.pets.library.baby_verified.connect(self.train_hatchling)
+        self.pets.library.training_ready.connect(self.train_verified_pet)
         self.pets.library.progress.connect(self.pet_scan_step)
         self.pets.library.skip_clicked.connect(self.energy.account_for_skip)
         content.addWidget(self.pets)
@@ -561,9 +561,10 @@ class Launcher(QWidget):
         self.energy.update_plan(self.pets, self.dashboard.garden_visit,
                                 garden_action(reading, self.scan_warning), reading, self.gear.saved["sets"])
 
-    def train_hatchling(self, child, result):
+    def train_verified_pet(self, pet, result):
         lib = self.pets.library
-        session = lib.baby_session
+        session = lib.handoff_session
+        source = "after_talent_check" if lib.check_target and not lib.following_level else "after_hatch"
         if self.closing or self.reloading or (self.play_all.active and self.play_all.cancelled):
             return
         try:
@@ -571,11 +572,11 @@ class Launcher(QWidget):
                     or lib.goal not in self.pets.builds):
                 raise Unavailable("Review the saved pet goal.")
             if detect_game() != session:
-                raise Unavailable("Wizard101 changed after the hatch.")
+                raise Unavailable("Wizard101 changed before training.")
             self.refresh_pet_energy()
             forecast = self.energy.snapshot()
             runs = (forecast.get("pet") or {}).get("runsNow")
-            if self.energy.pet != child or self.scan_warning or forecast.get("warning") or not forecast["enabled"]:
+            if self.energy.pet != pet or self.scan_warning or forecast.get("warning") or not forecast["enabled"]:
                 raise Unavailable("Check the Guide, energy planner and garden scan.")
             if runs is None:
                 raise Unavailable("Couldn’t confirm the training budget.")
@@ -588,14 +589,14 @@ class Launcher(QWidget):
                 raise Unavailable("Check the Guide before training.")
         except Unavailable as exc:
             result["detail"] += f" Training paused. {exc}"
-            lib.record("training_paused", name=child.name, reason=str(exc))
+            lib.record("training_paused", name=pet.name, reason=str(exc))
             return
         if self.play_all.active:
             self.play_all.stage = "training"
             self.play_all.owned = owned
             self.play_all.requested = runs
-        lib.record("after_hatch", name=child.name, target=lib.batch_target, runs=runs)
-        lib.report_progress(f"{child.name} verified · Training toward {lib.batch_target}…")
+        lib.record(source, name=pet.name, target=lib.batch_target, runs=runs)
+        lib.report_progress(f"{pet.name} verified · Starting training…")
 
     def pet_scan_busy(self, busy):
         library = self.pets.library

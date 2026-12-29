@@ -145,6 +145,7 @@ class CompanionTests(TempPairing):
             self.mocked(mod + ".launcher_recent", return_value=Recent())
             self.game = self.mocked(mod + ".detect_game", return_value=GameSession("closed"))
         self.lock = self.mocked("src.companion_controls.desktop_blocker", return_value="")
+        self.mocked("src.utils.game_ownership._path", return_value=self.folder / "bot-client.json")
         self.mocked("src.launcher_collection.detect_game", return_value=GameSession("closed"))
         self.mocked("src.launcher_pets.builds_path", return_value=self.folder / "builds.json")
         self.mocked("launcher.load_settings", return_value=default_settings())

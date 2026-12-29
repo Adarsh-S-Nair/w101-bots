@@ -1538,6 +1538,84 @@ class DesktopTests(unittest.TestCase):
             lib.finished(1)
             self.assertFalse(w.play_all.active)
 
+    def test_view_pet_resumes_training_after_passing_talent(self):
+        self._passing_check("guide")
+
+    def test_play_all_waits_for_training_after_passing_talent(self):
+        self._passing_check("all")
+
+    def test_passing_check_respects_gardening_reserve(self):
+        self._passing_check("reserve")
+
+    def test_passing_check_cannot_switch_clients(self):
+        self._passing_check("changed")
+
+    def _passing_check(self, mode):
+        from dataclasses import asdict, replace
+        from src.energy import Energy, Gear
+        from src.garden_status import PlantReading
+        from src.pet_collection import load_collection, merge_collection
+        from src.pet_eggs import Egg, save_egg
+        from src.utils.game_session import GameSession
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, LEO, pet
+
+        w = self.window
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = w.pets.library
+        now = int(time.time())
+        old = replace(pet("Happy Nikki"), xp=91, xp_max=125, pool=(
+            "Rare", "Uncommon", "Ultra-Rare", "Epic", "Uncommon", "Epic", "Ultra-Rare",
+            "Common", "Ultra-Rare", "Epic"))
+        teen = replace(old, age="Teen", xp=11, xp_max=250, talents=("Fire-Dealer",),
+                       pool=(*old.pool[:6], "Fire-Dealer", *old.pool[7:]))
+        lib.pets = merge_collection(lib.path, [EPIC_LEXIE, old])
+        save_egg(lib.path.with_name("pet-eggs.json"), Egg(
+            old.name, "Otherworldly Egg", EPIC_LEXIE.name, LEO.name, now, now+3600,
+            goal=lib.goal.name, body=old.body, donor_pool=LEO.pool))
+        lib.talent_checks.add(old.key)
+        lib._check_path(old).touch()
+        w.energy.gear = Gear(regular=261)
+        w.energy.state = Energy(plants=69).observe(141 if mode == "reserve" else 150, now)
+        self.command("tab", "Guide")
+        client = GameSession("client", 42)
+        with patch("src.launcher_collection.QProcess") as process, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("src.launcher_collection.detect_game", return_value=GameSession("closed") if mode == "all" else client), \
+                patch("launcher.detect_game", return_value=GameSession("client", 43) if mode == "changed" else client), \
+                patch("launcher.readings", return_value=[]) as scans, patch.object(w, "_start_save_exit") as save:
+            if mode == "all":
+                self.command("select", "Home")
+                self.command("playAll", self.bridge.snapshot()["home"]["Pets"]["step"]["id"])
+                self.assertEqual(w.play_all.stage, "pets")
+            else:
+                self.command("checkTalents", lib.step["checkId"])
+            scans.return_value = [PlantReading(now, stage="Elder")]
+            worker = process.return_value
+            worker.canReadLine.side_effect = [True, True, True, False]
+            worker.readLine.side_effect = [json.dumps(dict(pet=asdict(teen))).encode(),
+                                           b'{"levelClient":42}', b'{"complete":true,"saveExitPid":42}']
+            lib.finished(0)
+            save.assert_not_called()
+            self.assertIn(teen, load_collection(lib.path))
+            self.assertFalse(lib._check_path(old).exists())
+            if mode in ("changed", "reserve"):
+                self.assertEqual(worker.start.call_count, 1)
+                self.assertIn("Training paused", lib.result["detail"])
+                return
+            self.assertEqual(worker.start.call_count, 2, lib.result)
+            args = worker.start.call_args.args[1]
+            self.assertIn("--batch", args)
+            self.assertEqual(args[args.index("--handoff-client")+1], "42")
+            self.assertEqual("--quit-after-batch" in args, mode == "all")
+            self.assertEqual((lib.trainee, lib.skip_cost, lib.batch_limit), (teen, 4, 3))
+            if mode == "all":
+                self.assertEqual((w.play_all.stage, w.play_all.requested), ("training", 3))
+            worker.canReadLine.side_effect = [False]
+            lib.finished(1)
+
     def test_pending_check_saves_ancient_before_kiosk_and_defers_exit(self):
         from dataclasses import asdict, replace
         from src.pet_collection import load_collection, merge_collection
