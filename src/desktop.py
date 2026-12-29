@@ -175,6 +175,9 @@ def home_state(w):
     result = {"energy": w.energy.snapshot(),
               "canExit": w.dashboard.rows["Questing"].session == "client" and w.observer.world_session is not None,
               "lastExit": w.energy.wallet()}
+    if getattr(w, "wizards", None):
+        result["profiles"] = w.wizards.snapshot()
+        result["lastExit"] = w.wizards.wallet()
     result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():
         data = dict(status=row.status.text(), value=row.value.text(),
@@ -224,6 +227,8 @@ class Bridge(QObject):
         w = self.w
         data = dict(page=w.bot, theme="light" if w.colors == LIGHT else "dark",
                     status=w.current_status, revision=self.revision)
+        if getattr(w, "wizards", None):
+            data["wizardId"] = w.wizards.profiles.active
         if w.bot != "home":
             self.timeline = None
         if w.bot == "home":
@@ -343,6 +348,8 @@ class Bridge(QObject):
                 return
             elif action == "reload":
                 w.reload_launcher()
+            elif w.bot == "home" and action == "wizard" and isinstance(arg, str) and w.wizards:
+                w.wizards.select(arg)
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":

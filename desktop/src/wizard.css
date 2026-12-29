@@ -1,0 +1,175 @@
+.wizard,
+.wizardName,
+.wizardEnergy,
+.wizardDetails {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.wizard {
+  gap: 16px;
+  flex: 1;
+}
+.wizardPortrait {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 78px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  padding: 3px;
+  background: linear-gradient(155deg, #fff6ad, #ce8427 42%, #814310 55%, #ffe68b 84%, #96521b);
+  color: #fff1a5;
+  box-shadow:
+    0 0 0 1px #361d12,
+    0 3px 8px #36160042,
+    0 0 16px #ffbc3026;
+}
+.wizardPortrait::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: inherit;
+  background: radial-gradient(#594e92, #21194b);
+}
+.wizardPortrait > :first-child {
+  position: relative;
+}
+.wizardPortrait img {
+  width: 100%;
+  border-radius: inherit;
+  border: 1.5px solid #301907;
+}
+.wizardPortrait .schoolSeal {
+  position: absolute;
+  right: -5%;
+  bottom: 2%;
+  width: 38%;
+  box-shadow:
+    0 0 0 1.5px #ffda73,
+    0 0 0 2.5px #422103;
+}
+.wizardInfo {
+  min-width: 0;
+}
+.wizardName {
+  font:
+    400 21px/1.25 Skranji,
+    sans-serif;
+  color: var(--ink);
+  gap: 6px;
+  max-width: 100%;
+  text-align: left;
+}
+.wizardName span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wizardName svg,
+.wizardName:hover:enabled,
+.wizardEnergy:hover:enabled {
+  color: var(--accent);
+}
+.wizardDetails {
+  color: var(--text);
+  font-weight: 750;
+  font-size: 12px;
+  gap: 9px;
+  flex-wrap: wrap;
+  row-gap: 0;
+  margin: 2px 0 4px;
+}
+.wizardDetails span {
+  color: var(--muted);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.wizardDetails span::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wizardDetails [data-state='playing'] {
+  color: var(--green);
+}
+.wizardDetails [data-state='unconfirmed'],
+.wizardDetails [data-state='pending'] {
+  color: var(--amber);
+}
+.wizardEnergy {
+  gap: 5px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.wizardEnergy .smallOrb {
+  --size: 21px;
+}
+.wizardEnergy span,
+.wizardEnergy > svg {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+}
+.wizardPicker {
+  position: relative;
+}
+.wizardPicker .wizardList {
+  left: 0;
+  right: auto;
+  width: 248px;
+  max-height: 224px;
+  overflow-y: auto;
+  z-index: 10;
+}
+.wizardPicker .wizardList button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+.wizardList button span:nth-child(2) {
+  flex: 1;
+}
+.wizardList small {
+  display: block;
+  color: var(--muted);
+}
+.wizardList .wizardPortrait {
+  width: 34px;
+  padding: 2px;
+}
+.wizardList .wizardPortrait svg {
+  width: 17px;
+}
+.phone .wizard {
+  gap: 11px;
+}
+.phone .wizard > .wizardPortrait {
+  width: 62px;
+}
+.phone .wizardName {
+  font-size: 18px;
+}
+.phone .wizard + .startGame {
+  width: 30%;
+  max-width: 150px;
+}
+@media (max-width: 410px) {
+  .phone .wizard:has(+ .startGame) .wizardDetails span,
+  .phone .wizard:has(+ .startGame) .wizardEnergy span {
+    display: none;
+  }
+  .phone .wizard:has(+ .startGame) .wizardName {
+    font-size: 16px;
+  }
+  .phone .wizard:has(+ .startGame) > .wizardPortrait {
+    width: 52px;
+  }
+}

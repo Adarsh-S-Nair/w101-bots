@@ -12,6 +12,7 @@ from src.core.action_result import ActionResult
 from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, DetectionMethod
 from src.utils.game_session import detect_game, game_area
 from src.utils.game_ownership import remember_client
+from src.utils.wizard_reader import selected_wizard_matches
 from src.utils.crown_shop import ShopBlocked, dismiss_crown_shop
 from src.utils.logger import logger
 from src.constants import AssetPaths
@@ -74,6 +75,8 @@ class EnterGameAutomation(AutomationBase):
                 if button:
                     if not session.in_front():
                         return ActionResult.failure_result("Wizard101 window unavailable")
+                    if not selected_wizard_matches(session):
+                        return ActionResult.failure_result("Check the selected wizard against your launcher profile.")
                     logger.info("Entering selected wizard")
                     result = self.click_element(button)
                     if not result.success:
@@ -217,6 +220,8 @@ class EnterGameAutomation(AutomationBase):
                 if self.selection_only:
                     logger.info("Waiting for wizard selection")
                     return ActionResult.success_result("Character selection ready")
+                if not selected_wizard_matches(session):
+                    return ActionResult.failure_result("Check the selected wizard against your launcher profile.")
                 logger.info("Play button detected - clicking it (%.1fs after launch, %d Space taps)",
                             time.monotonic() - started, taps)
                 return self.click_element(button)

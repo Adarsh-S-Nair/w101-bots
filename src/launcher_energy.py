@@ -156,26 +156,48 @@ class EnergyMonitor(QObject):
         reading.save(self.path.parent)
         self.observed_bag = reading
 
+    def record_book(self, balances, seconds):
+        # C shows whichever gear is currently equipped. Preserve both custom
+        # maxima and the last backpack count, even on a wizard without an orb.
+        if self.last_exit and self.last_exit.seen > balances.seen:
+            return
+        balances = replace(balances, backpack=self.backpack)
+        if self.enabled:
+            gear = self.gear
+            if gear.energy == balances.cap:
+                gear = replace(gear, active="energy")
+            elif gear.regular in (0, balances.cap):
+                gear = replace(gear, active="regular", regular=balances.cap)
+            if gear != self.gear:
+                gear.save(self.path.parent)
+                self.gear = gear
+            self._observe_book(balances, seconds)
+        balances.save(self.path.parent)
+        self.last_exit = balances
+
     def record_exit(self, balances, seconds):
         if self.gear.energy and balances.cap != self.gear.energy:
             raise ValueError("Check Ctrl+3 and the Energy gear maximum on Home.")
         gear = replace(self.gear, active="energy", energy=balances.cap)
-        state = self.state.observe(balances.energy, balances.seen)
-        if balances.energy < balances.cap and seconds and 0 < seconds <= state.rate:
-            state = replace(state, anchor=balances.seen - state.rate + seconds, synced=True)
-        else:
-            state = replace(state, synced=False)
         gear.save(self.path.parent)
         self.gear = gear
         self.gear_warning = ""
-        self.pending = None
-        self.skip_pending = False
-        self.store(state)
+        self._observe_book(balances, seconds)
         if self.warning:
             raise OSError(self.warning)
         balances.save(self.path.parent)
         self.last_exit = balances
         self.observed_bag = None
+
+    def _observe_book(self, balances, seconds):
+        state = self.state.observe(balances.energy, balances.seen)
+        if balances.energy < balances.cap and seconds and 0 < seconds <= state.rate:
+            state = replace(state, anchor=balances.seen - state.rate + seconds, synced=True)
+        else:
+            state = replace(state, synced=False)
+        self.pending = None
+        self.skip_pending = False
+        self.store(state)
 
     def account_for_skip(self, before, cost):
         # Use the observed pre-click balance, never decrement the estimated HUD

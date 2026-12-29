@@ -4,18 +4,17 @@ from dataclasses import asdict
 from datetime import datetime
 import json
 import math
-import os
-from pathlib import Path
 import re
 import time
 from uuid import uuid4
 
 from src.garden_status import growth_estimate, stage_check_at
 from src.launcher_activity import timestamp
+from src.wizard_profiles import data_folder
 
 
 def local_folder():
-    return Path(os.environ["LOCALAPPDATA"]) / "W101 Bot Launcher" / "gardening"
+    return data_folder() / "gardening"
 
 
 def desktop_blocker():

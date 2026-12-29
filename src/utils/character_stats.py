@@ -103,15 +103,22 @@ def read_balances(frame, seen):
     x, y = box.point(1120, 440)
     panel = cv2.warpAffine(frame, np.float32([[box.scale, 0, x], [0, box.scale, y]]),
                            (540, 790), flags=cv2.WARP_INVERSE_MAP | cv2.INTER_LINEAR)
+    reading = panel_balances(panel, seen)
+    if reading and reading[0].energy == hud_energy(frame):
+        return reading
+
+
+def panel_balances(panel, seen):
+    """Read an aligned Character panel, including the centered full-energy layout."""
     mask = cv2.inRange(panel, (0,)*3, (90,)*3)
     # Gold can wrap at the slash. Exclude the coin icon touching the top edge.
     gold = mask[393:456, 303:518]
     _, labels = cv2.connectedComponents(gold)
     gold[np.isin(labels, labels[0])] = 0
     try:
-        energy, cap = map(_amount, _text(mask[724:777, 30:201]).replace(" ", "").split("/"))
-        if energy != hud_energy(frame):
-            return None
+        # With no Refill button the value moves to the middle of the field.
+        end = 201 if cv2.inRange(panel[730:770, 230:300], (0, 0, 100), (120, 55, 255)).mean() > 30 else 353
+        energy, cap = map(_amount, _text(mask[724:777, 30:end]).replace(" ", "").split("/"))
         amount, limit = map(_amount, "".join(_text(gold).split()).split("/"))
         crowns = _amount(_text(mask[563:603, 25:245]).replace(" ", ""))
         balances = Balances(energy, cap, amount, limit, crowns, seen)

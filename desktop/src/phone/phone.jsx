@@ -324,6 +324,7 @@ function Home({ d, go, ask, locked }) {
   return (
     <>
       <HomeBanner
+        profiles={d.profiles}
         energy={e}
         gardenRow={{ deadline: g.due, tone: g.urgent ? 'warning' : '', status: g.label }}
         reset={q?.reset}

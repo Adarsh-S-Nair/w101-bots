@@ -33,6 +33,8 @@ function Home({ home }) {
         <Wallet saved={home.lastExit} />
       </div>
       <HomeBanner
+        profiles={home.profiles}
+        choose={(id) => send('wizard', id)}
         energy={home.energy}
         gardenRow={home.Gardening}
         reset={home.Trivia?.deadline}

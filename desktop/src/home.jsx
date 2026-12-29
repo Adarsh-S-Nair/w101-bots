@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Play, ChevronDown, ChevronRight, Clock3 } from 'lucide-react'
 import { agenda, agendaTime } from './agenda'
+import { Wizard } from './wizard'
 import { EnergyDial } from './energy'
 import { Balances } from './currency'
 import gameEmblem from './start-w101.webp'
@@ -29,6 +30,8 @@ export function StartGame({ onClick, disabled }) {
 
 export function HomeBanner({
   energy,
+  profiles,
+  choose,
   open,
   queue,
   run,
@@ -62,7 +65,17 @@ export function HomeBanner({
   return (
     <>
       <div className="vista">
-        <EnergyDial e={energy} open={open} />
+        {profiles ? (
+          <Wizard
+            key={profiles.active}
+            profiles={profiles}
+            choose={choose}
+            energy={energy}
+            open={open}
+          />
+        ) : (
+          <EnergyDial e={energy} open={open} />
+        )}
         {canStart && <StartGame onClick={startGame} />}
       </div>
       <div className="playQueue">

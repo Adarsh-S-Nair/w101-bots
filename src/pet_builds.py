@@ -1,8 +1,9 @@
 """Local pet goals and projected bonuses at full training. No game access."""
 from dataclasses import asdict, dataclass
 import json
-import os
 from pathlib import Path
+
+from src.wizard_profiles import data_folder
 
 
 ATTRIBUTES = ("Strength", "Intellect", "Agility", "Will", "Power")
@@ -172,7 +173,7 @@ def summary(results, body):
 
 
 def builds_path():
-    return Path(os.getenv("LOCALAPPDATA", Path.home())) / "W101 Bot Launcher" / "pet-builds.json"
+    return data_folder() / "pet-builds.json"
 
 
 def load_builds(path):

@@ -148,7 +148,7 @@ function savedTime(seen) {
           hour: 'numeric',
           minute: '2-digit',
         })
-    : 'Use Save & Exit to record your balances'
+    : 'Open the Character book (C) or use Save & Exit to record balances'
 }
 
 export function Balances({ saved }) {

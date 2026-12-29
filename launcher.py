@@ -31,6 +31,8 @@ from src.launcher_energy import EnergyMonitor
 from src.launcher_exit import ExitWorker
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
+from src.launcher_wizards import WizardMonitor
+from src.wizard_profiles import PROFILE_ENV, Profiles, account_folder
 from src.play_all import PlayAll
 from src.companion_api import Unavailable
 from src.companion_controls import start_training
@@ -68,7 +70,7 @@ def restyle(widget, key, value):
 class Launcher(QWidget):
     SHADOW_MARGIN = 16
 
-    def __init__(self, schedule=None):
+    def __init__(self, schedule=None, profiles=None):
         super().__init__(None, Qt.Window | Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
@@ -93,7 +95,9 @@ class Launcher(QWidget):
         self.garden_review = None
         self.run_problem = None
         self.schedule = schedule or GardenAuto()
+        self.wizards = WizardMonitor(self, profiles) if profiles else None
         self.energy = EnergyMonitor()
+        shared = profiles.path.parent if profiles else (self.schedule.folder.parent if self.schedule.folder else None)
         self.auto_timer = QTimer(self, interval=5000)
         self.auto_timer.timeout.connect(self.check_auto)
         self.recent = Recent()
@@ -134,7 +138,9 @@ class Launcher(QWidget):
         layout.addWidget(self.bar, 0, 0)
         self.account = AccountSettings(self.settings["theme"], self.change_theme, self.schedule.folder)
         self.play_all = PlayAll(self)
-        self.companion = Companion(self, self.schedule.folder.parent) if self.schedule.folder else None
+        self.companion = Companion(self, shared) if shared else None
+        if self.companion:
+            self.companion.controls.folder = self.schedule.folder.parent
         self.account.mobile.setEnabled(self.companion is not None)
         self.escape = QShortcut("Escape", self, activated=self.escape_panel)
         self.escape.setEnabled(False)
@@ -175,25 +181,17 @@ class Launcher(QWidget):
         content.addWidget(self.history)
         self.pets = PetPanel()
         header.addWidget(self.pets.open)
-        self.pets.status_changed.connect(self.pet_status)
-        self.pets.library.detail_changed.connect(self.pet_status)
-        self.pets.resized.connect(self.fit_window)
-        self.pets.library.busy.connect(self.pet_scan_busy)
-        self.pets.library.training_ready.connect(self.train_verified_pet)
-        self.pets.library.progress.connect(self.pet_scan_step)
-        self.pets.library.skip_clicked.connect(self.energy.account_for_skip)
+        self._bind_pets()
         content.addWidget(self.pets)
         self.gear = GearPanel(self.pets.library.path.with_name("gear-sets.json"))
         content.addWidget(self.gear)
         self.debug = GardenDebug()
-        self.widget_position = WidgetPosition(self.pets.library.path.with_name("game-widget.json"))
+        self.widget_position = WidgetPosition((shared or self.pets.library.path.parent) / "game-widget.json")
         self.debug.monitor.placement = self.widget_position
         self.widget_preview = WidgetPreview(self.widget_position)
         self.widget_preview.error.connect(self.account.position_error)
         self.widget_preview.finished.connect(lambda: self.account.move_widget.setText("Move widget"))
         self.observer = GameObserver(self)
-        self.observer.subscribe(self.gear, lambda: not (self.pets.library.worker or self.process
-                                                       or self.debug.worker or self.widget_preview.isVisible()))
         self.widget_preview.finished.connect(self.observer.wake)
         self.observer.window_changed.connect(self.refresh_game)
         self.debug.hide()
@@ -274,6 +272,64 @@ class Launcher(QWidget):
         self.apply_theme()
         QApplication.styleHints().colorSchemeChanged.connect(self.system_theme_changed)
         self.setFocus()
+
+    def _bind_pets(self):
+        self.pets.status_changed.connect(self.pet_status)
+        self.pets.library.detail_changed.connect(self.pet_status)
+        self.pets.resized.connect(self.fit_window)
+        self.pets.library.busy.connect(self.pet_scan_busy)
+        self.pets.library.training_ready.connect(self.train_verified_pet)
+        self.pets.library.progress.connect(self.pet_scan_step)
+        self.pets.library.skip_clicked.connect(self.energy.account_for_skip)
+
+    def bind_gear_repairs(self):
+        self.gear.scan_started.connect(self.repairs.started)
+        self.gear.scan_failed.connect(lambda: self.repairs.finished("gear", "error", "Gear scan did not finish."))
+
+    def switch_wizard(self, folder):
+        """Replace wizard-specific state while idle. Keep the desktop and account running."""
+        self.energy.stop()
+        old_pets, old_gear = self.pets, self.gear
+        self.schedule = GardenAuto(folder / "gardening")
+        self.account.editor.folder = self.schedule.folder
+        self.scan_warning = self.garden_menu_warning = ""
+        self.garden_review = self.garden_exit_session = None
+        self.garden_exit_allowed = False
+        self.energy = EnergyMonitor()
+        self.energy.start(folder)
+        self.pets = PetPanel()
+        self.gear = GearPanel(folder / "gear-sets.json")
+        self._bind_pets()
+        self.observer.bind_readers()
+        for old, new in ((old_pets, self.pets), (old_pets.open, self.pets.open), (old_gear, self.gear)):
+            self.home.layout().replaceWidget(old, new)
+            new.setVisible(not old.isHidden())
+            old.hide()
+            old.deleteLater()
+        self.pets.recolor(self.colors)
+        self.pet_notice.dismiss()
+        self.pets.library.watch.notice.connect(self.pet_notice.notify)
+        self.pets.library.watch.cleared.connect(self.pet_notice.dismiss)
+        self.gear.notice.connect(self.pet_notice.notify)
+        self.gear.cleared.connect(self.pet_notice.dismiss)
+        if self.repairs:
+            self.bind_gear_repairs()
+        if self.companion:
+            controls = self.companion.controls
+            controls.folder = folder
+            controls.ticket = None
+            controls.timeline = []
+            controls.refresh_at = 0
+            self.companion.last_due = None
+        if self.desktop:
+            bridge = self.desktop.bridge
+            bridge.timeline = bridge.photo_keys = None
+            bridge.offer_training = False
+            self.pets.library.busy.connect(bridge.publish)
+        self.show_auto()
+        if self.bot in ("pets", "gear", "gardening"):
+            self.select(self.bot.title())
+        self.observer.wake()
 
     def nativeEvent(self, kind, message):
         if sys.platform == "win32" and kind == b"windows_generic_MSG":
@@ -496,6 +552,8 @@ class Launcher(QWidget):
 
     def exit_finished(self):
         worker, self.process = self.process, None
+        if self.wizards and worker.saved and self.energy.last_exit:
+            self.wizards.update_crowns(self.energy.last_exit.crowns)
         if self.repairs and worker.error and self.exit_source == "home" and not worker.isInterruptionRequested():
             self.repairs.finished("exit", "error", "Save & Exit did not finish.")
         if self.companion:
@@ -843,6 +901,7 @@ class Launcher(QWidget):
             "locked": "Waiting for Windows to unlock", "active": "Waiting for 1 minute idle",
             "busy": "Waiting for launcher", "multiple": "Waiting for one game window",
             "unknown": "Waiting for game detection",
+            "wizard": "Open your wizard’s Character book (C) to confirm the garden",
         }
         self.auto_note.setText("Can’t save diagnostics" if plan.log_failed
                                else messages[plan.blocker or plan.reason])
@@ -892,6 +951,8 @@ class Launcher(QWidget):
             state = detect_game().kind
             if state in ("multiple", "unknown"):
                 blocker = state
+            elif self.wizards and state == "client" and not self.wizards.confirmed:
+                blocker = "wizard"
         if blocker:
             if blocker != plan.blocker:
                 plan.blocker = blocker
@@ -1235,6 +1296,11 @@ class Launcher(QWidget):
                     self.schedule.step(event, line)
                 if event:
                     self.log.add(event)
+                    if (event.code == "game.character" and self.wizards
+                            and len(self.wizards.profiles.entries) > 1):
+                        # The worker verified this selection before clicking Play.
+                        # The passive poll may have missed the brief banner.
+                        self.wizards.entering(detect_game())
                     # Later framework errors often repeat a failure without its
                     # cause. Keep the specific, sanitized Activity event.
                     if event.level in ("error", "warning"):
@@ -1551,12 +1617,17 @@ def main():
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    # Reload can inherit a bot's active key. The launcher lock is always shared.
+    os.environ.pop(PROFILE_ENV, None)
     folder = local_folder()
     folder.mkdir(parents=True, exist_ok=True)
     lock = QLockFile(str(folder / "launcher.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(5000 if reload_args else 0):
         return
+    profiles = Profiles()
+    profiles.bind()
+    folder = local_folder()
     schedule = GardenAuto(folder)
     if "--enable-garden-auto" in sys.argv:
         records = readings()
@@ -1564,12 +1635,11 @@ def main():
     elif schedule.due:
         records = readings()
         schedule.refresh_mature_visit(records[0] if records else None)
-    window = Launcher(schedule)
+    window = Launcher(schedule, profiles)
     from src.launcher_repair import Repairs
     token = reload_args.pop(3)[9:] if len(reload_args) > 3 and reload_args[3].startswith("--repair=") else ""
-    window.repairs = Repairs(window, folder.parent, token)
-    window.gear.scan_started.connect(window.repairs.started)
-    window.gear.scan_failed.connect(lambda: window.repairs.finished("gear", "error", "Gear scan did not finish."))
+    window.repairs = Repairs(window, account_folder(), token)
+    window.bind_gear_repairs()
     app.aboutToQuit.connect(window.companion.stop)
     if "--native" not in sys.argv:
         try:
@@ -1586,7 +1656,7 @@ def main():
                     due=local_time(schedule.due) if schedule.due else None,
                     timer_active=window.auto_timer.isActive())
     result = app.exec()
-    schedule.record("launcher.close", state=schedule.reason)
+    window.schedule.record("launcher.close", state=window.schedule.reason)
     lock.unlock()
     sys.exit(result)
 

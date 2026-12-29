@@ -1,0 +1,151 @@
+"""Offline wizard switching and Character book regressions. No desktop input."""
+import os
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+from src.utils.character_stats import Backpack, Balances, panel_balances
+from src.utils.game_session import GameSession
+from src.utils.wizard_reader import _parse, book_matches, sample_wizard, selected_wizard_matches
+from src.wizard_profiles import EXPECTED_ENV, Profiles, Wizard, account_folder, data_folder
+
+
+class WizardTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        settings = patch.dict(os.environ, LOCALAPPDATA=temp.name, QT_QPA_PLATFORM="offscreen")
+        settings.start()
+        self.addCleanup(settings.stop)
+        self.fire = Wizard("Robin Dawn", "Fire", 135, "photo", "badge")
+        self.ice = Wizard("Robin Frost", "Ice", 1)
+        self.profiles = Profiles()
+        self.profiles.bind()
+
+    def test_both_banners_resolve_to_same_identity_across_levels(self):
+        with patch("src.utils.wizard_reader._text", side_effect=[
+                "ROBIN FROST", "NOVICE (LEVEL 1)", "THAUMA TURGE",
+                "ROBIN FROST", "LEVEL 2 (NOVICE THAUMATURGE)",
+                "ROBIN FROST", "LEVEL 3 (NOVICE UNKNOWN)"]):
+            first = _parse([None]*3, True)
+            second = _parse([None]*2, False)
+            self.assertIsNone(_parse([None]*2, False))
+        self.assertEqual(first, self.ice)
+        self.assertEqual(second.key, first.key)
+        self.assertEqual(second.level, 2)
+        self.assertNotEqual(first.key, Wizard(first.name, "Fire", 1).key)
+
+    def test_never_forget_a_portrait_when_selection_only_shows_the_name(self):
+        self.profiles.remember(self.fire, 700)
+        self.profiles.remember(self.ice)
+        self.profiles.remember(Wizard(self.fire.name, "Fire", 136))
+        saved = Profiles()
+        self.assertEqual(len(saved.entries), 2)
+        self.assertEqual(saved.entries[saved.active].portrait, "photo")
+        self.assertEqual(saved.entries[saved.active].level, 136)
+        self.assertEqual(saved.crowns, 700)
+        self.assertEqual(saved.bind(), account_folder())
+
+    def test_centered_full_energy_and_small_gold_balance(self):
+        panel = np.full((790, 540, 3), 160, np.uint8)
+        with patch("src.utils.character_stats._text", side_effect=["40/40", "2/\n300,000", "400"]) as read:
+            balances, timer = panel_balances(panel, 100)
+        self.assertGreater(read.call_args_list[0].args[0].shape[1], 300)
+        self.assertIsNone(timer)
+        self.assertEqual(balances, Balances(40, 40, 2, 300000, 400, 100))
+
+    def test_selection_requires_unchanged_wizard_before_play(self):
+        session = GameSession("client", 32)
+        frame = Mock(session=session)
+        os.environ[EXPECTED_ENV] = self.fire.key
+        selected = ("selection", ("selection", 1), self.fire, None)
+        changed = ("selection", ("selection", 2), self.ice, None)
+        with patch("src.utils.game_capture.observe_window", return_value=("focused", frame)), \
+                patch("src.utils.wizard_reader.sample_wizard", side_effect=[
+                    selected, selected, selected, changed, changed]):
+            self.assertTrue(selected_wizard_matches(session))
+            self.assertFalse(selected_wizard_matches(session))
+            self.assertFalse(selected_wizard_matches(session))
+
+    def test_save_and_exit_rejects_another_wizards_book(self):
+        os.environ[EXPECTED_ENV] = self.ice.key
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        with patch("src.utils.wizard_reader._parse", side_effect=[self.fire, self.ice, None]):
+            self.assertFalse(book_matches(image))
+            self.assertTrue(book_matches(image))
+            self.assertFalse(book_matches(image))
+
+    def test_unrelated_screens_never_run_ocr(self):
+        frame = Mock(width=3440, height=1440)
+        frame.capture.side_effect = lambda r: np.zeros((r[3], r[2], 3), np.uint8)
+        with patch("src.utils.wizard_reader._text") as read:
+            self.assertEqual(sample_wizard(frame)[0], "world")
+            read.assert_not_called()
+
+    def test_switch_rebinds_only_character_data_and_drops_old_readers(self):
+        from PySide6.QtWidgets import QApplication
+        from launcher import Launcher, GardenAuto
+        from src.garden_status import history_path
+        from src.garden_auto import local_folder
+        from src.pet_builds import builds_path
+        from src.desktop import home_state
+        app = QApplication.instance() or QApplication([])
+        with patch("launcher.detect_game", return_value=GameSession("closed")):
+            w = Launcher(GardenAuto(local_folder()), self.profiles)
+            self.addCleanup(w.deleteLater)
+            w.energy.start(data_folder())
+            monitor = w.wizards
+            monitor.entering(GameSession("client", 7))
+            monitor.receive(("loading", ("selection",), None, None), 999)
+            self.assertEqual(monitor.status, "selection")
+            fire = Balances(12, 130, 8200, 525000, 90, 1000)
+            monitor.receive(("book", ("book", 1), self.fire, (fire, 90)), 1000)
+            w.energy.record_backpack(Backpack(23, 80), 1001)
+            old_watch = w.pets.library.watch
+            w.gear.draft = {"sets": []}
+            monitor.receive(("selection", ("selection", 2), self.ice, None), 1002)
+            self.assertEqual(monitor.status, "pending")
+            self.assertEqual(self.profiles.active, self.fire.key)
+            w.gear.draft = None
+            monitor.receive(("selection", ("selection", 2), None, None), 1002)
+            self.assertEqual(monitor.status, "selection")
+            self.assertFalse(monitor.confirmed)
+            self.assertEqual(monitor.wallet(), {"crowns": 90})
+            self.assertNotEqual(data_folder(), account_folder())
+            self.assertEqual(data_folder(), w.pets.library.path.parent)
+            self.assertEqual(data_folder(), builds_path().parent)
+            self.assertEqual(data_folder(), history_path().parent)
+            self.assertEqual(data_folder(), w.gear.path.parent)
+            self.assertEqual(local_folder(), w.schedule.folder)
+            self.assertEqual(data_folder(), w.companion.controls.folder)
+            self.assertNotIn(old_watch, [r.monitor for r in w.observer.readers])
+            self.assertEqual(w.companion.marker.parent, account_folder())
+            self.assertEqual(os.environ[EXPECTED_ENV], self.ice.key)
+            monitor.receive(("world", None, None, None), 1003)
+            self.assertTrue(monitor.confirmed)
+            ice = Balances(40, 40, 2, 300000, 85, 1004)
+            monitor.receive(("book", ("book", 3), self.ice, (ice, None)), 1004)
+            self.assertEqual(w.energy.gear.maximum, 40)
+            monitor.focus(GameSession("client", 8))
+            self.assertFalse(monitor.confirmed)
+            self.assertFalse(any(r.active for r in w.observer.readers if r.monitor is not monitor))
+            monitor.entering(GameSession("client", 8))
+            monitor.receive(("world", None, None, None), 1005)
+            self.assertTrue(monitor.confirmed)
+            self.assertEqual(home_state(w)["lastExit"]["gold"], 2)
+            monitor.reset("closed")
+            w.observer.identity = ("closed",)
+            monitor.select(self.fire.key)
+            app.processEvents()
+            self.assertEqual(w.energy.gear.maximum, 130)
+            self.assertEqual(w.energy.backpack.used, 23)
+            self.assertEqual(monitor.wallet()["gold"], 8200)
+            self.assertEqual(monitor.wallet()["crowns"], 85)
+            self.assertEqual(data_folder(), account_folder())
+            self.assertEqual(len(w.observer.readers), 5)
+            w.process = Mock()
+            monitor.select(self.ice.key)
+            self.assertEqual(self.profiles.active, self.fire.key)
+            w.process = None

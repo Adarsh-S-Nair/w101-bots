@@ -13,6 +13,7 @@ from src.utils.game_ownership import forget_client, remembered_client
 from src.utils.garden_exit import locate_control
 from src.utils.garden_scan import garden_menu_open
 from src.utils.local_ocr import OcrUnavailable
+from src.utils.wizard_reader import book_matches
 
 
 def _press(game, key, *, ctrl=False):
@@ -80,6 +81,8 @@ def _confirmed_balances(game, rate=600):
             balances, seconds = reading
             before, old_seconds = previous
             if replace(before, seen=balances.seen) == balances:
+                if not book_matches(frame):
+                    raise RuntimeError("Wizard changed. Open C to sync your profile before saving.")
                 if balances.energy == balances.cap:
                     return balances, None
                 # Compare absolute deadlines. At a rollover the book can

@@ -2,10 +2,11 @@
 from dataclasses import asdict, dataclass, field, replace
 import json
 import math
-import os
 from pathlib import Path
 import time
 from typing import Dict, Optional, Tuple
+
+from src.wizard_profiles import data_folder
 
 STAGES = ("Seedling", "Young", "Mature", "Elder")
 CONDITIONS = ("Wilting", "Dead", "Ready to harvest")
@@ -145,7 +146,7 @@ def growth_estimate(reading):
 
 
 def history_path():
-    return Path(os.environ["LOCALAPPDATA"]) / "W101 Bot Launcher" / "garden.json"
+    return data_folder() / "garden.json"
 
 
 def _with_cycle_start(reading, older):

@@ -72,17 +72,38 @@ class GameObserver(QObject):
         self.pool = self.probe = self.identity = None
         self.world = None
         self.readers = []
+        self.wizards = getattr(window, "wizards", None)
+        if self.wizards:
+            # Watch the patcher handoff too. The monitor queues any change
+            # of profile until the running job has released its data.
+            self.subscribe(self.wizards, lambda: not isinstance(window.process, ExitWorker))
+        self.bind_readers()
+        window.debug.worker_changed.connect(self.wake)
+
+    def bind_readers(self):
+        # Retire the outgoing profile's in-flight samples. A late OCR result
+        # must never get applied to the incoming pet library or wallet.
+        for reader in self.readers:
+            if reader.monitor is not self.wizards:
+                reader.reset()
+                reader.monitor.changed.disconnect(self.wake)
+        self.readers = [r for r in self.readers if r.monitor is self.wizards]
+        window = self.window
         lib = window.pets.library
-        # Save & exit owns the final reading until the client has closed.
-        self.subscribe(window.energy, lambda: not isinstance(window.process, ExitWorker))
+
+        def identified():
+            return not self.wizards or self.wizards.confirmed
 
         def idle():
-            return not (lib.worker or window.process or window.debug.worker or window.widget_preview.isVisible())
+            return identified() and not (lib.worker or window.process or window.debug.worker
+                                         or window.widget_preview.isVisible())
 
+        self.subscribe(window.energy, lambda: identified() and not isinstance(window.process, ExitWorker))
         self.subscribe(lib.watch, lambda: idle() and not lib.error)
         self.subscribe(BackpackMonitor(window), idle)
+        if hasattr(window, "gear"):
+            self.subscribe(window.gear, idle)
         lib.busy.connect(self.wake)
-        window.debug.worker_changed.connect(self.wake)
 
     @property
     def world_session(self):
@@ -182,6 +203,8 @@ class GameObserver(QObject):
         except Exception:
             status, frame, self.world = "unknown", None, None
         identity = (status, frame.session.pid, frame.window, frame.area) if frame else (status,)
+        if frame and self.wizards:
+            self.wizards.focus(frame.session)
         if self.identity != identity:
             # Translating the same client does not change any client-relative
             # readings. Keep the current notice and avoid repeating OCR.
