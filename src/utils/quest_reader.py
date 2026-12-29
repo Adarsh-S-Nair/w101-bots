@@ -91,8 +91,13 @@ def _paper(patch):
 
 def prompt_open(frame):
     """The small interaction scroll lifts the entire Quest Helper by 251 px."""
-    return (_paper(frame[1140:1175, 1400:1980]) and _paper(frame[1195:1290, 1495:2010])
-            and not _paper(frame[1195:1290, 2100:2380]))
+    if not (_paper(frame[1140:1175, 1400:1980]) and _paper(frame[1195:1290, 1495:2010])):
+        return False
+    # The sidewalk beside the scroll can be the same color as parchment.
+    # Look inside the prompt for a dark glyph on the silver X key instead.
+    key = frame[1215:1246, 1650:1685]
+    silver = cv2.inRange(cv2.cvtColor(key, cv2.COLOR_BGR2HSV), (0, 0, 135), (179, 45, 255))
+    return cv2.countNonZero(silver) > silver.size * .4 and cv2.countNonZero(_black(key)) >= 80
 
 
 def _black(patch):
@@ -111,9 +116,11 @@ def talk_target(frame, objective):
 
 
 def dialogue_open(frame):
-    """Full conversation scroll, distinct from the small Press X prompt."""
+    """Require the full scroll and a labeled action button before entering dialogue."""
     return (_paper(frame[1117:1175, 1280:2300]) and
-            _paper(frame[1199:1368, 1314:2397]) and _paper(frame[1195:1290, 2100:2380]))
+            _paper(frame[1199:1368, 1314:2397]) and _paper(frame[1195:1290, 2100:2380]) and
+            not prompt_open(frame) and
+            any(cv2.countNonZero(button) >= 100 for button in _dialogue_buttons(frame)))
 
 
 def _dialogue_buttons(frame):

@@ -224,6 +224,7 @@ class FakeGame:
 def talk_prompt():
     image = screen()
     image[1138:1302, 1400:2050] = (115, 170, 205)
+    image[1213:1266, 1642:1694] = (209, 211, 213)
     for text, origin in (("Zeke", (1410, 1168)), ("X", (1655, 1240)), ("to Talk", (1845, 1250))):
         cv2.putText(image, text, origin, 0, .8, (0, 0, 0), 2)
     cv2.putText(image, "Talk To Zeke", (1610, 1086), 0, .85, GOLD, 2)
@@ -258,6 +259,34 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(read.distance(frame), 4)
             self.assertEqual(read.talk_target(frame, "talktozekeinthecommons"), "zeke")
             self.assertIsNone(read.talk_target(frame, "talktosybil"))
+
+    def test_tan_path_is_not_a_conversation_or_interaction(self):
+        frame = screen()
+        frame[1100:1380, 1250:2420] = (115, 170, 205)
+        self.assertFalse(read.dialogue_open(frame))
+        self.assertFalse(read.prompt_open(frame))
+        frame[1385:1434, 2128:2355] = (35, 24, 130)
+        self.assertFalse(read.dialogue_open(frame))
+        frame[1195:1290, 2100:2380] = 0
+        self.assertFalse(read.prompt_open(frame))
+
+    def test_talk_prompt_over_tan_path_starts_with_x_even_without_distance(self):
+        game = FakeGame()
+        frame = talk_prompt()
+        # The sidewalk fills the space outside the small interaction scroll.
+        frame[1100:1380, 2050:2420] = (115, 170, 205)
+        frame[1100:1138, 1250:2050] = (115, 170, 205)
+        frame[:, 3160:] = game.world[:, 3160:]
+        self.assertTrue(read.prompt_open(frame))
+        self.assertFalse(read.dialogue_open(frame))
+        with patch.object(game, "frame", return_value=frame), \
+                patch.object(read, "objective", return_value="talktozeke"), \
+                patch.object(read, "recognize", side_effect=["Zeke", "to Talk", "X"] * 2), \
+                patch.object(read, "distance", return_value=None), \
+                patch.object(self.quest, "_conversation", side_effect=RuntimeError("F8")), \
+                self.assertRaisesRegex(RuntimeError, "F8"):
+            self.quest.follow_quest(game)
+        self.assertEqual(game.keys, ["x"])
 
     def test_recognized_button_and_speaker_required(self):
         frame = dialogue("First page")
