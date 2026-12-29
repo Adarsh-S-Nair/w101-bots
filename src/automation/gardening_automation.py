@@ -162,6 +162,9 @@ class GardeningAutomation(AutomationBase):
                     if presses:
                         actions_performed.append("harvest")
                     logger.info("Elder harvest pass ended presses=%d", presses)
+                    if presses:
+                        from src.automation.garden_snacks import refresh_snacks
+                        refresh_snacks(client)
                     return pause_for_review("elder_harvest", "Stopped before replanting")
                 hits, stops = preview_route(client, actions["mature_perimeter"])
                 actions_performed.append("elder_walk")
@@ -211,6 +214,8 @@ class GardeningAutomation(AutomationBase):
                     if not harvest_result.success:
                         raise RuntimeError(harvest_result.message)
                     actions_performed.append("harvest")
+                from src.automation.garden_snacks import refresh_snacks
+                refresh_snacks(client)
                 logger.info("Starting replanting process...")
                 planted = self.replant_couch_potatoes(client, at_plot=remaining == 0)
                 if not planted:

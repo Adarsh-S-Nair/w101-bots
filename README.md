@@ -255,6 +255,15 @@ estimated gain from available runs. If the collection has no portrait, the
 bar still works. During training, check **Up next** or the Guide for the
 hatching cooldown.
 
+**Pets → Guide** shows the last verified total in the basket. Open it for
+Fancy Yogurt, Captain Canteloupe and Golden Wheat Bread counts, or expand
+**Mega snacks** on the phone. Each verified feed updates `mega-snacks.json`.
+After an Elder pass on the calibrated 3440×1440 farm layout, the bot opens
+Pet Snacks, returns to page one and looks for those three names in every
+card position. It stops when all three counts agree across two readings.
+It closes the book before replanting. If a count is missing or unclear,
+the previous inventory stays visible as last seen until the next check.
+
 **Gardening → Mega snack balance** compares estimated Couch Potatoes production
 with verified training feeds over up to 14 days. After one day it shows a
 daily surplus or shortfall and the estimated snacks used per crop. The early
@@ -399,7 +408,8 @@ Overview and the Guide predict each feed from the last verified stack counts
 and tray order. They use the pet's latest normal XP gain for each snack,
 or its base XP until the pet has tried it. After a recorded Elder harvest
 or when counts are unavailable, the forecast uses the pet's recent average
-or the rotation in Energy settings. Each new verified tray refreshes the
+or the rotation in Energy settings until it verifies a new inventory. Each
+successful book scan or verified feed refreshes the
 prediction. The forecast does not increase the approved training budget.
 
 If training stops on a count mismatch after paying for a skip, leave **Feed

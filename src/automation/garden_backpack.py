@@ -23,7 +23,7 @@ def _toggle(wait, key="b"):
     import win32con
     if any(win32api.GetAsyncKeyState(k) & 0x8000 for k in (
             win32con.VK_CONTROL, win32con.VK_MENU, win32con.VK_SHIFT,
-            win32con.VK_LWIN, win32con.VK_RWIN, ord("B"), win32con.VK_ESCAPE)):
+            win32con.VK_LWIN, win32con.VK_RWIN, ord("B"), ord("I"), win32con.VK_ESCAPE)):
         raise RuntimeError("Release the keyboard before using the Backpack.")
     wait(0)
     pyautogui.press(key, _pause=False)

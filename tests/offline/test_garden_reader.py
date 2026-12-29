@@ -306,6 +306,9 @@ class GardenRunTests(unittest.TestCase):
         recovery = patch("src.automation.garden_elder.interrupted_harvest", return_value=False)
         self.pending = recovery.start()
         self.addCleanup(recovery.stop)
+        refresh = patch("src.automation.garden_snacks.refresh_snacks")
+        self.snacks = refresh.start()
+        self.addCleanup(refresh.stop)
         path = TEMPLATES.parents[2] / "src/automation/gardening_automation.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))
         cls = next(x for x in tree.body if isinstance(x, ast.ClassDef))
@@ -354,6 +357,7 @@ class GardenRunTests(unittest.TestCase):
                 self.env["hovered_plant"].return_value = record
                 self.assertTrue(self.bot.execute().success)
                 self.assertEqual(len(readings(path)), i)
+                self.assertEqual(self.snacks.called, ready)
                 self.assertEqual(readings(path)[0], record)
                 self.assertEqual(tracker.update_plant_status.call_count, i)
                 self.assertEqual(self.env["close_gardening_menu"].call_count, i)
@@ -562,6 +566,7 @@ class GardenRunTests(unittest.TestCase):
             if not (manual and ready and enough):
                 harvest.assert_not_called()
         harvest.assert_called_once_with(self.env["detect_game"].return_value, actions["mature_perimeter"])
+        self.snacks.assert_called_once_with(self.env["detect_game"].return_value)
         msg, *args = self.env["logger"].info.call_args.args
         event = parse_event(msg % tuple(args))
         self.assertEqual(event.code, "garden.elder_pass")
@@ -597,7 +602,8 @@ class GardenRunTests(unittest.TestCase):
             needs=("None currently",), pests="None currently", condition=None)
         steps = Mock()
         for name, step in (("ready", self.bot.check_couch_potatoes_ready), ("space", space),
-                           ("harvest", harvest), ("navigate", self.bot._navigate_house_front_and_back_to_garden),
+                           ("harvest", harvest), ("snacks", self.snacks),
+                           ("navigate", self.bot._navigate_house_front_and_back_to_garden),
                            ("inspect", inspect), ("plant", plant), ("read", bed.read_seedling),
                            ("save", self.env["save_reading"])):
             steps.attach_mock(step, name)
@@ -608,7 +614,7 @@ class GardenRunTests(unittest.TestCase):
             self.assertTrue(result.success, result.error)
             self.assertEqual(result.data, {"garden_complete": True})
             self.assertEqual([c[0] for c in steps.mock_calls],
-                             ["ready", "space", "ready", "harvest", "navigate", "inspect", "plant", "read", "save"])
+                             ["ready", "space", "ready", "harvest", "snacks", "navigate", "inspect", "plant", "read", "save"])
             space.assert_called_once_with(client, sell=manual)
             harvest.assert_called_once_with(client, self.bot.garden_config["garden_actions"]["mature_perimeter"],
                                             resume=False)
@@ -636,12 +642,14 @@ class GardenRunTests(unittest.TestCase):
             stage="Seedling", progress=0, needs=("None currently",), pests="None currently", condition=None)
         for remaining, room in ((53, False), (53, True), (0, True)):
             with self.subTest(remaining=remaining, room=room):
+                self.snacks.reset_mock()
                 for step in (space, harvest, inspect, plant, count, self.bot._navigate_house_front_and_back_to_garden):
                     step.reset_mock()
                 count.return_value = remaining
                 space.return_value = room
                 result = self.bot.execute()
                 self.assertEqual(result.success, room)
+                self.assertEqual(self.snacks.called, room)
                 count.assert_called_once_with(client, 155)
                 self.bot.check_plant_needs.assert_not_called()
                 if remaining:

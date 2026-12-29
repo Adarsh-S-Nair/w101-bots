@@ -28,7 +28,7 @@ from src.pet_strategy import HATCH_GOLD, egg_plan, recommend, search_body
 from src.pet_family import Family
 from src.pet_eggs import EARLY_HATCH_LIMIT, link_hatches, load_eggs, pending_eggs
 from src.training_forecast import recent_gains, save_gains
-from src.snack_balance import archive_training
+from src.snack_balance import archive_training, save_inventory, snack_report
 from src.utils.game_session import GameSession, detect_game
 
 
@@ -771,6 +771,10 @@ class PetLibrary(QWidget):
             with self.report.open("w" if event == "start" else "a", encoding="utf-8") as stream:
                 entry = dict(time=timestamp(), event=event, verified=len(self.pending), **fields)
                 stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            if event == "feed_verified":
+                tray = snack_report(self.report)
+                if tray and tray["verified"]:
+                    save_inventory(self.report.parent, tray["counts"], "training")
         except OSError:
             pass  # A diagnostic file must not prevent scanning or saving pets.
 

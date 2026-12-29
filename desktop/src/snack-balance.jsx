@@ -1,5 +1,5 @@
-import React from 'react'
-import { PawPrint, Wheat } from 'lucide-react'
+import React, { useEffect, useRef } from 'react'
+import { ChevronDown, Citrus, IceCreamBowl, PawPrint, Wheat } from 'lucide-react'
 import './snack-balance.css'
 
 function stamp(at) {
@@ -9,6 +9,85 @@ function stamp(at) {
     hour: 'numeric',
     minute: '2-digit',
   })
+}
+
+function SnackBasket() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true">
+      <g stroke="#482312" strokeWidth="1.5" strokeLinejoin="round">
+        <path d="M6 18C2 11 6 5 11 7c4-3 9 3 4 11" fill="#f96749" />
+        <path d="M11 7Q9 1 3 3q2 5 8 4Z" fill="#98d667" />
+        <path d="M12 17 21 5c6-6 12 0 8 6l-9 11" fill="#ffc75d" />
+        <path d="m21 6 3 3m-6 1 3 3" stroke="#b7672a" />
+        <path d="M4 15h24l-3 13H7Z" fill="#b65e26" />
+        <path d="M11 17l1 10m9-10-1 10M6 22h20" stroke="#ffbe5c" />
+        <rect x="2" y="13" width="28" height="5" rx="2" fill="#ffcf78" />
+      </g>
+    </svg>
+  )
+}
+
+const foods = [
+  ['Fancy Yogurt', IceCreamBowl, '#e783a7'],
+  ['Captain Canteloupe', Citrus, '#75c485'],
+  ['Golden Wheat Bread', Wheat, '#dfa34e'],
+]
+
+export function SnackInventory({ stock, mobile = false }) {
+  const ref = useRef()
+  useEffect(() => {
+    if (mobile) return
+    const close = (event) => {
+      const panel = ref.current
+      if (panel?.open && !panel.contains(event.target)) panel.open = false
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('focusin', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('focusin', close)
+    }
+  }, [mobile])
+  const total = stock?.total?.toLocaleString() ?? '—'
+  return (
+    <details
+      ref={ref}
+      className={'snackInventory' + (mobile ? '' : ' snackPopover')}
+      onKeyDown={(e) => {
+        if (!mobile && e.key === 'Escape' && ref.current.open) {
+          e.stopPropagation()
+          ref.current.open = false
+        }
+      }}
+    >
+      <summary aria-label={`Mega snacks · ${stock?.stale ? 'Last known ' : ''}${total}`}>
+        <SnackBasket />
+        {mobile && 'Mega snacks'}
+        <b>{stock?.stale && 'Last seen '}{total}</b>
+        {!mobile && <ChevronDown size={14} />}
+      </summary>
+      <div className="snackDetails">
+        {!mobile && <strong>Mega snacks</strong>}
+        {stock ? (
+          <>
+            {foods.map(([name, Icon, color]) => (
+              <div className="snackItem" key={name}>
+                <Icon size={17} color={color} />
+                {name}
+                <b>{stock.counts[name]}</b>
+              </div>
+            ))}
+            <small>
+              {stock.source === 'harvest' ? 'Elder harvest' : 'Pet training'} · {stamp(stock.at)}
+            </small>
+            {stock.stale && <small className="warning">Waiting for a fresh count</small>}
+          </>
+        ) : (
+          <small>Counts appear after the first verified snack check.</small>
+        )}
+      </div>
+    </details>
+  )
 }
 
 export function SnackSummary({ balance: b }) {
@@ -62,7 +141,7 @@ export function SnackBalance({ balance: b }) {
       </p>
       {b.stock != null && (
         <div className="snackStock">
-          <span>Last tray · {stamp(b.stockAt)}</span>
+          <span>Last count · {stamp(b.stockAt)}</span>
           <b>{b.stock} snacks</b>
           {b.change != null && (
             <span>

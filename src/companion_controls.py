@@ -8,7 +8,7 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 from src.activity_timeline import load_timeline, preview_path
-from src.snack_balance import snack_balance, snack_report
+from src.snack_balance import snack_balance, snack_inventory
 from src.companion_api import Unavailable
 from src.energy import garden_action, TrainingBudget
 from src.garden_auto import desktop_blocker
@@ -159,7 +159,7 @@ class Controls(QObject):
                               hatchTimer=lib.hatch_timer(energy["rate"]),
                               retryNote=lib._retry_note(),
                               eggs=lib.egg_inventory(), egg=egg, earlyLimit=EARLY_HATCH_LIMIT,
-                              watch=lib.watch.enabled, snacks=snack_report(self.folder / "pet-train-latest.jsonl"),
+                              watch=lib.watch.enabled, snacks=snack_inventory(self.folder),
                               collection=[dict(name=p.name, body=p.body, age=p.age, xp=p.experience_label,
                                                talents=p.talents) for p in lib.pets]))
 

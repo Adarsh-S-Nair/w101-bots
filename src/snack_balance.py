@@ -1,4 +1,4 @@
-"""Read-only snack estimates for Gardening. Never part of a training budget."""
+"""Verified mega snack stock and Gardening estimates. Never part of a training budget."""
 from dataclasses import replace
 from datetime import date, timedelta
 from functools import lru_cache
@@ -12,6 +12,7 @@ from src.garden_status import STAGES, growth_estimate
 DAY = 86400
 WINDOW = 14 * DAY
 HISTORY = "snack-history.jsonl"
+INVENTORY = "mega-snacks.json"
 FEED = re.compile(r"(\d{1,4}) × (?:" + "|".join(map(re.escape, SNACKS)) + ")")
 
 
@@ -33,6 +34,7 @@ def snack_report(path):
             if name in SNACKS and result["counts"][name] > 0:
                 result["counts"][name] -= 1
                 result["verified"] = True
+                result["when"] = row.get("time")
     return result
 
 
@@ -62,9 +64,11 @@ def _batches(folder):
             if used or tray:
                 end = int(_stamp(rows[-1]))
                 batches[end] = dict(start=int(_stamp(rows[0])), end=end, used=used,
-                                    stock=sum(tray["counts"].values()) if tray else None)
+                                    stock=sum(tray["counts"].values()) if tray and tray["verified"] else None,
+                                    pending=bool(tray and not tray["verified"]))
                 if tray and tray["verified"]:
                     batches[end]["counts"] = tray["counts"]
+                    batches[end]["checked"] = _stamp(dict(time=tray["when"]))
         except INVALID:
             pass
     return sorted(batches.values(), key=lambda b: b["end"])
@@ -133,45 +137,91 @@ def _harvests(folder, plants, now):
     return crops
 
 
-def last_verified_counts(folder):
-    """Reuse a verified tray across previews, but never across an Elder harvest."""
+def _valid_counts(counts):
+    return (isinstance(counts, dict) and set(counts) == set(SNACKS)
+            and all(type(n) is int and 0 <= n <= 999 for n in counts.values()))
+
+
+def save_inventory(folder, counts, source):
+    """Replace the entire inventory only after a verified observation."""
+    if source not in ("training", "harvest") or not _valid_counts(counts):
+        return False
+    try:
+        path = folder / INVENTORY
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(dict(at=time.time(), counts=counts, source=source)), encoding="utf-8")
+        tmp.replace(path)
+        return True
+    except OSError:
+        return False
+
+
+def snack_inventory(folder):
+    """Keep the last known total visible even when a newer check is needed."""
+    if not folder:
+        return None
     now = int(time.time())
     today = date.fromtimestamp(now)
-    paths = (folder / "pet-train-latest.jsonl", folder / HISTORY, folder / "gardening" / f"{today}.jsonl")
+    paths = (folder / "pet-train-latest.jsonl", folder / HISTORY, folder / INVENTORY,
+             folder / "gardening" / f"{today}.jsonl")
     try:
         revisions = tuple(p.stat().st_mtime_ns if p.exists() else None for p in paths)
-        return _last_counts(folder, now // 60, revisions)
+        return _inventory(folder, now // 60, revisions)
     except INVALID:
         return None
 
 
 @lru_cache(maxsize=4)
-def _last_counts(folder, minute, revisions):
+def _inventory(folder, minute, revisions):
     now = time.time()
-    batch = next((b for b in reversed(_batches(folder)) if b["used"] or b.get("stock") is not None), None)
-    if not batch or not now - WINDOW <= batch["end"] <= now:
+    saved = next(_rows(folder / INVENTORY), {})
+    if (not _valid_counts(saved.get("counts")) or saved.get("source") not in ("training", "harvest")
+            or type(saved.get("at")) not in (int, float) or not 0 < saved["at"] <= now):
+        saved = {}
+    batches = [b for b in _batches(folder) if b["end"] <= now
+               and (b["used"] or b.get("stock") is not None or b.get("pending"))]
+    # Older installations keep the last verified tray in the training report.
+    for batch in reversed(batches):
+        checked = batch.get("checked", batch["end"])
+        if (_valid_counts(batch.get("counts")) and type(checked) in (int, float)
+                and saved.get("at", 0) < checked <= now):
+            saved = dict(at=checked, counts=batch["counts"], source="training")
+            break
+    if not saved:
         return None
-    counts = batch.get("counts")
-    if (not isinstance(counts, dict) or set(counts) != set(SNACKS)
-            or any(type(n) is not int or not 0 < n <= 999 for n in counts.values())):
-        return None
-    if not any(_harvest_runs(folder, now, since=batch["end"])):
-        return counts
+    at = saved["at"]
+    stale = (at < now - WINDOW or bool(batches and batches[-1]["end"] > at and not batches[-1].get("counts"))
+             or any(_harvest_runs(folder, now, since=at)))
+    return dict(counts=saved["counts"], total=sum(saved["counts"].values()), at=at,
+                source=saved["source"], stale=stale)
+
+
+def last_verified_counts(folder):
+    inventory = snack_inventory(folder)
+    if inventory and not inventory["stale"] and min(inventory["counts"].values()) > 0:
+        return inventory["counts"]
 
 
 def snack_balance(folder, plants, reading):
     if folder:
-        return _balance(folder, plants, reading, int(time.time()) // 60)
+        inventory = snack_inventory(folder)
+        checked = (inventory["at"], inventory["total"]) if inventory else None
+        return _balance(folder, plants, reading, int(time.time()) // 60, checked)
 
 
 @lru_cache(maxsize=4)
-def _balance(folder, plants, reading, minute):
+def _balance(folder, plants, reading, minute, checked):
     now = time.time()
     batches = [b for b in _batches(folder) if 0 < b["start"] <= b["end"] <= now]
     recent = [b for b in batches if b["end"] >= now - WINDOW]
     days = min(WINDOW, now - batches[0]["start"]) / DAY if batches else 0
     used = sum(b["used"] for b in recent)
     trays = [b for b in recent if b.get("stock") is not None]
+    if checked:
+        # The latest check can be a book scan with no corresponding feed.
+        at, total = checked
+        trays = [b for b in trays if b["end"] < int(at)]
+        trays.append(dict(end=at, stock=total))
     crops = _harvests(folder, plants, now)
     cycle = None
     if reading and reading.stage in STAGES and reading.condition not in ("Dead", "Wilting"):

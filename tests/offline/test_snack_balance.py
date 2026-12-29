@@ -7,7 +7,8 @@ import unittest
 
 from src.activity_timeline import archive_pet
 from src.garden_status import PlantReading, growth_estimate
-from src.snack_balance import DAY, HISTORY, archive_training, last_verified_counts, snack_balance
+from src.snack_balance import (DAY, HISTORY, archive_training, last_verified_counts, save_inventory,
+                               snack_balance, snack_inventory)
 
 
 class SnackBalanceTests(unittest.TestCase):
@@ -65,6 +66,24 @@ class SnackBalanceTests(unittest.TestCase):
         self.write(self.path, self.now-10, event="step",
                    message="Mega snacks Fancy Yogurt 19 / Captain Canteloupe 20 / Golden Wheat Bread 20")
         self.assertIsNone(last_verified_counts(self.folder))
+
+    def test_verified_book_replaces_stale_training_inventory_across_views(self):
+        self.feed(120)
+        self.harvest(60, "elder", 69)
+        old = snack_inventory(self.folder)
+        self.assertEqual((old["total"], old["source"], old["stale"]), (59, "training", True))
+        self.assertIsNone(last_verified_counts(self.folder))
+        counts = {"Fancy Yogurt": 87, "Captain Canteloupe": 88, "Golden Wheat Bread": 88}
+        self.assertTrue(save_inventory(self.folder, counts, "harvest"))
+        self.assertFalse(save_inventory(self.folder, {"Fancy Yogurt": 80}, "harvest"))
+        self.assertFalse(save_inventory(self.folder, {**counts, "Fancy Yogurt": -1}, "harvest"))
+        stock = snack_inventory(self.folder)
+        self.assertEqual((stock["total"], stock["source"], stock["stale"]), (263, "harvest", False))
+        self.assertEqual(last_verified_counts(self.folder), counts)
+        balance = snack_balance(self.folder, 69, self.plant)
+        self.assertEqual((balance["stock"], balance["used"]), (263, 1))
+        self.assertTrue(save_inventory(self.folder, {**counts, "Captain Canteloupe": 87}, "training"))
+        self.assertEqual(snack_inventory(self.folder)["total"], 262)
 
     def test_one_harvest_uses_full_cycle_and_verified_feeds_including_failed_runs(self):
         self.harvest(3*DAY, "first", 69)

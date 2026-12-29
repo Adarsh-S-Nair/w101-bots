@@ -359,6 +359,13 @@ def parse_event(line):
     if presses:
         where = "Starting point" if presses[1] == "0" else f"Perimeter stop {presses[1]}"
         return event("info", "garden.elder_stop", f"{where} · {presses[2]} X presses")
+    if line == "Checking mega snack inventory":
+        return event("info", "garden.snacks", "Checking mega snacks")
+    stock = re.fullmatch(r"Verified mega snacks total=(\d{1,4})", line)
+    if stock:
+        return event("success", "garden.snacks_verified", f"Mega snacks · {stock[1]} in stock")
+    if line == "Mega snack inventory unchanged":
+        return event("warning", "garden.snacks_pending", "Waiting for a fresh snack count")
     completed = re.fullmatch(r"Elder harvest completed presses=(\d{1,2})", line)
     if completed:
         return event("info", "garden.harvested", f"Elder harvest · {completed[1]} X presses",

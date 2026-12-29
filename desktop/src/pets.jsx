@@ -19,6 +19,7 @@ import { FamilyTree } from './family'
 import { HatchClock, useHatchWait } from './hatch'
 import { trainingAllowance } from './energy'
 import { GuideSheet, Talent } from './guide'
+import { SnackInventory } from './snack-balance'
 
 function Dots({ pet }) {
   return (
@@ -671,6 +672,7 @@ export function Pets({ data, photos }) {
   return (
     <>
       <Section name="Pets" back={p.tab === 'Collection' && selected ? () => send('back') : null}>
+        {p.tab === 'Guide' && <SnackInventory stock={p.snacks} />}
         {p.tab === 'Goal' && <small>{data.status[0]}</small>}
         {p.tab === 'Collection' && !p.scan && (
           <label

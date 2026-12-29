@@ -24,7 +24,7 @@ import { HomeBanner, Wallet } from '../home'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
 import { elderEstimated, GardenArt } from '../garden-art'
-import { SnackBalance, SnackSummary } from '../snack-balance'
+import { SnackBalance, SnackInventory, SnackSummary } from '../snack-balance'
 import { HatchClock, useHatchWait } from '../hatch'
 import { Entry, Journal } from '../timeline'
 import { ActionSheet, DetailPage } from './gestures'
@@ -703,22 +703,7 @@ function Pets({ d, ask, locked }) {
           Find Partner <ChevronRight size={15} />
         </button>
       )}
-      {p.snacks && (
-        <details>
-          <summary>Mega snacks</summary>
-          <Sheet>
-            {Object.entries(p.snacks.counts).map(([s, c]) => (
-              <Row key={s} label={s}>
-                {c}
-              </Row>
-            ))}
-            <p>
-              {p.snacks.verified ? 'After verified feed' : 'Last tray before feeding'} ·{' '}
-              {day(p.snacks.when)} {clock(p.snacks.when)}
-            </p>
-          </Sheet>
-        </details>
-      )}
+      <SnackInventory stock={p.snacks} mobile />
       <h2>
         Collection · {p.collection.length}
         {!!p.eggs?.length && ` + ${p.eggs.length} egg${p.eggs.length === 1 ? '' : 's'}`}

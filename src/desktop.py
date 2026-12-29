@@ -13,7 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src.launcher import OPTIONS, ROOT
 from src.activity_timeline import load_timeline, preview_path
-from src.snack_balance import snack_balance
+from src.snack_balance import snack_balance, snack_inventory
 from src.energy import TrainingBudget, garden_action
 from src.play_all import pet_step, plan as play_plan, start_pet_step, training_runs
 from src.launcher_pets import STAT_ICONS
@@ -131,6 +131,7 @@ def pets_state(w):
                         slots=entry.fit.slots if pet.pool and entry.fit else [])
         state["collection"].append(item)
     if p.page in ("Guide", "Collection"):
+        state["snacks"] = snack_inventory(lib.path.parent) if lib.path else None
         state["talentInfo"] = {
             name: dict(effect=RULES[name].effect if name in RULES else None,
                        rarity=ORDER[name][2] if name in ORDER else None)
