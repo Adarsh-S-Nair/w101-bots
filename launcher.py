@@ -9,7 +9,7 @@ import time
 
 from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QLockFile, QProcess, QSize, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QIcon, QShortcut
-from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout,
                                QLabel, QVBoxLayout, QWidget)
 
 from src.account_settings import AccountSettings
@@ -131,11 +131,12 @@ class Launcher(QWidget):
         self.slide.setEndValue(self.sidebar.WIDTH)
         self.slide.setEasingCurve(QEasingCurve.InOutCubic)
         self.slide.valueChanged.connect(self.reveal_sidebar)
-        layout = QVBoxLayout(self.shell)
+        layout = QGridLayout(self.shell)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.setRowStretch(1, 1)
         self.bar = TitleBar(self)
-        layout.addWidget(self.bar)
+        layout.addWidget(self.bar, 0, 0)
         self.account = AccountSettings(self.settings["theme"], self.change_theme, self.schedule.folder)
         self.play_all = PlayAll(self)
         self.companion = Companion(self, self.schedule.folder.parent) if self.schedule.folder else None
@@ -143,9 +144,9 @@ class Launcher(QWidget):
         self.escape = QShortcut("Escape", self, activated=self.escape_panel)
         self.escape.setEnabled(False)
         self.account.hide()
-        layout.addWidget(self.account)
+        layout.addWidget(self.account, 1, 0)
         self.home = QWidget(objectName="nativePage")
-        layout.addWidget(self.home)
+        layout.addWidget(self.home, 1, 0)
         content = QVBoxLayout(self.home)
         content.setContentsMargins(24, 17, 24, 20)
         content.setSpacing(0)
@@ -977,7 +978,9 @@ class Launcher(QWidget):
         from src.desktop import Desktop
         self.desktop = Desktop(self)
         self.escape.setEnabled(False)
-        self.shell.layout().addWidget(self.desktop)
+        # Continue the page background under the transparent native title bar.
+        self.shell.layout().addWidget(self.desktop, 0, 0, 2, 1)
+        self.desktop.stackUnder(self.bar)
         self.bar.menu.hide()
         self.pets.library.busy.connect(self.desktop.bridge.publish)
         self.fit_window()

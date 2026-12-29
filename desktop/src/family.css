@@ -14,7 +14,7 @@
   min-height: 100%;
 }
 .lineage {
-  --size: clamp(44px, 9.5vh, 51px);
+  --size: clamp(44px, var(--page-height, 100vh) * 0.095, 51px);
   display: grid;
   justify-items: center;
   padding: 5px 0;

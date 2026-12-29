@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QApplication, QFrame
 from src.launcher import ROOT
 
 DARK = dict(
+    paperCenter="#1b1613", paperEdge="#2e2118", brand="#f2cd84",
     glow="#111111",
     warningField="#30281f",
     shadow="#99000000", seam="rgba(0, 0, 0, 185)", falloff="rgba(0, 0, 0, 61)",
@@ -19,6 +20,7 @@ DARK = dict(
     success="#71d6a3", active="#71b5ff", warning="#ffc47d", error="#ff9898", info="#f2cd84",
 )
 LIGHT = dict(
+    paperCenter="#fff5dc", paperEdge="#edcf99", brand="#834708",
     glow="#f5e2be",
     warningField="#fff3df",
     shadow="#40000000", seam="rgba(0, 0, 0, 48)", falloff="rgba(0, 0, 0, 15)",

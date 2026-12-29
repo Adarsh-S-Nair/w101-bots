@@ -455,6 +455,7 @@
 .vista .energyDial {
   line-height: 1.2;
   position: relative;
+  min-width: min-content;
 }
 .vista .dialHint {
   gap: 2px;
@@ -660,9 +661,38 @@
 .routeLine svg {
   color: var(--accent);
 }
-.homeLaunch.startGame {
-  --launch-fill: linear-gradient(#526cca, #354498 56%, #222456);
-  text-shadow: 0 1px 1px #100d42;
+.startGame {
+  width: 182px;
+  margin-inline: auto;
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 24px;
+  background: radial-gradient(ellipse, #efaf4238, transparent 70%);
+  transition:
+    transform 0.22s var(--spring),
+    filter 0.22s;
+}
+.vista .startGame {
+  margin: 0;
+}
+.startGame img {
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 3;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 2px #17092366);
+}
+.startGame:focus-visible {
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .startGame:enabled:hover {
+    filter: brightness(1.09) drop-shadow(0 0 5px #ffbd454d);
+    transform: translateY(-2px) scale(1.03);
+  }
+}
+.startGame:enabled:active {
+  transform: scale(0.96);
 }
 .homeLaunch {
   min-width: 140px;
@@ -678,7 +708,7 @@
   border: 2px solid transparent;
   border-radius: 23px;
   background:
-    var(--launch-fill, linear-gradient(#be364a, #96152e 56%, #660b22)) padding-box,
+    linear-gradient(#be364a, #96152e 56%, #660b22) padding-box,
     linear-gradient(165deg, #fff5a6, #ffca57 30%, #a55b14 54%, #ffe481 80%, #bc7c2f) border-box;
   box-shadow:
     inset 0 0 0 1px #510d1b,

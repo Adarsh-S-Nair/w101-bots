@@ -66,6 +66,8 @@ body {
 }
 .app {
   height: 100vh;
+  padding-top: var(--title-height, 0px);
+  --page-height: calc(100vh - var(--title-height, 0px));
   display: flex;
   color: var(--ink);
   background: var(--base);
@@ -74,14 +76,14 @@ body {
     color 0.22s;
 }
 .app.light {
-  background:
-    linear-gradient(var(--base), transparent 44px),
-    radial-gradient(ellipse at 48% 37%, #fff9ed80, transparent 75%),
-    var(--paper), var(--base);
+  background: radial-gradient(ellipse at 48% 37%, #fff9ed80, transparent 75%), var(--paper), var(--base);
 }
 .app.dark {
   --flecks: #f9c472;
-  background: url('../../assets/launcher-chart.svg') center / cover, var(--paper), var(--base);
+  background:
+    url('../../assets/launcher-chart.svg') center / cover,
+    var(--paper),
+    var(--base);
 }
 .app::before {
   content: '';
@@ -444,7 +446,7 @@ small {
 .overview {
   flex: 1;
   display: grid;
-  grid-template-rows: repeat(4, clamp(57px, 12vh, 64px));
+  grid-template-rows: repeat(4, clamp(57px, var(--page-height) * 0.12, 64px));
   padding-bottom: 4px;
 }
 .homeFooter {

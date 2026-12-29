@@ -1,7 +1,14 @@
 QWidget { font: 500 13px "$bodyFont"; color: $text; background: transparent; }
 #shadowSurface { background: $surface; border: none; border-radius: 14px; }
-#shell { background: $surface; border: ${rim}px solid transparent; border-radius: 14px; }
-#nativePage { border-image: $chart; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
+#shell {
+  background: qradialgradient(cx:.48, cy:.37, radius:.78, fx:.48, fy:.37,
+                              stop:0 $paperCenter, stop:1 $paperEdge);
+  border: ${rim}px solid transparent;
+  border-radius: 14px;
+  border-image: $chart;
+}
+#bar #wordmark { font: 400 15px "$headingFont"; color: $brand; }
+#nativePage { border-bottom-left-radius: 12px; border-bottom-right-radius: 12px; }
 #nativePage QLineEdit { border-radius: 7px; }
 #sidebar { background: $log; border-top-left-radius: 12px; border-bottom-left-radius: 12px; }
 #sidebarOverlay { background: $menu; border-top-right-radius: 12px; border-bottom-left-radius: 12px; }

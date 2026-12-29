@@ -20,7 +20,7 @@ import {
 import { XPBar, xpForecast } from '../xp-bar'
 import { Sigil } from './art'
 import { GardenBudget, MoonTrail, Growth, QuizGems, TriviaStreak } from '../overview'
-import { HomeBanner, Wallet } from '../home'
+import { HomeBanner, StartGame, Wallet } from '../home'
 import { Countdown } from '../ui'
 import { Emblem } from '../emblems'
 import { Medallion } from '../currency'
@@ -978,9 +978,7 @@ function Game({ d, ask, locked }) {
         </p>
       </Sheet>
       {['closed', 'launcher'].includes(d.game) && (
-        <Run disabled={locked} onClick={() => startGame(ask)}>
-          Start W101
-        </Run>
+        <StartGame disabled={locked} onClick={() => startGame(ask)} />
       )}
       {d.canExit && (
         <Run

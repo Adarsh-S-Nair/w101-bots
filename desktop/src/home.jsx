@@ -3,12 +3,27 @@ import { Play, ChevronDown, ChevronRight, Clock3 } from 'lucide-react'
 import { agenda, agendaTime } from './agenda'
 import { EnergyDial } from './energy'
 import { Balances } from './currency'
+import gameEmblem from './start-w101.webp'
 
 export function Wallet({ saved }) {
   return (
     <div className="wallet">
       <Balances saved={saved} />
     </div>
+  )
+}
+
+export function StartGame({ onClick, disabled }) {
+  return (
+    <button
+      className="startGame"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label="Start W101"
+      aria-description="Sign in and stop at character selection"
+    >
+      <img src={gameEmblem} alt="" draggable={false} />
+    </button>
   )
 }
 
@@ -48,16 +63,7 @@ export function HomeBanner({
     <>
       <div className="vista">
         <EnergyDial e={energy} open={open} />
-        {canStart && (
-          <button
-            className="homeLaunch startGame"
-            onClick={startGame}
-            aria-description="Sign in and stop at character selection"
-          >
-            <Play size={14} fill="currentColor" aria-hidden="true" />
-            Start W101
-          </button>
-        )}
+        {canStart && <StartGame onClick={startGame} />}
       </div>
       <div className="playQueue">
         <div className="queueText">

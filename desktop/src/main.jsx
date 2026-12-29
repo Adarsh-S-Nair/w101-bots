@@ -61,7 +61,8 @@ function Tooltip() {
         const box = el.getBoundingClientRect()
         const x = box.left + (box.width - tip.offsetWidth) / 2
         const above = box.top - tip.offsetHeight - 8
-        const y = above >= 8 ? above : box.bottom + 8
+        const top = document.querySelector('nav').getBoundingClientRect().top
+        const y = above >= top + 8 ? above : box.bottom + 8
         tip.style.left = Math.max(8, Math.min(x, innerWidth - tip.offsetWidth - 8)) + 'px'
         tip.style.top = Math.max(8, Math.min(y, innerHeight - tip.offsetHeight - 8)) + 'px'
       }, 280)

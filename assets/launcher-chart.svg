@@ -10,7 +10,7 @@
       <stop offset="1" stop-color="#ac4c31" stop-opacity="0" />
     </radialGradient>
     <linearGradient id="shade" x2="0" y2=".14">
-      <stop stop-color="#111111" />
+      <stop stop-color="#111111" stop-opacity=".12" />
       <stop offset="1" stop-color="#111111" stop-opacity="0" />
     </linearGradient>
     <g id="astrolabe" fill="none" stroke="#ffcf78" stroke-width=".8">

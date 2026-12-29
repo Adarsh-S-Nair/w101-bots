@@ -740,9 +740,11 @@ class WindowTests(unittest.TestCase):
             rim = sample(-1)
             self.assertEqual(rim.alpha(), 255)
             self.assertGreater(rim.red(), rim.blue() + 50)
-            # The title bar is solid. The lower edge includes the star chart.
+            # The warm paper extends through the title bar to the gold rim.
             header = image.pixelColor(round(shell.center().x() * scale), round((shell.top() + 4) * scale))
-            self.assertEqual(header.name(), w.colors["surface"])
+            self.assertEqual(header.alpha(), 255)
+            self.assertGreater(header.red(), header.blue())
+            self.assertNotEqual(header.name(), w.colors["surface"])
             self.assertEqual(sample(-4).alpha(), 255)
             self.assertGreater(sample(2).alpha(), sample(9).alpha())
             self.assertLess(sample(2).alpha(), 255)

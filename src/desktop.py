@@ -26,7 +26,7 @@ from src.trivia_history import DAILY_LIMIT
 from src.trivia_stats import daily_streak, load_attempts
 
 
-def document():
+def document(title_height=0):
     folder = ROOT / "desktop" / "dist"
     js = (folder / "main.js").read_text(encoding="utf-8")
     css = (folder / "main.css").read_text(encoding="utf-8")
@@ -38,7 +38,7 @@ def document():
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:;
     style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; base-uri 'none'; form-action 'none'">
-    <style>{css}</style></head><body><div id="root"></div>
+    <style>:root {{--title-height: {title_height}px}}{css}</style></head><body><div id="root"></div>
     <script nonce="{nonce}">{client}</script><script nonce="{nonce}">{js}</script></body></html>"""
 
 
@@ -525,7 +525,7 @@ class Bridge(QObject):
 class Desktop(QWebEngineView):
     """Embedded local document. Native dialogs, game monitors and F8 stay in Qt."""
     def __init__(self, window):
-        html = document()
+        html = document(window.bar.height())
         super().__init__(window.shell)
         self.setContextMenuPolicy(Qt.NoContextMenu)
         self.setAcceptDrops(False)
@@ -548,9 +548,9 @@ class Desktop(QWebEngineView):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # The web surface meets the bottom two corners of the native shell.
+        # The web surface fills all four corners inside the native gold rim.
         mask = QPainterPath()
-        mask.addRoundedRect(0, -12, self.width(), self.height()+12, 12, 12)
+        mask.addRoundedRect(0, 0, self.width(), self.height(), 12, 12)
         self.setMask(QRegion(mask.toFillPolygon().toPolygon()))
 
     def poll(self):

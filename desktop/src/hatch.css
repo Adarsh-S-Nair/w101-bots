@@ -22,7 +22,7 @@
   margin: 0 auto;
 }
 .full .hatchFace {
-  width: clamp(144px, 27vh, 174px);
+  width: clamp(144px, var(--page-height, 100vh) * 0.27, 174px);
   container-type: inline-size;
 }
 .hatchTime {

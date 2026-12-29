@@ -52,6 +52,22 @@ class DesktopTests(unittest.TestCase):
     def command(self, name, value=None):
         self.bridge.command(name, json.dumps(value))
 
+    def test_page_extends_under_clickable_title_bar(self):
+        from PySide6.QtWidgets import QWidget
+        w = self.window
+        self.command("select", "Home")
+        view = QWidget(w.shell)
+        view.sync = Mock(return_value=True)
+        view.bridge = Mock()
+        with patch("src.desktop.Desktop", return_value=view):
+            w.enable_desktop()
+        w.shell.layout().activate()
+        w.bar.layout().activate()
+        self.assertEqual(view.geometry(), w.shell.contentsRect())
+        settings = w.bar.settings
+        point = settings.mapTo(w.shell, settings.rect().center())
+        self.assertIs(w.shell.childAt(point), settings)
+
     def test_start_game_is_separate_from_play_all_and_leaves_focus_on_game(self):
         from src.utils.game_session import GameSession
         w = self.window
@@ -99,8 +115,6 @@ class DesktopTests(unittest.TestCase):
         w.energy.gear = Gear(regular=261)
         w.energy.state = Energy().observe(57, now)
         alert = PlantReading(now, stage="Young", needs=("Music",), pests="Present")
-        healthy = PlantReading(now + 1, stage="Young", progress=1, needs=("None currently",),
-                               pests="None currently")
         client = GameSession("client", 42)
         initial = GameSession("closed") if owned else client
         with patch("src.play_all.remembered_client", side_effect=[client, None] if recovered else [None]), \
@@ -122,10 +136,13 @@ class DesktopTests(unittest.TestCase):
             w.monitor.stop()
             w.process = None
             w.garden_exit_session = client if owned else None
-            scans.return_value = [healthy]
+            # Date the new reading from the actual run start, even across a second boundary.
+            now = int(w.schedule.wall_start)
+            scans.return_value = [PlantReading(now + 1, stage="Young", progress=1,
+                                               needs=("None currently",), pests="None currently")]
             game.return_value = client
             w.finish("Completed")
-            self.assertEqual(w.play_all.stage, "energy")
+            self.assertEqual(w.play_all.stage, "energy", w.play_all.message)
             save.assert_not_called()
             w.energy.receive((42, 6), now + 1)
             w.play_all.poll()

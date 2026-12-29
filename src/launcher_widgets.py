@@ -228,7 +228,7 @@ class TitleBar(QWidget):
         self.mark = QLabel()
         layout.addWidget(self.mark)
         layout.addSpacing(8)
-        layout.addWidget(QLabel("<b>W101</b>"))
+        layout.addWidget(QLabel("W101", objectName="wordmark"))
         layout.addSpacing(4)
         layout.addWidget(QLabel("Launcher", objectName="muted"))
         layout.addStretch()
@@ -246,7 +246,7 @@ class TitleBar(QWidget):
 
     def recolor(self, colors):
         self.menu.setIcon(QIcon(pixmap("menu", colors["text"])))
-        self.mark.setPixmap(pixmap("brand", colors["text"], 19))
+        self.mark.setPixmap(pixmap("brand", colors["brand"], 19))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
