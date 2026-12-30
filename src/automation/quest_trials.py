@@ -55,7 +55,7 @@ def run_trials(game, runs):
         heading = read.heading(frame)
         if distance is None or heading is None:
             raise RuntimeError("Quest navigation test interrupted")
-        # Reserve 20 helper units and budget at most 1.4 seconds per leg.
+        # Reserve 20 helper units and budget at most 1.25 seconds per leg.
         # A test can end early. It can never hand off to another objective.
         if distance <= 23:
             logger.info("Navigation stand-off distance=%s", distance)
@@ -65,10 +65,11 @@ def run_trials(game, runs):
         route.crossing.reset()
         route.trace.clear()
         start = trial.clock()
-        limit = start + min(1.4, (distance-20)/16)
         try:
             turn = route.steer(frame, start, heading)
-            while route.observing and trial.clock()-start < 2.2:
+            # Wait at rest through transient occlusion or a crossing
+            # observation. Never carry a movement decision over a gap.
+            while turn is None and not route.pivot and trial.clock()-start < 2.2:
                 trial.wait(.12)
                 frame = trial.frame()
                 heading = read.heading(frame)
@@ -88,6 +89,8 @@ def run_trials(game, runs):
             if crossing:
                 limit = min(route.crossing.started+1.25, trial.clock()+(distance-20)/16)
                 logger.info("Quest clear crossing")
+            else:
+                limit = trial.clock() + min(1.15, (distance-20)/16)
             quest._walk(trial, caption, distance, limit, route=route)
             trial.wait(.10)
             final = trial.frame()

@@ -10,6 +10,7 @@ from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
+from src.navigation.ground import GroundRoute, load_model
 from src.quest_combat import ATTACKS
 from src.utils import combat_reader as combat
 from src.utils import pve_reader, quest_reader as read
@@ -221,7 +222,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
-            if not leaving_prompt and (best is None or best > 6 or blocked):
+            if (route.edge_only or not leaving_prompt) and (best is None or best > 6 or blocked):
                 if hunting and best is not None and best <= 13:
                     break
                 # Check the actual corridor on every frame, even while
@@ -556,8 +557,52 @@ def _toward_curb(game, frame, curb, deadline):
     return high > 780
 
 
+def _depth_exit(game, frame, model):
+    """Scan in place before taking a single verified exit from a duel."""
+    route = GroundRoute(model)
+    direction = "a" if (read.heading(frame) or 0) < 0 else "d"
+    deadline = game.clock() + 6
+    moved = False
+    while game.clock() < deadline and _can_exit(frame):
+        now = game.clock()
+        scene = model(frame)
+        if scene.at_side:
+            logger.info("Quest reached map edge")
+            return moved
+        # During retreat the current camera bearing is the candidate
+        # exit direction. The quest arrow cannot authorize a crossing.
+        route.steer(frame, now, 0, scene=scene)
+        if route.crossing.started is not None:
+            if game.clock() >= min(deadline, now+.6):
+                break
+            logger.info("Quest leaving battle area")
+            with game.pressed("w"):
+                while game.clock() < min(deadline, now+1.25):
+                    game.wait(.05)
+                    frame = game.frame()
+                    if not _can_exit(frame):
+                        return True
+                    scene = model(frame)
+                    if scene.at_side:
+                        return True
+                    if route.steer(frame, game.clock(), 0, scene=scene) is None:
+                        break
+            break
+        if not route.observing:
+            game.hold(direction, .28)
+            moved = True
+        game.wait(.10)
+        frame = game.frame()
+    if _can_exit(frame):
+        raise RuntimeError("Quest battle exit unverified")
+    return moved
+
+
 def _return_to_side(game, frame):
     """Finish the retreat before quest OCR, book work or another pursuit."""
+    model = getattr(game, "ground_model", None)
+    if model:
+        return _depth_exit(game, frame, model)
     deadline = game.clock() + 5
     turns = 0
     moved = crossed = False
@@ -738,7 +783,8 @@ def _follow_objective(game, caption, objective):
     target = None
     steps = 0
     pursuit_left = 12.0
-    route = Route()
+    model = getattr(game, "ground_model", None)
+    route = GroundRoute(model) if model else Route()
     scans = 0
     hunt_scans = 0
     waiting_since = None
@@ -838,7 +884,7 @@ def _follow_objective(game, caption, objective):
         # loss of the edge is a reason to look again, not to run down
         # the middle while waiting on OCR.
         unsafe = False
-        if not prompt and (distance is None or distance > 6 or blocked):
+        if (model or not prompt) and (distance is None or distance > 6 or blocked):
             unsafe = route.steer(frame, game.clock(), angle,
                                  hunt_distance=distance if tracker else None) is None
             if blocked:
@@ -849,10 +895,21 @@ def _follow_objective(game, caption, objective):
             if waiting_since is None:
                 waiting_since = game.clock()
                 logger.info("Quest route distance=%s samples=%s", distance, list(route.trace))
-                logger.info("Quest waiting for patrol")
+                logger.info("Quest checking ground" if model else "Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
-                raise RuntimeError("Quest patrol blocked")
-            # A resumed trip can start facing a sidewalk head-on.
+                raise RuntimeError("Quest route unverified" if model else "Quest patrol blocked")
+            if model:
+                # Occlusion and busy crossings never fall through to
+                # the colour-based recovery or an arrow-only advance.
+                if route.pivot and not pivoted:
+                    pivoted = True
+                    game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
+                    route.samples.clear()
+                elif not pivoted and not route.observing and abs(angle) > route.heading_limit:
+                    pivoted = True
+                    game.hold("d" if angle > 0 else "a", min(.55, .85*abs(angle)/150))
+                game.wait(.14)
+                continue
             if (not tracker and not tried_curb and not route.strip and distance
                     and distance > 25 and read.crossing(frame) and _can_exit(frame)):
                 tried_curb = True
@@ -886,7 +943,7 @@ def _follow_objective(game, caption, objective):
             continue
         pivoted = False
         if blocked and not bypassing:
-            logger.info("Quest passing patrol on sidewalk")
+            logger.info("Quest passing patrol on sidewalk" if not model else "Quest following map edge")
         waiting_since = None
         bypassing = bool(blocked)
         if distance is not None and distance <= 3:
@@ -897,7 +954,17 @@ def _follow_objective(game, caption, objective):
             game.wait(.15)
             continue
         near = 0
-        if abs(angle) > (10 if distance is None or distance <= 6 else MOVING_TURN_LIMIT):
+        on_boundary = model and distance is not None and distance > 6 and route.strip
+        if on_boundary and route.pivot:
+            turns += 1
+            if turns > 4:
+                raise RuntimeError("Quest stalled")
+            game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
+            route.samples.clear()
+            game.wait(.15)
+            continue
+        turn_limit = route.heading_limit if on_boundary else MOVING_TURN_LIMIT
+        if abs(angle) > (10 if distance is None or distance <= 6 else turn_limit):
             turns += 1
             if turns > 6:
                 raise RuntimeError("Quest stalled")
@@ -915,8 +982,19 @@ def _follow_objective(game, caption, objective):
                 if last_distance is not None and distance < last_distance:
                     deadline = game.clock() + 120
                 last_distance = distance
-            target = _walk(game, caption, distance, deadline, leaving_prompt=prompt, tracker=tracker,
+            crossing = model and route.crossing.started is not None
+            limit = deadline
+            if crossing:
+                logger.info("Quest clear crossing")
+                limit = min(limit, route.crossing.started+1.25)
+            target = _walk(game, caption, distance, limit, leaving_prompt=prompt, tracker=tracker,
                            route=route)
+            if model:
+                route.crossing.reset()
+                if crossing and target is None:
+                    check = game.frame()
+                    if _can_exit(check) and not model(check).at_side:
+                        raise RuntimeError("Quest route unverified")
             if target is not None:
                 last_distance = None
                 stalled = 0
@@ -939,6 +1017,7 @@ def start_questing(game, *, steps=None):
         frame = game.frame()
     if not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame):
         raise RuntimeError("Quest world unavailable")
+    game.ground_model = load_model()
     choose_realm(game, _world)
     follow_quest(game, steps=steps)
 

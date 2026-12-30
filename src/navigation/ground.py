@@ -209,7 +209,8 @@ class GroundRoute(Route):
         self.pivot = 0
         angle = None
         local = [edge for edge in scene.edges if edge.underfoot]
-        if self.crossing.started is not None and (patrols or combat.any_rank(frame)):
+        occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
+        if self.crossing.started is not None and occupied:
             self.crossing.reset()
         elif (scene.tight_side and not patrols and not combat.any_rank(frame)
                 and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
@@ -238,7 +239,8 @@ class GroundRoute(Route):
             patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)
             view = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
             view[23:, 145:175] = 0
-            if self.crossing.check(scene, heading, combat.any_rank(frame), now, view):
+            if self.crossing.check(scene, heading, self.crossing.started is None and combat.any_rank(frame),
+                                   now, view):
                 self.bypass = True
                 angle = 0
             else:

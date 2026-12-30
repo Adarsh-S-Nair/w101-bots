@@ -8,7 +8,7 @@ of recovery options or cannot confirm arrival. It never presses X.
 
 ## Movement trials
 
-The launcher command `navigate` uses [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
 on the local CPU. See the root README for installation. The installer
 pins the ONNX revision and verifies the weights in the local app cache.
 No gameplay images are sent to the model provider.
@@ -29,7 +29,13 @@ This estimates visible geometry only. Flat open maps, steep slopes,
 occluded enemies and off-camera patrols remain limitations. A boundary
 can be scenery inside the map. It does not prove collision or aggro range.
 
-## Quest Helper travel
+The same steering checks run before and during ordinary travel. A large
+correction is done at rest before another observation. After combat the
+camera can scan for an exit. Movement requires the crossing checks and
+stops when the boundary is reached or confidence is lost. Approaching
+a confirmed quest target remains separate from travel.
+
+## Quest Helper travel without installed model
 
 Questing uses `quest_route.Route` while walking to a moving objective.
 It tracks which side the outer wall or grass is on, independently of the

@@ -176,6 +176,49 @@ class TravelTests(unittest.TestCase):
         self.assertFalse(game.keys)
 
 
+class VisionTravelTests(unittest.TestCase):
+    def test_normal_quest_uses_boundary_instead_of_turning_into_road(self):
+        from src.navigation.ground import GroundRoute, Scene
+        game = FakeGame()
+        game.ground_model = lambda _: Scene((Edge(-1, 0, True, False, True, 0),), True)
+        with patch.object(quest.read, "distance", side_effect=[130, 3, 3]), \
+                patch.object(quest.read, "heading", return_value=79), \
+                patch.object(quest.read, "road_edges", side_effect=AssertionError), \
+                patch.object(quest, "_walk", return_value=None) as walk:
+            self.assertEqual(quest._follow_objective(game, quest.read.caption(game.frame()),
+                                                     "talktoceren"), "arrived")
+        self.assertIsInstance(walk.call_args.kwargs["route"], GroundRoute)
+        self.assertFalse(game.keys)
+
+    def test_duel_exit_checks_geometry_before_any_movement(self):
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        game.ground_model = lambda _: Scene((Edge(-1, 0, True, False, True, 0),), True)
+        with patch.object(quest.read, "travel_edge", side_effect=AssertionError):
+            self.assertFalse(quest._return_to_side(game, game.frame()))
+        self.assertFalse(game.keys)
+
+    def test_exit_never_crosses_toward_visible_rank(self):
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        game.ground_model = lambda _: Scene((), True, True)
+        with patch.object(combat, "any_rank", return_value=True), \
+                self.assertRaisesRegex(RuntimeError, "exit unverified"):
+            quest._return_to_side(game, game.frame())
+        self.assertNotIn("w", game.keys)
+
+    def test_exit_checks_landing_and_releases_forward(self):
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        game.ground_model = lambda _: (Scene((), True, True) if not game.forward else
+                                       Scene((Edge(-1, 0, True, False, True, 0),), True))
+        with patch.object(combat, "any_rank", return_value=False):
+            self.assertTrue(quest._return_to_side(game, game.frame()))
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        self.assertGreaterEqual(game.clock(), 1.1)
+
+
 class TrialTests(unittest.TestCase):
     def setUp(self):
         from src.navigation.ground import Scene
@@ -232,6 +275,18 @@ class TrialTests(unittest.TestCase):
             view = frame[:, ::sign]
             self.assertLess(quest.read.inside_curb(view)*sign, 0)
             self.assertIsNone(quest.read.crossing(view))
+
+    def test_recheck_occlusion_before_pre_turn_and_do_not_walk(self):
+        from src.automation.quest_trials import run_trials
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        scenes = iter([Scene(), Scene((Edge(-1, 25, True, False, True, -283),), True)])
+        with patch("src.automation.quest_trials.load_model", return_value=lambda _: next(scenes)), \
+                patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "distance", return_value=136), \
+                patch.object(quest.read, "heading", return_value=83):
+            run_trials(game, 1)
+        self.assertEqual(game.keys, ["a"])
 
     def test_multiple_bounded_trials_release_forward(self):
         from src.automation.quest_trials import run_trials

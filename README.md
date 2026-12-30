@@ -1328,12 +1328,14 @@ its changes on the next objective. **F8** stops input immediately. After an inte
 restart Questing on the same wizard to resume or restore from the saved toggle record.
 If the layout or wizard changed, check the item row before continuing.
 
-Questing steers toward visible sidewalks using grass, pale paving and gold curbs.
-During a hunt it can steer around a different ranked mob or wait for it to pass
-when no clear edge is visible. It follows the quest arrow between sightings and
-can leave the edge for a verified target before reaching the marker. It tracks
-the lettering between full name reads. This is visual guidance only. Occlusion
-and moving patrols can still cause an unwanted battle.
+With the optional depth model installed, Questing follows visible ground
+boundaries and checks for a clear route back to the side after combat.
+It can turn in place to reacquire the boundary. Open crossings require
+multiple clear views. If an edge or crossing cannot be verified, movement
+stops. This is experimental. A bank can be an obstacle within the map,
+and moving or hidden enemies can still pull the wizard into a duel.
+Without the model, normal Questing retains the older paving and colour
+reader. The movement-only trials below always require the model.
 
 In combat it requires a single matching enemy. It reads the hand and pips again
 each round and confirms the
@@ -1417,7 +1419,7 @@ runtime and the checksum-verified model once before using this command.
 
 Trials follow a nearby ground boundary inferred from depth. A short crossing
 requires a visible far boundary, a clear approach, no detected ranks and
-a stable view over multiple frames. Each trial lasts up to 1.4 seconds
+a stable view over multiple frames. Each trial allows up to 1.25 seconds
 of travel and logs bearings, observed edges, patrols, movement and distance.
 The test stops short of the marker or on a scene change. It does not talk,
 turn in quests, switch realms or play a battle. A moving enemy can still pull
