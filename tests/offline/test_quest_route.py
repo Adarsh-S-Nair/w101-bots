@@ -177,6 +177,21 @@ class TravelTests(unittest.TestCase):
 
 
 class VisionTravelTests(unittest.TestCase):
+    def test_turn_while_holding_forward_then_brake_for_patrol(self):
+        from src.navigation.ground import GroundRoute, Scene
+        from src.navigation.surface import Strip
+        game = FakeGame()
+        scene = Scene(clearance=True, strip=Strip(-1, -75, -280, 26))
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", side_effect=[(), [(0, 45, 800)]]):
+            self.assertLess(route.steer(None, 0, -20), -10)
+            self.assertFalse(route.pivot)
+            quest._walk(game, quest.read.caption(game.frame()), 92, 3, route=route)
+        self.assertEqual(game.keys, ["w", "a"])
+        self.assertTrue(game.steering)
+        self.assertFalse(game.forward)
+        self.assertLess(game.clock(), .4)
+
     def test_normal_quest_uses_boundary_instead_of_turning_into_road(self):
         from src.navigation.ground import GroundRoute, Scene
         game = FakeGame()

@@ -178,6 +178,13 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     pending = None
     # Key-up must precede waiting for a slow OCR process on every exit path.
     with ThreadPoolExecutor(max_workers=2 if hunting else 1) as pool, game.pressed("w"):
+        # Begin the turn together with forward motion instead of
+        # spending the first inference interval going straight.
+        bend = getattr(route, "bend", 0)
+        if abs(bend) > 5 and end-start > .30 and distance and distance > 6:
+            game.hold("d" if bend > 0 else "a", .8*abs(bend)/150)
+            route.samples.clear()
+            last_steer = game.clock()
         while game.clock() < end:
             game.wait(min(.04, max(0, end-game.clock())))
             if game.clock() >= end:
@@ -241,7 +248,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 if blocked and not route.bypass:
                     break
             if abs(angle) > (5 if route.strip else 8) and now-last_steer >= .25 and end-now > .15:
-                gain = .60 if route.strip else .75
+                gain = .80 if getattr(route, "bend", 0) else .60 if route.strip else .75
                 game.hold("d" if angle > 0 else "a", min(.15, gain*abs(angle)/150))
                 route.samples.clear()
                 last_steer = game.clock()

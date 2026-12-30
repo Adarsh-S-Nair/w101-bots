@@ -260,8 +260,14 @@ class GroundRoute(Route):
         self.scanned = True
         self.open_views = 0
         self.samples.clear()
-        self.side = 0
         self.crossing.reset()
+        # A full quarter turn from a bend can point straight out into
+        # traffic. Inspect the objective first, preserving the bank we
+        # followed. Only a fresh search lacks a known side.
+        if self.side:
+            return max(-44, min(44, heading*1.25)) if abs(heading) >= 12 else self.side*25
+        if 20 <= abs(heading) <= 60:
+            return heading*1.30
         return 90 if heading >= 0 else -90
 
     def steer(self, frame, now, heading, *, hunt_distance=None, scene=None):
@@ -271,6 +277,7 @@ class GroundRoute(Route):
         self.observing = self.strip = self.bypass = False
         self.pivot = 0
         angle = None
+        self.bend = 0
         local = [edge for edge in scene.edges if edge.underfoot]
         occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
         prior_aim = self.blocked_aim
@@ -289,14 +296,20 @@ class GroundRoute(Route):
             # across the road. The distance budget bounds the detour.
             self.detour = True
             self.side, self.last_seen = path.side, now
-            aim = path.aim + (.55*path.offset if path.inside else 0)
+            aim = path.aim + (.55 if path.inside else .35)*path.offset
             correction = max(-35, min(35, aim/16))
-            if abs(correction) > 10:
+            # Steer through an observed bend only on the full clear
+            # corridor. A partial flank or large turn still needs a look.
+            rolling = (scene.clearance and path.support >= 16 and abs(path.offset) <= 300
+                       and abs(correction) <= 24 and abs(heading) <= self.heading_limit)
+            if abs(correction) > 10 and not rolling:
                 self.pivot = correction
             elif abs(path.offset) <= 350 and abs(heading) <= self.heading_limit:
                 edge = Edge(path.side, path.offset, True, False, True, path.aim)
                 if self.choose([edge], patrols, now, heading) is not None:
                     angle = correction
+                    if rolling:
+                        self.bend = angle
         elif (scene.tight_side and not patrols and not combat.any_rank(frame)
                 and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
             self.crossing.reset()
@@ -344,7 +357,7 @@ class GroundRoute(Route):
             self.open_views = 0
         if angle is not None and self.strip:
             self.scanned = False
-        if angle is not None and self.strip and abs(angle) > 10:
+        if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],

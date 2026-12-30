@@ -141,6 +141,22 @@ class SurfaceTests(unittest.TestCase):
             self.assertIsNone(route.steer(None, 0, 77))
             self.assertEqual(route.pivot, 12)
 
+    def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):
+        route = GroundRoute(lambda _: Scene(clearance=True))
+        route.open_views = 2
+        self.assertAlmostEqual(route.inspect_side(-35), -45.5)
+        self.assertFalse(route.inspect_side(-35))
+        route.open_views = 2
+        route.scanned = False
+        route.side = -1
+        self.assertLess(route.inspect_side(25), 45)
+        self.assertEqual(route.side, -1)
+
+    def test_recenter_when_bend_projects_straight_but_wizard_is_wide(self):
+        route = GroundRoute(lambda _: Scene(clearance=True, strip=Strip(-1, -310, 0, 26)))
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertLess(route.steer(None, 0, 12), -5)
+
     def test_look_only_when_path_projects_far_to_the_side(self):
         scene = Scene(clearance=True, strip=Strip(-1, -494, -672, 26))
         route = GroundRoute(lambda _: scene)
