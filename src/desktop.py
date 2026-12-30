@@ -11,6 +11,7 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
+from src import enemy_catalog
 from src.launcher import ROOT
 from src.activity_timeline import load_timeline, preview_path
 from src.snack_balance import snack_balance, snack_inventory
@@ -259,6 +260,7 @@ class Bridge(QObject):
             elif w.bot == "questing":
                 from src.automation.quest_preparation import last_report
                 data["battle"] = last_report(data.get("wizardId"))
+                data["creatures"] = enemy_catalog.names()
             elif w.bot == "trivia":
                 r = w.recent
                 if self.history is None:
@@ -270,6 +272,12 @@ class Bridge(QObject):
                                       reset=r.next_change if r.full else None, elapsed=w.run_timer.elapsed,
                                       last=r.last_reward_seconds)
         return data
+
+    @Slot(str, result=str)
+    def creature(self, name):
+        if self.w.bot != "questing" or len(name) > 200:
+            return "null"
+        return json.dumps(enemy_catalog.lookup(name))
 
     @Slot(str, result=str)
     def gardenPreview(self, key):

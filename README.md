@@ -1168,10 +1168,31 @@ and the eight starter wand cards. Crossed-out items stay disabled.
 The desktop Questing page shows the last check for this wizard. It includes estimated
 opening draw and knockout odds, damage ranges, fizzle chances and possible enemy hits.
 The model samples 1,500 duels per turn order with shuffled draws, refills, pip and mana
-costs, misses and direct attacks. Both simulated win rates must reach 99% before moving.
-The enemy hand is hidden. Trials use a historical set of possible starter hits and
-favor strong affordable attacks. Unreadable tooltips on recognized icons use catalog
-estimates. The model omits criticals, power pip bonuses, cheats and other special effects.
+costs, misses and direct attacks. It repeats the simulation against an opponent favoring
+strong affordable attacks. All four win rates must reach 99% before moving. Unreadable
+tooltips on recognized icons use catalog estimates. The model omits criticals, power pip
+bonuses, cheats and other special effects.
+
+The **Enemy guide** searches an offline catalog. From the repository root, run
+`python -m tools.enemy_wiki --refresh` to install or update it, then
+`python -m tools.enemy_wiki --show "Lost Soul"` to inspect a record. The importer reads
+public creature and spell infoboxes from the [Wizard101 Wiki](https://wizard101.fandom.com/wiki/Category:Creatures)
+by its contributors ([CC BY-SA](https://www.fandom.com/licensing)). It keeps structured
+facts and source revision IDs in `enemy-wiki.json` in the launcher account folder.
+These historical entries are incomplete. For example, the [Lost Soul entry](https://wizard101.fandom.com/wiki/Special:PermanentLink/165327)
+lists 65 HP. Questing requires the 55 HP variant seen in game. The guide does not
+enable combat for new enemies.
+
+The enemy hand is hidden. For solo Lost Souls, the simulation gives listed attacks
+twice the initial weight of other plausible starter attacks. Without a catalog it
+starts with equal weights. Questing compares verified HP before and after a round,
+including a final check on return to the street. It matches damage against affordable
+rolls after resistance, splits ambiguous matches, and leaves unexplained hits and
+possible natural attacks unresolved. Unchanged HP gives no evidence of a pass or fizzle.
+Counts persist locally in `enemy-history.sqlite3` by wizard, encounter, pip count
+and opening versus later rounds. The opening percentages estimate relative choices
+among modeled attacks, with less weight for different contexts and a correction for
+spell accuracy. Simulated fights never train the model.
 
 Questing compares subsets of active item attacks and can temporarily turn some off
 when the opening knockout chance improves by at least one percentage point and
@@ -1181,7 +1202,9 @@ its changes on the next objective. **F8** stops input immediately. After an inte
 restart Questing on the same wizard to resume or restore from the saved toggle record.
 If the layout or wizard changed, check the item row before continuing.
 
-At the marker, Questing can approach a visible Lost Soul. During battle it checks
+On straight stretches of ordinary travel, Questing favors nearby pale sidewalks
+with grass and a gold curb when visible. The arrow guides it elsewhere. Once prepared,
+it can approach a visible Lost Soul before reaching the marker. During battle it checks
 for one 55-HP opponent, reads the hand and pips again each round, and confirms the
 target highlight before clicking. Leave the mouse still. Other defeat objectives,
 multiple enemies, unfamiliar decks and unclear targets stop the run. Healing,

@@ -96,13 +96,14 @@ class Forecast:
     second: float
     rounds: float
     trials: int
+    stress: float = 1.0
 
     @property
     def safe(self):
-        return min(self.first, self.second) >= .99
+        return min(self.first, self.second, self.stress) >= .99
 
 
-def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101):
+def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None):
     """Sample without replacement, replan every turn, count timeouts as losses."""
     if not enemy.attacks or trials < 1 or enemy.health <= 0:
         raise ValueError("Missing encounter data")
@@ -110,9 +111,14 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101):
     spells = deck.spells(stats)
     cards = [spells.get(name) for name in deck.names]
     incoming = {}
+    choices = {}
     for pips in range(8):
         legal = [a for a in enemy.attacks if a.cost <= pips]
         if legal:
+            if model:
+                for opening_turn in (True, False):
+                    weights = model.weights(pips, opening_turn)
+                    choices[pips, opening_turn] = (legal, [weights[a.name] for a in legal])
             incoming[pips] = max(legal, key=lambda a: max(a.damage) * a.accuracy *
                                  (100 - stats.resist[SCHOOLS.index(SCHOOL[a.name])]))
     wins = [0, 0]
@@ -124,7 +130,7 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101):
             hand = []
             hp, mana, pips = stats.health, stats.mana, 1
             foe, their_pips = enemy.health, min(7, enemy.pips)
-            for _ in range(24):
+            for turn_index in range(24):
                 if hp <= 0 or foe <= 0:
                     break
                 rounds += 1
@@ -144,7 +150,11 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101):
                             # A fizzle spends mana, keeps pips and returns the card.
                             pile.insert(rng.randrange(len(pile)+1), card)
                     elif side == 1 and their_pips in incoming:
-                        hit = incoming[their_pips]
+                        if model:
+                            options, weights = choices[their_pips, turn_index == 0]
+                            hit = rng.choices(options, weights=weights)[0]
+                        else:
+                            hit = incoming[their_pips]
                         if rng.randrange(100) < hit.accuracy:
                             their_pips -= hit.cost
                             resist = stats.resist[SCHOOLS.index(SCHOOL[hit.name])]
@@ -165,9 +175,17 @@ class Plan:
     disabled: tuple[int, ...] = ()
 
 
-def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True):
+def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True, model=None):
     """Only prune redundant item hits. Keep the heal, trained cards and a full hand."""
-    base = simulate(deck, stats, enemy)
+    def forecast(candidate):
+        # Keep the stronger-opponent stress check even after many easy wins.
+        stress = simulate(candidate, stats, enemy)
+        if not model:
+            return stress
+        weighted = simulate(candidate, stats, enemy, model=model)
+        return replace(weighted, stress=min(stress.first, stress.second))
+
+    base = forecast(deck)
     start = opening(deck, stats, enemy)
     if not allow_changes:
         return Plan(deck, base, start, start)
@@ -182,8 +200,9 @@ def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True):
                 best, slots = score, subset
     if slots and best >= start + .01:
         tuned = deck.disable(slots)
-        check = simulate(tuned, stats, enemy)
-        if check.safe and check.first >= base.first and check.second >= base.second:
+        check = forecast(tuned)
+        if (check.safe and check.first >= base.first and check.second >= base.second
+                and check.stress >= base.stress):
             return Plan(tuned, check, start, best, slots)
     return Plan(deck, base, start, start)
 
@@ -204,5 +223,5 @@ def report(plan, stats):
                   accuracy=a.accuracy, resist=stats.resist[SCHOOLS.index(SCHOOL[a.name])])
              for a in LOST_SOUL.attacks]
     return dict(hp=stats.health, mana=stats.mana, first=estimate.first, second=estimate.second, enemy=enemy,
-                safe=estimate.safe, trials=estimate.trials, rounds=estimate.rounds,
+                safe=estimate.safe, stress=estimate.stress, trials=estimate.trials, rounds=estimate.rounds,
                 before=plan.before, after=plan.after, size=len(deck.names), cards=cards)

@@ -6,6 +6,7 @@ import re
 import time
 
 from src import quest_pve as pve
+from src.enemy_model import EnemyModel
 from src.utils import pve_reader as reader, quest_reader
 from src.utils.logger import logger
 from src.wizard_profiles import data_folder
@@ -21,6 +22,20 @@ class Battle:
     size: int
     wizard: str
     images: dict = None
+    model: EnemyModel = None
+
+    def observe(self, health):
+        if self.model and self.model.observe(health):
+            # Keep the last forecast intact and refresh only the evidence
+            # for the next fight, including the last round of a one-shot win.
+            report = last_report(self.wizard)
+            if report:
+                report["learning"] = self.model.summary()
+                try:
+                    _save(data_folder() / "quest_battle.json", report)
+                except OSError:
+                    logger.warning("Quest battle report unavailable")
+            logger.info("Quest learned enemy hit")
 
 
 def _save(path, data):
@@ -181,14 +196,16 @@ def prepare(game, objective):
     battle = None
     if fighting:
         scanned = _scan(game, deck)
-        setup = pve.plan(scanned, stats, allow_changes=not path.exists())
+        model = EnemyModel(path.parent, wizard.key, pve.LOST_SOUL, "Unicorn Way", stats)
+        setup = pve.plan(scanned, stats, allow_changes=not path.exists(), model=model)
         if setup.disabled:
             logger.info("Quest tuning deck")
             applied = _apply(game, path, wizard.key, deck, setup.disabled)
             if len(applied) != len(setup.disabled):
-                actual = pve.plan(scanned.disable(applied), stats, allow_changes=False)
+                actual = pve.plan(scanned.disable(applied), stats, allow_changes=False, model=model)
                 setup = replace(actual, before=setup.before, disabled=applied)
         details = pve.report(setup, stats)
+        details["learning"] = model.summary()
         details["disabled"] = [deck.items[i] for i in setup.disabled]
         _save(path.with_name("quest_battle.json"), dict(details, wizard=wizard.key, seen=int(time.time())))
         if not setup.forecast.safe:
@@ -198,7 +215,7 @@ def prepare(game, objective):
             raise RuntimeError("Quest deck changed")
         logger.info(f"Quest forecast {details['size']} cards first={details['first']:.4f} second={details['second']:.4f}")
         battle = Battle(setup.deck.spells(stats), stats.mana, len(setup.deck.names), wizard.key,
-                        reader.thumbnails(final, setup.deck))
+                        reader.thumbnails(final, setup.deck), model)
     if not reader.deck_open(game.frame()):
         raise RuntimeError("Quest deck changed")
     game.tap("p")

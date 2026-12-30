@@ -273,6 +273,8 @@ def _combat_turn(game, frame):
     if (combat.read_turn(fresh, images) != turn or combat.time_left(game.frame()) < 6
             or not combat.same_card(fresh, game.frame(), x)):
         raise RuntimeError("Quest combat changed")
+    if battle:
+        battle.observe(turn.health)
     logger.info(f"Quest playing attack {attack.name} hp={turn.enemy.health} pips={turn.enemy.pips}")
     game.combat_click((x, 711), combat.choosing)
     if battle:
@@ -302,6 +304,8 @@ def _combat_turn(game, frame):
         if not combat.choosing(frame) and not combat.centers(frame):
             absent += 1
             if absent >= 3:
+                if battle and battle.model:
+                    battle.model.arm(turn)
                 return
         else:
             absent = 0
@@ -367,6 +371,16 @@ def _next_objective(game, previous, objective, reason):
         if text != candidate:
             candidate = text
             continue
+        battle = getattr(game, "battle", None)
+        if reason == "combat" and battle and battle.model and battle.model.pending:
+            # The last enemy can act before a finishing blow. Confirm the
+            # world HUD twice. No HP change gives no evidence of a pass.
+            health = combat.world_health(frame)
+            game.wait(.08)
+            check = game.frame()
+            if not _world(check) or not read.same_caption(current, read.caption(check)):
+                continue
+            battle.observe(health if health and combat.world_health(check) == health else None)
         if read.talk_target(frame, text):
             return current, text
         if lost_souls and text == objective and reason == "arrived":

@@ -11,6 +11,7 @@ import numpy as np
 from src.quest_combat import ATTACKS, Enemy, choose_attack
 from src.quest_pve import LOST_SOUL
 from src.utils.local_ocr import recognize
+from src.utils.pet_reader import _text as block_text
 
 
 TEMPLATES = Path(__file__).resolve().parents[2] / "assets/templates/farming"
@@ -134,6 +135,13 @@ def _pips(frame, x, y, fire=False):
         else:
             break
     return total
+
+
+def world_health(frame):
+    yellow = cv2.inRange(frame[1235:1304, 33:188], (0, 180, 210), (80, 255, 255))
+    value = block_text(yellow).strip()
+    if re.fullmatch(r"[1-9]\d{0,4}", value):
+        return int(value)
 
 
 def lost_soul(frame):

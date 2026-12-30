@@ -1328,6 +1328,32 @@ details[open] p {
   gap: 10px;
   margin: 0 0 8px;
 }
+.bestiary {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--soft);
+}
+.bestiary summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-weight: 800;
+}
+.bestiary input,
+.bestiary select {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  border: 1px solid var(--track);
+  background: var(--base);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px;
+  font: inherit;
+}
+.bestiary small {
+  color: var(--muted);
+}
 .battleReport {
   color: var(--text);
   background: var(--soft);
@@ -1370,17 +1396,17 @@ details[open] p {
   cursor: pointer;
   font-weight: 800;
 }
-.battleReport table {
+:is(.battleReport, .bestiary) table {
   width: 100%;
   margin: 10px 0;
   font-size: 12px;
   text-align: right;
 }
-.battleReport td {
+:is(.battleReport, .bestiary) td {
   padding: 4px 0;
   border-top: 1px solid var(--track);
 }
-.battleReport :is(th, td):first-child {
+:is(.battleReport, .bestiary) :is(th, td):first-child {
   text-align: left;
 }
 .questArt {

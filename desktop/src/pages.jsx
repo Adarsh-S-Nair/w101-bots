@@ -1,8 +1,8 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
-import { send } from './bridge'
+import { backend, send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
 import { OverviewRow, TriviaStreak } from './overview'
@@ -184,6 +184,96 @@ function Trivia({ data }) {
   )
 }
 
+function Bestiary({ names }) {
+  const [filter, setFilter] = useState('')
+  const [selected, setSelected] = useState('Lost Soul')
+  const [entry, setEntry] = useState(null)
+  const matches = names.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()))
+  const name = matches.includes(selected) ? selected : matches[0]
+  useEffect(() => {
+    let live = true
+    if (name)
+      backend.creature(name, (value) => {
+        if (live) setEntry(JSON.parse(value))
+      })
+    return () => {
+      live = false
+    }
+  }, [name])
+  return (
+    <details className="bestiary">
+      <summary>Enemy guide · {names.length} creatures</summary>
+      <input
+        aria-label="Search enemies"
+        placeholder="Search enemies"
+        value={filter}
+        onChange={(e) => setFilter(e.target.value)}
+      />
+      {matches.length ? (
+        <select aria-label="Enemy" value={name} onChange={(e) => setSelected(e.target.value)}>
+          {matches.map((n) => (
+            <option key={n}>{n}</option>
+          ))}
+        </select>
+      ) : (
+        <p>No matching creature</p>
+      )}
+      {entry && entry.name === name && (
+        <>
+          <p>
+            <strong>{entry.name}</strong> ·{' '}
+            {[
+              entry.school,
+              entry.kind,
+              entry.rank && 'Rank ' + entry.rank,
+              entry.health && entry.health.toLocaleString() + ' HP',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            <br />
+            {[entry.world, ...entry.locations].filter(Boolean).join(' · ')}
+          </p>
+          {entry.minions.length > 0 && <p>Minions · {entry.minions.join(', ')}</p>}
+          {entry.damage_per_pip && (
+            <p>
+              Natural hit · {entry.damage_per_pip} {entry.natural_school} per pip
+            </p>
+          )}
+          {entry.details.length ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>Listed spells</th>
+                  <th>Hit or type</th>
+                  <th>Pips</th>
+                  <th>Accuracy</th>
+                </tr>
+              </thead>
+              <tbody>
+                {entry.details.map((s) => (
+                  <tr key={s.name}>
+                    <td>{s.name}</td>
+                    <td>{s.range?.join('-') || s.types?.join(' / ') || '—'}</td>
+                    <td>{s.pips ?? '—'}</td>
+                    <td>{s.accuracy ? s.accuracy + '%' : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p>No spells listed</p>
+          )}
+          <small>
+            Wizard101 Wiki on Fandom · CC BY-SA · Revision {entry.revision} ·{' '}
+            {entry.updated.slice(0, 10)}. Entries may be incomplete or outdated. Automated fights
+            currently support solo Lost Souls.
+          </small>
+        </>
+      )}
+    </details>
+  )
+}
+
 function BattleReport({ battle }) {
   const percent = (n) => (100 * n).toFixed(1) + '%'
   const win = (n) => (n === 1 ? 'All trials' : percent(n))
@@ -260,6 +350,19 @@ function BattleReport({ battle }) {
       </details>
       <details>
         <summary>Lost Soul · possible attacks</summary>
+        {battle.learning && (
+          <p>
+            {battle.learning.hits} incoming hits · {battle.learning.ambiguous} with multiple matches ·{' '}
+            {battle.learning.unknown} unresolved
+            {battle.learning.unavailable && ' · History unavailable'}
+            {battle.learning.wikiHP && battle.learning.wikiHP !== 55 && (
+              <>
+                <br />
+                Wiki lists {battle.learning.wikiHP} HP. Using 55 HP from the game.
+              </>
+            )}
+          </p>
+        )}
         <table>
           <thead>
             <tr>
@@ -268,23 +371,39 @@ function BattleReport({ battle }) {
               <th>Base hit</th>
               <th>Accuracy</th>
               <th>Resist</th>
+              {battle.learning && <th>Opening</th>}
             </tr>
           </thead>
           <tbody>
             {battle.enemy?.map((c) => (
               <tr key={c.name}>
-                <td>{c.name}</td>
+                <td>
+                  {c.name}
+                  {battle.learning && (
+                    <small>
+                      {battle.learning.listed.includes(c.name) ? 'Wiki' : 'Starter estimate'}
+                    </small>
+                  )}
+                </td>
                 <td>{c.cost}</td>
                 <td>{c.damage}</td>
                 <td>{c.accuracy}%</td>
                 <td>{c.resist}%</td>
+                {battle.learning && <td>{percent(battle.learning.opening[c.name])}</td>}
               </tr>
             ))}
           </tbody>
         </table>
         <small>
-          The enemy hand is hidden. Trials assume one opponent using a strong affordable direct attack
-          each round. Resist comes from your Character book.
+          {battle.learning ? (
+            <>
+              Opening estimates the next fight’s first choice among modeled direct hits. Wiki-listed
+              spells get more initial weight. Damage can match multiple spells. The separate strong-hit
+              check won {percent(battle.stress)} or more in both turn orders.
+            </>
+          ) : (
+            'The enemy hand is hidden. Resist comes from your Character book.'
+          )}
         </small>
       </details>
     </div>
@@ -304,6 +423,7 @@ function Questing({ data }) {
             <Emblem name="Questing" />
           </div>
         )}
+        {data.creatures?.length > 0 && <Bestiary names={data.creatures} />}
         <h3>{data.battle ? 'Quest activity' : 'Follow the Quest Helper arrow'}</h3>
         {!data.battle && (
           <p>
