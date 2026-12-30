@@ -439,7 +439,13 @@ def pass_speaker(game, frame, objective, distance, deadline):
     votes = segment(frame)
     if distance <= 9 and abs(angle) <= 15 and _speaker_verge(votes):
         angle = 0.
-    close = distance <= 9 and (abs(offset) <= 100 or angle == 0.)
+    # A nearby character can hide one shoulder even when the actual
+    # destination is further away. Only take the straight, depth-checked
+    # lane if the destination label is centered and one side is paved.
+    alongside = (distance <= 16 and abs(offset) <= 100
+                 and any(min(votes[y:y+8, x:x+14, PATH].mean()
+                             for y in range(95, 128, 8)) > .6 for x in (185, 231)))
+    close = alongside or (distance <= 9 and (abs(offset) <= 100 or angle == 0.))
     straight = abs(angle) <= 7 and _speaker_lane(frame, votes, close)
     if not straight and votes[94:114, x-8:x+8, PATH].mean() < .52:
         # A wall can separate the visible nameplate from the grass

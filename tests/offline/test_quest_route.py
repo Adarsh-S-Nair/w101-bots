@@ -380,6 +380,25 @@ class SpeakerApproachTests(unittest.TestCase):
             self.assertEqual(game.keys, ["w"])
             self.assertFalse(game.forward)
 
+    def test_other_npc_occludes_one_shoulder_before_destination(self):
+        from src.navigation import passage, terrain
+        from src.navigation.ground import Scene
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[95:135, 231:248, terrain.PATH] = 1
+        votes[95:118, 185:199, terrain.BLOCKED] = 1
+        game = FakeGame()
+        with patch.object(passage, "segment", return_value=votes), \
+                patch.object(quest.read, "speaker_offset", return_value=-10), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "heading", return_value=-19), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            game.ground_model = lambda _: Scene()
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 13, 10))
+            game.ground_model = lambda _: Scene(clearance=True)
+            self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", 13, 10))
+            self.assertEqual(game.keys, ["w"])
+
     def test_straight_approach_needs_underfoot_path_and_depth_clearance(self):
         from src.navigation import passage, terrain
         from src.navigation.ground import Scene
