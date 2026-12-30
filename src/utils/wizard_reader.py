@@ -43,8 +43,11 @@ def _parse(fields, book):
         match = re.fullmatch(r"[A-Z ]+ \(LEVEL (\d{1,3})\)", rank)
         title = school[0]
     else:
-        match = re.fullmatch(r"LEVEL (\d{1,3}) \([A-Z ]+ ([A-Z]+)\)", rank)
-        title = match[2] if match else ""
+        match = re.fullmatch(r"LEVEL (\d{1,3}) \(([A-Z]+(?: [A-Z]+)+)\)", rank)
+        # The selection font can split the school, e.g. PARAGON P YROMANCER.
+        # Require a complete school suffix starting at a word boundary.
+        words = match[2].split() if match else []
+        title = next((s for i in range(1, len(words)) if (s := "".join(words[i:])) in SCHOOLS), "")
     if match and title.replace(" ", "") in SCHOOLS:
         try:
             return Wizard(name.title(), SCHOOLS[title.replace(" ", "")], int(match[1]))

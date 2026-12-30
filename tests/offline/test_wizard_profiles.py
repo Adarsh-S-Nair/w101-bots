@@ -37,6 +37,15 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(second.level, 2)
         self.assertNotEqual(first.key, Wizard(first.name, "Fire", 1).key)
 
+    def test_split_selection_school_requires_full_known_suffix(self):
+        with patch("src.utils.wizard_reader._text", side_effect=[
+                "ROBIN DAWN", "LEVEL 151 (PARAGON P YROMANCER)",
+                "ROBIN DAWN", "LEVEL 151 (PARAGON YROMANCER)",
+                "ROBIN DAWN", "LEVEL 151 (PARAGON XPYROMANCER)"]):
+            self.assertEqual(_parse([None]*2, False), Wizard("Robin Dawn", "Fire", 151))
+            self.assertIsNone(_parse([None]*2, False))
+            self.assertIsNone(_parse([None]*2, False))
+
     def test_never_forget_a_portrait_when_selection_only_shows_the_name(self):
         self.profiles.remember(self.fire, 700)
         self.profiles.remember(self.ice)
