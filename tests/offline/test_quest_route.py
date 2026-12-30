@@ -414,6 +414,21 @@ class TrialTests(unittest.TestCase):
                 self.assertFalse(bot.execute().success)
                 self.assertEqual(game.return_value.idle_after_failure.call_count, expected)
 
+    def test_only_idle_permits_passive_talk_hint(self):
+        with patch.object(quest, "_world", return_value=True), \
+                patch.object(combat, "choosing", return_value=False) as fight, \
+                patch.object(quest.read, "dialogue_open", return_value=False), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "talk_hint", return_value=False) as hint, \
+                patch.object(quest.pve_reader, "book_open", return_value=False), \
+                patch.object(quest.pve_reader, "deck_open", return_value=False):
+            self.assertFalse(quest._can_exit(None, allow_talk=True))
+            hint.return_value = True
+            self.assertFalse(quest._can_exit(None))
+            self.assertTrue(quest._can_exit(None, allow_talk=True))
+            fight.return_value = True
+            self.assertFalse(quest._can_exit(None, allow_talk=True))
+
     def test_idle_requires_two_unobstructed_world_views_and_released_keys(self):
         from unittest.mock import Mock
         import sys

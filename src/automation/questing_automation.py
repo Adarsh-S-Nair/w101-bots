@@ -82,7 +82,7 @@ class QuestGame(NavigationGame):
             return
         for delay in (.12, .18):
             self.wait(delay)
-            if not _can_exit(self.frame()):
+            if not _can_exit(self.frame(), allow_talk=True):
                 return
         if any(win32api.GetAsyncKeyState(ord(k)) & 0x8000 for k in "WASD"):
             return
@@ -545,10 +545,10 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
         _pursue(game, caption, target, pool, deadline, seen, tracker)
 
 
-def _can_exit(frame):
+def _can_exit(frame, *, allow_talk=False):
     return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
-            and not read.prompt_open(frame) and not pve_reader.book_open(frame)
-            and not pve_reader.deck_open(frame))
+            and not pve_reader.book_open(frame) and not pve_reader.deck_open(frame)
+            and (not read.prompt_open(frame) or (allow_talk and read.talk_hint(frame))))
 
 
 def _exit_hazard(frame):

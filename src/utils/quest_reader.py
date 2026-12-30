@@ -213,14 +213,19 @@ def raised_distance(frame):
             return int(text)
 
 
+def talk_hint(frame):
+    """The passive X-to-talk hint, distinct from an open dialogue."""
+    return (_read(_black(frame[1211:1266, 1825:2003])) == "totalk" and
+            _read(_black(frame[1215:1246, 1650:1685])) == "x")
+
+
 def other_talk_prompt(frame, objective):
     """A different, legible talk scroll can be passed in movement-only trials."""
     if not prompt_open(frame) or not objective.startswith("talkto"):
         return None
     name = _read(_black(frame[1140:1175, 1400:1980]))
     if (len(name) >= 6 and not objective.startswith("talkto" + name)
-            and _read(_black(frame[1211:1266, 1825:2003])) == "totalk"
-            and _read(_black(frame[1215:1246, 1650:1685])) == "x"):
+            and talk_hint(frame)):
         return name
 
 
@@ -230,8 +235,7 @@ def talk_target(frame, objective):
     name = _read(_black(frame[1140:1175, 1400:1980]))
     if len(name) < 3 or not re.match("talkto" + name + r"(?:in|at|on|$)", objective):
         return None
-    if (_read(_black(frame[1211:1266, 1825:2003])) == "totalk" and
-            _read(_black(frame[1215:1246, 1650:1685])) == "x"):
+    if talk_hint(frame):
         return name
 
 
