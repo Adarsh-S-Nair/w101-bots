@@ -118,6 +118,7 @@ class Trial:
             self.index = None
             if stamp >= self.next_sample:
                 self.capture()
+            quest.vision.refresh_ground(frame)
         return frame
 
     def hold(self, key, seconds):

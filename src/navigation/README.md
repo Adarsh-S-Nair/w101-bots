@@ -41,11 +41,14 @@ support beside both shoulders. Losing the lane releases forward before
 up to two fresh checks. A nearby patrol ends the attempt immediately.
 Ordinary Questing retains its depth checks for crossings and sharp turns.
 
-The blue route shows estimated space on the selected side. The overlay
-can use one previous observation up to 650 ms old to stabilize weak floor
-evidence on a similar bearing. It tests current street, obstacles and patrols
-again. At close camera distances the fitted bank and depth silhouette can
-locate the strip under the wizard. The display never authorizes movement.
+The blue overlay shows estimated connected ground near the wizard, including
+grass and open street. It can use a recent observation on a similar bearing
+to stabilize weak floor evidence. Current obstacles, banks, body clearance
+and patrol estimates cut holes in the surface. A missing steering decision
+doesn't clear the ground view. During movement tests validated frames
+can refresh the display between decisions. The desktop reveals new floor
+over 160 ms and removes unsafe areas immediately. Unrefreshed estimates
+fade and expire at 1.25 seconds. The display never authorizes movement.
 
 ### Movement-only trials
 
@@ -66,14 +69,17 @@ evidence. Moving starts a new map.
 When the arrow points across a bend, a nearby path must continue along
 one shoulder and curve toward the goal in three depth bands. The planner
 checks depth clearance before allowing a short detour and checks patrols
-while moving. Another detour needs fresh progress. The preview can extend
-into the avatar mask from that shoulder, leaving visible streets and
-obstacles excluded. Forest votes can be reused on the same read-only
+while moving. Another detour needs fresh progress. On clear streets and grass,
+the planner can steer toward the arrow across the connected ground
+if the lane heads away or disappears. It checks fresh terrain, nearby
+ranks, the current heading and depth before taking this shortcut.
+Forest votes can be reused on the same read-only
 trial capture. Each new capture gets its own classification.
 
 The planner associates rank labels over time, estimates ground contact
 from motion, and checks predicted separation at several walking speeds.
-This can allow crossing with distant enemies outside the route. It waits
+The base exclusion radius is 0.87 camera-to-wizard ground distances,
+plus uncertainty from label width, motion and observation age. It waits
 for a stable gap with an extra 150 ms of travel at the fastest modeled
 speed to allow for camera motion when starting. It checks depth before
 committing and rechecks separation during travel. Optical flow estimates

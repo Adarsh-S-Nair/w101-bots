@@ -452,6 +452,27 @@ class BendTests(unittest.TestCase):
         self.assertFalse(terrain.path_shoulder(self.votes))
         self.assertFalse(passage._bend(self.votes, -78, -9))
 
+    def test_approach_alongside_wall_needs_unbroken_grass(self):
+        votes = np.zeros_like(self.votes)
+        votes[94:134, 174:199, terrain.GRASS] = 1
+        votes[102:118, 232:253, terrain.BLOCKED] = 1
+        self.assertFalse(passage._speaker_verge(votes))
+        votes[124:134, 232:253, terrain.GRASS] = 1
+        self.assertTrue(passage._speaker_verge(votes))
+        self.assertTrue(passage._speaker_verge(votes[:, ::-1]))
+        votes[110:118, 174:199, terrain.GRASS] = 0
+        self.assertFalse(passage._speaker_verge(votes))
+
+    def test_patrol_buffer_applies_to_lanes_and_crossings(self):
+        from src.navigation.local_map import Patrols, Track
+        patrols = Patrols()
+        patrols.tracks = [Track(.82, 1., 1.)]
+        patrols.last = 1.
+        self.assertLess(passage._free(patrols, (0., 0.), (0., 2.), 1.), 0)
+        label = np.zeros((31, 180), np.uint8)
+        with patch.object(combat, "patrol_labels", return_value=[(2450, 300, label)]):
+            self.assertTrue(passage._near_patrol(np.zeros((1440, 3440, 3), np.uint8)))
+
     def test_entry_needs_room_for_camera_shift_before_first_step(self):
         from src.navigation.local_map import Patrols
         patrols = Patrols()

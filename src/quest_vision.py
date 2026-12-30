@@ -17,6 +17,7 @@ def bind(game):
         _view.client = (game.window, game.session.pid)
         from src.navigation.floor_preview import FloorHistory
         _view.history = FloorHistory()
+        _view.area_history = FloorHistory()
         _view.frame = lambda: None
         _view.last = None
         _view.sequence = 0
@@ -106,7 +107,28 @@ def _send(sample):
     sys.stdout.flush()
 
 
-def _depth_preview(frame, sample, boxes, history, foreground):
+def _area(frame, votes, sample, boxes, history, patrols=None):
+    from src.navigation.walkable import polygons, walkable
+    room = walkable(votes, boxes, banks=sample["banks"], obstacles=sample["obstacles"],
+                    patrols=patrols, heading=sample["goal"], history=history, stamp=sample["at"])
+    if room.sum() < 1800 and frame.shape[:2] == (1440, 3440):
+        # A dark tile seam can erode the whole visible lane. Confirm
+        # matching paving on both flanks at a second exposure before
+        # repairing uncertain texture. This never relaxes a movement veto.
+        import cv2
+        import numpy as np
+        from src.navigation.terrain import BLOCKED, PATH, STREET, segment
+        light = segment(cv2.convertScaleAbs(frame, alpha=1.23), observe=False)
+        if all(light[106:135, x:x+19, PATH].mean() > .65 for x in (180, 231)):
+            patch = ((votes[:, :, BLOCKED] < .90) & (votes[:, :, STREET] < .52)
+                     & (light[:, :, PATH] > .55))
+            adjusted = np.where(patch[:, :, None], light, votes)
+            room = walkable(adjusted, boxes, banks=sample["banks"], obstacles=sample["obstacles"],
+                            patrols=patrols, heading=sample["goal"])
+    sample["area"] = polygons(room)
+
+
+def _depth_preview(frame, sample, boxes, history, foreground, area_history):
     # Depth-only steering doesn't need the terrain forest. Run this
     # optional display pass off the movement thread, never queue frames.
     import cv2
@@ -114,7 +136,9 @@ def _depth_preview(frame, sample, boxes, history, foreground):
     from src.navigation.terrain import MODEL, segment
     try:
         if MODEL.is_file():
-            sample["route"] = preview(segment(frame), sample["banks"], None,
+            votes = segment(frame)
+            _area(frame, votes, sample, boxes, area_history)
+            sample["route"] = preview(votes, sample["banks"], None,
                                       sample["goal"], boxes, sample["obstacles"],
                                       sample["lane"], sample["steer"],
                                       history=history, stamp=sample["at"], foreground=foreground)
@@ -122,6 +146,18 @@ def _depth_preview(frame, sample, boxes, history, foreground):
         pass
     if time.monotonic()-sample["at"] < .45:
         _send(sample)
+
+
+def refresh_ground(frame):
+    """Update the display during long gaps between steering decisions."""
+    if not getattr(_view, "client", None) or frame.shape[:2] != (1440, 3440):
+        return
+    if _view.last is None or time.monotonic()-_view.last[1] < .32:
+        return
+    if _view.pending is not None and not _view.pending.done():
+        return
+    from src.utils.quest_reader import heading
+    report(frame, "Observing ground", heading(frame))
 
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
@@ -136,6 +172,11 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
     try:
         from src.navigation.floor_preview import crossing_preview, preview
         tracks, landing = _predictions(patrols, heading, end)
+        if frame.shape[:2] == (1440, 3440) and not _view.boxes:
+            # Some planners only ask whether a rank exists. Collect the
+            # full set for the surface even while waiting or turning.
+            from src.utils.combat_reader import patrol_labels
+            tuple(patrol_labels(frame, wide=True))
         # Keep visual history only between nearby same-lane observations.
         # A veto or inspection invalidates even an unfinished depth pass.
         if (crossing is not None or patrols is not None or obstacles or _view.risk is not None
@@ -168,14 +209,16 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                       boxes=[(x, *box[:3], x == _view.risk) for x, box in _view.boxes.items()][:16],
                       banks=_view.banks, lane=lane, route=ribbon, checks=checks,
                       terrain=[], room=[])  # Older launchers expect both keys.
+        sample["area"] = []
+        if _view.votes is not None:
+            _area(frame, _view.votes, sample, _view.boxes, _view.area_history, patrols)
         if getattr(_view, "record", None):
             _view.record(frame, sample)
-        if (crossing is None and _view.votes is None and patrols is None
-                and (lane or _view.banks or steer is not None or action == "Checking route")
+        if (_view.votes is None and patrols is None
                 and _view.risk is None):
             if _view.pending is None or _view.pending.done():
                 _view.pending = _view.pool.submit(_depth_preview, frame, sample, _view.boxes.copy(),
-                                                  history, _view.foreground)
+                                                  history, _view.foreground, _view.area_history)
         else:
             _send(sample)
     except (OSError, ValueError, TypeError, OverflowError):

@@ -10,10 +10,64 @@ from src.launcher_overlay import game_rect
 
 # Published by the Qt thread, read only by the paired phone preview thread.
 _current = None
-LIFETIME = 1.0
+LIFETIME = 1.25
+REVEAL = .16
 
 
-def _draw(p, sample):
+def _opacity(age):
+    # Fade stale telemetry out instead of blinking off between camera samples.
+    return max(0., min(1., (LIFETIME-age)/.30))
+
+
+def _area_shape(rings):
+    # One odd-even fill preserves holes for hazards. Round corners
+    # by at most one terrain cell, even on long straight boundaries.
+    shape = QPainterPath()
+    shape.setFillRule(Qt.OddEvenFill)
+    for ring in rings:
+        points = [QPointF(x, y) for x, y in ring]
+        if len(points) < 3:
+            continue
+        for i, point in enumerate(points):
+            incoming, outgoing = points[i-1]-point, points[(i+1)%len(points)]-point
+            before = point + incoming*min(.25, 8/max(1, incoming.manhattanLength()))
+            after = point + outgoing*min(.25, 8/max(1, outgoing.manhattanLength()))
+            if i:
+                shape.lineTo(before)
+            else:
+                shape.moveTo(before)
+            shape.quadTo(point, after)
+        shape.closeSubpath()
+    return shape
+
+
+def _draw_area(p, rings, previous=None, progress=1.):
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(p.device().width()/3440, p.device().height()/1440)
+    shape = _area_shape(rings)
+    fill = QLinearGradient(0, 520, 0, 1200)
+    for stop, alpha in ((0, 12), (.18, 75), (.70, 91), (.94, 62), (1, 0)):
+        fill.setColorAt(stop, QColor(0, 142, 255, alpha))
+    p.setBrush(fill)
+    p.setPen(QPen(QColor(100, 215, 255, 130), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    if previous and progress < 1:
+        # Reveal newly open floor gradually. Clip both passes to the
+        # current geometry so a new hazard always cuts through immediately.
+        old = _area_shape(previous)
+        p.save()
+        p.setClipPath(old)
+        p.drawPath(shape)
+        p.restore()
+        p.setClipPath(shape.subtracted(old))
+        p.setOpacity(p.opacity()*(.32+.68*progress))
+    p.drawPath(shape)
+
+
+def _draw(p, sample, previous=None, progress=1.):
+    if "area" in sample:
+        if sample["area"]:
+            _draw_area(p, sample["area"], previous, progress)
+        return
     rows = sample.get("route")
     if not rows:
         return
@@ -50,6 +104,7 @@ def decorate_preview(pixels, frame):
         h, w = pixels.shape[:2]
         image = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format_BGR888)
         with QPainter(image) as painter:
+            painter.setOpacity(_opacity(time.monotonic()-sample["at"]))
             _draw(painter, sample)
 
 
@@ -60,11 +115,14 @@ class QuestVision(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_QuitOnClose, False)
-        self.timer = QTimer(self, interval=100)
+        self.previous = None
+        self.received = 0.
+        self.timer = QTimer(self, interval=33)
         self.timer.timeout.connect(self.refresh)
 
     def dismiss(self):
         global _current
+        self.previous = None
         self.timer.stop()
         self.hide()
         _current = None
@@ -81,6 +139,9 @@ class QuestVision(QWidget):
                 previous = _current["at"], _current.get("sequence", 0)
                 if (sample["at"], sample.get("sequence", 0)) <= previous:
                     return
+            self.previous = (_current.get("area") if _current and
+                             _current["client"] == sample["client"] and self.isVisible() else None)
+            self.received = time.monotonic()
             _current = sample
             self.refresh()
             if _current:
@@ -95,7 +156,7 @@ class QuestVision(QWidget):
                 or win32gui.GetForegroundWindow() != _current["client"][0]):
             self.dismiss()
             return
-        if not _current.get("route"):
+        if not _current.get("area", _current.get("route")):
             # Keep the timestamp so a late worker cannot revive an old route.
             self.hide()
             return
@@ -114,7 +175,16 @@ class QuestVision(QWidget):
             if flags & needed == needed:
                 self.show()
 
+        age = time.monotonic()-_current["at"]
+        if self.previous and time.monotonic()-self.received >= REVEAL:
+            self.previous = None
+            self.update()
+        elif self.previous or age >= LIFETIME-.30:
+            self.update()
+
     def paintEvent(self, event):
         if _current:
             with QPainter(self) as painter:
-                _draw(painter, _current)
+                now = time.monotonic()
+                painter.setOpacity(_opacity(now-_current["at"]))
+                _draw(painter, _current, self.previous, (now-self.received)/REVEAL)

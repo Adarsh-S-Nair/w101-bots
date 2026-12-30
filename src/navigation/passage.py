@@ -9,6 +9,7 @@ import numpy as np
 from src import quest_vision as vision
 from src.navigation.engine import delta
 from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
+from src.navigation.walkable import bearing, walkable
 from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, path_shoulder, segment
 from src.utils import quest_reader as read, combat_reader as combat
 from src.utils.logger import logger
@@ -94,8 +95,20 @@ def _grass_detour(votes):
 
 
 def _skirt_obstacle(game, caption, direction, deadline):
-    logger.info("Passage following clear flank direction=%s", direction)
-    game.hold("d" if direction > 0 else "a", 86/145)
+    # The opposite edge of a grass patch may be a wall or street.
+    # Aim through the visible opening instead of turning perpendicular.
+    frame = _frame(game, caption)
+    if frame is None or combat.any_rank(frame):
+        return
+    votes = segment(frame)
+    if _grass_detour(votes) != direction:
+        return
+    turn = bearing(walkable(votes, {}), 38*direction, limit=58)
+    if turn is None or turn*direction < 18:
+        return
+    logger.info("Passage following clear flank yaw=%s", turn)
+    vision.report(frame, "Turning around obstacle", read.heading(frame), turn)
+    game.hold("d" if direction > 0 else "a", abs(turn)/145)
     game.wait(.34)
     start = None
     wait_until = min(game.clock()+18, deadline)
@@ -127,6 +140,7 @@ def _skirt_obstacle(game, caption, direction, deadline):
                 logger.info("Passage flank support=%.2f side=%.2f", support, side)
                 start = game.clock()
                 keys.enter_context(game.pressed("w"))
+            vision.report(frame, "Passing obstacle", read.heading(frame), 0)
             game.wait(.02)
     game.wait(.22)
     _face_goal(game, caption)
@@ -199,7 +213,7 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
                 direction = _grass_detour(votes)
                 logger.info("Passage refuge edge support=%.2f", support)
                 break
-            if _near_patrol(frame, 600, 770):
+            if _near_patrol(frame):
                 break
             vision.report(frame, "Following verge", heading, 0)
             if not walking:
@@ -319,7 +333,7 @@ def _shadow_lane(votes, brighter):
 def _path_view(frame):
     votes = segment(frame)
     steer = lane_steering(votes)
-    if steer is None and floor_support(votes) >= .20:
+    if steer is None and floor_support(votes) >= .20 and _grass(votes) < .75:
         # This second exposure is local to lane following. It must not
         # change the evidence used for walls, crossings or the local map.
         brighter = segment(cv.convertScaleAbs(frame, alpha=1.23), observe=False)
@@ -327,6 +341,17 @@ def _path_view(frame):
         vision.terrain(frame, adjusted)
         # Keep the original map for every other maneuver.
     return votes, steer
+
+
+def _speaker_verge(votes):
+    # At the end of a wall, the wall hides one shoulder while the
+    # other looks down an unbroken grass verge. Never turn into the wall.
+    for view in (votes, votes[:, ::-1]):
+        if (min(view[y:y+8, 174:199, GRASS].mean() for y in (94, 102, 110, 118, 126)) > .80
+                and view[102:118, 232:253, BLOCKED].mean() > .60
+                and view[124:134, 232:253, GRASS].mean() > .40):
+            return True
+    return False
 
 
 def _speaker_lane(frame, votes, close):
@@ -339,6 +364,8 @@ def _speaker_lane(frame, votes, close):
     # shoulder. Require depth clearance and an uninterrupted other side.
     if not close and (floor_support(votes) < .52 or _obstructed(votes)):
         return False
+    if close and _speaker_verge(votes):
+        return True
     rows = (102, 110, 118, 126) if close else (94, 102, 110, 118)
     return any(min(votes[y:y+8, x:x+16, PATH].mean() for y in rows) > .5
                and votes[rows[0]:rows[-1]+8, x:x+16, PATH].mean() > .58 for x in (182, 232))
@@ -368,7 +395,9 @@ def pass_speaker(game, frame, objective, distance, deadline):
     angle = math.degrees(math.atan2(offset, FOCAL))
     x = 215+int(math.copysign(max(25, round(abs(offset)/8)), offset))
     votes = segment(frame)
-    close = distance <= 9 and abs(offset) <= 100
+    if distance <= 9 and abs(angle) <= 15 and _speaker_verge(votes):
+        angle = 0.
+    close = distance <= 9 and (abs(offset) <= 100 or angle == 0.)
     straight = abs(angle) <= 7 and _speaker_lane(frame, votes, close)
     if not straight and votes[94:114, x-8:x+8, PATH].mean() < .52:
         # A wall can separate the visible nameplate from the grass
@@ -414,10 +443,10 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
-def _near_patrol(frame, width=620, depth=775):
+def _near_patrol(frame, width=820, depth=720):
     blocked = None
     for x, y, label in combat.patrol_labels(frame, wide=True):
-        if abs(x-1720) < width and y+12*label.shape[0] > depth:
+        if abs(x-1720) < width and y+14*label.shape[0] >= depth:
             if blocked is None or abs(x-1720) < abs(blocked-1720):
                 blocked = x
     if blocked is not None:
@@ -549,10 +578,43 @@ def _bend_clear(frame, model):
     return scene.clearance and not scene.turn and not scene.tight_side
 
 
+def _open_steer(frame, votes, angle, lane, model):
+    """Short, continuously rechecked open-ground alternative to a lane."""
+    if angle is None or abs(angle) > 40 or model is None:
+        return None
+    if lane is not None and abs(lane-angle) < 13:
+        return None
+    surface = votes[92:137, 162:268]
+    if surface[:, :, STREET].mean() < .10 and surface[:, :, GRASS].mean() < .40:
+        return None
+    boxes = {x: (y, label.shape[1], label.shape[0], False)
+             for x, y, label in combat.patrol_labels(frame, wide=True)}
+    if any(y+14*h > 720 and abs(x-1720) < 1000 for x, (y, _, h, _) in boxes.items()):
+        return None
+    room = walkable(votes, boxes)
+    candidate = bearing(room, angle)
+    if candidate is None or abs(angle-candidate) > 14:
+        return None
+    # A direct open approach has to be clear on the current heading
+    # as well. Never start a sweeping turn through a blocked cell.
+    if not room[109:138, 213:218].all():
+        return None
+    if lane is not None and abs(candidate-angle)+7 >= abs(lane-angle):
+        return None
+    scene = model(frame)
+    if not scene.clearance or scene.tight_side or scene.turn:
+        return None
+    return candidate
+
+
 def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     """Follow a contiguous path without releasing forward at gentle bends."""
     angle = read.heading(frame)
     votes, steer = _path_view(frame)
+    model = getattr(game, "ground_model", None)
+    direct = _open_steer(frame, votes, angle, steer, model)
+    if direct is not None:
+        steer = direct
     if lane_only and (steer is None or abs(steer) > 15 or _near_patrol(frame)):
         return False
     if angle is not None and steer is None and 24 < abs(angle) < 90:
@@ -562,7 +624,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
         if floor_support(votes) >= .55 or (remaining is not None and remaining < .30):
             _face_goal(game, caption)
             return True
-    bend = not lane_only and _bend(votes, angle, steer)
+    bend = direct is None and not lane_only and _bend(votes, angle, steer)
     if bend and not _bend_clear(frame, game.ground_model):
         return False
     if angle is None or steer is None or (abs(delta(angle-steer)) > 62 and not bend):
@@ -593,6 +655,11 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             votes, steer = _path_view(frame)
             if angle is None or game.clock()-last > .5 or _near_patrol(frame):
                 break
+            direct = _open_steer(frame, votes, angle, steer, model)
+            if direct is not None:
+                if game.clock()-last > .5 or abs(direct) > 17:
+                    break
+                steer = direct
             if steer is None:
                 keys.close()
                 walking = False
@@ -608,8 +675,15 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 break
             if lane_only and abs(steer) > 15:
                 break
-            vision.report(frame, "Following path", angle, steer)
+            vision.report(frame, "Following open ground" if direct is not None else "Following path",
+                          angle, steer)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
+            # Time between accepted observations includes the key press
+            # and the next inference. Counting the previous inference
+            # twice made open-ground steering stop after one frame.
+            accepted = game.clock()
+            if accepted-last > .5 or accepted-now > .5:
+                break
             if not walking:
                 keys.enter_context(game.pressed("w"))
                 walking = True
@@ -620,8 +694,10 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             if abs(correction) > 3:
                 game.hold("d" if correction > 0 else "a", abs(correction)/145)
                 pending = correction
-            last = now
-            game.wait(.04)
+            last = accepted
+            # On slower frames the capture and depth check already
+            # provide the steering interval. Keep polling for patrols.
+            game.wait(max(.005, .04-(accepted-now)))
     if walking:
         game.wait(.22)
     # Even a rejected second observation supersedes the caller's frame.

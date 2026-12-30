@@ -66,7 +66,7 @@ class Route:
         self.strip = self.bypass = False
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
-        ahead = any(min(0, heading*29)-min(500, 12*h) <= x <= max(0, heading*29)+min(500, 12*h)
+        ahead = any(min(0, heading*29)-min(680, 16*h) <= x <= max(0, heading*29)+min(680, 16*h)
                     for x, h, *_ in patrols)
         if self.side and now - self.last_seen > 1.6 and not ahead:
             self.side = 0
@@ -90,13 +90,13 @@ class Route:
         for offset, height, *depth in patrols:
             # A broad safety margin for approaching or crossing patrols.
             # Never set out across a patrol to reach a better-looking edge.
-            margin = min(500, 12*height)
+            margin = min(680, 16*height)
             projected = edge.lookahead if edge and edge.lookahead is not None else aim
             if min(0, aim, projected)-margin <= offset <= max(0, aim, projected)+margin:
                 # A far label can project across a bend. A strip seen
                 # both at the feet and ahead is a short, verified step;
                 # recheck each frame and stop if a patrol closes in.
-                distant = height < 30 if not depth else height < 36 and depth[0] < 780
+                distant = height < 30 if not depth else height < 33 and depth[0] < 720
                 if (edge and edge.continuous and distant
                         and (edge.underfoot or aim*edge.side >= 160)):
                     continue

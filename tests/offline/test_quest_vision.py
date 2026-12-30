@@ -227,7 +227,8 @@ class VisionTests(unittest.TestCase):
             with ZipFile(Path(folder)/"navigation/interrupted.zip") as archive:
                 data = json.loads(archive.read("run.json"))
                 self.assertEqual(len(data["views"]), 104)
-                (index, sample), = data["decisions"]
+                (index, sample), = [pair for pair in data["decisions"]
+                                    if pair[1]["action"] != "Observing ground"]
                 self.assertEqual(index, 1)
                 self.assertTrue(sample["route"])
                 self.assertIn("sent", sample)
@@ -249,6 +250,75 @@ class VisionTests(unittest.TestCase):
         packet = json.loads(output.getvalue()[len(vision.PREFIX):])
         self.assertTrue(packet["route"])
         self.assertLess(packet["route"][-1][2], 1720)
+
+    def test_open_road_is_shared_by_overlay_and_steering(self):
+        from src.navigation import passage, terrain
+        from src.navigation.walkable import walkable, bearing, polygons
+        from src.navigation.ground import Scene
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:150, 25:405, terrain.STREET] = 1
+        votes[70:150, 28:60] = [0, 0, 1, 0]
+        surface = walkable(votes, {})
+        self.assertTrue(surface[111, 45])
+        self.assertTrue(surface[111, 319])
+        self.assertEqual(bearing(surface, 0), 0)
+        self.assertIsNotNone(bearing(surface, 18))
+        frame = np.empty(1)
+        with patch.object(passage.combat, "patrol_labels", return_value=()):
+            self.assertEqual(passage._open_steer(frame, votes, 0, None, lambda _: Scene(clearance=True)), 0)
+            self.assertIsNone(passage._open_steer(frame, votes, 0, None, lambda _: Scene()))
+            grass = votes.copy()
+            grass[:, :, terrain.GRASS] = grass[:, :, terrain.STREET]
+            grass[:, :, terrain.STREET] = 0
+            self.assertEqual(passage._open_steer(frame, grass, 0, None, lambda _: Scene(clearance=True)), 0)
+        # A nearer patrol's feet can be much lower than its name suggests.
+        approaching = walkable(votes, {1107: (201, 188, 32, False)})
+        self.assertFalse(approaching[105, 138])
+        self.assertTrue(approaching[105, 319])
+        occupied = walkable(votes, {1720: (375, 150, 29, False)})
+        self.assertFalse(occupied[112, 215])
+        self.assertIsNone(bearing(occupied, 0))
+        self.assertTrue(occupied[112, 61])
+        self.assertTrue(polygons(occupied))
+
+    def test_new_obstacle_cuts_through_during_reveal(self):
+        from PySide6.QtGui import QImage, QPainter
+        left = [[344, 600], [1720, 600], [1720, 1100], [344, 1100]]
+        right = [[1720, 600], [3100, 600], [3100, 1100], [1720, 1100]]
+        def paint(progress):
+            pixels = np.zeros((360, 860, 3), np.uint8)
+            image = QImage(pixels.data, 860, 360, pixels.strides[0], QImage.Format_BGR888)
+            with QPainter(image) as p:
+                display._draw(p, dict(area=[right]), [left], progress)
+            self.assertFalse(pixels[200, 250].any())
+            return pixels[200, 550, 0]
+        self.assertLess(paint(.1), paint(.9))
+        self.assertGreater(display._opacity(.95), display._opacity(1.1))
+        self.assertEqual(display._opacity(display.LIFETIME), 0)
+
+    def test_ground_refresh_between_decisions(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        with patch("src.utils.quest_reader.heading", return_value=5), patch.object(vision, "report") as report:
+            vision._view.last = "Turning", time.monotonic()
+            vision.refresh_ground(frame)
+            report.assert_not_called()
+            vision._view.last = "Turning", time.monotonic()-.45
+            vision.refresh_ground(frame)
+            report.assert_called_once_with(frame, "Observing ground", 5)
+
+    def test_area_renderer_preserves_holes_and_ignores_old_strip(self):
+        from src.navigation.walkable import polygons
+        room = np.zeros((180, 430), bool)
+        room[78:146, 30:400] = True
+        room[90:128, 190:240] = False
+        display._current = dict(client=[101, 31], at=time.monotonic(), area=polygons(room),
+                                route=[[1100, 1500, 1900], [620, 1500, 1900]])
+        pixels = np.zeros((360, 860, 3), np.uint8)
+        display.decorate_preview(pixels, self.game)
+        self.assertTrue(pixels[210, 130].any())
+        self.assertTrue(pixels[210, 725].any())
+        self.assertFalse(pixels[210, 430].any())
+        self.assertFalse(pixels[:140].any())
 
     def test_floor_bridges_wizard_but_not_a_wall(self):
         from src.navigation.floor_preview import side_floor

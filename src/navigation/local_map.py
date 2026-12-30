@@ -15,6 +15,7 @@ import numpy as np
 from src.navigation.terrain import BLOCKED, STREET, PATH, GRASS, segment
 from src.utils import combat_reader as combat
 
+PATROL_RADIUS = .87  # camera-to-avatar ground distances, before motion uncertainty
 STEP = .10
 CENTER = 40
 SIZE = CENTER*2+1
@@ -46,7 +47,7 @@ class Track:
     vx: float = 0.
     vy: float = 0.
     count: int = 1
-    radius: float = .58
+    radius: float = PATROL_RADIUS
 
     def predict(self, seconds):
         return self.x + self.vx*seconds, self.y + self.vy*seconds
@@ -132,7 +133,7 @@ class Patrols:
             row = min(1190, self.motion.ground_row(mask, x, y, h, now))
             u, v = project(x, row, heading)
             width = max(0, w-7*h)*(FEET-HORIZON)/max(45, row-HORIZON)/FOCAL
-            observations.append((u+position[0], v+position[1], .58+width/2))
+            observations.append((u+position[0], v+position[1], PATROL_RADIUS+width/2))
         self.update(observations, now)
 
     def update(self, observations, now):

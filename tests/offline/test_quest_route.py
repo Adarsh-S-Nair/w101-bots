@@ -122,7 +122,8 @@ class TravelTests(unittest.TestCase):
     def test_projected_depth_only_relaxes_distant_traffic_on_connected_paving(self):
         route = Route()
         edge = Edge(1, 400, False, True, True, 300)
-        self.assertIsNotNone(route.choose([edge], [(230, 33, 720)], .1, 25))
+        self.assertIsNotNone(route.choose([edge], [(230, 30, 685)], .05, 25))
+        self.assertIsNone(route.choose([edge], [(230, 33, 720)], .1, 25))
         self.assertIsNone(route.choose([edge], [(230, 33, 800)], .2, 25))
         self.assertIsNone(route.choose([edge], [(230, 37, 700)], .3, 25))
         self.assertIsNone(route.choose([Edge(1, 400)], [(230, 33, 720)], .4, 25))
@@ -248,6 +249,24 @@ class VisionTravelTests(unittest.TestCase):
                                                     game.frame(), 158, 10, lane_only=True))
             self.assertEqual(game.keys, expected)
             self.assertFalse(game.forward)
+
+    def test_slow_clear_recalculations_do_not_pulse_forward(self):
+        from src.navigation import passage
+        game = FakeGame()
+        moving = []
+
+        def calculate(frame):
+            moving.append(game.forward)
+            game.wait(.29)
+            return None, 0
+
+        with patch.object(passage, "_path_view", side_effect=calculate), \
+                patch.object(passage, "_near_patrol", side_effect=[False]*4+[True]), \
+                patch.object(quest.read, "heading", return_value=0):
+            passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 158, 10)
+        self.assertEqual(moving, [False, False, True, True, True, True])
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
 
     def test_lost_lane_brakes_before_reacquiring_and_retries_are_bounded(self):
         from src.navigation import passage
