@@ -11,6 +11,7 @@ class Strip:
     offset: int
     aim: int
     support: int
+    inside: bool = False
 
 
 def _fit(mask, relief, sign):
@@ -43,9 +44,19 @@ def _fit(mask, relief, sign):
         z = relief[np.rint((480+ys*4)*182/1200).astype(int)[:, None],
                    cols.clip(0, relief.shape[1]-1)]
         support = int(np.count_nonzero(z.max(axis=1) > .30))
-        if support < 10:
-            continue
-        yield Strip(sign, round(sign*(near-340)), round(sign*(far-162)), support)
+        if support >= 10:
+            yield Strip(sign, round(sign*(near-340)), round(sign*(far-162)), support)
+        elif support <= 3 and 300 < near < 580 and 65 < far < 315:
+            # Hugging a wall can hide all of the material on that side
+            # behind the avatar. Use the opposite edge of the SAME strip
+            # only with contiguous raised ground alongside and open floor
+            # between us and the visible seam. Never infer a crossing.
+            view = relief[:, ::sign]
+            mid = view.shape[1]//2
+            bank = view[106:155, mid-70:mid-39]
+            floor = view[106:155, mid+24:mid+44]
+            if np.mean(bank > .32) > .83 and np.mean(abs(floor) < .28) > .90:
+                yield Strip(-sign, round(sign*(near-340)), round(sign*(far-162)), 10, True)
 
 
 def surface(frame, relief):
@@ -71,4 +82,4 @@ def surface(frame, relief):
         mask = cv2.inRange(side, center-[34, 4, 5], center+[34, 4, 5])
         mask[~smooth] = 0
         candidates.extend(_fit(mask, relief, sign))
-    return max(candidates, key=lambda s: s.support, default=None)
+    return max(candidates, key=lambda s: (not s.inside, s.support), default=None)

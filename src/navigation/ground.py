@@ -188,7 +188,8 @@ def ground(depth, frame=None):
     strip_clear = False
     if path and abs(path.offset) <= 230 and abs(path.aim) <= 150:
         view = relief[:, ::-path.side]
-        strip_clear = (clear_path(view[106:151, 184-inset:199-inset])
+        start, stop = (190, 205) if path.inside else (184, 199)
+        strip_clear = (clear_path(view[106:151, start-inset:stop-inset])
                        and clear_path(view[106:151, 251-inset:280-inset]))
     return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear))
 
@@ -288,7 +289,8 @@ class GroundRoute(Route):
             # across the road. The distance budget bounds the detour.
             self.detour = True
             self.side, self.last_seen = path.side, now
-            correction = max(-35, min(35, path.aim/16))
+            aim = path.aim + (.55*path.offset if path.inside else 0)
+            correction = max(-35, min(35, aim/16))
             if abs(correction) > 10:
                 self.pivot = correction
             elif abs(path.offset) <= 350 and abs(heading) <= self.heading_limit:

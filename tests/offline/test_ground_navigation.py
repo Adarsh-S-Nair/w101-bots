@@ -100,6 +100,22 @@ class SurfaceTests(unittest.TestCase):
             self.assertEqual(surface(f, raised).side, -1)
             self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
 
+    def test_hidden_wall_side_requires_bank_and_clear_opposite_floor(self):
+        import cv2
+        f = np.random.default_rng(37).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
+        cv2.fillConvexPoly(f, np.array([[1720, 520], [1830, 520], [2330, 1200], [1720, 1200]]),
+                           (120, 185, 123))
+        relief = np.zeros((182, 298))
+        self.assertIsNone(surface(f, relief))
+        relief[:, :112] = .75
+        for sign in (1, -1):
+            strip = surface(f[:, ::sign], relief[:, ::sign])
+            self.assertTrue(strip.inside)
+            self.assertEqual(strip.side, -sign)
+            self.assertGreater(strip.offset*sign, 0)
+        relief[:, 175:188] = .6
+        self.assertIsNone(surface(f, relief))
+
     def test_detour_steers_on_path_and_stops_for_near_rank(self):
         scene = Scene(clearance=True, strip=Strip(-1, -140, -90, 20))
         route = GroundRoute(lambda _: scene)
