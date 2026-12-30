@@ -330,11 +330,33 @@ def _near_lane(votes):
     return side*min(16., .18*mid+.34*ahead)
 
 
+def _near_center(votes):
+    """Fit the braking corridor when the lane ends before the far band."""
+    if floor_support(votes) < .55 or _obstructed(votes):
+        return None
+    centers = [_band_center(votes, y) for y in (128, 119, 111, 103, 96)]
+    if None in centers or max(map(abs, centers)) > 24 or np.max(np.abs(np.diff(centers))) > 19:
+        return None
+    # Require both feet on the path and at least one continuous
+    # shoulder extending beyond this stride in the direction of turn.
+    bands = np.array([votes[98:134, x:x+16, PATH].reshape(6, -1).mean(1)
+                      for x in (183, 231)])
+    if bands[:, -2:].min() < .52:
+        return None
+    offset = float(np.median(centers[2:]))
+    side = bands[0 if offset < 0 else 1]
+    if side.min() < .52 or side.mean() < .70:
+        return None
+    return .5*offset
+
+
 def _path_view(frame):
     votes = segment(frame)
     steer = lane_steering(votes)
     if steer is None:
         steer = _near_lane(votes)
+    if steer is None:
+        steer = _near_center(votes)
     if steer is None and floor_support(votes) >= .20 and _grass(votes) < .75:
         # This second exposure is local to lane following. It must not
         # change the evidence used for walls, crossings or the local map.
@@ -571,6 +593,9 @@ def _supported_lane(votes, steer):
         return False
     side = path_shoulder(votes)
     if side and 0 <= side*steer <= 15 and _near_lane(votes) is not None:
+        return True
+    center = _near_center(votes)
+    if center is not None and abs(center-steer) <= 5:
         return True
     if (_wall_lane(votes) or _wall_lane(votes[:, ::-1])
             or floor_support(votes) > .72 and _grass(votes) < .2):

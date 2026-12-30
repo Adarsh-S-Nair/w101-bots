@@ -694,6 +694,18 @@ class BendTests(unittest.TestCase):
         self.assertIsNone(row(.75, x=2120))
         self.assertIsNone(row(1.2))
 
+    def test_short_center_needs_connected_inside_and_both_feet(self):
+        votes = np.zeros_like(self.votes)
+        votes[98:138, 179:199, terrain.PATH] = .9
+        votes[118:138, 231:251, terrain.PATH] = .8
+        with patch.object(passage, "_band_center", side_effect=[4, -13, -10, -10, -18]*3):
+            self.assertEqual(passage._near_center(votes), -5)
+            votes[99:105, 179:199, terrain.PATH] = 0.
+            self.assertIsNone(passage._near_center(votes))
+            votes[99:105, 179:199, terrain.PATH] = .9
+            votes[122:128, 231:251, terrain.PATH] = 0.
+            self.assertIsNone(passage._near_center(votes))
+
     def test_oblique_look_only_along_attached_shoulder(self):
         votes = np.zeros_like(self.votes)
         votes[104:131, 130:165, terrain.STREET] = 1.
