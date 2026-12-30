@@ -48,6 +48,18 @@ class GroundTests(unittest.TestCase):
             self.assertIsNone(route.steer(None, .4, -106))
             self.assertEqual(route.pivot, 0)
 
+    def test_tight_receding_bank_is_never_a_crossing(self):
+        self.depth[self.x < 191+.18*(self.y-100)] += 1.6
+        scene = ground(self.depth)
+        self.assertFalse(scene.clearance)
+        self.assertEqual(scene.tight_side, -1)
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()), \
+                patch.object(combat, "any_rank", side_effect=[False, True]):
+            self.assertEqual(route.steer(None, 0, 80), 0)
+            self.assertIsNone(route.steer(None, .2, 80))
+            self.assertIsNone(route.crossing.started)
+
     def test_obstacle_on_one_side_blocks_corridor(self):
         self.depth[78:99] += 1.2
         self.assertEqual(ground(self.depth), Scene((), True, True))

@@ -50,6 +50,7 @@ class Scene:
     clearance: bool = False
     landing: bool = False
     turn: int = 0
+    tight_side: int = 0
 
 
 def ground(depth):
@@ -81,11 +82,24 @@ def ground(depth):
     clear = all(map(clear_path, shoulders))
     # A wall can fill one side of the view when the avatar runs too
     # close to it. Only suggest a stationary look away from that bank.
-    turn = 0
+    tight_side = turn = 0
     for side, near, opposite in ((-1, *shoulders), (1, *reversed(shoulders))):
         flank = relief[107:151, ::-side][:, :197-inset]
         if clear_path(opposite) and np.mean(near > .48) > .2 and np.mean(flank > .32) > .80:
             turn = -side * 12
+            # At arm's length the bank itself occupies a shoulder. A
+            # line parallel to or receding from the avatar, with visible
+            # floor separating the two, permits following it straight.
+            view = relief[104:164, ::-side]
+            wall = view[:, :214-inset] > .48
+            boundary = np.argmax(~wall, axis=1)+inset
+            rows = np.arange(len(boundary))
+            good = (boundary >= 180) & (boundary <= 205)
+            if good.mean() >= .85 and clear_path(view[:, 248-inset:296-inset]):
+                line = np.polyfit(rows[good], boundary[good], 1)
+                residual = abs(boundary[good]-np.polyval(line, rows[good]))
+                if 0 <= line[0] <= .55 and np.percentile(residual, 90) < 4:
+                    tight_side = side
     edges = []
     for side in (-1, 1):
         half = relief[100:164:3, ::-side][:, :198-inset]
@@ -122,7 +136,7 @@ def ground(depth):
     ahead = relief[78:99, np.r_[157:199, 249:291]-inset]
     landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
                and all(clear_path(relief[101:142, x:x+18]) for x in (183-inset, 247-inset)))
-    return Scene(tuple(edges), bool(clear), bool(landing), turn)
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side)
 
 
 class Crossing:
@@ -180,7 +194,13 @@ class GroundRoute(Route):
         self.pivot = 0
         angle = None
         local = [edge for edge in scene.edges if edge.underfoot]
-        if (not scene.clearance and scene.turn and not patrols
+        if (scene.tight_side and not patrols and not combat.any_rank(frame)
+                and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
+            self.crossing.reset()
+            self.side, self.last_seen = scene.tight_side, now
+            self.strip = self.bypass = True
+            angle = 0
+        elif (not scene.clearance and scene.turn and not patrols
                 and scene.turn*heading > 0 and abs(heading) > 15):
             self.crossing.reset()
             self.pivot = scene.turn
