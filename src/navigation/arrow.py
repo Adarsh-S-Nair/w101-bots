@@ -12,7 +12,7 @@ from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Pat
 from src.navigation.patrol_projection import compact_body, figure
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
-from src.navigation.terrain import BLOCKED, segment
+from src.navigation.terrain import BLOCKED, PATH, STREET, segment
 from src.utils import combat_reader as combat
 
 
@@ -46,6 +46,56 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bott
                             camera.horizon+6.35*scale))
     extra = max(0, width-11*h)*(camera.feet-camera.horizon)/(2*FOCAL*(row-camera.horizon))
     return x, anchor, row, PATROL_RADIUS+extra
+
+
+def path_heading(votes, camera):
+    """Estimate the bearing of a sustained strip of path next to the wizard."""
+    ahead = np.array([.22, .40, .65, .90, 1.15, 1.40])[:, None]
+    across = np.linspace(-1.5, 1.5, 121)[None, :]
+    x, y = camera.pixel(across, ahead)
+    section = cv.blur(votes, (7, 5))[np.rint(y/8).astype(int), np.rint(x/8).astype(int)]
+    path = section[:, :, PATH] > .48
+    road = section[:, :, STREET] > .50
+    if road.sum() < 45 or not path[:2, 49:72].any():
+        return None
+    # Join a strip split by the avatar, but never bridge observed street.
+    covered = section.sum(axis=2) < .35
+    join = cv.morphologyEx(path.astype(np.uint8), cv.MORPH_CLOSE, np.ones((1, 21), np.uint8))
+    strip = path | (covered & (join > 0))
+    _, labels, stats, _ = cv.connectedComponentsWithStats(strip.astype(np.uint8))
+    options = []
+    for i, (_, _, _, depth, area) in enumerate(stats[1:], 1):
+        if depth < 5 or area < 34:
+            continue
+        rows, cols = np.nonzero(labels == i)
+        near = cols[rows < 2]
+        if any(np.min(abs(cols[rows == k]-60), initial=121) > 13 for k in (0, 1)):
+            continue
+        edge = near[np.argmin(abs(near-60))]
+        gap = section[:2, min(edge, 60):max(edge, 60)+1]
+        # A thin seam at the edge is common. Reject a separate lane or
+        # intervening wall; the collision probes still check every turn.
+        if (gap[:, :, STREET]+gap[:, :, BLOCKED]).sum(axis=1).min() > 4:
+            continue
+        # A wide jump between rows can join two unrelated strips in
+        # the coarse grid. Require a continuous center across depth.
+        centers = [np.median(cols[rows == k]) for k in np.unique(rows)]
+        if max(abs(np.diff(centers))) > 13:
+            continue
+        angles = []
+        for k in range(2, len(ahead)):
+            band = cols[rows == k]
+            if len(band) < 4:
+                continue
+            mid = (band[0]+band[-1])/2
+            # A sliver disappearing behind the avatar continues inward.
+            if covered[k, 60] and (band[-1] < 60 or band[0] > 60):
+                mid += np.sign(60-mid)*max(0., 10-len(band))*.6
+            angles.append(math.degrees(math.atan2((mid-60)*.025, ahead[k, 0])))
+        if len(angles) >= 3:
+            options.append((area, float(np.median(angles))))
+    if options:
+        return max(options)[1]
 
 
 def free_rays(votes, turns, distance, camera=FloorCamera()):
@@ -94,6 +144,9 @@ class ArrowRoute(Route):
         self.camera = FloorCamera()
         self.bend = 0.
         self.pivot_urgent = False
+        self.approaching = False
+        self.path_course = None
+        self.path_seen = 0.
         self.course = None
         self.flow = None
         self.heading = None
@@ -226,7 +279,7 @@ class ArrowRoute(Route):
             margin = min(margin, gap-track.radius-STEERING_RESERVE)
         return margin
 
-    def _avoid(self, votes, heading, now, moving):
+    def _avoid(self, votes, heading, now, moving, preferred, lane):
         """Compare the swept running curves, including observation latency."""
         turns = np.arange(-76., 77., self.resolution)
         turns = turns[(abs(turns) > 8) | (turns == 0)]
@@ -275,8 +328,17 @@ class ArrowRoute(Route):
         else:
             valid &= braking > .025
         margin = np.minimum(margin, landing if escape else braking)
+        # Don't abandon the path for a sharp turn out into the street
+        # just because the far end of a stride is temporarily blocked.
+        # Leave all exits available when waiting itself is dangerous.
+        nearest = min((math.hypot(*t.predict(now-t.last+self.forecast))-t.radius
+                       for t in self.patrols.tracks), default=math.inf)
+        stay = lane is not None and waiting >= STEERING_RESERVE and nearest > .70
+        urgent = nearest < .9 and not stay
+        if stay:
+            valid &= abs(turns-lane) <= 32
         if valid.any():
-            cost = abs(turns-heading-self.detour) + 40*np.maximum(0., .55-margin)
+            cost = abs(turns-preferred) + 40*np.maximum(0., .55-margin)
             if self.course is not None:
                 cost += .18*abs(turns-heading-self.course)
             return float(turns[np.argmin(np.where(valid, cost, np.inf))])
@@ -289,15 +351,17 @@ class ArrowRoute(Route):
         options = []
         # When a patrol is already close, bias the look toward a clear
         # lateral exit rather than a small correction back into its path.
-        urgent = any(math.hypot(*t.predict(now-t.last+self.forecast))-t.radius < .9
-                     for t in self.patrols.tracks)
         for angle in sides[open_side]:
+            if stay and abs(angle-lane) > 32:
+                continue
             gap = self._clearance(heading-angle, .45, now)
             if gap > 0:
                 # Prefer a view that could sustain a full stride.
                 reach = self._clearance(heading-angle, 1.3, now)
-                target = self.detour or (math.copysign(75., angle-heading) if urgent else 0.)
-                cost = abs(angle-heading-target) - 65*min(.55, gap)
+                aim = preferred
+                if urgent and not self.detour:
+                    aim = heading + math.copysign(75., angle-heading)
+                cost = abs(angle-aim) - 65*min(.55, gap)
                 options.append((reach <= 0, cost, float(angle)))
         if options:
             self.pivot = min(options)[-1]
@@ -309,8 +373,27 @@ class ArrowRoute(Route):
         self.pivot = 0.
         self.pivot_urgent = False
         self.update_detour(now)
+        # Prefer staying on an adjacent path while making quest progress.
+        # Keep world tracking, collision tests and final approach on the
+        # true quest bearing. A path is never clearance to pass a patrol.
+        preferred = heading+self.detour
+        lane = None
+        if not self.detour and not self.approaching:
+            path = path_heading(votes, self.camera)
+            if path is not None:
+                self.path_course = path-heading
+                self.path_seen = now
+            elif self.path_course is not None and 0 <= now-self.path_seen < .8:
+                # Retain a preference across a few frames of camera pitch.
+                # Never reuse clearance, or follow an edge out of the view.
+                path = heading+self.path_course
+            if path is not None and abs(path-heading) <= 45 and abs(path) <= 48:
+                lane = path
+                preferred = .8*lane+.2*heading
+        else:
+            self.path_course = None
         if self.patrols.tracks or self.detour:
-            return self._avoid(votes, heading, now, moving)
+            return self._avoid(votes, heading, now, moving, preferred, lane)
         turns = self.turns
         # Forward stays down during the turn. Check the whole first stride,
         # from the old bearing through the maximum yaw of one key pulse.
@@ -329,7 +412,7 @@ class ArrowRoute(Route):
         safe = (pulses >= left+self.resolution) & (pulses <= right-self.resolution)
         for reach in (1.45, .95, .65):
             valid = safe & free_rays(votes, turns, reach, self.camera)
-            score = abs(turns-heading)
+            score = abs(turns-preferred)
             if self.course is not None:
                 score += .18*np.abs(turns-heading-self.course)
             best = None

@@ -294,6 +294,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     break
                 # Check the actual corridor on every frame, even while
                 # name OCR is pending or steering is on cooldown.
+                if arrow and best is not None:
+                    route.approaching = best <= 15
                 angle = route.steer(frame, now, angle, hunt_distance=best if hunting else None)
                 if angle is None or (arrow and game.clock()-now > .4):
                     break
@@ -1142,6 +1144,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         # search even on the last few steps of a clear lawn.
         if arrow is not None and not prompt:
             arrow.update_detour(game.clock())
+            arrow.approaching = distance <= 15
             if distance <= 6:
                 arrow.detour = 0.
             if distance < closest:

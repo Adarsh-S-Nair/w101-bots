@@ -4,11 +4,11 @@ from unittest.mock import patch
 import numpy as np
 
 from src.automation import questing_automation as quest
-from src.navigation.arrow import ArrowRoute, patrol_zone
+from src.navigation.arrow import ArrowRoute, path_heading, patrol_zone
 from src.navigation.camera import FloorCamera, vanishing_horizon
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
 from src.navigation.patrol_projection import compact_body
-from src.navigation.terrain import STREET, BLOCKED
+from src.navigation.terrain import STREET, BLOCKED, PATH
 from tests.offline.test_questing import FakeGame
 
 
@@ -53,6 +53,36 @@ class ArrowTests(unittest.TestCase):
                      for x in range(300, 3200, 175)]
             lines.extend([(140, 100, 270, 115), (2250, 400, 2251, 650)])
             self.assertAlmostEqual(vanishing_horizon(np.array(lines)), horizon)
+
+    def test_follow_connected_path_through_pitch_gap_then_return_to_arrow(self):
+        edge = self.votes.copy()
+        edge[:, 166:207] = (0, 0, 1, 0)
+        edge[:, 207:223] = 0
+        route = self.route
+        self.assertLess(path_heading(edge, route.camera), -12)
+        self.assertLess(route.choose_turn(edge, 0, 0), -8)
+        self.assertLess(route.choose_turn(self.votes, 0, .3), -8)
+        route.patrols.update([], .9)
+        self.assertEqual(route.choose_turn(self.votes, 0, .9), 0)
+        route.approaching = True
+        self.assertEqual(route.choose_turn(edge, 0, 1.), 0)
+
+    def test_detached_and_short_patches_do_not_redirect_quest(self):
+        self.votes[:, 100:166] = (0, 0, 1, 0)
+        self.votes[104:120, 170:210] = (0, 0, 1, 0)
+        self.assertIsNone(path_heading(self.votes, self.route.camera))
+
+    def test_blocked_far_stride_does_not_force_turn_into_plaza(self):
+        self.votes[:, 166:207] = (0, 0, 1, 0)
+        self.votes[:, 207:223] = 0
+        route = self.route
+        route.patrols.tracks = [Track(-.4, 2.5, 0., count=5)]
+        turn = route.choose_turn(self.votes, -7, 0.)
+        self.assertTrue(turn is None or turn <= 0)
+        self.assertLessEqual(route.pivot, 0)
+        # A close contact must still allow an emergency exit to the right.
+        route.patrols.tracks = [Track(-1.30, .99, 0., count=5)]
+        self.assertGreater(route.choose_turn(self.votes, 0, 0., moving=True), 8)
 
     def test_pirate_closing_during_left_turn(self):
         # Measurements from consecutive views before an unwanted pull.
