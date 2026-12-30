@@ -11,6 +11,7 @@ from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
+from src.navigation.arrow import ArrowRoute
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
     RouteLost, approach_marked_speaker, around_corner, face_start, finish_crossing,
@@ -277,7 +278,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 # Check the actual corridor on every frame, even while
                 # name OCR is pending or steering is on cooldown.
                 angle = route.steer(frame, now, angle, hunt_distance=best if hunting else None)
-                if angle is None:
+                if angle is None or (isinstance(route, ArrowRoute)
+                                     and (abs(angle) > 32 or game.clock()-now > .4)):
                     break
                 if getattr(route, "probe", False) or (blocked and not route.bypass):
                     break
@@ -952,6 +954,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     # Share continuous, visible lane tracking. Experimental crossing and
     # off-path maneuvers remain exclusive to the movement-only trial.
     hybrid = stand_off and mapped_path
+    arrow = ArrowRoute() if stand_off and isinstance(model, DepthModel) else None
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -1114,6 +1117,48 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.hold(hunt_direction, .30)
             game.wait(.10)
             hunt_scans += 1
+            continue
+        # In Navigate mode the arrow owns steering until the close NPC
+        # approach. Use the original continuous walker, with local patrol
+        # corrections in place of the bank and crossing planners.
+        if arrow is not None and not prompt and distance > 15:
+            if distance < closest:
+                closest = distance
+                stalled = 0
+                waiting_since = None
+            if abs(angle) > 60:
+                if turns >= 4:
+                    raise RuntimeError("Quest stalled")
+                game.hold("d" if angle > 0 else "a", min(.9, abs(angle)/150))
+                game.wait(.20)
+                turns += 1
+                continue
+            now = game.clock()
+            steer = arrow.steer(frame, now, angle, moving=False)
+            if steer is None or game.clock()-now > .4:
+                if waiting_since is None:
+                    waiting_since = now
+                    logger.info("Quest arrow waiting for a clear stride")
+                if now-waiting_since > 26:
+                    raise RouteLost("Quest route unverified")
+                game.wait(.06)
+                continue
+            if abs(steer) > 32:
+                if turns >= 4:
+                    raise RuntimeError("Quest stalled")
+                game.hold("d" if steer > 0 else "a", abs(steer)/150)
+                game.wait(.20)
+                turns += 1
+                continue
+            if stalled >= game.stall_limit:
+                raise RuntimeError("Quest stalled")
+            stalled += 1
+            turns = 0
+            arrow.bend = steer
+            logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
+            _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow)
+            last_distance = distance
+            game.wait(.10)
             continue
         # First try to continue on the current bank. A sharp turn or a
         # new survey without progress must not start a loop in place.

@@ -161,7 +161,7 @@ def refresh_ground(frame):
 
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
-           patrols=None, end=None, obstacles=(), crossing=None):
+           patrols=None, end=None, obstacles=(), crossing=None, bodies=None):
     if not _seen(frame):
         return
     now = time.monotonic()
@@ -172,7 +172,7 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
     try:
         from src.navigation.floor_preview import crossing_preview, preview
         tracks, landing = _predictions(patrols, heading, end)
-        if frame.shape[:2] == (1440, 3440) and not _view.boxes:
+        if bodies is None and frame.shape[:2] == (1440, 3440) and not _view.boxes:
             # Some planners only ask whether a rank exists. Collect the
             # full set for the surface even while waiting or turning.
             from src.utils.combat_reader import patrol_labels
@@ -186,7 +186,7 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
             history = None
         else:
             history = _view.history
-        if _view.risk is not None:
+        if bodies is not None or _view.risk is not None:
             ribbon = []
         elif crossing is not None:
             ribbon = crossing_preview(crossing)
@@ -210,7 +210,9 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                       banks=_view.banks, lane=lane, route=ribbon, checks=checks,
                       terrain=[], room=[])  # Older launchers expect both keys.
         sample["area"] = []
-        if _view.votes is not None:
+        if bodies is not None:
+            sample["bodies"] = bodies[:32]
+        elif _view.votes is not None:
             _area(frame, _view.votes, sample, _view.boxes, _view.area_history, patrols)
         if getattr(_view, "record", None):
             _view.record(frame, sample)

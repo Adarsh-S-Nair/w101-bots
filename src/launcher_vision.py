@@ -105,12 +105,19 @@ def _curve(points, previous=None, progress=1.):
 
 def _draw(p, sample, previous=None, progress=1.):
     points = _line(sample)
-    if not points:
+    if not points and not sample.get("bodies"):
         return
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
-    line = _curve(points, previous, progress)
     p.setBrush(Qt.NoBrush)
+    for left, top, right, bottom in sample.get("bodies", ()):
+        color = QColor("#ff6464") if bottom >= 690 else QColor("#ffc857")
+        for width, ink in ((7, QColor(32, 13, 4, 180)), (4, color)):
+            p.setPen(QPen(ink, width))
+            p.drawRoundedRect(left, top, right-left, bottom-top, 8, 8)
+    if not points:
+        return
+    line = _curve(points, previous, progress)
     for width, color in ((25, QColor(0, 41, 92, 150)), (17, QColor(0, 151, 252, 240)),
                          (7, QColor(172, 248, 255))):
         p.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -181,7 +188,7 @@ class QuestVision(QWidget):
                 or win32gui.GetForegroundWindow() != _current["client"][0]):
             self.dismiss()
             return
-        if not _line(_current):
+        if not _line(_current) and not _current.get("bodies"):
             # Keep the timestamp so a late worker cannot revive an old route.
             self.hide()
             return

@@ -1,0 +1,56 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src.automation import questing_automation as quest
+from src.navigation.arrow import ArrowRoute, body
+from src.navigation.local_map import Track
+from src.navigation.terrain import STREET, BLOCKED
+from tests.offline.test_questing import FakeGame
+
+
+class ArrowTests(unittest.TestCase):
+    def setUp(self):
+        self.votes = np.zeros((180, 430, 4), np.float32)
+        self.votes[:, :, STREET] = 1
+        self.route = ArrowRoute()
+        self.route.patrols.update([], 0.)
+
+    def test_open_street_follows_arrow_with_no_lane(self):
+        for goal in (-26, 0, 21):
+            self.assertAlmostEqual(self.route.choose_turn(self.votes, goal, 0), goal, delta=2)
+        self.votes[:, :, BLOCKED] = 1
+        self.votes[:, :, STREET] = 0
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+
+    def test_intercept_deflects_and_close_contact_brakes(self):
+        track = Track(.65, 2.35, 0, vx=-.25, count=6)
+        self.route.patrols.tracks.append(track)
+        self.assertLess(self.route.choose_turn(self.votes, 0, 0), -8)
+        track.y = .75
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+        self.route.patrols.update([], .9)
+        self.assertEqual(self.route.choose_turn(self.votes, 0, .9), 0)
+
+    def test_measured_contact_and_clipped_body(self):
+        x, y, right, bottom = body(10, 420, 25, 230, 593)
+        self.assertEqual(x, 0)
+        self.assertGreater(right, 10)
+        self.assertGreater(y, 470)
+        self.assertEqual(bottom, 593)
+
+    def test_original_walker_holds_forward_through_arrow_changes(self):
+        game = FakeGame()
+        game.progress = lambda distance: None
+        route = self.route
+        with patch('src.navigation.arrow.segment', return_value=self.votes), \
+                patch.object(quest.combat, "patrol_labels", return_value=[]), \
+                patch.object(quest.read, "heading", side_effect=lambda _: 24 if game.now < .27 else -16), \
+                patch.object(quest.read, "distance", return_value=130):
+            route.steer(game.frame(), 0, 0, moving=False)
+            quest._walk(game, quest.read.caption(game.frame()), 130, .8, route=route, stand_off=3)
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertIn("d", game.steering)
+        self.assertIn("a", game.steering)
+        self.assertFalse(game.forward)

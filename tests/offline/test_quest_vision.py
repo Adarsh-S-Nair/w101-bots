@@ -401,6 +401,24 @@ class VisionTests(unittest.TestCase):
         label[2:47, :] = 255
         self.assertEqual(combat._label_height(label), 49)
 
+    def test_mob_body_remains_visible_with_forward_released(self):
+        from src.navigation.arrow import body
+        from src.navigation.local_map import Patrols
+        frame = np.empty(1)
+        output = io.StringIO()
+        box = body(2229, 524, 28, 259)
+        self.assertGreaterEqual(box[3], 790)
+        self.assertGreater(box[1], 524+2*28)
+        with redirect_stdout(output):
+            vision.report(frame, "Checking route", 20, None, patrols=Patrols(), bodies=[box])
+        sample = json.loads(output.getvalue()[len(vision.PREFIX):])
+        self.assertFalse(display._line(sample))
+        display._current = sample
+        pixels = np.zeros((360, 860, 3), np.uint8)
+        display.decorate_preview(pixels, self.game)
+        self.assertTrue(pixels[190:201].any())
+        self.assertFalse(pixels[:140].any())
+
     def test_preview_only_draws_steering_line_even_with_full_floor(self):
         _, sample = self.packet()
         sample["area"] = [[[100, 610], [3100, 610], [3100, 1190], [100, 1190]]]
