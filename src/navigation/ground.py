@@ -222,6 +222,14 @@ class GroundRoute(Route):
             angle = self.choose(local, patrols, now, heading)
             if not self.strip or abs(heading) > self.heading_limit:
                 angle = None
+        elif (scene.clearance and len(scene.edges) == 1 and not patrols
+              and abs(scene.edges[0].offset) < 500 and not scene.landing):
+            # Look toward a nearby lost boundary from rest. A view of
+            # its location never suffices to step into the intervening gap.
+            self.crossing.reset()
+            edge = scene.edges[0]
+            if (not self.side or edge.side == self.side) and edge.side*edge.lookahead > 105:
+                self.pivot = max(-22, min(22, edge.lookahead/21))
         elif scene.clearance and scene.landing and not patrols and abs(heading) <= 15:
             patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)
             view = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
@@ -233,6 +241,8 @@ class GroundRoute(Route):
                 self.observing = self.crossing.since is not None
         else:
             self.crossing.reset()
+        if angle is not None and self.strip and abs(angle) > 10:
+            self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],
                            patrols[:4], scene.clearance, scene.landing,

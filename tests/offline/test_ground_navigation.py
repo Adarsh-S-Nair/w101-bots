@@ -127,6 +127,16 @@ class CrossingTests(unittest.TestCase):
         with patch.object(combat, "patrols", return_value=()):
             self.assertIsNone(route.steer(None, 0, 0))
 
+    def test_reacquire_from_rest_without_stepping_toward_distant_edge(self):
+        edge = Edge(-1, -380, False, False, True, -486)
+        route = GroundRoute(lambda _: Scene((edge,), True))
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertIsNone(route.steer(None, 0, 95))
+            self.assertEqual(route.pivot, -22)
+        with patch.object(combat, "patrols", return_value=[(-120, 25, 620)]):
+            self.assertIsNone(route.steer(None, .2, 95))
+            self.assertEqual(route.pivot, 0)
+
     def test_recheck_periphery_during_crossing(self):
         route = GroundRoute(lambda _: Scene((), True, True))
         frame = np.zeros((1440, 3440, 3), np.uint8)
