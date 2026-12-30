@@ -44,6 +44,7 @@ class ExitFlowTests(unittest.TestCase):
 
     def setUp(self):
         self.gui, self.windows = Mock(), Mock()
+        self.windows.GetCursorPos.return_value = (-1300, 200)
         self.windows.GetAncestor.return_value = self.windows.GetForegroundWindow.return_value = 10
         self.stub(patch.dict(sys.modules, pyautogui=self.gui, win32gui=self.windows))
         self.view = Mock(area=(-1600, 150, 1040, 240))
@@ -94,6 +95,14 @@ class ExitFlowTests(unittest.TestCase):
         self.gui.press.assert_not_called()
         self.gui.click.assert_not_called()
         self.pid.assert_not_called()
+
+    def test_other_monitor_enters_at_verified_control_without_gliding_over_windows(self):
+        self.clock.monotonic.return_value = 0
+        self.windows.GetCursorPos.return_value = (0, -169)
+        self.frames.return_value = self.options
+        launcher_exit._click_control(self.view, "quit", 8)
+        self.move.assert_called_once_with((-1420, 230), seconds=0)
+        self.gui.click.assert_called_once_with(button="left", _pause=False)
 
     def test_changed_control_and_obscured_button_stop_before_click(self):
         self.clock.monotonic.return_value = 0

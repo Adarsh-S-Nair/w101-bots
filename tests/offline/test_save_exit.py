@@ -20,6 +20,23 @@ SAMPLE = stats.Balances(150, 255, 12345, 500000, 6150, 5000)
 
 
 class CharacterTests(unittest.TestCase):
+    def test_quit_only_requires_matching_book_and_world(self):
+        game = Mock(area=(0, 0, 3440, 1440))
+        with patch.object(leave, "garden_menu_open", return_value=False), \
+                patch.object(leave, "locate_control", return_value=None), \
+                patch("src.automation.wizard_switch._identify", return_value=(Mock(key="active"), None)), \
+                patch("src.utils.pve_reader.book_open", return_value=False), \
+                patch("src.automation.wizard_switch._world", return_value=False) as world, \
+                patch.object(leave, "_quit_and_exit") as quit_game:
+            with self.assertRaisesRegex(RuntimeError, "profile"):
+                leave._quit_verified(game, "other")
+            with self.assertRaisesRegex(RuntimeError, "world"):
+                leave._quit_verified(game, "active")
+            quit_game.assert_not_called()
+            world.return_value = True
+            leave._quit_verified(game, "active")
+            quit_game.assert_called_once_with(game)
+
     def test_backpack_snapshot_and_legacy_balances(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

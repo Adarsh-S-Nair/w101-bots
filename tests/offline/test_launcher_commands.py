@@ -61,6 +61,52 @@ class CommandsTests(unittest.TestCase):
         self.window.toggle_run.assert_called_once_with(
             quest_options=("ice-adamiceblade", 12, False, None), navigation_runs=4)
 
+    def test_exit_uses_desktop_save_only_for_same_confirmed_client(self):
+        from src.launcher_exit import ExitWorker
+        from src.utils.game_session import detect_game
+        w = self.window
+        session = detect_game()
+        session.in_front = Mock(return_value=True)
+        w.observer = SimpleNamespace(world_session=None)
+        w.save_exit = Mock(side_effect=lambda: setattr(w, "process", ExitWorker(Mock())))
+        body = dict(vars(parse(["exit"])), pid=session.pid)
+        with self.assertRaisesRegex(ValueError, "energy orb"):
+            dispatch(w, body)
+        w.observer.world_session = session
+        for invalid in (dict(body, pid=9), dict(body, pid=True), dict(body, force=True)):
+            with self.assertRaises(ValueError):
+                dispatch(w, invalid)
+        w.wizards.blocker = "Wrong wizard"
+        with self.assertRaisesRegex(ValueError, "Wrong wizard"):
+            dispatch(w, body)
+        w.wizards.blocker = ""
+        session.in_front.return_value = False
+        with self.assertRaisesRegex(ValueError, "energy orb"):
+            dispatch(w, body)
+        session.in_front.return_value = True
+        w.save_exit.assert_not_called()
+        self.assertEqual(dispatch(w, body)["job"], "Save & Exit")
+        w.save_exit.assert_called_once_with()
+        w.toggle_run.assert_not_called()
+
+    def test_quit_only_is_explicit_and_pins_wizard_and_client(self):
+        from src.launcher_exit import ExitWorker
+        from src.utils.game_session import detect_game
+        w = self.window
+        session = detect_game()
+        session.in_front = Mock(return_value=True)
+        w._start_save_exit = Mock(side_effect=lambda source, session, **kw:
+                                  setattr(w, "process", ExitWorker(Mock(), **kw)))
+        body = dict(vars(parse(["exit", "--quit-only"])), pid=session.pid)
+        with self.assertRaises(ValueError):
+            dispatch(w, dict(body, quit_only="yes"))
+        w.wizards.detected = "other"
+        with self.assertRaises(ValueError):
+            dispatch(w, body)
+        w.wizards.detected = None
+        self.assertEqual(dispatch(w, body)["job"], "Quit & Exit")
+        w._start_save_exit.assert_called_once_with("home", session, quit_profile="ice-adamiceblade")
+
     def test_navigation_in_overlay_defers_only_missing_book_to_worker(self):
         from src.launcher_commands import navigation_blocker
         w = self.window

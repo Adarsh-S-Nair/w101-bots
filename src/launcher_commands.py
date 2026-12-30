@@ -140,7 +140,29 @@ def dispatch(w, body):
     if reason or not w.wizards.can_switch():
         raise ValueError(reason or "Launcher is busy.")
     task = body.get("task")
-    if task == "run" and set(body) == {"task", "name", "custom"} and type(body["custom"]) is bool:
+    if (task == "exit" and set(body) == {"task", "pid", "quit_only"}
+            and type(body["pid"]) is int and type(body["quit_only"]) is bool):
+        session = detect_game()
+        if session.kind != "client" or session.pid != body["pid"]:
+            raise ValueError("Wizard101 session changed. Skipped Save & Exit.")
+        if body["quit_only"]:
+            monitor = w.wizards
+            profile = monitor.profiles.active
+            if (not profile or profile not in monitor.profiles.entries
+                    or monitor.detected and monitor.detected != profile):
+                raise ValueError("Choose the wizard currently in game on Home.")
+            if not session.in_front():
+                raise ValueError("Bring Wizard101 forward first.")
+            w.select("Home")
+            w._start_save_exit("home", session, quit_profile=profile)
+        else:
+            if w.wizards.blocker:
+                raise ValueError(w.wizards.blocker)
+            if session != w.observer.world_session or not session.in_front():
+                raise ValueError("Bring the wizard into the world with the energy orb visible.")
+            w.select("Home")
+            w.save_exit()
+    elif task == "run" and set(body) == {"task", "name", "custom"} and type(body["custom"]) is bool:
         name = body["name"]
         if name in ("questing", "gardening"):
             if w.wizards.run_blocker:

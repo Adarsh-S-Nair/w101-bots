@@ -33,7 +33,7 @@ def current_job(w):
     if isinstance(w.process, DeletionWorker):
         return "Character review"
     if isinstance(w.process, ExitWorker):
-        return "Save & Exit"
+        return "Quit & Exit" if w.process.quit_profile else "Save & Exit"
     if w.process:
         if w.bot == "home":
             return "Start W101"

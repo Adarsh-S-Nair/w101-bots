@@ -617,19 +617,21 @@ class Launcher(QWidget):
             return
         self._start_save_exit("home", session)
 
-    def _start_save_exit(self, source, session=None, *, recovered=False):
+    def _start_save_exit(self, source, session=None, *, recovered=False, quit_profile=None):
         if self.process or self.closing or self.reloading or (source != "home" and session is None):
             return
         if self.repairs and source == "home":
             self.repairs.started()
-        self.process = ExitWorker(self.energy, expected_session=session, recovered=recovered)
+        self.process = ExitWorker(self.energy, expected_session=session, recovered=recovered,
+                                  quit_profile=quit_profile)
         self.exit_source = source
         self.process.step.connect(self.exit_step)
         self.process.finished.connect(self.exit_finished)
         self.lock(True)
         self.observer.wake()
         if source == "home":
-            self.game_monitor.present("Save & exit", self.colors, self.screen(), wizard=self.run_wizard())
+            self.game_monitor.present("Quit & exit" if quit_profile else "Save & exit",
+                                      self.colors, self.screen(), wizard=self.run_wizard())
             self.hide()
         else:
             self.exit_step("Starting Save & Exit…")
@@ -645,6 +647,9 @@ class Launcher(QWidget):
 
     def exit_finished(self):
         worker, self.process = self.process, None
+        quit_only = worker.quit_profile is not None
+        task = "Quit & Exit" if quit_only else "Save & Exit"
+        summary = "Wizard101 closed" if quit_only else "Balances saved · Wizard101 closed"
         if self.wizards and worker.saved and self.energy.last_exit:
             self.wizards.update_crowns(self.energy.last_exit.crowns)
         if worker.error and self.schedule.folder and not worker.isInterruptionRequested():
@@ -654,16 +659,16 @@ class Launcher(QWidget):
         if self.companion:
             message = ""
             if self.exit_source == "home":
-                message = "Save & Exit stopped." if worker.error else "Balances saved. Game closed."
+                message = f"{task} stopped." if worker.error else summary + "."
             if worker.backpack_alert:
                 message = f"{message} {worker.backpack_alert}".strip()
             if message:
                 self.companion.notify(message)
         if self.schedule.folder and self.exit_source != "pets":
-            record_task(self.schedule.folder.parent, "Home", "Save & Exit",
+            record_task(self.schedule.folder.parent, "Home", task,
                         "Check" if worker.error else "Done",
                         ("Balances saved · Exit stopped" if worker.saved else "Exit stopped")
-                        if worker.error else "Balances saved · Wizard101 closed")
+                        if worker.error else summary)
             if self.desktop:
                 self.desktop.bridge.timeline = None
         worker.deleteLater()
@@ -701,10 +706,11 @@ class Launcher(QWidget):
         self.refresh_game()
         self.reveal()
         if worker.error:
-            title = "Saved · Exit stopped" if worker.saved else "Save & exit stopped"
+            title = "Saved · Exit stopped" if worker.saved else f"{task} stopped"
             self.game_monitor.show_result(title, worker.error, "error")
         else:
-            self.game_monitor.show_result("Wizard101 closed", "Balances saved on Home.", "success")
+            detail = "Energy sync skipped." if quit_only else "Balances saved on Home."
+            self.game_monitor.show_result("Wizard101 closed", detail, "success")
 
     def refresh_pet_energy(self):
         # A new baby or a garden scan can change the plan without a visit to Home.

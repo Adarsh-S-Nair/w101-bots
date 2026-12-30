@@ -111,7 +111,14 @@ def _click_control(game, action, timeout):
     else:
         raise RuntimeError(f"Could not verify {action}")
 
-    game.move(point)
+    # When starting on another monitor a glide would target intermediate
+    # windows. Enter the verified client in one guarded, click-free move.
+    x, y, width, height = game.area
+    px, py = win32gui.GetCursorPos()
+    if x <= px < x+width and y <= py < y+height:
+        game.move(point)
+    else:
+        game.move(point, seconds=0)
     game.wait(.06)
     if locate_control(game, action) != point:
         raise RuntimeError(f"{action} changed before the click")
@@ -151,6 +158,36 @@ def save_and_exit(game, save, report, *, rate=600):
     report("Saved. Closing Wizard101…")
     game.wait(0)
     _close_book(game)
+    _quit_and_exit(game)
+
+
+def _quit_verified(game, profile):
+    """Explicit CLI logout for wizards without a readable energy orb."""
+    from src.automation.wizard_switch import _identify, _world
+    from src.utils.pve_reader import book_open
+
+    if game.area[2:] != (3440, 1440) or garden_menu_open(game.session, game.area):
+        raise RuntimeError("Return to the world at 3440 x 1440 before quitting.")
+    if locate_control(game, "quit"):
+        import pyautogui
+        game.wait(0)
+        pyautogui.press("esc", _pause=False)
+        game.wait(.5)
+        if locate_control(game, "quit"):
+            raise RuntimeError("Close Options before verifying the wizard.")
+    game.report("Verifying the current wizard…")
+    wizard, _ = _identify(game)
+    if not profile or wizard.key != profile:
+        raise RuntimeError("Current wizard does not match the active profile. Skipped exit.")
+    game.book()
+    frame = game.frame()
+    if book_open(frame) or not _world(frame):
+        raise RuntimeError("Could not confirm return to the world. Skipped exit.")
+    game.report("Quitting to character selection and closing Wizard101…")
+    _quit_and_exit(game)
+
+
+def _quit_and_exit(game):
     if detect_game() != game.session:
         raise RuntimeError("Wizard101 session changed. Skipped exit.")
     import pyautogui
@@ -170,11 +207,12 @@ class ExitWorker(QThread):
     step = Signal(str)
     reading = Signal(object, object)
 
-    def __init__(self, energy, *, expected_session=None, recovered=False):
+    def __init__(self, energy, *, expected_session=None, recovered=False, quit_profile=None):
         super().__init__()
         self.energy = energy
         self.expected_session = expected_session
         self.recovered = recovered
+        self.quit_profile = quit_profile
         self.saved = False
         self.backpack_alert = ""
         self.error = ""
@@ -203,6 +241,14 @@ class ExitWorker(QThread):
 
     def run(self):
         try:
+            if self.quit_profile is not None:
+                from src.automation.wizard_switch import SwitchGame
+                if not self.expected_session or self.recovered:
+                    raise RuntimeError("Quit requires an explicit foreground client.")
+                game = SwitchGame(self.isInterruptionRequested, report=self.step.emit,
+                                  expected_session=self.expected_session)
+                _quit_verified(game, self.quit_profile)
+                return
             if not self.energy.path:
                 raise RuntimeError("Energy storage unavailable. Wizard101 left open.")
             if self.recovered:

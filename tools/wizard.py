@@ -1,4 +1,4 @@
-"""Run guarded wizard creation or Questing on one open client. No deletion operation."""
+"""Run guarded wizard creation, Questing or Save & Exit on one open client."""
 import argparse
 import json
 
@@ -10,6 +10,9 @@ def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     tasks = parser.add_subparsers(dest="task", required=True)
     tasks.add_parser("status")
+    leave = tasks.add_parser("exit", help="Save the current wizard, Quit to selection and exit Wizard101")
+    leave.add_argument("--quit-only", action="store_true",
+                       help="Verify the active wizard and exit without gear changes or energy sync")
     create = tasks.add_parser("create", allow_abbrev=False)
     create.add_argument("school", choices=SCHOOLS)
     create.add_argument("parts", nargs=3, metavar="NAME")
@@ -39,6 +42,12 @@ def parse(argv=None):
 def main(argv=None):
     args = parse(argv)
     try:
+        if args.task == "exit":
+            from src.utils.game_session import detect_game
+            session = detect_game()
+            if session.kind != "client":
+                raise RuntimeError("Open one Wizard101 client.")
+            args.pid = session.pid
         result = request(vars(args), launch=args.task != "status")
     except (RuntimeError, ValueError, OSError) as exc:
         result = dict(error=str(exc))
