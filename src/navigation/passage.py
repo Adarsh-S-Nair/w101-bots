@@ -85,6 +85,14 @@ def _grass_detour(votes):
     # Require a wide, continuous alternative on the same patch when
     # a near obstacle hides one side of the forward corridor.
     for sign in (-1, 1):
+        # A trunk can be offset from the shoulders while its base
+        # narrows the strip. Require grass right up to the open flank.
+        view = votes[:, ::-sign]
+        if (view[95:127, 243:263, BLOCKED].mean() > .80
+                and view[103:128, 141:198, GRASS].mean() > .94
+                and view[94:103, 164:198, GRASS].mean() > .84
+                and _grass(votes) > .67):
+            return sign
         wall = 232 if sign < 0 else 177
         start = 141 if sign < 0 else 232
         if (votes[87:99, wall:wall+21, BLOCKED].mean() > .55
@@ -98,8 +106,10 @@ def _skirt_obstacle(game, caption, direction, deadline):
     # The opposite edge of a grass patch may be a wall or street.
     # Aim through the visible opening instead of turning perpendicular.
     frame = _frame(game, caption)
-    if frame is None or combat.any_rank(frame):
+    if frame is None:
         return
+    # Looking away from an obstacle is stationary. Patrols veto forward
+    # movement below, after we have turned to see the whole approach.
     votes = segment(frame)
     if _grass_detour(votes) != direction:
         return
@@ -154,11 +164,21 @@ def _mixed_floor(votes):
             and min(b[:, :, [PATH, GRASS]].sum(axis=2).mean() for b in bands) > .67)
 
 
+def _grass_flank(votes, heading):
+    """Stay on a clear grass strip while passing an obstacle on the goal side."""
+    if heading is None or not 12 < abs(heading) <= 46:
+        return False
+    view = votes[:, ::1 if heading > 0 else -1]
+    return (view[95:128, 258:282, BLOCKED].mean() > .58
+            and min(view[y:y+8, x:x+14, GRASS].mean()
+                    for y in (94, 102, 110, 118, 126) for x in (184, 232)) >= .82)
+
+
 def follow_refuge(game, caption, frame, deadline, *, detour=True):
     """Use broad protected ground up to its lip before looking across."""
     first = segment(frame)
     mixed = _mixed_floor(first) and not combat.any_rank(frame)
-    if not mixed and _grass(first) < .76:
+    if not mixed and _grass(first) < .76 and not (detour and _grass(first) > .67 and _grass_detour(first)):
         return False
     game.wait(.10)
     frame = _frame(game, caption)
@@ -167,7 +187,7 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
     near = segment(frame)
     if mixed and (not _mixed_floor(near) or combat.any_rank(frame)):
         return False
-    if not mixed and _grass(near) < .76:
+    if not mixed and _grass(near) < .76 and not (detour and _grass(near) > .67 and _grass_detour(near)):
         return False
     angle = read.heading(frame)
     if angle is None:
@@ -185,7 +205,8 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
         if frame is not None:
             follow_refuge(game, caption, frame, deadline, detour=False)
         return True
-    if abs(angle) > 12:
+    flank = not mixed and _grass_flank(first, angle) and _grass_flank(near, angle)
+    if abs(angle) > 12 and not flank:
         game.hold("d" if angle > 0 else "a", min(1.05, abs(angle)/145))
         game.wait(.35)
     logger.info("Quest following refuge")
@@ -193,14 +214,16 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
     walking = False
     direction = 0
     with ExitStack() as keys:
-        while game.clock() < min(start+(.65 if mixed else 4), deadline):
+        while game.clock() < min(start+(.55 if flank else .65 if mixed else 4), deadline):
             frame = _frame(game, caption)
             if frame is None:
                 return True
             heading = read.heading(frame)
-            if heading is None or abs(heading) > 25:
+            if heading is None or abs(heading) > (46 if flank else 25):
                 break
             votes = segment(frame)
+            if flank and not _grass_flank(votes, heading):
+                break
             # Short, frequently refreshed lookahead. Keep both feet and
             # the ground ahead inside the same contiguous grass patch.
             support = min(float(votes[y:y+8, x:x+14, GRASS].mean())
@@ -714,7 +737,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
         steer = direct
     if lane_only and (steer is None or abs(steer) > 15 or _near_patrol(frame)):
         return False
-    if angle is not None and steer is None and 24 < abs(angle) < 90:
+    if angle is not None and steer is None and 24 < abs(angle) < 90 and _grass(votes) < .55:
         # Arriving at the inside corner, the next span may be nearly
         # perpendicular to our view. Turn once on confirmed paving.
         remaining = path_ahead(votes)
@@ -1008,7 +1031,7 @@ def inspect_flank(game, caption, frame, angle):
 
 def face_start(game, caption, heading, original=None):
     """Orient once before evaluating the terrain in a new route's field of view."""
-    if abs(heading) <= 24:
+    if abs(heading) <= 24 or (original is not None and _grass_flank(segment(original), heading)):
         return False
     game.wait(.12)
     frame = _frame(game, caption)
@@ -1294,6 +1317,11 @@ def navigate_passage(game, caption, distance, model, deadline):
                 aligned = None
                 lost_since = None
                 history.clear()
+            elif (from_grass and stamp-lost_since > 1 and _grass_flank(votes, heading)
+                  and not _near_patrol(frame)):
+                # The distant landing vanished after the turn. Reposition
+                # only inside the grass and discard the whole crossing plan.
+                return follow_refuge(game, caption, frame, deadline, detour=False)
             elif stamp-lost_since > 3:
                 break
             clear_since = None

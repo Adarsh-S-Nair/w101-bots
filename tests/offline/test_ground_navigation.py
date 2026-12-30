@@ -566,6 +566,26 @@ class BendTests(unittest.TestCase):
         votes[130:144, 265:285] = 0
         self.assertFalse(passage._side_landing(votes, 80))
 
+    def test_offset_trunk_detour_requires_grass_on_the_open_side(self):
+        votes = np.zeros_like(self.votes)
+        votes[90:140, 140:250, terrain.GRASS] = 1
+        votes[95:127, 243:263] = [1, 0, 0, 0]
+        self.assertEqual(passage._grass_detour(votes), -1)
+        self.assertEqual(passage._grass_detour(votes[:, ::-1]), 1)
+        votes[110:120, 145:198] = [0, 1, 0, 0]
+        self.assertEqual(passage._grass_detour(votes), 0)
+
+    def test_grass_flank_keeps_goal_side_obstacle_out_of_forward_strip(self):
+        votes = np.zeros_like(self.votes)
+        votes[90:142, 174:250, terrain.GRASS] = 1
+        votes[95:128, 258:282, terrain.BLOCKED] = 1
+        self.assertTrue(passage._grass_flank(votes, 27))
+        self.assertTrue(passage._grass_flank(votes[:, ::-1], -27))
+        self.assertFalse(passage._grass_flank(votes, -27))
+        self.assertFalse(passage._grass_flank(votes, 52))
+        votes[110:116, 232:250] = 0
+        self.assertFalse(passage._grass_flank(votes, 27))
+
     def test_continuous_path_along_wall_after_a_turn(self):
         votes = np.zeros_like(self.votes)
         votes[96:132, 180:199, terrain.BLOCKED] = 1
