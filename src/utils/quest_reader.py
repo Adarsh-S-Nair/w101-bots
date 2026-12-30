@@ -110,6 +110,31 @@ def _black(patch):
     return cv2.inRange(patch, (0,)*3, (70,)*3)
 
 
+def friendly_labels(frame):
+    """Central green nameplates, excluding the HUD. No OCR while running."""
+    mask = cv2.inRange(frame[:810, 810:2630], (0, 206, 0), (90, 255, 110))
+    grouped = cv2.dilate(mask, np.ones((3, 16), np.uint8))
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
+        offset = x+w//2-910
+        if 70 < w < 810 and 12 < h < 65 and w > 3*h and abs(offset) < 620:
+            yield offset, mask[y:y+h, x:x+w]
+
+
+def visible_speaker(frame, objective):
+    """A steering hint only. Interaction still requires exact prompt OCR."""
+    if not objective.startswith("talkto"):
+        return False
+    for _, label in sorted(friendly_labels(frame), key=lambda item: abs(item[0]))[:3]:
+        text = _read(label)
+        # A quest badge can obscure the first few glyphs of the name.
+        # Require a long intact ending before a location delimiter.
+        if len(text) >= 5 and re.match("talkto" + text + r"(?:in|at|on|$)", objective):
+            return True
+        if len(text) >= 11 and re.match("talkto[a-z]{1,7}" + text[-10:] + r"(?:in|at|on|$)", objective):
+            return True
+    return False
+
+
 def talk_target(frame, objective):
     if not prompt_open(frame) or not objective.startswith("talkto"):
         return None

@@ -9,7 +9,7 @@ import numpy as np
 from src.navigation.quest_route import Route
 from src.navigation.surface import oblique_bank, surface, Strip
 from typing import Optional
-from src.utils import combat_reader as combat
+from src.utils import combat_reader as combat, quest_reader as read
 from tools.quest_depth import DIGEST, location
 from src.utils.quest_reader import Edge
 
@@ -271,12 +271,53 @@ class GroundRoute(Route):
     def __init__(self, model):
         super().__init__(edge_only=True)
         self.model = model
+        self.approaching = False
         self.detour = False
         self.crossing = Crossing()
         self.observing = False
         self.scanned = False
         self.open_views = 0
         self.blocked_aim = None
+
+    def approach(self, game, frame, objective, heading):
+        """Verify the visible destination across clear ground from rest."""
+        self.approaching = False
+        if (abs(heading) > 18 or combat.any_rank(frame) or
+                not read.visible_speaker(frame, objective)):
+            return False
+        first = game.clock()
+        reference = None
+        for i in range(5):
+            if i:
+                game.wait(.15)
+                frame = game.frame()
+                if (not read.same_caption(caption, read.caption(frame)) or
+                        read.prompt_open(frame) or read.dialogue_open(frame)):
+                    return False
+            else:
+                caption = read.caption(frame)
+            scene = self.model(frame)
+            if not self._open_to_target(frame, scene):
+                return False
+            patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)
+            view = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+            view[23:, 145:175] = 0
+            if reference is None:
+                reference = view
+            elif np.mean(cv2.absdiff(view, reference) > 25) > .012:
+                return False
+            if i >= 3 and game.clock()-first >= 1.1:
+                self.crossing.reset()
+                self.pivot = self.bend = 0
+                self.strip = self.detour = False
+                self.approaching = True
+                return True
+        return False
+
+    @staticmethod
+    def _open_to_target(frame, scene):
+        return (scene.clearance and not scene.landing and not scene.approach_side
+                and not combat.any_rank(frame) and next(read.friendly_labels(frame), None) is not None)
 
     def inspect_side(self, heading):
         # When looking out across an unbounded patch of ground, try
@@ -299,6 +340,8 @@ class GroundRoute(Route):
     def steer(self, frame, now, heading, *, hunt_distance=None, scene=None):
         if scene is None:
             scene = self.model(frame)
+        if self.approaching:
+            return heading if abs(heading) <= 22 and self._open_to_target(frame, scene) else None
         patrols = combat.patrols(frame)
         self.observing = self.strip = self.bypass = False
         self.pivot = 0

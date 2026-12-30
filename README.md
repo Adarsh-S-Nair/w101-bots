@@ -1421,11 +1421,11 @@ The test uses the Questing controller to follow terrain boundaries with
 depth and locally sampled ground appearance. A crossing needs a visible
 landing and repeated clear observations without detected enemies. Forward
 motion continues while the route stays clear and the distance decreases.
-Only two readings within 23 helper units count as arrival. A blocked path,
+Only two matching readings of the target's talk prompt count as arrival. A blocked path,
 loss of the tracked objective, a stall or the two-minute deadline fails
 the run. The optional `--stall-limit` sets the consecutive non-progress
 budget on a detour (default 8). Logs include distances and steering samples.
-The test stops short of the marker or on a scene change. It does not talk,
+The test stops at the prompt or on a scene change. It does not talk,
 turn in quests, switch realms or play a battle. A moving enemy can still pull
 the wizard into a duel, which needs manual attention.
 

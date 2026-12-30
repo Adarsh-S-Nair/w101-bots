@@ -6,7 +6,7 @@ The navigator returns when it sees the destination's arrival indicator. It
 raises `RuntimeError` if it loses the game, cannot verify the map, runs out
 of recovery options or cannot confirm arrival. It never presses X.
 
-## Movement trials
+## Movement to a tracked objective
 
 Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
 on the local CPU. See the root README for installation. The installer
@@ -33,6 +33,18 @@ for a nearby side after stopping. A blocked crossing ends the trial.
 This estimates visible geometry only. Flat open maps, steep slopes,
 occluded enemies and off-camera patrols remain limitations. A boundary
 can be scenery inside the map. It does not prove collision or aggro range.
+
+The movement-only command follows the same route as ordinary Questing.
+It verifies the exact talk prompt twice and exits without interacting.
+Neither a distance reading nor the end of a walk counts as success.
+The default deadline is two minutes for the whole movement test.
+
+The controller samples local material on each side of the wizard to
+track bends against raised ground. It can keep forward held through
+a turn on a clear, well-supported strip. If the bank ends close to a
+visible talk target, the controller can approach on clear ground after
+checking the nameplate, direction, motion and absence of ranks.
+A partially obscured name is a steering hint only.
 
 The same steering checks run before and during ordinary travel. A large
 correction is done at rest before another observation. After combat the

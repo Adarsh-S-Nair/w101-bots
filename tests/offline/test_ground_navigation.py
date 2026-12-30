@@ -111,6 +111,24 @@ class SurfaceTests(unittest.TestCase):
             self.assertEqual(surface(f, raised).side, -1)
             self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
 
+    def test_visible_target_requires_clear_ground_and_brakes_for_any_rank(self):
+        from tests.offline.test_questing import FakeGame
+        from src.utils import quest_reader as read
+        game = FakeGame()
+        def model(_):
+            game.wait(.2)
+            return Scene(clearance=True)
+        route = GroundRoute(model)
+        with patch.object(read, "visible_speaker", return_value=True), \
+                patch.object(read, "friendly_labels", side_effect=lambda _: iter([(5, None)])), \
+                patch.object(combat, "any_rank", return_value=False):
+            self.assertTrue(route.approach(game, game.frame(), "talktoceren", 5))
+            self.assertGreaterEqual(game.clock(), 1.1)
+            self.assertEqual(route.steer(game.frame(), game.clock(), 5), 5)
+            with patch.object(combat, "any_rank", return_value=True):
+                self.assertIsNone(route.steer(game.frame(), game.clock(), 5))
+        self.assertFalse(game.keys)
+
     def test_oblique_join_needs_both_patches_and_a_bank(self):
         from src.navigation.surface import oblique_bank
         frame = np.zeros((1440, 3440, 3), np.uint8)

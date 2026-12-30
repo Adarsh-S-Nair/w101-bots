@@ -1,4 +1,4 @@
-"""Guarded movement to a verified stand-off on an already tracked talk objective."""
+"""Guarded movement to a verified talk prompt on an already tracked talk objective."""
 from src.automation import questing_automation as quest
 from src.navigation.ground import load_model
 from src.utils import quest_reader as read
@@ -17,7 +17,8 @@ class Trial:
 
     def frame(self):
         frame = self.game.frame()
-        if not quest._can_exit(frame):
+        if not (quest._can_exit(frame) or
+                (read.prompt_open(frame) and quest._world(frame) and not quest.combat.choosing(frame))):
             logger.info("Navigation stopped outside unobstructed world view")
             raise RuntimeError("Quest navigation test interrupted")
         if not read.same_caption(self.caption, read.caption(frame)):
@@ -42,7 +43,7 @@ def run_trials(game, runs):
     """One route. The launcher count limits consecutive stalls during detours."""
     game.allowed_keys = ("w", "a", "d")
     frame = game.frame()
-    if not quest._can_exit(frame):
+    if not quest._can_exit(frame) and not read.prompt_open(frame):
         raise RuntimeError("Quest navigation test interrupted")
     caption = read.caption(frame)
     objective = read.objective(caption)
@@ -56,7 +57,7 @@ def run_trials(game, runs):
     trial.stall_limit = runs
     logger.info("Quest movement test")
     try:
-        result = quest._follow_objective(trial, caption, objective, stand_off=23)
+        result = quest._follow_objective(trial, caption, objective, stand_off=3)
         if result != "arrived":
             raise RuntimeError("Quest navigation test interrupted")
     finally:

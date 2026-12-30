@@ -262,9 +262,9 @@ class TrialTests(unittest.TestCase):
         bot.navigation_runs = 3
         with patch.object(quest, "QuestGame", return_value=game), \
                 patch.object(quest.read, "objective", return_value="talktoceren"), \
-                patch.object(quest.read, "distance", return_value=23), \
+                patch.object(quest.read, "distance", return_value=3), \
                 patch.object(quest, "start_questing", side_effect=AssertionError):
-            self.assertTrue(bot.execute().success)
+            self.assertFalse(bot.execute().success)
         self.assertEqual(game.keys, [])
         self.assertEqual(game.allowed_keys, ("w", "a", "d"))
 
@@ -312,7 +312,10 @@ class TrialTests(unittest.TestCase):
         scenes = iter([Scene(), Scene((Edge(-1, 25, True, False, True, -283),), True)])
         with patch("src.automation.quest_trials.load_model", return_value=lambda _: next(scenes)), \
                 patch.object(quest.read, "objective", return_value="talktoceren"), \
-                patch.object(quest.read, "distance", side_effect=lambda _: 22 if game.keys else 136), \
+                patch.object(quest.read, "distance", return_value=136), \
+                patch.object(quest.read, "caption", return_value=quest.read.caption(game.frame())), \
+                patch.object(quest.read, "prompt_open", side_effect=lambda _: bool(game.keys)), \
+                patch.object(quest.read, "talk_target", return_value="ceren"), \
                 patch.object(quest.read, "heading", return_value=83):
             run_trials(game, 1)
         self.assertEqual(game.keys, ["a"])
@@ -336,7 +339,10 @@ class TrialTests(unittest.TestCase):
         for heading, key in [(119, "d"), (-119, "a")]:
             game = FakeGame()
             with patch.object(quest.read, "objective", return_value="talktoceren"), \
-                    patch.object(quest.read, "distance", side_effect=lambda _: 22 if game.keys else 132), \
+                    patch.object(quest.read, "distance", return_value=132), \
+                    patch.object(quest.read, "caption", return_value=quest.read.caption(game.frame())), \
+                    patch.object(quest.read, "prompt_open", side_effect=lambda _: bool(game.keys)), \
+                    patch.object(quest.read, "talk_target", return_value="ceren"), \
                     patch.object(quest.read, "heading", return_value=heading):
                 run_trials(game, 1)
             self.assertEqual(game.keys, [key])
@@ -356,13 +362,18 @@ class TrialTests(unittest.TestCase):
     def test_one_route_continues_until_stable_arrival(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
-        readings = iter([22, 114, 85, 51, 23, 22])
+        readings = iter([3, 114, 85, 51, 23])
         with patch.object(quest.read, "objective", return_value="talktoceren"), \
                 patch.object(quest.read, "distance", side_effect=lambda _: next(readings)), \
-                patch.object(quest, "_walk") as walk:
+                patch.object(quest.read, "caption", return_value=quest.read.caption(game.frame())), \
+                patch.object(quest, "_walk") as walk, \
+                patch.object(quest.read, "prompt_open", side_effect=lambda _: walk.call_count == 4), \
+                patch.object(quest.read, "talk_target", return_value="ceren") as prompt, \
+                patch.object(quest, "_talk", side_effect=AssertionError):
             run_trials(game, 1)
-        self.assertEqual([c.args[2] for c in walk.call_args_list], [114, 85, 51])
-        self.assertTrue(all(c.kwargs["stand_off"] == 23 for c in walk.call_args_list))
+        self.assertEqual([c.args[2] for c in walk.call_args_list], [114, 85, 51, 23])
+        self.assertEqual(prompt.call_count, 2)
+        self.assertTrue(all(c.kwargs["stand_off"] == 3 for c in walk.call_args_list))
         self.assertIs(walk.call_args_list[0].kwargs["route"], walk.call_args.kwargs["route"])
 
 

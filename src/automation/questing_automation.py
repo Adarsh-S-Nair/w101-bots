@@ -870,6 +870,13 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         prompt = read.prompt_open(frame)
         if prompt and objective.startswith("talkto"):
             speaker = read.talk_target(frame, objective)
+            if stand_off:
+                if speaker:
+                    game.wait(.14)
+                    if read.talk_target(game.frame(), objective) == speaker:
+                        logger.info("Navigation verified talk prompt for %s", speaker)
+                        return "arrived"
+                raise RuntimeError("Quest talk unverified")
             if speaker:
                 _talk(game, frame, objective, speaker)
                 return "talked"
@@ -904,9 +911,8 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             logger.info("Navigation distance=%s closest=%s samples=%s", distance, closest, list(route.trace)[-2:])
             if distance <= stand_off:
                 near += 1
-                if near >= 2:
-                    logger.info("Navigation stand-off distance=%s", distance)
-                    return "arrived"
+                if near >= 3:
+                    raise RuntimeError("Quest talk unverified")
                 game.wait(.15)
                 continue
             near = 0
@@ -950,9 +956,17 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         # loss of the edge is a reason to look again, not to run down
         # the middle while waiting on OCR.
         unsafe = False
+        if model:
+            route.approaching = False
         if (model or not prompt) and (distance is None or distance > 6 or blocked):
             unsafe = route.steer(frame, game.clock(), angle,
                                  hunt_distance=distance if tracker else None) is None
+            if (model and not prompt and objective.startswith("talkto") and
+                    distance is not None and 6 < distance <= 42 and
+                    unsafe and route.crossing.since is None and
+                    route.approach(game, frame, objective, angle)):
+                logger.info("Quest approaching visible speaker at distance=%s", distance)
+                unsafe = False
             if blocked:
                 unsafe |= (distance is None or distance <= 6 or
                            not route.bypass)
@@ -1148,7 +1162,7 @@ class QuestingAutomation(AutomationBase):
             if self.navigation_runs is not None:
                 from src.automation.quest_trials import run_trials
                 run_trials(game, self.navigation_runs)
-                return ActionResult.success_result("Reached quest stand-off")
+                return ActionResult.success_result("Verified quest talk prompt")
             start_questing(game, steps=steps)
             if steps and self.report_book and _world(game.frame()):
                 from src.automation.quest_entry import refresh_book
