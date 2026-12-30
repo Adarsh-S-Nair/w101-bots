@@ -48,6 +48,8 @@ the wizard and button again before submitting. There is no second launcher
 confirmation. A different wizard, fight, dialogue or unreadable screen stops
 the process. The bot never guesses a seat or clicks Play.
 F8, focus loss during input or a mismatched screen stops the attempt.
+The last stage and result are kept in `wizard-deletion-last.json` in the
+launcher data folder. Failed checks also use the local failure capture below.
 Cancel any remaining prompt in the game. Check the result there before
 continuing. The launcher keeps the local profile and its history, including
 when a new wizard reuses the same name and school. No scheduled job, retry,

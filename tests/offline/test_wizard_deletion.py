@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from src.automation import wizard_deletion as deletion
-from src.launcher_deletion import DeletionReview, available
+from src.launcher_deletion import DeletionReview, DeletionWorker, available
 from src.wizard_profiles import Wizard, Profiles
 
 
@@ -62,6 +62,22 @@ class Protection(unittest.TestCase):
             self.assertIsNone(review.confirm(dict(valid, phrase=phrase)))
         with patch.object(deletion.time, "monotonic", return_value=review.expires):
             self.assertIsNone(review.confirm(valid))
+
+    def test_worker_keeps_failure_stage_even_with_no_screenshot(self):
+        worker = DeletionWorker(deletion.DeletionRequest(ICE, deletion.time.monotonic()+60), Mock())
+
+        def fail(*args, report, **kwargs):
+            report("Testing final button")
+            raise RuntimeError("Wizard changed")
+
+        with patch("src.launcher_deletion.review_deletion", side_effect=fail), \
+                patch("src.launcher_deletion.capture_failure", return_value=None) as capture:
+            worker.run()
+        capture.assert_called_once_with(self.path.parent / "wizards" / ICE.key,
+                                        "deletion", session=worker.session)
+        saved = self.path.with_name("wizard-deletion-last.json").read_text()
+        self.assertIn("Testing final button", saved)
+        self.assertIn("Wizard changed", saved)
 
     def test_banner_and_full_question_are_independent(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
@@ -136,12 +152,40 @@ class ReachSelection(unittest.TestCase):
         self.game.quit_to_selection.assert_not_called()
 
 
+class ButtonRendering(unittest.TestCase):
+    def setUp(self):
+        self.game = Mock()
+        self.empty = np.zeros((1440, 3440, 3), np.uint8)
+        self.yellow = self.empty.copy()
+        self.yellow[900:920, 1550:1600] = (0, 255, 255)
+        self.white = self.empty.copy()
+        self.white[900:920, 1550:1600] = 255
+
+    def test_waits_through_enable_and_hover_animation_without_clicking(self):
+        self.game.frame.side_effect = [self.empty, self.yellow, self.yellow, self.yellow, self.white, self.white]
+        for hover, expected in ((False, self.yellow), (True, self.white)):
+            self.assertIs(deletion._settled_button(self.game, self.empty, hover=hover), expected)
+        self.game.click.assert_not_called()
+
+    def test_wrong_prompt_and_disabled_or_unhighlighted_button_abort(self):
+        for frame, hover in ((self.empty, False), (self.yellow, True)):
+            self.game.frame.return_value = frame
+            with self.assertRaisesRegex(RuntimeError, "consistently"):
+                deletion._settled_button(self.game, self.empty, hover=hover)
+        self.white[548:559, 1840:1860] = 255
+        self.game.frame.return_value = self.white
+        with self.assertRaisesRegex(RuntimeError, "changed"):
+            deletion._settled_button(self.game, self.empty, hover=True)
+        self.game.click.assert_not_called()
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         self.session = Mock(kind="client")
         self.game = Mock()
         self.verify = Mock()
         for name, mock in (("_reach_selection", Mock()), ("detect_game", Mock(return_value=self.session)),
+                           ("_settled_button", Mock()), ("_selection_visible", Mock(return_value=True)),
                            ("DeletionGame", Mock(return_value=self.game)), ("_verify", self.verify)):
             context = patch.object(deletion, name, mock)
             context.start()
@@ -179,8 +223,16 @@ class Workflow(unittest.TestCase):
             self.review()
         self.assertEqual(self.game.click.call_count, 3)
 
+    def test_no_retry_if_prompt_remains_after_click(self):
+        deletion._selection_visible.return_value = False
+        with patch.object(deletion, "_same_prompt", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "stayed open"):
+                self.review()
+        self.assertEqual(self.game.click.call_count, 3)
+        self.game.type_word.assert_called_once_with()
+
     def test_expiry_after_last_read_never_submits(self):
-        def reading(*args):
+        def reading(*args, **kwargs):
             if self.verify.call_count == 6:
                 clock.return_value = 181
 

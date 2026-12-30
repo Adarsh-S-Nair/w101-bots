@@ -96,21 +96,27 @@ def _matches(frame, target, stage):
     return _text(_bright(field)) == "ABRACADABRA" and _text(delete) == "DELETE"
 
 
-def _unchanged(before, after, stage):
-    """Recheck pixels *after* slow OCR and immediately before any input."""
+def _same_prompt(before, after):
     if before.shape != after.shape:
         return False
-    dialog = stage != "selection"
-    for a, b in zip(_header(before, dialog), _header(after, dialog)):
-        if not np.array_equal(a, b):
-            return False
-    if not dialog:
-        return np.array_equal(_bright(before[1359:1405, 1600:2181]),
-                              _bright(after[1359:1405, 1600:2181]))
+    if any(not np.array_equal(a, b) for a, b in zip(_header(before, True), _header(after, True))):
+        return False
     for y, bottom, x, right in ((419, 477, 1500, 1940), (538, 605, 1280, 2160),
                                 (640, 750, 1280, 2158)):
         if not np.array_equal(_ink(before[y:bottom, x:right]), _ink(after[y:bottom, x:right])):
             return False
+    return np.array_equal(_bright(before[894:931, 1738:1954]), _bright(after[894:931, 1738:1954]))
+
+
+def _unchanged(before, after, stage):
+    """Recheck pixels *after* slow OCR and immediately before any input."""
+    if stage == "selection":
+        return (before.shape == after.shape
+                and all(np.array_equal(a, b) for a, b in zip(_header(before, False), _header(after, False)))
+                and np.array_equal(_bright(before[1359:1405, 1600:2181]),
+                                   _bright(after[1359:1405, 1600:2181])))
+    if not _same_prompt(before, after):
+        return False
     # The only allowed text change is a blinking caret at the insertion point.
     def field(frame):
         return _bright(frame[778:832, 1556:1882])
@@ -124,8 +130,28 @@ def _unchanged(before, after, stage):
                           _bright(after[894:931, 1488:1954]))
 
 
-def _verify(game, target, stage):
-    frame = game.frame()
+def _settled_button(game, verified, *, hover):
+    """Wait only for rendering. Never repeat input or accept a different prompt."""
+    previous = None
+    for _ in range(16):
+        game.wait(.08)
+        frame = game.frame()
+        if not _same_prompt(verified, frame):
+            raise RuntimeError("Wizard or deletion prompt changed. Cancel the prompt.")
+        # The label is dim when disabled, yellow when enabled and white under the wand.
+        label = frame[894:931, 1488:1704]
+        color = (220, 220, 220) if hover else (0, 220, 220)
+        mask = cv2.inRange(label, color, (255 if hover else 50, 255, 255))
+        if cv2.countNonZero(mask) >= 900 and np.array_equal(previous, mask):
+            return frame
+        previous = mask
+    state = "highlight" if hover else "enable"
+    raise RuntimeError(f"Delete did not {state} consistently. Cancel the prompt.")
+
+
+def _verify(game, target, stage, *, frame=None):
+    if frame is None:
+        frame = game.frame()
     if not _matches(frame, target, stage):
         raise RuntimeError(f"Could not verify {target.name}, level {target.level} {target.school} "
                            f"on the {stage} screen. Check the wizard and cancel any open prompt.")
@@ -255,20 +281,33 @@ def review_deletion(request, session, canceled, eligible, *, selection_only=Fals
     _verify(game, target, "empty")
     check_request()
     game.aim(1720, 805)
-    _verify(game, target, "empty")
+    blank = _verify(game, target, "empty")
     check_request()
     game.click()
     game.wait(.15)
     check_request()
+    report("Entering the confirmation word")
     game.type_word()
-    game.wait(.25)
-    _verify(game, target, "ready")
+    report("Checking the confirmation word and enabled Delete button")
+    frame = _settled_button(game, blank, hover=False)
+    _verify(game, target, "ready", frame=frame)
+    check_request()
+    report("Verifying the highlighted Delete button")
     game.aim(1595, 910)
+    frame = _settled_button(game, blank, hover=True)
     check_request()
-    _verify(game, target, "ready")
+    _verify(game, target, "ready", frame=frame)
     check_request()
+    report("Submitting once and checking for character selection")
     try:
         game.click()
+        for _ in range(10):
+            game.wait(.2)
+            after = game.frame()
+            if _selection_visible(after):
+                return "Returned to character selection. Check the roster. Local data was kept."
     except Exception as error:
         raise RuntimeError("Submission uncertain. Check the game. No automatic retry.") from error
-    return "Sent one deletion request. Check character selection for the result. Local data was kept."
+    if _same_prompt(blank, after):
+        raise RuntimeError("Delete was clicked once but the prompt stayed open. Cancel it. No retry.")
+    raise RuntimeError("Submission uncertain. Check the game. No automatic retry.")

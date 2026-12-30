@@ -1,13 +1,17 @@
 """Desktop-only review for a single disposable wizard."""
 from dataclasses import dataclass, field
+from datetime import datetime
+import json
 from secrets import token_urlsafe
 import time
 
 from PySide6.QtCore import QThread, Signal
 
 from src.automation.wizard_deletion import DeletionRequest, disposable, review_deletion
+from src.run_diagnostics import capture_failure
+from src.utils.garden_cursor import InputStop
 from src.utils.local_ocr import OcrUnavailable
-from src.wizard_profiles import Profiles, Wizard
+from src.wizard_profiles import Profiles, Wizard, account_folder
 
 
 def available(monitor):
@@ -42,11 +46,37 @@ class DeletionWorker(QThread):
         self.message = "Stopped. Check Wizard101 and cancel any open prompt."
 
     def run(self):
+        stage = "Connecting to Wizard101"
+
+        def report(message):
+            nonlocal stage
+            stage = message
+            self.step.emit(message)
+
+        failed = False
         try:
             self.message = review_deletion(self.request, self.session, self.isInterruptionRequested,
                                            lambda: disposable(Profiles()) == self.request.target,
-                                           selection_only=self.selection_only, report=self.step.emit)
+                                           selection_only=self.selection_only, report=report)
+        except InputStop as error:
+            self.message = str(error)
         except OcrUnavailable:
+            failed = True
             self.message = "Text recognition unavailable. Cancel any open prompt."
         except RuntimeError as error:
+            failed = True
             self.message = str(error)
+        finally:
+            # Capture while the game still has focus, before restoring the launcher.
+            screenshot = None
+            if failed and not self.isInterruptionRequested():
+                folder = account_folder() / "wizards" / self.request.target.key
+                screenshot = capture_failure(folder, "deletion", session=self.session)
+            # Keep the last result separately, even if no safe image was available.
+            result = dict(time=datetime.now().astimezone().isoformat(), wizard=self.request.target.key,
+                          stage=stage, result=self.message, screenshot=screenshot.name if screenshot else None)
+            try:
+                (account_folder() / "wizard-deletion-last.json").write_text(
+                    json.dumps(result, indent=2), encoding="utf-8")
+            except OSError:
+                pass
