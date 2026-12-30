@@ -1,6 +1,8 @@
-"""Small, frame-bound drawing hints from the quest worker. No input or extra inference."""
+"""Frame-bound diagnostics for the quest worker. Never issue input."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import sys
 import threading
 import time
 import weakref
@@ -13,6 +15,8 @@ def bind(game):
     if os.getenv("W101_QUEST_VISION") == "1":
         _view.client = (game.window, game.session.pid)
         _view.last = None
+        _view.pending = None
+        _view.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floor-preview")
 
 
 def _seen(frame):
@@ -51,27 +55,6 @@ def blocked_by(x):
         _view.risk = int(x)
 
 
-def _contours(votes):
-    if votes is None:
-        return []
-    import cv2
-    import numpy as np
-    from src.navigation.terrain import GRASS, PATH
-    # Use the same seven-row average and threshold as path_center. A
-    # confident grass vote behind a wall is not evidence of a usable lane.
-    path = cv2.blur(votes[:, :, PATH], (1, 7)) > .53
-    grass = votes[:, :, GRASS] >= .68
-    mask = (path | grass).astype(np.uint8)
-    _, labels = cv2.connectedComponents(mask)
-    adjacent = np.unique(labels[94:144, 173:257])
-    mask[~np.isin(labels, adjacent[adjacent != 0])] = 0
-    # Keep holes (including the avatar) in the shaded regions.
-    shapes, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    return [(cv2.approxPolyDP(shape, 1.1, True)[:, 0] * 8).tolist()
-            for shape in sorted(shapes, key=cv2.contourArea, reverse=True)[:12]
-            if cv2.contourArea(shape) >= 25]
-
-
 def _predictions(patrols, heading, end):
     """Reproject the crossing planner's tracks onto the standing camera."""
     if patrols is None:
@@ -93,6 +76,27 @@ def _predictions(patrols, heading, end):
     return paths, pixel(*end) if end is not None else None
 
 
+def _send(sample):
+    sys.stdout.write(PREFIX + json.dumps(sample, default=int, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def _depth_preview(frame, sample, boxes):
+    # Depth-only steering doesn't need the terrain forest. Run this
+    # optional display pass off the movement thread, never queue frames.
+    import cv2
+    from src.navigation.floor_preview import preview
+    from src.navigation.terrain import MODEL, segment
+    try:
+        if MODEL.is_file():
+            sample["terrain"], sample["room"] = preview(
+                segment(frame), sample["banks"], None, sample["goal"], boxes, ())
+    except (RuntimeError, OSError, cv2.error):
+        pass
+    if time.monotonic()-sample["at"] < .45:
+        _send(sample)
+
+
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
            patrols=None, end=None, obstacles=()):
     if not _seen(frame):
@@ -102,7 +106,15 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
         return
     _view.last = action, now
     try:
+        from src.navigation.floor_preview import preview
         tracks, landing = _predictions(patrols, heading, end)
+        floor, room = preview(_view.votes, _view.banks, patrols, heading, _view.boxes, obstacles)
+        checks = []
+        if obstacles and _view.votes is not None:
+            from src.navigation.terrain import BLOCKED
+            for x, y, w, h in obstacles:
+                patch = _view.votes[y//8:(y+h)//8, x//8:(x+w)//8, BLOCKED]
+                checks.append(round(float(patch.mean()) * 100))
         sample = dict(tracks=tracks, landing=landing, obstacles=obstacles,
                       client=_view.client, at=now, action=action,
                       goal=None if heading is None else round(heading),
@@ -110,8 +122,12 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                       target=None if target is None else round(target),
                       groups=[x for x, box in _view.boxes.items() if box[3]][:16],
                       boxes=[(x, *box[:3], x == _view.risk) for x, box in _view.boxes.items()][:16],
-                      banks=_view.banks, lane=lane, terrain=_contours(_view.votes))
-        print(PREFIX + json.dumps(sample, default=int, separators=(",", ":")), flush=True)
+                      banks=_view.banks, lane=lane, terrain=floor, room=room, checks=checks)
+        if _view.votes is None and (lane or _view.banks) and patrols is None:
+            if _view.pending is None or _view.pending.done():
+                _view.pending = _view.pool.submit(_depth_preview, frame, sample, _view.boxes.copy())
+        else:
+            _send(sample)
     except (OSError, ValueError, TypeError, OverflowError):
         # Display problems must never hold up a key release.
         _view.client = None

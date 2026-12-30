@@ -9,6 +9,7 @@ import numpy as np
 MODEL = Path(__file__).resolve().parents[2] / "assets/navigation/terrain.xml.gz"
 BLOCKED, STREET, PATH, GRASS = range(4)
 CLASSES = ("blocked", "street", "path", "grass")
+AVATAR_MASK = ((67, 74, 208, 222), (74, 82, 204, 226), (82, 144, 199, 231))
 
 
 def features(view, *, ground_only=False):
@@ -51,9 +52,8 @@ def segment(frame):
     result[50:150] = cv.resize(scores, (430, 100))
     # The hat narrows toward the horizon. Preserve the floor on
     # either side of its tip for far-side confirmation after a turn.
-    result[67:74, 208:222] = 0
-    result[74:82, 204:226] = 0
-    result[82:144, 199:231] = 0
+    for top, bottom, left, right in AVATAR_MASK:
+        result[top:bottom, left:right] = 0
     from src import quest_vision
     quest_vision.terrain(frame, result)
     return result

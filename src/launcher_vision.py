@@ -18,13 +18,15 @@ DARK = QColor(10, 20, 36, 218)
 def _draw(p, sample):
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
-    p.setPen(QPen(QColor(MINT), 3))
-    p.setBrush(QColor(50, 245, 176, 34))
-    surface = QPainterPath()
-    for contour in sample["terrain"]:
-        surface.addPolygon(QPolygonF([QPointF(*pt) for pt in contour]))
-        surface.closeSubpath()
-    p.drawPath(surface)
+    for polygons, fill, rim in ((sample["terrain"], QColor(42, 139, 255, 66), "#7dccff"),
+                                (sample["room"], QColor(51, 240, 207, 72), MINT)):
+        surface = QPainterPath()
+        for contour in polygons:
+            surface.addPolygon(QPolygonF([QPointF(*pt) for pt in contour]))
+            surface.closeSubpath()
+        p.setPen(QPen(QColor(rim), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setBrush(fill)
+        p.drawPath(surface)
     for a, b in sample["banks"]:
         for color, width in ((DARK, 12), (QColor(MINT), 6)):
             p.setPen(QPen(color, width))
@@ -40,10 +42,23 @@ def _draw(p, sample):
         p.setBrush(DARK)
         p.drawLine(QPointF(*start), QPointF(*future))
         p.drawEllipse(QPointF(*future), 10, 10)
-    for region in sample["obstacles"]:
+    font = QFont("Segoe UI")
+    font.setPixelSize(23)
+    font.setBold(True)
+    p.setFont(font)
+    for region, score in zip(sample["obstacles"], sample["checks"]):
         p.setPen(QPen(QColor("#ff756e"), 3))
         p.setBrush(QColor(234, 67, 60, 48))
         p.drawRoundedRect(QRectF(*region), 8, 8)
+        x, y, w, h = region
+        right = x > 1720
+        tag = QRectF(x+w+24 if right else x-252, y+h/2-22, 228, 44)
+        p.drawLine(QPointF(x+w if right else x, y+h/2),
+                   QPointF(tag.left() if right else tag.right(), y+h/2))
+        p.setBrush(DARK)
+        p.drawRoundedRect(tag, 10, 10)
+        p.setPen(QColor("#ffb2a4"))
+        p.drawText(tag, Qt.AlignCenter, f"Blocked vote  {score}%")
     if sample["lane"]:
         near, far = sample["lane"]
         p.setPen(QPen(QColor(BLUE), 7, Qt.DashLine))
@@ -52,9 +67,17 @@ def _draw(p, sample):
         p.setPen(QPen(QColor(BLUE), 4, Qt.DashLine))
         p.drawLine(sample["target"], 240, sample["target"], 810)
 
-    font = QFont("Segoe UI")
+    if sample["terrain"]:
+        p.setPen(Qt.NoPen)
+        p.setBrush(DARK)
+        p.drawRoundedRect(QRectF(1484, 122, 472, 52), 16, 16)
+        for x, text, color in ((1511, "Side floor", BLUE), (1715, "Steering room", MINT)):
+            p.setBrush(QColor(color))
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(QRectF(x, 140, 25, 16), 5, 5)
+            p.setPen(QColor("white"))
+            p.drawText(QRectF(x+38, 122, 200, 52), Qt.AlignVCenter, text)
     font.setPixelSize(24)
-    font.setBold(True)
     p.setFont(font)
     for x, y, w, h, blocked in sample["boxes"]:
         group = x in sample["groups"]
@@ -120,6 +143,9 @@ class QuestVision(QWidget):
         try:
             sample = json.loads(line)
             if not 0 <= time.monotonic()-sample["at"] < LIFETIME:
+                return
+            if _current and _current["client"] == sample["client"] and _current["at"] > sample["at"]:
+                # An optional depth-only preview can finish after a newer decision.
                 return
             _current = sample
             self.refresh()
