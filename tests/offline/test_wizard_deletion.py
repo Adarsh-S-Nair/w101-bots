@@ -39,10 +39,11 @@ class Protection(unittest.TestCase):
         monitor = Mock(status="selection", detected=ICE.key, profiles=self.profiles)
         monitor.session.kind = "client"
         self.assertEqual(available(monitor), ICE)
-        monitor.detected = MAIN.key
-        self.assertIsNone(available(monitor))
-        monitor.detected = ICE.key
-        monitor.status = "playing"
+        for status in ("playing", "saved", "unconfirmed"):
+            monitor.status = status
+            monitor.detected = None
+            self.assertEqual(available(monitor), ICE)
+        monitor.can_switch.return_value = False
         self.assertIsNone(available(monitor))
         self.profiles.owner = ICE.key
         self.assertIsNone(deletion.disposable(self.profiles))
@@ -86,12 +87,67 @@ class Protection(unittest.TestCase):
         self.assertFalse(deletion._unchanged(frame, other, "ready"))
 
 
+class ReachSelection(unittest.TestCase):
+    def setUp(self):
+        self.game = Mock()
+        self.world = np.zeros((1440, 3440, 3), np.uint8)
+        self.book = self.world.copy()
+        self.selection = self.world.copy()
+        self.selection[1359:1405, 1600:1840] = (0, 255, 255)
+        self.selection[20:130, 1600:1840] = (200, 120, 0)
+        for name, mock in (("detect_game", Mock(return_value=self.game.session)),
+                           ("_world", Mock(return_value=True)),
+                           ("_parse", Mock(return_value=ICE)),
+                           ("book_open", lambda frame: frame is self.book)):
+            context = patch.object(deletion, name, mock)
+            context.start()
+            self.addCleanup(context.stop)
+
+    def reach(self, *frames, selection_only=False):
+        self.game.frame.side_effect = frames
+        deletion._reach_selection(self.game, ICE, selection_only, lambda: True, Mock())
+
+    def test_quits_once_after_verifying_character_and_waits_for_banner(self):
+        self.reach(self.world, self.book, self.book, self.world, self.world, self.selection)
+        self.assertEqual(self.game.character_book.call_count, 2)
+        self.game.quit_to_selection.assert_called_once_with()
+        self.game.click.assert_not_called()
+
+    def test_already_in_book(self):
+        self.reach(self.book, self.book, self.world, self.selection)
+        self.game.character_book.assert_called_once_with()
+        self.game.quit_to_selection.assert_called_once_with()
+
+    def test_no_navigation_on_selection_or_unexpected_world_after_launch(self):
+        self.reach(self.selection)
+        self.reach(self.selection, selection_only=True)
+        with self.assertRaises(RuntimeError):
+            self.reach(self.world, selection_only=True)
+        self.game.character_book.assert_not_called()
+        self.game.quit_to_selection.assert_not_called()
+
+    def test_never_quit_wrong_or_unreadable_character(self):
+        for seen in (MAIN, None, Wizard(ICE.name, "Ice", 1), Wizard(ICE.name, "Storm", 2)):
+            deletion._parse.return_value = seen
+            with self.assertRaisesRegex(RuntimeError, "mismatch"):
+                self.reach(self.world, self.book)
+        self.game.quit_to_selection.assert_not_called()
+
+    def test_no_quit_if_session_replaced_or_book_fails_to_open(self):
+        with self.assertRaisesRegex(RuntimeError, "open the Character book"):
+            self.reach(self.world, self.world)
+        deletion.detect_game.return_value = Mock()
+        with self.assertRaisesRegex(RuntimeError, "same game"):
+            self.reach(self.world, self.book, self.book, self.world)
+        self.game.quit_to_selection.assert_not_called()
+
+
 class Workflow(unittest.TestCase):
     def setUp(self):
         self.session = Mock(kind="client")
         self.game = Mock()
         self.verify = Mock()
-        for name, mock in (("detect_game", Mock(return_value=self.session)),
+        for name, mock in (("_reach_selection", Mock()), ("detect_game", Mock(return_value=self.session)),
                            ("DeletionGame", Mock(return_value=self.game)), ("_verify", self.verify)):
             context = patch.object(deletion, name, mock)
             context.start()
@@ -133,7 +189,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.game.click.call_count, 2)
 
     def test_replaced_client_after_approval(self):
-        deletion.detect_game.side_effect = [self.session, Mock(kind="client")]
+        deletion.detect_game.side_effect = [self.session, self.session, Mock(kind="client")]
         with self.assertRaises(RuntimeError):
             self.review()
         self.game.type_word.assert_not_called()

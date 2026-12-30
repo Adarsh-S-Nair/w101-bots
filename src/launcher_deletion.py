@@ -9,8 +9,8 @@ from src.wizard_profiles import Profiles
 
 
 def available(monitor):
-    if (monitor.status == "selection" and monitor.detected == monitor.profiles.active
-            and monitor.can_switch() and monitor.session and monitor.session.kind == "client"):
+    # Visibility follows the saved profile. Only live screen checks authorize input.
+    if monitor.can_switch():
         return disposable(monitor.profiles)
 
 
@@ -55,10 +55,12 @@ def confirmation(target, frame):
 
 class DeletionWorker(QThread):
     review = Signal(object)
+    step = Signal(str)
 
-    def __init__(self, target, session):
+    def __init__(self, target, session, *, selection_only=False):
         super().__init__()
         self.target, self.session = target, session
+        self.selection_only = selection_only
         self.approved = False
         self.message = "Stopped. Check Wizard101 and cancel any open prompt."
         self.review.connect(self._review, Qt.BlockingQueuedConnection)
@@ -84,7 +86,8 @@ class DeletionWorker(QThread):
 
         try:
             self.message = review_deletion(self.target, self.session, approve, self.isInterruptionRequested,
-                                           lambda: disposable(Profiles()) == self.target)
+                                           lambda: disposable(Profiles()) == self.target,
+                                           selection_only=self.selection_only, report=self.step.emit)
         except OcrUnavailable:
             self.message = "Text recognition unavailable. Cancel any open prompt."
         except RuntimeError as error:

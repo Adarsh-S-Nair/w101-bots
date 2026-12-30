@@ -81,6 +81,7 @@ class Launcher(QWidget):
         self.settings = load_settings()
         self.colors = colors_for(self.settings["theme"])
         self.process = None
+        self.review_after_start = None
         self.waiting_on_chrome = False
         self.reward_request = None
         self.stopping = self.closing = False
@@ -524,10 +525,24 @@ class Launcher(QWidget):
         target = disposable_wizard(self.wizards)
         if not target or target.key != key:
             return
-        self.process = DeletionWorker(target, self.wizards.session)
+        session = detect_game()
+        if session.kind in ("closed", "launcher"):
+            self.toggle_run(start_game=True, review_target=target)
+            return
+        self._start_review(target, session)
+
+    def _start_review(self, target, session, *, selection_only=False):
+        if session.kind != "client" or target != disposable_wizard(self.wizards):
+            self.reveal()
+            self.game_monitor.show_result("Character review stopped",
+                                          "Check the active profile and keep one game open.", "warning")
+            return
+        self.process = DeletionWorker(target, session, selection_only=selection_only)
+        self.process.step.connect(self.game_monitor.set_step)
         self.process.finished.connect(self.deletion_finished)
         self.lock(True)
         self.observer.wake()
+        self.game_monitor.present("Character review", self.colors, self.screen())
         self.hide()
         self.process.start()
 
@@ -1151,7 +1166,7 @@ class Launcher(QWidget):
             if self.game_monitor.timer.isActive():
                 self.game_monitor.show()
 
-    def toggle_run(self, *, automatic=False, start_game=False):
+    def toggle_run(self, *, automatic=False, start_game=False, review_target=None):
         if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
             return
         if start_game != (self.bot == "home"):
@@ -1235,6 +1250,7 @@ class Launcher(QWidget):
                     command.append("--garden-quit")
             self.process = start_process(command, self.output,
                                          trivia_started=self.run_timer.started)
+            self.review_after_start = review_target if start_game else None
             self.observer.wake()
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",
@@ -1507,6 +1523,7 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success", *, detail=""):
+        review, self.review_after_start = self.review_after_start, None
         if (color == "error" and status != "Stopped" and not self.stopping and self.schedule.folder
                 and self.bot in ("questing", "gardening", "home")):
             path = capture_failure(self.schedule.folder.parent, self.bot,
@@ -1568,7 +1585,7 @@ class Launcher(QWidget):
         if self.bot == "home":
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
             if color == "success":
-                summary = "Choose your wizard"
+                summary = "Checking character selection" if review else "Choose your wizard"
             if self.schedule.folder:
                 record_task(self.schedule.folder.parent, "Home", "Start W101", outcome, summary)
         elif self.repairs:
@@ -1590,6 +1607,10 @@ class Launcher(QWidget):
                 return
         elif self.play_all.stage == "trivia":
             self.play_all.end("" if color == "success" else "Play All stopped at Trivia.")
+        if review and self.bot == "home" and status == "Completed" and color == "success":
+            self.game_monitor.dismiss()
+            self._start_review(review, detect_game(), selection_only=True)
+            return
         if show_result:
             self.game_monitor.show_run_result(bot, summary, detail, color)
         if self.bot == "home" and color == "success":

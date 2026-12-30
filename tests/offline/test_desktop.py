@@ -90,6 +90,41 @@ class DesktopTests(unittest.TestCase):
             minimize.assert_called_once()
             reveal.assert_not_called()
 
+    def test_desktop_review_starts_game_then_hands_off_only_on_success(self):
+        from src.utils.game_session import GameSession
+        from src.wizard_profiles import Wizard
+        w = self.window
+        target = Wizard("Adam IceBlade", "Ice", 2)
+        client = GameSession("client", 22)
+        self.command("select", "Home")
+        with patch.object(w, "wizards", Mock()), patch("launcher.disposable_wizard", return_value=target), \
+                patch("launcher.start_process") as launch, patch.object(w, "_start_review") as review, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            w.wizards.blocker = ""
+            w.wizards.profiles.active = target.key
+            w.wizards.snapshot.return_value = {}
+            w.wizards.wallet.return_value = {}
+            self.command("reviewWizard", "fire-adamraven")
+            launch.assert_not_called()
+            for kind, code in (("closed", 1), ("launcher", 0)):
+                with patch("launcher.detect_game", return_value=GameSession(kind)):
+                    self.command("reviewWizard", target.key)
+                self.assertEqual(launch.call_args.args[0][-2:], ["--type", "start"])
+                self.assertEqual(w.review_after_start, target)
+                w.process.poll.return_value = code
+                w.output.put(None)
+                with patch("launcher.detect_game", return_value=client):
+                    w.poll()
+                self.assertIsNone(w.review_after_start)
+                if code:
+                    review.assert_not_called()
+            review.assert_called_once_with(target, client, selection_only=True)
+            review.reset_mock()
+            with patch("launcher.detect_game", return_value=client):
+                self.command("reviewWizard", target.key)
+            review.assert_called_once_with(target, client)
+            self.assertEqual(launch.call_count, 2)
+
     def test_play_all_rechecks_energy_and_finishes_in_order(self):
         self._play_garden_and_train(owned=True)
 

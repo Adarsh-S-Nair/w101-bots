@@ -116,6 +116,27 @@
   font-size: 11px;
   font-weight: 700;
 }
+.wizardActions {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.wizardActions .startGame {
+  width: 150px;
+}
+.wizardActions .deleteWizard {
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 38%, transparent);
+  border-radius: 16px;
+  padding: 6px 13px;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.deleteWizard:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
 .wizardPicker {
   position: relative;
 }
@@ -135,10 +156,6 @@
 }
 .wizardList button span:nth-child(2) {
   flex: 1;
-}
-.wizardList button.wizardReview {
-  border-top: 1px solid var(--track);
-  color: var(--red);
 }
 .wizardList small {
   display: block;

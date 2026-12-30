@@ -13,7 +13,7 @@ function Portrait({ wizard }) {
   )
 }
 
-export function Wizard({ profiles, choose, review, energy, open, mobile }) {
+export function Wizard({ profiles, choose, energy, open, mobile }) {
   const [expanded, expand] = useState(false)
   const { active, wizards, detected, status, canSwitch } = profiles
   const other = detected && detected !== active
@@ -93,17 +93,6 @@ export function Wizard({ profiles, choose, review, energy, open, mobile }) {
                     {item.id === active && <Check size={16} />}
                   </button>
                 ))}
-                {!mobile && review && (
-                  <button
-                    className="wizardReview"
-                    onClick={() => {
-                      expand(false)
-                      review(active)
-                    }}
-                  >
-                    Review deletion of {name}...
-                  </button>
-                )}
               </div>
             )}
           </div>

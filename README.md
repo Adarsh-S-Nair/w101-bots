@@ -32,11 +32,15 @@ To opt in, put a single JSON object such as
 `{"name":"Example Frost","school":"Ice","level":2}` in
 `%LOCALAPPDATA%\W101 Bot Launcher\disposable-wizard.json`. Remove the file to
 disable the action. The name, school and level must match the active saved
-profile and the highlighted wizard at character selection (3440 x 1440).
+profile and the live wizard (3440 x 1440).
 
-Move anything valuable off that wizard first. On desktop Home, open the
-wizard name menu and choose **Review deletion**. The bot checks the banner
-twice and opens the game's blank prompt. Check both images in the local
+Move anything valuable off that wizard first. On desktop Home, select the
+test profile and click **Delete wizard** beside the portrait. If the game is
+closed, the launcher uses Start W101. In the world, it checks the Character
+book before using Quit to return to character selection. At selection it
+checks the highlighted wizard twice and opens the game's blank prompt.
+A different wizard, fight, dialogue or unreadable screen stops the process.
+The bot never guesses a seat or clicks Play. Check both images in the local
 review window, mark the inventory check and type the requested phrase.
 **Delete permanently** authorizes one submission after another identity
 check. Cancel or let the review expire to leave the game prompt blank.
