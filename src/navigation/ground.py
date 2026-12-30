@@ -224,6 +224,20 @@ class GroundRoute(Route):
         self.model = model
         self.crossing = Crossing()
         self.observing = False
+        self.scanned = False
+        self.open_views = 0
+
+    def inspect_side(self, heading):
+        # When looking out across an unbounded patch of ground, try
+        # the tangent closer to the marker. Never walk on this guess.
+        if self.scanned or self.open_views < 2 or abs(heading) > self.heading_limit:
+            return 0
+        self.scanned = True
+        self.open_views = 0
+        self.samples.clear()
+        self.side = 0
+        self.crossing.reset()
+        return 90 if heading >= 0 else -90
 
     def steer(self, frame, now, heading, *, hunt_distance=None, scene=None):
         if scene is None:
@@ -271,6 +285,13 @@ class GroundRoute(Route):
                 self.pivot = max(-22, min(22, edge.lookahead/21))
         else:
             self.crossing.reset()
+        if (angle is None and not self.pivot and scene.clearance and not scene.edges
+                and not scene.landing and not scene.tight_side):
+            self.open_views += 1
+        else:
+            self.open_views = 0
+        if angle is not None and self.strip:
+            self.scanned = False
         if angle is not None and self.strip and abs(angle) > 10:
             self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,

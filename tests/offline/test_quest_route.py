@@ -302,6 +302,20 @@ class TrialTests(unittest.TestCase):
             run_trials(game, 1)
         self.assertEqual(game.keys, ["a"])
 
+    def test_open_ground_with_patrol_inspects_side_once_without_forward(self):
+        from src.automation.quest_trials import run_trials
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        self.scene = Scene((), True, False)
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "heading", return_value=27), \
+                patch.object(quest.read, "distance", return_value=132), \
+                patch.object(combat, "patrols", return_value=[(590, 28, 646)]), \
+                self.assertRaisesRegex(RuntimeError, "interrupted"):
+            run_trials(game, 2)
+        self.assertEqual(game.keys, ["d"])
+        self.assertFalse(game.forward)
+
     def test_behind_marker_turns_at_rest_and_rechecks_without_walking(self):
         from src.automation.quest_trials import run_trials
         for heading, key in [(119, "d"), (-119, "a")]:

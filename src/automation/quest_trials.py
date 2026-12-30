@@ -87,6 +87,8 @@ def run_trials(game, runs):
                 if heading is None:
                     raise RuntimeError("Quest navigation test interrupted")
                 turn = route.steer(frame, trial.clock(), heading)
+                if turn is None and not route.pivot:
+                    route.pivot = route.inspect_side(heading)
             if route.pivot:
                 trial.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
                 trial.wait(.15)

@@ -823,7 +823,7 @@ def _follow_objective(game, caption, objective):
     hunt_scans = 0
     waiting_since = None
     bypassing = False
-    pivoted = False
+    inspected_heading = pivoted = False
     tried_curb = False
     missing_since = None
     changed = False
@@ -935,12 +935,15 @@ def _follow_objective(game, caption, objective):
             if model:
                 # Occlusion and busy crossings never fall through to
                 # the colour-based recovery or an arrow-only advance.
+                if not route.pivot:
+                    route.pivot = route.inspect_side(angle)
                 if route.pivot and not pivoted:
                     pivoted = True
                     game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
                     route.samples.clear()
-                elif not pivoted and not route.observing and abs(angle) > route.heading_limit:
-                    pivoted = True
+                elif (not inspected_heading and not pivoted and not route.observing
+                      and abs(angle) > route.heading_limit):
+                    inspected_heading = True
                     _inspect_heading(game, route, angle)
                     continue
                 game.wait(.14)
@@ -976,7 +979,7 @@ def _follow_objective(game, caption, objective):
                 game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/150)
             game.wait(.14)
             continue
-        pivoted = False
+        inspected_heading = pivoted = False
         if blocked and not bypassing:
             logger.info("Quest passing patrol on sidewalk" if not model else "Quest following map edge")
         waiting_since = None
