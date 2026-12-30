@@ -84,18 +84,25 @@ class MotionFloor:
             return None
         top = (y+2*h)//4
         bottom = min(300, (y+17*h)//4)
-        left, right = max(0, (x-3*h)//4), (x+3*h)//4
+        low = above_hat and y > 350
+        # Keep the narrow central crop away from the wizard's hat.
+        radius = min(40, 2*h) if low else 3*h
+        left, right = max(0, (x-radius)//4), (x+radius)//4
         patch = mask[top:bottom, left:right]
         rows = np.flatnonzero(patch.sum(axis=1) >= max(2, h//10))
-        if len(rows) < h*.48 or rows[0] > h*.6:
+        if len(rows) < h*(.32 if low else .48) or rows[0] > h*.6:
             return None
         # Require coherent motion reaching down through the figure.
         last = rows[np.argmax(np.diff(rows) > h*.27)] if np.any(np.diff(rows) > h*.27) else rows[-1]
         measured = (top+last+1)*4
         # The wizard's own motion must not stand in for a patrol.
-        if above_hat and abs(x-1720) < 180 and measured >= 530:
+        if low:
+            if abs(x-1720) < 100 or measured >= 600:
+                return None
+        elif above_hat and abs(x-1720) < 180 and measured >= 530:
             return None
-        if not y+5*h < measured < y+17*h:
+        minimum = 4.5 if low else 5
+        if not y+minimum*h < measured < y+17*h:
             return None
         return measured + .45*h
 

@@ -636,6 +636,37 @@ class BendTests(unittest.TestCase):
         boxes[2120] = boxes[1720]
         self.assertFalse(watch.distant(None, boxes, 0, .6, True))
 
+    def test_wall_seam_requires_two_continuous_shoulders_and_alignment(self):
+        votes = np.zeros_like(self.votes)
+        votes[98:138, 179:199, terrain.PATH] = .85
+        votes[98:138, 231:251, terrain.PATH] = .52
+        self.assertTrue(passage._supported_lane(votes, -2))
+        self.assertFalse(passage._supported_lane(votes, 12))
+        votes[110:122, 231:251, terrain.PATH] = .20
+        self.assertFalse(passage._supported_lane(votes, -2))
+
+    def test_low_rank_needs_three_distant_measurements_clear_of_avatar(self):
+        watch = passage.LaneWatch()
+        box = {1910: (420, 234, 25, False)}
+        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=559):
+            for stamp in (.1, .3):
+                self.assertFalse(watch.distant(None, box, 0, stamp, False))
+            self.assertTrue(watch.distant(None, box, 0, .5, False))
+        self.assertFalse(watch.distant(None, {1910: (420, 234, 27, False)}, 0, .6, True))
+        self.assertFalse(watch.distant(None, {1720: (420, 234, 25, False)}, 0, .6, True))
+        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=620):
+            self.assertFalse(watch.distant(None, box, 0, .7, False))
+
+    def test_obscured_horizon_still_requires_paving_on_one_side_and_both_feet(self):
+        votes = np.zeros_like(self.votes)
+        votes[94:138, 182:199, terrain.PATH] = 1
+        votes[94:114, 232:251, terrain.BLOCKED] = 1
+        votes[120:138, 232:251, terrain.PATH] = 1
+        with patch.object(passage, "_band_center", side_effect=[-4, -15, None]*3):
+            self.assertLess(passage.lane_steering(votes), 0)
+            votes[120:138, 232:251] = 0
+            self.assertIsNone(passage.lane_steering(votes))
+
     def test_pitch_change_preserves_only_recent_matched_contacts(self):
         from src.navigation.local_map import MotionFloor
         motion = MotionFloor()

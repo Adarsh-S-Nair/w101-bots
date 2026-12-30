@@ -309,6 +309,14 @@ def lane_steering(votes):
     near, mid, far = centers
     if near is None or mid is None:
         return None
+    if (far is None and abs(near) <= 16 and abs(mid) <= 21 and abs(mid-near) <= 15
+            and floor_support(votes) > .72 and _grass(votes) < .2):
+        # A post can hide the vanishing point without covering the
+        # approaching lane. Follow only the continuous paved shoulder.
+        view = votes if mid < 0 else votes[:, ::-1]
+        if (view[94:114, 232:251, BLOCKED].mean() > .52
+                and min(view[y:y+6, 182:199, PATH].mean() for y in range(94, 131, 6)) > .61):
+            return .4*mid
     if far is None:
         # When hugging a wall the distant lane can disappear behind
         # the avatar. Require a broad strip converging toward the center.
@@ -491,6 +499,21 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
+def _supported_lane(votes, steer):
+    if votes is None or steer is None or abs(steer) > 17:
+        return False
+    if (_wall_lane(votes) or _wall_lane(votes[:, ::-1])
+            or floor_support(votes) > .72 and _grass(votes) < .2):
+        return True
+    # At a wall the trailing shoulder can sit on a dark seam. Require
+    # paving along both sides of the robe and a centered bearing.
+    if abs(steer) > 8 or _obstructed(votes) or floor_support(votes) < .45:
+        return False
+    shoulders = np.array([votes[98:134, x:x+14, PATH].reshape(3, -1).mean(1)
+                          for x in (185, 231)])
+    return shoulders.min() > .40 and shoulders.mean(1).max() > .75
+
+
 class LaneWatch:
     """Bound a short lane advance when far ranks overlap the direction of travel."""
     def __init__(self):
@@ -509,7 +532,12 @@ class LaneWatch:
         for x, (y, w, h, _) in boxes.items():
             if abs(x-1720) >= 940 or y+14*h < 685:
                 continue
-            if h > 28 or y > 350 or w > 11*h:
+            # At shallow camera pitch even a distant rank can start
+            # low in the image. Require more measurements in that case
+            # and keep the contact away from the moving hat.
+            low = y > 350
+            if (h > 28 or w > 11*h or y > 445
+                    or low and (h > 26 or abs(x-1720) < 100)):
                 return False
             row = self.motion.feet(mask, x, y, h, above_hat=True)
             if row is not None:
@@ -517,9 +545,10 @@ class LaneWatch:
             nearby = [(at, foot) for at, px, py, height, foot in self.contacts
                       if 0 <= stamp-at <= .85 and abs(x-px) < 2*h
                       and abs(y-py) < h and abs(height-h) <= 2]
-            if (len({at for at, _ in nearby}) < 2
+            if (len({at for at, _ in nearby}) < (3 if low else 2)
                     or stamp-nearby[-1][0] > (.46 if walking else .18)
-                    or max(foot for _, foot in nearby) > 550):
+                    or max(foot for _, foot in nearby) > (605 if low else 550)
+                    or low and np.ptp([foot for _, foot in nearby]) > h):
                 confirmed = False
         return confirmed
 
@@ -826,9 +855,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             if measured_until is not None and now >= measured_until:
                 break
             if _near_patrol(frame, boxes=boxes, along=along):
-                if (lane_only or open_start or votes is None or steer is None or abs(steer) > 17
-                        or not (_wall_lane(votes) or _wall_lane(votes[:, ::-1])
-                                or floor_support(votes) > .72 and _grass(votes) < .2)):
+                if lane_only or open_start or not _supported_lane(votes, steer):
                     break
                 if not watch.distant(frame, boxes, angle, now, walking):
                     if walking:
