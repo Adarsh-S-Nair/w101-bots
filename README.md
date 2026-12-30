@@ -1404,10 +1404,10 @@ With one open 3440 x 1440 client, use these examples individually.
 .\venv\Scripts\python.exe -m tools.wizard status
 .\venv\Scripts\python.exe -m tools.wizard create Ice Adam Ice Blade --style A
 .\venv\Scripts\python.exe -m tools.wizard quest ice-adamiceblade --steps 4
-.\venv\Scripts\python.exe -m tools.wizard navigate ice-adamiceblade --runs 3
+.\venv\Scripts\python.exe -m tools.wizard navigate ice-adamiceblade
 ~~~
 
-Use `navigate` with a tracked talk objective for 1–10 short movement trials.
+Use `navigate` with a tracked talk objective for a single movement-only run.
 The launcher verifies the active non-owner wizard via the character book.
 Only forward and turn keys are then enabled. Install the optional vision
 runtime and the checksum-verified model once before using this command.
@@ -1417,10 +1417,14 @@ runtime and the checksum-verified model once before using this command.
 .\venv\Scripts\python.exe -m tools.quest_depth
 ```
 
-Trials follow a nearby ground boundary inferred from depth. A short crossing
-requires a visible far boundary, a clear approach, no detected ranks and
-a stable view over multiple frames. Each trial allows up to 1.25 seconds
-of travel and logs bearings, observed edges, patrols, movement and distance.
+The test uses the Questing controller to follow terrain boundaries with
+depth and locally sampled ground appearance. A crossing needs a visible
+landing and repeated clear observations without detected enemies. Forward
+motion continues while the route stays clear and the distance decreases.
+Only two readings within 23 helper units count as arrival. A blocked path,
+loss of the tracked objective, a stall or the two-minute deadline fails
+the run. The optional `--stall-limit` sets the consecutive non-progress
+budget on a detour (default 8). Logs include distances and steering samples.
 The test stops short of the marker or on a scene change. It does not talk,
 turn in quests, switch realms or play a battle. A moving enemy can still pull
 the wizard into a duel, which needs manual attention.

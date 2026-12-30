@@ -53,7 +53,7 @@ class CommandsTests(unittest.TestCase):
         self.assertEqual(w.toggle_run.call_count, 1)
 
     def test_navigation_runs_are_explicit_and_reject_mixed_modes(self):
-        body = vars(parse(["navigate", "ice-adamiceblade", "--runs", "4"]))
+        body = vars(parse(["navigate", "ice-adamiceblade", "--stall-limit", "4"]))
         for change in [dict(runs=True), dict(runs=11), dict(enter_new=True), dict(profile="main")]:
             with self.assertRaises(ValueError):
                 dispatch(self.window, dict(body, **change))

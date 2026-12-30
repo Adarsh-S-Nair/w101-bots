@@ -127,7 +127,7 @@ def dispatch(w, body):
         profile, steps, enter = body["profile"], body.get("steps"), body.get("enter_new", False)
         runs = body.get("runs")
         if task == "navigate" and (type(runs) is not int or not 1 <= runs <= 10):
-            raise ValueError("Choose between 1 and 10 navigation tests.")
+            raise ValueError("Choose a detour stall limit from 1 to 10.")
         if type(enter) is not bool or (steps is not None and (type(steps) is not int or steps < 1)):
             raise ValueError("Invalid quest options.")
         session = detect_game()

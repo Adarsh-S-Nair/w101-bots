@@ -148,12 +148,18 @@ def _patrol_edge(frame, close):
         return edge
 
 
-def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None):
+def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None, stand_off=0):
     """Keep forward held through gentle bends. Check the HUD while OCR runs."""
     start = game.clock()
     # Close in on foot at roughly ten units per second. Leave a little
     # braking room for the next capture, especially after a slow OCR read.
     def approach_limit(sampled, remaining):
+        if stand_off:
+            # Slow down before the reserved zone. Renew only on fresh
+            # measurements, leaving room for one depth inference.
+            if remaining is None or remaining <= stand_off:
+                return sampled
+            return sampled + (remaining-stand_off+2)/16
         if remaining is None:
             return sampled + .15
         return sampled + max(0, remaining-3) * (.08 if remaining <= 6 else .1)
@@ -208,6 +214,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is not None and pending.done():
                 remaining = pending.result()
                 pending = None
+                if stand_off and (remaining is None or remaining <= stand_off):
+                    break
                 if remaining is not None:
                     limit = approach_limit(sampled, remaining)
                     if best is None or remaining < best:
@@ -808,7 +816,7 @@ def _inspect_heading(game, route, heading):
     game.wait(.14)
 
 
-def _follow_objective(game, caption, objective):
+def _follow_objective(game, caption, objective, *, stand_off=0):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
     last_distance = None
@@ -882,6 +890,19 @@ def _follow_objective(game, caption, objective):
                 game.wait(.16)
                 continue
         blocked = tracker and not prompt and tracker.blocked
+        if stand_off:
+            distance = read.distance(frame)
+            if distance is None:
+                raise RuntimeError("Quest navigation test interrupted")
+            logger.info("Navigation distance=%s closest=%s samples=%s", distance, closest, list(route.trace)[-2:])
+            if distance <= stand_off:
+                near += 1
+                if near >= 2:
+                    logger.info("Navigation stand-off distance=%s", distance)
+                    return "arrived"
+                game.wait(.15)
+                continue
+            near = 0
         angle = read.heading(frame)
         if angle is None:
             if missing_since is None:
@@ -902,7 +923,8 @@ def _follow_objective(game, caption, objective):
             game.wait(.2)
             continue
         missing_since = None
-        distance = read.distance(frame)
+        if not stand_off:
+            distance = read.distance(frame)
         if game.clock() >= deadline:
             break
         if tracker and not prompt and distance is not None and distance <= 13:
@@ -1024,13 +1046,14 @@ def _follow_objective(game, caption, objective):
                 raise RuntimeError("Quest route unverified")
             if distance is None or (last_distance is not None and distance >= last_distance):
                 stalled += 1
-                if stalled >= (4 if distance is None else 8 if detouring else 2):
+                budget = game.stall_limit if stand_off else 8
+                if stalled >= (4 if distance is None else budget if detouring else 2):
                     logger.info("Quest route stalled distance=%s samples=%s", distance, list(route.trace))
                     raise RuntimeError("Quest stalled")
             else:
                 stalled = 0
             if distance is not None:
-                if last_distance is not None and distance < last_distance:
+                if not stand_off and last_distance is not None and distance < last_distance:
                     deadline = game.clock() + 120
                 last_distance = distance
             crossing = model and route.crossing.started is not None
@@ -1039,7 +1062,7 @@ def _follow_objective(game, caption, objective):
                 logger.info("Quest clear crossing")
                 limit = min(limit, route.crossing.started+1.25)
             target = _walk(game, caption, distance, limit, leaving_prompt=prompt, tracker=tracker,
-                           route=route)
+                           route=route, stand_off=stand_off)
             if model:
                 route.crossing.reset()
                 if crossing and target is None:
@@ -1118,7 +1141,7 @@ class QuestingAutomation(AutomationBase):
             if self.navigation_runs is not None:
                 from src.automation.quest_trials import run_trials
                 run_trials(game, self.navigation_runs)
-                return ActionResult.success_result("Navigation tests finished")
+                return ActionResult.success_result("Reached quest stand-off")
             start_questing(game, steps=steps)
             if steps and self.report_book and _world(game.frame()):
                 from src.automation.quest_entry import refresh_book

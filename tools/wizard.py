@@ -24,7 +24,8 @@ def parse(argv=None):
     navigate = tasks.add_parser("navigate", allow_abbrev=False,
                                 help="Test movement only on a tracked talk objective")
     navigate.add_argument("profile", help="Exact active non-owner wizard key")
-    navigate.add_argument("--runs", type=int, choices=range(1, 11), default=3)
+    navigate.add_argument("--stall-limit", dest="runs", type=int, choices=range(1, 11), default=8,
+                          help="Maximum consecutive walks without progress on a detour")
     args = parser.parse_args(argv)
     if args.task == "quest" and args.steps is not None and args.steps < 1:
         parser.error("--steps must be positive")

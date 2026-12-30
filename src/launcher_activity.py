@@ -34,7 +34,7 @@ STEPS = {
     "Quest clear crossing": ("quest.crossing", "Crossing after a clear view of the far side"),
     "Quest depth unavailable": ("quest.depth_missing", "Install the local navigation model before testing"),
     "Quest movement test": ("quest.navigation", "Testing movement only · No quest interactions"),
-    "Quest movement test finished": ("quest.navigation_end", "Movement test finished"),
+    "Quest movement test finished": ("quest.navigation_end", "Reached the stopping distance for the tracked quest"),
     "Quest step limit reached": ("quest.limit", "Completed the requested quest steps"),
     "Quest scanning for patrol": ("quest.scan", "Looking around for the quest enemy"),
     "Quest checking realms": ("quest.realms", "Checking the current realm population"),

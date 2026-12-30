@@ -275,7 +275,7 @@ class TrialTests(unittest.TestCase):
         patrols = [(-684, 29, 693), (-299, 26, 663), (706, 30, 774), (-153, 26, 748)]
         with patch.object(quest.read, "objective", return_value="talktoceren"),                 patch.object(quest.read, "distance", return_value=129),                 patch.object(quest.read, "heading", return_value=-24),                 patch.object(quest.read, "crossing", return_value=(72, 520)),                 patch.object(combat, "patrols", return_value=patrols):
             self.assertTrue(quest._exit_hazard(game.frame()))
-            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            with self.assertRaisesRegex(RuntimeError, "route unverified"):
                 run_trials(game, 2)
         self.assertFalse(game.keys)
 
@@ -297,7 +297,7 @@ class TrialTests(unittest.TestCase):
         scenes = iter([Scene(), Scene((Edge(-1, 25, True, False, True, -283),), True)])
         with patch("src.automation.quest_trials.load_model", return_value=lambda _: next(scenes)), \
                 patch.object(quest.read, "objective", return_value="talktoceren"), \
-                patch.object(quest.read, "distance", return_value=136), \
+                patch.object(quest.read, "distance", side_effect=lambda _: 22 if game.keys else 136), \
                 patch.object(quest.read, "heading", return_value=83):
             run_trials(game, 1)
         self.assertEqual(game.keys, ["a"])
@@ -311,7 +311,7 @@ class TrialTests(unittest.TestCase):
                 patch.object(quest.read, "heading", return_value=27), \
                 patch.object(quest.read, "distance", return_value=132), \
                 patch.object(combat, "patrols", return_value=[(590, 28, 646)]), \
-                self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.assertRaisesRegex(RuntimeError, "route unverified"):
             run_trials(game, 2)
         self.assertEqual(game.keys, ["d"])
         self.assertFalse(game.forward)
@@ -321,22 +321,34 @@ class TrialTests(unittest.TestCase):
         for heading, key in [(119, "d"), (-119, "a")]:
             game = FakeGame()
             with patch.object(quest.read, "objective", return_value="talktoceren"), \
-                    patch.object(quest.read, "distance", return_value=132), \
+                    patch.object(quest.read, "distance", side_effect=lambda _: 22 if game.keys else 132), \
                     patch.object(quest.read, "heading", return_value=heading):
                 run_trials(game, 1)
             self.assertEqual(game.keys, [key])
             self.assertFalse(game.forward)
 
-    def test_multiple_bounded_trials_release_forward(self):
+    def test_stall_is_failure_even_after_forward_motion(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
         with patch.object(quest.read, "objective", return_value="talktoceren"), \
                 patch.object(quest.read, "road_edges", side_effect=AssertionError), \
-                patch.object(quest.read, "distance", return_value=32):
+                patch.object(quest.read, "distance", return_value=32), \
+                self.assertRaisesRegex(RuntimeError, "stalled"):
             run_trials(game, 3)
-        self.assertEqual(game.keys, ["w"]*3)
         self.assertFalse(game.forward)
-        self.assertLess(game.clock(), 3)
+        self.assertTrue(game.keys)
+
+    def test_one_route_continues_until_stable_arrival(self):
+        from src.automation.quest_trials import run_trials
+        game = FakeGame()
+        readings = iter([22, 114, 85, 51, 23, 22])
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "distance", side_effect=lambda _: next(readings)), \
+                patch.object(quest, "_walk") as walk:
+            run_trials(game, 1)
+        self.assertEqual([c.args[2] for c in walk.call_args_list], [114, 85, 51])
+        self.assertTrue(all(c.kwargs["stand_off"] == 23 for c in walk.call_args_list))
+        self.assertIs(walk.call_args_list[0].kwargs["route"], walk.call_args.kwargs["route"])
 
 
 class RetreatTests(unittest.TestCase):
