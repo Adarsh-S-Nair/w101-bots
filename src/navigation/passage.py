@@ -772,6 +772,23 @@ def rejoin_path(game, caption, frame, model, deadline):
     return True
 
 
+def _diagonal_flank(view):
+    """Can we look along a broad verge curving out of the forward view?"""
+    if (view[93:109, 68:140, STREET].mean() < .65
+            or view[99:109, 240:282, STREET].mean() < .50):
+        return False
+    # A zoomed camera can put the far end outside the vertical probe.
+    # Require a single connected surface with room for both shoulders,
+    # from beside the robe to beyond the outside of the bend.
+    strip = view[96:139, 231:401]
+    ground = strip[:, :, PATH] + strip[:, :, GRASS]
+    wide = cv.erode((ground > .55).astype(np.uint8), np.ones((3, 15), np.uint8))
+    _, labels = cv.connectedComponents(wide, connectivity=4)
+    near = np.bincount(labels[28:40, :40].ravel())
+    far = np.bincount(labels[:12, 90:].ravel())
+    return any(near[i] >= 120 and far[i] >= 200 for i in range(1, min(len(near), len(far))))
+
+
 def _flank(votes):
     # The camera can zoom up against a wall, moving the path entirely
     # outside lane_steering's near band. Look for a connected flank with
@@ -792,13 +809,16 @@ def _flank(votes):
         if (view[93:109, 68:140, STREET].mean() > .65
                 and min(view[y:y+8, 268:310, PATH].mean() for y in (102, 110, 118, 126)) > .68):
             return sign
+        if _diagonal_flank(view):
+            return sign
     return 0
 
 
 def inspect_flank(game, caption, frame, angle):
     if abs(angle) > 24:
         return False
-    direction = _flank(segment(frame))
+    votes = segment(frame)
+    direction = _flank(votes)
     if not direction:
         return False
     game.wait(.1)
@@ -808,7 +828,8 @@ def inspect_flank(game, caption, frame, angle):
     heading = read.heading(fresh)
     if heading is None or abs(delta(heading-angle)) > 5 or _flank(segment(fresh)) != direction:
         return False
-    turn = 30 * direction
+    diagonal = _diagonal_flank(votes[:, ::direction]) and _diagonal_flank(segment(fresh)[:, ::direction])
+    turn = (48 if diagonal else 30) * direction
     vision.report(fresh, "Inspecting path", heading, turn)
     logger.info("Passage inspecting flank yaw=%d", turn)
     game.hold("d" if turn > 0 else "a", abs(turn)/145)

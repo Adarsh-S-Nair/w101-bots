@@ -435,6 +435,19 @@ class BendTests(unittest.TestCase):
         votes[114:122, 231:253] = 0
         self.assertFalse(passage._flank(votes))
 
+    def test_diagonal_flank_must_reach_the_near_ground(self):
+        votes = np.zeros_like(self.votes)
+        votes[93:109, 68:140, terrain.STREET] = 1
+        votes[99:109, 240:282, terrain.STREET] = 1
+        for y in range(96, 139):
+            votes[y, max(245, 335-3*(y-96)):400, terrain.PATH] = 1
+        for side in (1, -1):
+            self.assertEqual(passage._flank(votes[:, ::side]), side)
+        votes[115:119] = 0
+        self.assertFalse(passage._flank(votes))
+        votes[115:119, 368:374, terrain.PATH] = 1
+        self.assertFalse(passage._flank(votes))
+
     def test_short_wall_lane_requires_both_feet_and_visible_flanks(self):
         votes = np.zeros_like(self.votes)
         votes[106:126, 249:280, terrain.BLOCKED] = 1
