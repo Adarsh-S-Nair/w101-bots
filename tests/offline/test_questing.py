@@ -101,6 +101,17 @@ class QuestVisionTests(unittest.TestCase):
         with patch.object(read, "recognize", return_value="1"):
             self.assertIsNone(read.distance(hud(screen(), 0, 11)))
 
+    def test_faded_single_digit_on_grass_requires_agreement(self):
+        frame = hud(screen(), 0, 5)
+        area = frame[1206:1239, 1665:1775]
+        area[:] = (92, 190, 182)
+        cv2.putText(area, "5", (46, 25), 0, .8, (57, 118, 113), 2)
+        with patch.object(read, "heading", return_value=-8):
+            with patch.object(read, "recognize", side_effect=["5", "5"]):
+                self.assertEqual(read.distance(frame), 5)
+            with patch.object(read, "recognize", side_effect=["5", "6"]):
+                self.assertIsNone(read.distance(frame))
+
     def test_touching_digits_require_two_ocr_digits(self):
         frame = screen()
         frame[1206:1239, 1665:1775] = GOLD

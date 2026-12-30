@@ -677,7 +677,18 @@ def distance(frame):
             text = _read(mask, mode)
             if text.isdecimal() and len(text) == count:
                 return int(text)
-        break
+        # A rejected glyph count cannot be retried as a single digit.
+        return None
+    # On a fading arrow the ground shows through the black digits.
+    # Recover local dark strokes only with a recognizable arrow and
+    # two agreeing single-digit reads. Never infer a missing distance.
+    if heading(frame) is not None:
+        contrast = cv2.morphologyEx(patch[:, :, 1], cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
+        digits = _digits(cv2.inRange(contrast, 40, 255))
+        if digits and digits[1] == 1:
+            text = _read(digits[0], 7)
+            if len(text) == 1 and text in "123456" and text == _read(digits[0], 8):
+                return int(text)
     return None
 
 
