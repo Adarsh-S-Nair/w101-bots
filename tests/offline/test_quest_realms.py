@@ -26,6 +26,30 @@ class Realms(unittest.TestCase):
         with patch.object(realms, "_row", side_effect=["old", "new"]):
             self.assertEqual(list(realms._options(self.page, "old")), [("new", 716)])
 
+    def test_keep_existing_perfect_realm_without_selection_or_cooldown(self):
+        with patch.object(realms, "current", return_value="wu"), \
+                patch.object(realms, "_page", return_value=(1, 2)), \
+                patch.object(realms, "_current_row", side_effect=[None, 716]), \
+                patch.object(realms, "_visit", side_effect=[1, 2]) as visit, \
+                patch.object(realms, "_row", return_value="wu") as row, \
+                patch.object(realms, "realm_open", return_value=False), \
+                patch.object(realms, "_cooldown", side_effect=AssertionError("unnecessary switch")):
+            realms.choose_realm(self.game, lambda _: True)
+        self.assertEqual(visit.call_count, 2)
+        self.assertEqual(row.call_count, 2)
+        self.game.combat_click.assert_not_called()
+        self.assertEqual(self.game.realms.call_count, 2)
+
+    def test_current_population_must_be_stable_and_busy_realm_still_switches(self):
+        with patch.object(realms, "current", return_value="wu"), \
+                patch.object(realms, "_page", return_value=(1, 1)), \
+                patch.object(realms, "_current_row", return_value=652), \
+                patch.object(realms, "_row", side_effect=["wu", None, None]), \
+                patch.object(realms, "_options", return_value=[("new", 720)]):
+            with self.assertRaisesRegex(RuntimeError, "realm changed"):
+                realms._find(self.game, "wu")
+            self.assertEqual(realms._find(self.game, "wu"), ("new", 720))
+
     def test_yellow_countdown_on_disabled_button(self):
         self.page[1185:1229, 1195:1580] = 90
         self.assertFalse(realms._cooldown(self.page))

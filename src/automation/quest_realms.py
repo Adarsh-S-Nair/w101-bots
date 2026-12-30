@@ -1,4 +1,5 @@
-"""Select and verify one randomly chosen Perfect realm before movement."""
+"""Keep a verified Perfect realm, or select a random quiet alternative."""
+from concurrent.futures import ThreadPoolExecutor
 import random
 import re
 
@@ -73,19 +74,48 @@ def _click(game, point, guard):
     game.wait(.35)
 
 
+def _visit(game, page, total, wanted, original):
+    while page != wanted:
+        direction = 1 if wanted > page else -1
+        x = 1536 if direction == 1 else 1238
+        _click(game, (x, 1136), lambda f: current(f) == original and
+               _page(f) == (page, total) and _arrow(f, x))
+        page += direction
+        if _page(game.frame()) != (page, total):
+            raise RuntimeError("Quest realm changed")
+    return page
+
+
+def _current_row(frame, original):
+    # Both white and cyan labels are readable. Color alone cannot tell
+    # a selected row from our current realm.
+    rows = [round(652 + i*63.5) for i in range(7)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        names = pool.map(_read, [_light(frame[y-23:y+24, 1149:1430]) for y in rows])
+        matches = [y for y, name in zip(rows, names) if name == original]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _find(game, original):
     page, total = _page(game.frame())
+    # Search for the live current row first, including later pages.
+    order = [page, *range(page+1, total+1), *range(page-1, 0, -1)]
+    for wanted in order:
+        page = _visit(game, page, total, wanted, original)
+        frame = game.frame()
+        y = _current_row(frame, original)
+        if y is None:
+            continue
+        if _row(frame, y) == original:
+            check = game.frame()
+            if current(check) != original or _row(check, y) != original:
+                raise RuntimeError("Quest realm changed")
+            return original, y
+        break
     pages = list(range(1, total+1))
     random.shuffle(pages)
     for wanted in pages:
-        while page != wanted:
-            direction = 1 if wanted > page else -1
-            x = 1536 if direction == 1 else 1238
-            _click(game, (x, 1136), lambda f: current(f) == original and
-                   _page(f) == (page, total) and _arrow(f, x))
-            page += direction
-            if _page(game.frame()) != (page, total):
-                raise RuntimeError("Quest realm changed")
+        page = _visit(game, page, total, wanted, original)
         frame = game.frame()
         if current(frame) != original:
             raise RuntimeError("Quest realm changed")
@@ -119,6 +149,13 @@ def choose_realm(game, world):
     if not original:
         raise RuntimeError("Quest realms unverified")
     name, y = _find(game, original)
+    if name == original:
+        game.realms()
+        closed = game.frame()
+        if realm_open(closed) or not world(closed):
+            raise RuntimeError("Quest world unavailable")
+        logger.info("Quest staying in Perfect realm")
+        return
     logger.info("Quest realm candidate %s -> %s (Perfect)", original, name)
     # Clicks during cooldown are ignored. Wait for the yellow countdown
     # on the disabled grey button to clear before selecting a row.
