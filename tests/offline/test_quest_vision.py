@@ -185,6 +185,46 @@ class VisionTests(unittest.TestCase):
             hide.assert_called_once()
             self.assertFalse(display._current["route"])
 
+    def test_trial_keeps_first_and_last_frames_and_matches_async_path(self):
+        import cv2
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+        from src.automation import quest_trials as trials
+        from src.navigation import terrain
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        game.session = self.game.session
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:145, 150:280, terrain.PATH] = 1
+        with TemporaryDirectory() as folder, patch.object(trials, "data_folder", return_value=Path(folder)), \
+                patch.object(terrain, "segment", return_value=votes), patch.object(terrain, "MODEL") as model:
+            model.is_file.return_value = True
+            with vision.record_decisions(trial.decision), redirect_stdout(io.StringIO()):
+                trial.frame()
+                game.wait(.05)
+                with trial.pressed("w"):
+                    vision.report(trial.frame(), "Following edge", 5, -2, lane=[-60, -150])
+                    game.wait(.1)
+                for i in range(101):
+                    game.wait(.75)
+                    trial.frame()
+                game.wait(.05)
+                trial.frame()
+            trial.review(False)
+            with ZipFile(Path(folder)/"navigation/interrupted.zip") as archive:
+                data = json.loads(archive.read("run.json"))
+                self.assertEqual(len(data["views"]), 104)
+                (index, sample), = data["decisions"]
+                self.assertEqual(index, 1)
+                self.assertTrue(sample["route"])
+                self.assertIn("sent", sample)
+                self.assertEqual(data["inputs"][0][0], "w")
+                pixels = cv2.imdecode(np.frombuffer(archive.read(data["views"][index][0]), np.uint8), 1)
+                self.assertEqual(pixels.shape, (720, 1720, 3))
+                self.assertFalse(pixels[610:].any())
+
     def test_depth_only_decision_uses_the_same_route(self):
         from src.navigation import terrain
         votes = np.zeros((180, 430, 4), np.float32)

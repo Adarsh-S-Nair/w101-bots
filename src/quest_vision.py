@@ -1,5 +1,6 @@
 """Frame-bound diagnostics for the quest worker. Never issue input."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
 import json
 import os
 import sys
@@ -21,6 +22,19 @@ def bind(game):
         _view.sequence = 0
         _view.pending = None
         _view.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floor-preview")
+
+
+@contextmanager
+def record_decisions(record):
+    """Link reports to validated trial frames, including async depth results."""
+    _view.record = record
+    try:
+        yield
+    finally:
+        _view.record = None
+        pending = getattr(_view, "pending", None)
+        if pending is not None:
+            wait([pending], timeout=.5)
 
 
 def _seen(frame):
@@ -87,6 +101,7 @@ def _predictions(patrols, heading, end):
 
 
 def _send(sample):
+    sample["sent"] = time.monotonic()
     sys.stdout.write(PREFIX + json.dumps(sample, default=int, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 
@@ -153,6 +168,8 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                       boxes=[(x, *box[:3], x == _view.risk) for x, box in _view.boxes.items()][:16],
                       banks=_view.banks, lane=lane, route=ribbon, checks=checks,
                       terrain=[], room=[])  # Older launchers expect both keys.
+        if getattr(_view, "record", None):
+            _view.record(frame, sample)
         if (crossing is None and _view.votes is None and patrols is None
                 and (lane or _view.banks or steer is not None or action == "Checking route")
                 and _view.risk is None):

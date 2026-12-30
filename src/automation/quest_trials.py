@@ -1,5 +1,5 @@
 """Guarded movement to a verified talk prompt on an already tracked talk objective."""
-from collections import deque
+from contextlib import contextmanager
 import json
 import zipfile
 
@@ -25,10 +25,39 @@ class Trial:
         self.check_transition = False
         self.commands = []
         self.reported = None
-        self.samples = deque(maxlen=100)
+        self.samples = []
+        self.decisions = []
+        self.inputs = []
+        self.distance = None
+        self.current = None
         self.next_sample = 0
 
+    def capture(self):
+        if self.current is None or self.index is not None:
+            return
+        # Downsample only validated game pixels. Keep the bottom HUD masked.
+        # The trial deadline bounds the recording. Never evict the start.
+        try:
+            view = cv2.resize(self.current, (1720, 720), interpolation=cv2.INTER_AREA)
+            view[600:] = 0
+            ok, pixels = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if ok:
+                self.index = len(self.samples)
+                self.samples.append((round(self.stamp, 3), self.distance, self.command, pixels.tobytes()))
+                self.next_sample = self.stamp+.2
+        except cv2.error:
+            pass
+
+    def decision(self, frame, sample):
+        if frame is self.current:
+            self.capture()
+            if self.index is not None:
+                # The depth preview completes asynchronously on the same
+                # sample object. Serialize after forward has been released.
+                self.decisions.append((self.index, sample))
+
     def review(self, arrived):
+        self.capture()
         if not self.samples:
             return
         try:
@@ -42,13 +71,16 @@ class Trial:
                     name = f"view-{i:03}.jpg"
                     archive.writestr(name, pixels)
                     timeline.append([name, stamp, distance, command])
-                archive.writestr("run.json", json.dumps(dict(arrived=arrived, views=timeline,
-                                                             commands=self.commands)))
+                report = dict(arrived=arrived, views=timeline, commands=self.commands,
+                              inputs=self.inputs, decisions=self.decisions)
+                archive.writestr("run.json", json.dumps(report, default=int))
             temp.replace(path)
+            logger.info("Navigation review saved views=%s decisions=%s", len(timeline), len(self.decisions))
         except (OSError, ValueError, zipfile.BadZipFile):
             logger.warning("Navigation review unavailable")
 
     def progress(self, distance):
+        self.distance = distance
         if (self.reported is None or abs(self.reported-distance) >= 5 or
                 (distance <= 10 and distance != self.reported)):
             self.reported = distance
@@ -56,6 +88,7 @@ class Trial:
 
     def frame(self):
         frame = self.game.frame()
+        stamp = self.clock()
         if not (quest._can_exit(frame) or
                 (read.prompt_open(frame) and quest._world(frame) and not quest.combat.choosing(frame))):
             logger.info("Navigation stopped outside unobstructed world view")
@@ -76,30 +109,34 @@ class Trial:
         self.check_transition = False
         self.prompt = prompt
         # Only validated game frames. Keep review I/O outside the movement loop.
-        now = self.clock()
-        if now >= self.next_sample and getattr(self.game, "session", None) is not None:
-            self.next_sample = now+.5
-            try:
-                view = cv2.resize(frame, (860, 360), interpolation=cv2.INTER_AREA)
-                view[300:] = 0
-                ok, pixels = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 92])
-                if ok:
-                    self.samples.append((round(now, 3), self.reported, len(self.commands), pixels.tobytes()))
-            except cv2.error:
-                pass
+        if getattr(self.game, "session", None) is not None:
+            self.current, self.stamp, self.command = frame, stamp, len(self.commands)
+            self.index = None
+            if stamp >= self.next_sample:
+                self.capture()
         return frame
 
     def hold(self, key, seconds):
         if key not in ("a", "d"):
             raise RuntimeError("Quest navigation test interrupted")
         self.commands.append((key, round(seconds, 3)))
-        self.game.hold(key, seconds)
+        start = self.clock()
+        try:
+            self.game.hold(key, seconds)
+        finally:
+            self.inputs.append((key, start, self.clock()))
 
+    @contextmanager
     def pressed(self, key):
         if key != "w":
             raise RuntimeError("Quest navigation test interrupted")
         self.commands.append(("w", round(self.clock(), 2)))
-        return self.game.pressed(key)
+        with self.game.pressed(key):
+            start = self.clock()
+            try:
+                yield
+            finally:
+                self.inputs.append((key, start, self.clock()))
 
 
 def run_trials(game, runs):
@@ -121,7 +158,8 @@ def run_trials(game, runs):
     logger.info("Quest movement test")
     result = None
     try:
-        result = quest._follow_objective(trial, caption, objective, stand_off=3)
+        with quest.vision.record_decisions(trial.decision):
+            result = quest._follow_objective(trial, caption, objective, stand_off=3)
         if result != "arrived":
             raise RuntimeError("Quest navigation test interrupted")
     finally:

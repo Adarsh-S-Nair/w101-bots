@@ -78,11 +78,15 @@ It verifies the exact talk prompt twice and exits without interacting.
 Neither a distance reading nor the end of a walk counts as success.
 The default deadline is two minutes for the whole movement test.
 
-Each live navigation trial retains up to 100 recent game views in memory.
-After release it replaces `navigation/arrival.zip` or
-`navigation/interrupted.zip` in the wizard data folder. The archive has
-860×360 JPEGs with the bottom HUD masked and a `run.json` timeline.
-Names may be visible. Keep these archives local.
+A live trial records validated game views throughout the two-minute route.
+It samples at most every 200 ms plus the source frame for each overlay
+decision and the last valid view. After key release it replaces
+`navigation/arrival.zip` or `navigation/interrupted.zip` in the wizard folder.
+The archive contains 1720×720 JPEGs with the bottom HUD masked. In
+`run.json`, `decisions` pairs a zero-based `views` index with the computed
+route in 3440×1440 coordinates, patrols, goal and steering. A missing
+`sent` means the sample wasn't published. `inputs` lists movement intervals
+on the same monotonic clock. Names may be visible. Keep archives local.
 
 To update the model, review captured views and label polygons manually.
 See `assets/navigation/labels.json` for the seven training views and format.
