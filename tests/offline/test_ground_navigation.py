@@ -681,16 +681,18 @@ class BendTests(unittest.TestCase):
         self.assertIsNone(grid.crossing(7, onto_grass=True))
 
     def test_distant_lane_rank_requires_repeated_recent_contacts(self):
-        watch = passage.LaneWatch()
-        boxes = {1720: (343, 160, 26, False)}
-        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=531):
-            self.assertFalse(watch.distant(None, boxes, 0, .1, False))
-            self.assertTrue(watch.distant(None, boxes, 0, .3, False))
-        self.assertTrue(watch.distant(None, boxes, 0, .45, True))
-        self.assertFalse(watch.distant(None, boxes, 0, .79, True))
-        self.assertFalse(watch.distant(None, {1720: (343, 160, 30, False)}, 0, .6, True))
-        boxes[2120] = boxes[1720]
-        self.assertFalse(watch.distant(None, boxes, 0, .6, True))
+        from src.navigation.local_map import MotionFloor
+        motion = MotionFloor()
+        def row(stamp, x=1720, h=26):
+            return motion.lane_row(None, x, 343, h, 160, stamp, stamp > .5)
+        with patch.object(motion, "feet", return_value=531):
+            self.assertIsNone(row(.1))
+            self.assertIsNone(row(.3))
+            self.assertEqual(row(.5), 531)
+        self.assertEqual(row(.65), 531)
+        self.assertIsNone(row(.69, h=30))
+        self.assertIsNone(row(.75, x=2120))
+        self.assertIsNone(row(1.2))
 
     def test_wall_seam_requires_two_continuous_shoulders_and_alignment(self):
         votes = np.zeros_like(self.votes)
@@ -702,16 +704,18 @@ class BendTests(unittest.TestCase):
         self.assertFalse(passage._supported_lane(votes, -2))
 
     def test_low_rank_needs_three_distant_measurements_clear_of_avatar(self):
-        watch = passage.LaneWatch()
-        box = {1910: (420, 234, 25, False)}
-        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=559):
+        from src.navigation.local_map import MotionFloor
+        motion = MotionFloor()
+        def row(stamp, x=1910, h=25):
+            return motion.lane_row(None, x, 420, h, 234, stamp, False)
+        with patch.object(motion, "feet", return_value=559):
             for stamp in (.1, .3):
-                self.assertFalse(watch.distant(None, box, 0, stamp, False))
-            self.assertTrue(watch.distant(None, box, 0, .5, False))
-        self.assertFalse(watch.distant(None, {1910: (420, 234, 27, False)}, 0, .6, True))
-        self.assertFalse(watch.distant(None, {1720: (420, 234, 25, False)}, 0, .6, True))
-        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=620):
-            self.assertFalse(watch.distant(None, box, 0, .7, False))
+                self.assertIsNone(row(stamp))
+            self.assertEqual(row(.5), 559)
+        self.assertIsNone(row(.6, h=28))
+        self.assertIsNone(row(.6, x=1720))
+        with patch.object(motion, "feet", return_value=620):
+            self.assertIsNone(row(.7))
 
     def test_obscured_horizon_still_requires_paving_on_one_side_and_both_feet(self):
         votes = np.zeros_like(self.votes)

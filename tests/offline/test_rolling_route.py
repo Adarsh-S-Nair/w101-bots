@@ -71,16 +71,33 @@ class RollingTests(unittest.TestCase):
         self.assertLess(steer, -12)
         self.assertLess(target[0], 0)
 
-    def test_shelter_checks_lateral_label_against_stride(self):
+    def test_partial_motion_above_hat_refines_only_supported_lane(self):
+        # The observed rank is a long way down the lane, partly hidden
+        # behind the avatar. A single motion sample cannot clear it.
+        mask = np.zeros((300, 860), np.uint8)
+        mask[126:131, 428:432] = 1
+        for supported, width, expected in ((True, 231, True), (False, 231, False),
+                                           (True, 430, False)):
+            r = RollingRoute()
+            passage.combat.patrol_labels.return_value = [(1727, 421, np.ones((24, width), np.uint8))]
+            with patch.object(r.patrols.motion, "update", return_value=mask):
+                for tick in range(9):
+                    stamp = tick*.2
+                    r.observe(self.frame, floor(), 2, stamp, False, lane=supported)
+                    if tick <= 2:
+                        self.assertFalse(r.patrol_clear(-5, stamp))
+                self.assertEqual(r.patrol_clear(-5, stamp+.1), expected)
+                self.assertFalse(r.patrol_clear(-5, stamp+.6))
+
+    def test_large_high_rank_and_turn_invalidate_distant_estimate(self):
         r = self.route
-        # Recorded name geometry on the far side of the raised island.
-        remote = (1050, 296, np.zeros((30, 270), np.uint8))
-        r.labels = [remote]
-        self.assertTrue(passage._near_patrol(self.frame, labels=r.labels))
-        self.assertFalse(passage._near_patrol(self.frame, labels=r.close_labels(4)))
-        for x, y, width in ((1500, 296, 270), (1050, 355, 270), (1050, 296, 470)):
-            r.labels = [(x, y, np.zeros((30, width), np.uint8))]
-            self.assertTrue(passage._near_patrol(self.frame, labels=r.close_labels(4)))
+        motion = r.patrols.motion
+        motion.update(self.frame, 0, 0)
+        motion.contacts.append((0, 1720, 421, 24, 231, 596))
+        passage.combat.patrol_labels.return_value = [(1720, 100, np.ones((40, 231), np.uint8))]
+        r.observe(self.frame, floor(), 15, .2, False, lane=True)
+        self.assertFalse(motion.contacts)
+        self.assertFalse(r.patrol_clear(0, .2))
 
     def test_aligned_route_chooses_a_shorter_supported_stride(self):
         r = self.route
@@ -127,7 +144,7 @@ class RollingTests(unittest.TestCase):
 
         self.run_frames([0, 0], game, slow)
         self.assertFalse(game.keys)
-        with patch.object(passage, "_near_patrol", side_effect=[False, False, RuntimeError("stop")]):
+        with patch.object(RollingRoute, "patrol_clear", side_effect=[True]*3+[RuntimeError("stop")]):
             with self.assertRaisesRegex(RuntimeError, "stop"):
                 self.run_frames([0, 0, 0], game, lambda _: Scene(clearance=True))
         self.assertEqual(game.keys, ["w"])

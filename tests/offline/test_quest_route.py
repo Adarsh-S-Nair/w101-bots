@@ -250,7 +250,7 @@ class VisionTravelTests(unittest.TestCase):
             self.assertEqual(game.keys, expected)
             self.assertFalse(game.forward)
 
-    def test_narrow_lane_waits_for_both_patrol_checks_before_starting(self):
+    def test_narrow_lane_waits_for_tracked_patrol_before_starting(self):
         from src.navigation import passage
         game = FakeGame()
         votes = np.zeros((180, 430, 4), np.float32)
@@ -262,12 +262,11 @@ class VisionTravelTests(unittest.TestCase):
 
         with patch.object(passage, "_path_view", side_effect=observe), \
                 patch.object(passage, "_open_steer", return_value=None), \
-                patch.object(passage, "_near_lane", return_value=0), \
-                patch.object(passage, "path_shoulder", return_value=-1), \
-                patch.object(passage, "_near_patrol", side_effect=[True, False, False, True]), \
+                patch.object(passage, "_supported_lane", return_value=True), \
+                patch.object(passage, "_near_patrol", side_effect=AssertionError), \
                 patch.object(passage.RollingRoute, "observe", return_value=True), \
                 patch.object(passage.RollingRoute, "choose", return_value=(None, None)), \
-                patch.object(passage.RollingRoute, "patrol_clear", side_effect=[False, True]), \
+                patch.object(passage.RollingRoute, "patrol_clear", side_effect=[False, False, True, False]), \
                 patch.object(quest.read, "heading", return_value=0):
             passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 84, 10)
         self.assertEqual(moving, [False, False, False, False, True])

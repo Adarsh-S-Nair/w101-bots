@@ -6,7 +6,7 @@ import numpy as np
 
 from src.navigation.engine import delta
 from src.navigation.local_map import (
-    CENTER, FEET, FOCAL, HORIZON, PATROL_RADIUS, STEP, LocalMap, Patrols, project, rotation,
+    CENTER, FEET, HORIZON, STEP, LocalMap, Patrols, rotation,
 )
 from src.navigation.terrain import BLOCKED, STREET
 
@@ -81,7 +81,7 @@ class RollingRoute:
         self.patrols = Patrols()
         self.residual = np.zeros(2)
         self.flow = self.heading = self.course = None
-        self.labels = None
+        self.labels = ()
         self.view = None
         self.straight = False
 
@@ -107,7 +107,7 @@ class RollingRoute:
             track.x -= dx
             track.y -= dy
 
-    def observe(self, frame, votes, heading, now, moving):
+    def observe(self, frame, votes, heading, now, moving, *, lane=False):
         dt = None if self.grid.last is None else now-self.grid.last
         if moving:
             change = delta(heading-self.heading)
@@ -135,30 +135,8 @@ class RollingRoute:
             self.grid.votes *= scale[:, :, None]
         self.heading = heading
         self.view = self.grid.integrate(votes, heading, now)
-        self.labels = self.patrols.observe(frame, heading, now, moving=moving)
+        self.labels = self.patrols.observe(frame, heading, now, moving=moving, lane=lane)
         return True
-
-    def close_labels(self, steer):
-        """Retain the screen veto for nearby or ambiguous silhouettes.
-
-        A distant lateral nameplate can overlap the screen guard even
-        on a wide bank. Test the nearest edge against the entire next
-        stride, independent of the motion-based patrol estimate.
-        """
-        _, s = rotation(steer)
-        for x, y, label in self.labels:
-            h, w = label.shape
-            if h > 32 or w > 10*h or abs(x-1720) < 500 or y > 360:
-                yield x, y, label
-                continue
-            # Use the nominal foot projection with the full nameplate
-            # footprint and extra room for lateral motion.
-            row = y+11.5*h
-            u, v = project(x, row, 0)
-            half = w*(FEET-HORIZON)/(2*FOCAL*max(45, row-HORIZON))
-            clearance = math.hypot(max(0., abs(u)-half-.7*abs(s)), max(0., v-.7))
-            if clearance <= PATROL_RADIUS+.40:
-                yield x, y, label
 
     def choose(self, goal, now, *, aligned=False):
         """Return steering and endpoint, or (None, reason) when held."""
@@ -224,10 +202,15 @@ class RollingRoute:
         return choice
 
     def patrol_clear(self, steer, now):
-        """Check both coasting during keyboard lag and the intended stride."""
+        """Check coasting and commanded movement against the same tracks."""
+        if self.grid.last is None or not 0 <= now-self.grid.last <= .45:
+            return False
+        # Include inference latency and time to react to the next view.
+        # The entry margin separately reserves keyboard stopping distance.
+        stride = max(.55, 1.4*(now-self.grid.last+.25))
         for turn in (0, steer):
             c, s = rotation(self.heading-turn)
-            target = (-s*.7, c*.7)
+            target = (-s*stride, c*stride)
             if _entry_margin(self.patrols, target, now) <= 0:
                 return False
         return True

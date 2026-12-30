@@ -8,7 +8,7 @@ import numpy as np
 
 from src import quest_vision as vision
 from src.navigation.engine import delta
-from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, MotionFloor, Patrols, Plan, rotation
+from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
 from src.navigation.rolling import RollingRoute, Travel, _entry_margin, _free
 from src.navigation.walkable import bearing, walkable
 from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, path_shoulder, segment
@@ -581,59 +581,11 @@ def _supported_lane(votes, steer):
     return shoulders.min() > .40 and shoulders.mean(1).max() > .75
 
 
-class LaneWatch:
-    """Bound a short lane advance when far ranks overlap the direction of travel."""
-    def __init__(self):
-        self.motion = MotionFloor()
-        self.contacts = deque(maxlen=32)
-
-    def distant(self, frame, boxes, heading, stamp, walking):
-        # Observe only while stationary. Any new, larger or nearer label
-        # cancels the advance. Keep ordinary patrol vetoes for open ground.
-        mask = None
-        if not walking:
-            if self.motion.heading is not None and abs(heading-self.motion.heading) > 2:
-                self.contacts.clear()
-            mask = self.motion.update(frame, heading, stamp)
-        confirmed = bool(boxes)
-        for x, (y, w, h, _) in boxes.items():
-            if abs(x-1720) >= 940 or y+14*h < 685:
-                continue
-            # At shallow camera pitch even a distant rank can start
-            # low in the image. Require more measurements in that case
-            # and keep the contact away from the moving hat.
-            low = y > 350
-            if (h > 28 or w > 11*h or y > 445
-                    or low and (h > 26 or abs(x-1720) < 100)):
-                return False
-            row = self.motion.feet(mask, x, y, h, above_hat=True)
-            if row is not None:
-                self.contacts.append((stamp, x, y, h, row))
-            nearby = [(at, foot) for at, px, py, height, foot in self.contacts
-                      if 0 <= stamp-at <= .85 and abs(x-px) < 2*h
-                      and abs(y-py) < h and abs(height-h) <= 2]
-            if (len({at for at, _ in nearby}) < (3 if low else 2)
-                    or stamp-nearby[-1][0] > (.46 if walking else .18)
-                    or max(foot for _, foot in nearby) > (605 if low else 550)
-                    or low and np.ptp([foot for _, foot in nearby]) > h):
-                confirmed = False
-        return confirmed
-
-
-def _near_patrol(frame, width=940, depth=685, *, boxes=None, along=0, labels=None):
+def _near_patrol(frame, width=940, depth=685):
+    """Screen guard for maneuvers without a continuously tracked ground map."""
     blocked = None
-    if labels is None:
-        labels = combat.patrol_labels(frame, wide=True)
-    for x, y, label in labels:
-        if boxes is not None:
-            boxes[x] = (y, label.shape[1], label.shape[0], False)
-        # Only while steering into a continuous lane away from the street,
-        # use the margin to the nearest edge of a lateral nameplate.
-        # A centered, large or approaching patrol still vetoes the step.
-        h, w = label.shape
-        if (along and (1720-x)*along > max(400, 14*h)+w/2 and h < 35 and y+14*h < 850):
-            continue
-        if abs(x-1720) < width and y+14*h >= depth:
+    for x, y, label in combat.patrol_labels(frame, wide=True):
+        if abs(x-1720) < width and y+14*label.shape[0] >= depth:
             if blocked is None or abs(x-1720) < abs(blocked-1720):
                 blocked = x
     if blocked is not None:
@@ -902,7 +854,7 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
                 reason = target
                 break
             align = steer is not None and (abs(steer) > 16 or not route.straight)
-            if steer is None or (not align and _near_patrol(frame, labels=route.close_labels(steer))):
+            if steer is None or (not align and not route.patrol_clear(steer, game.clock())):
                 reason = "patrol"
                 vision.report(frame, "Waiting for patrol", heading, patrols=route.patrols)
                 if moving:
@@ -979,7 +931,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     open_start = direct is not None
     if open_start:
         steer = direct
-    if lane_only and (steer is None or abs(steer) > 15 or _near_patrol(frame)):
+    if lane_only and (steer is None or abs(steer) > 15 or (votes is None and _near_patrol(frame))):
         return False
     if angle is not None and steer is None and 24 < abs(angle) < 90 and _grass(votes) < .55:
         # Arriving at the inside corner, the next span may be nearly
@@ -1005,9 +957,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     # Reacquire a flickering lane here before switching to a different
     # planner. The budget is per stretch of path, not per missed frame.
     retries = 2
-    watch = LaneWatch()
     route = RollingRoute()
-    measured_until = None
+    waiting = False
     logger.info("Quest following mapped path")
     with ExitStack() as keys:
         walking = False
@@ -1021,35 +972,19 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             now = game.clock()
             angle = read.heading(frame)
             votes, steer = _path_view(frame)
-            boxes = {}
-            along = 0
-            if steer is not None and votes is not None and not lane_only:
-                side = path_shoulder(votes)
-                if side and 0 <= side*steer <= 16 and _near_lane(votes) is not None:
-                    along = side
             if angle is None or game.clock()-last > .5:
                 break
-            if votes is not None and not route.observe(frame, votes, angle, now, walking):
-                break
-            if measured_until is not None and now >= measured_until:
-                break
-            if _near_patrol(frame, boxes=boxes, along=along, labels=route.labels):
-                if lane_only or open_start:
+            supported = _supported_lane(votes, steer)
+            if votes is None:
+                if _near_patrol(frame):
                     break
-                supported = _supported_lane(votes, steer)
-                # A confirmed narrow lane can wait at rest for the patrol
-                # to leave. Do not discard it after one blocked frame or
-                # grant it the measured-distance exception.
-                if not supported and not along:
+                boxes = {}
+            else:
+                if not route.observe(frame, votes, angle, now, walking, lane=supported):
+                    logger.info("Passage lane lost motion estimate")
                     break
-                if not supported or not watch.distant(frame, boxes, angle, now, walking):
-                    if walking:
-                        break
-                    last = now
-                    game.wait(.04)
-                    continue
-                if measured_until is None:
-                    measured_until = now + .46
+                boxes = {x: (y, label.shape[1], label.shape[0], False)
+                         for x, y, label in route.labels}
             direct = _open_steer(frame, votes, angle, steer, model, boxes=boxes)
             # A lost lane is not permission to enter a street. Only a
             # run begun on open ground can continue on it. A confirmed
@@ -1089,11 +1024,16 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 route.course = delta(steer-angle)
                 if not route.patrol_clear(steer, game.clock()):
                     vision.report(frame, "Patrol ahead", angle, patrols=route.patrols)
-                    if along and not walking and not open_start:
+                    if not waiting:
+                        logger.info("Passage lane patrol hold moving=%s supported=%s tracks=%d",
+                                    walking, supported, len(route.patrols.tracks))
+                    waiting = True
+                    if supported and not walking and not open_start:
                         last = now
                         game.wait(.04)
                         continue
                     break
+            waiting = False
             vision.report(frame, "Following open ground" if direct is not None else "Following path",
                           angle, steer, patrols=route.patrols if route.patrols.tracks else None)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)

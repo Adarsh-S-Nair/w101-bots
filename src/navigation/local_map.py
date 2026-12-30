@@ -59,12 +59,14 @@ class MotionFloor:
         self.views = deque(maxlen=5)
         self.heading = None
         self.offsets = []
+        self.contacts = deque(maxlen=64)
 
     def update(self, frame, heading, now):
         if (self.heading is not None and abs(heading-self.heading) > 2
                 or self.views and now-self.views[-1][0] > .6):
             self.views.clear()
             self.offsets.clear()
+            self.contacts.clear()
         self.heading = heading
         view = cv.cvtColor(cv.resize(frame[:1200], (860, 300), interpolation=cv.INTER_AREA),
                            cv.COLOR_BGR2GRAY)
@@ -105,6 +107,35 @@ class MotionFloor:
         if not y+minimum*h < measured < y+17*h:
             return None
         return measured + .45*h
+
+    def lane_row(self, mask, x, y, h, w, now, moving):
+        """Near bound for small ranks over a continuously observed lane.
+
+        Keep measured foot contacts distinct from partial silhouettes. At
+        the center the avatar cuts off the lower body. Require motion in
+        the gap below the subtitle and above the hat, then reserve another
+        three label heights below the occlusion, never the hat as feet.
+        """
+        if not (20 <= h <= 28 and 4*h <= w <= 11*h and y <= 445):
+            return None
+        row = self.feet(mask, x, y, h, above_hat=True)
+        if row is None and mask is not None and abs(x-1720) < 100 and h <= 26:
+            top, hat = (y+3*h)//4, 131
+            patch = mask[top:hat, (x-40)//4:(x+40)//4]
+            rows = np.flatnonzero(patch.sum(axis=1) >= 2)
+            if len(rows) >= 3 and rows[-1]+top >= hat-3 and rows[0]*4 <= 2*h:
+                row = hat*4 + 3*h
+        if row is not None:
+            self.contacts.append((now, x, y, h, w, row))
+        recent = [(at, foot) for at, px, py, height, width, foot in self.contacts
+                  if 0 <= now-at <= 1.25 and abs(x-px) < 3*h and abs(height-h) <= 2
+                  and abs(width-w) < .1*w and (-h <= py-y <= (5*h if moving else h))]
+        if len({at for at, _ in recent}) < 3 or now-recent[-1][0] > .65:
+            return None
+        rows = [foot for _, foot in recent]
+        if max(rows)-min(rows) > 1.5*h:
+            return None
+        return max(rows)
 
     def measured_limit(self, x, y, h, now):
         """Upper foot row for display after repeated stationary observations."""
@@ -157,7 +188,7 @@ class Patrols:
         self.tracks = []
         self.last = None
 
-    def observe(self, frame, heading, now, position=(0., 0.), *, moving=False):
+    def observe(self, frame, heading, now, position=(0., 0.), *, moving=False, lane=False):
         observations = []
         moving = moving or position != (0., 0.)
         mask = None if moving else self.motion.update(frame, heading, now)
@@ -176,6 +207,15 @@ class Patrols:
             # wider area. Keep a margin for animation and perspective.
             row = min(1190, self.motion.ground_row(mask, x, y, h, now,
                                                    walking=moving))
+            if lane:
+                # Lane tracking alone can use partial contacts. Crossings
+                # and landings require ordinary ground measurements.
+                bound = self.motion.lane_row(mask, x, y, label.shape[0], w, now, moving)
+                if bound is not None:
+                    row = bound
+                # A high nameplate after a camera pitch change must not
+                # send a large nearby figure to the far horizon.
+                row = min(1190, max(row, HORIZON + 9*label.shape[0]))
             u, v = project(x, row, heading)
             width = max(0, w-7*h)*(FEET-HORIZON)/max(45, row-HORIZON)/FOCAL
             observations.append((u+position[0], v+position[1], PATROL_RADIUS+width/2))
