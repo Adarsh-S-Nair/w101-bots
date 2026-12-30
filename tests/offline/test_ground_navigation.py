@@ -85,6 +85,37 @@ class GroundTests(unittest.TestCase):
         self.assertTrue(scene.at_side)
         self.assertEqual(scene.edges[0].side, -1)
 
+    def test_diagonal_ledge_requires_both_ground_planes_and_higher_bank(self):
+        from src.navigation.ground import shelf_side
+        y, x = np.indices((182, 298))
+        z = np.zeros_like(x, dtype=float)
+        z[(x > 170+1.25*(y-110)) & (y >= 105)] = .23
+        self.assertFalse(shelf_side(z))
+        z[70:95, 189:234] = .55
+        for sign in (1, -1):
+            self.assertEqual(shelf_side(z[:, ::sign]), sign)
+        z[105:160, 70:120] = .4
+        self.assertFalse(shelf_side(z))
+
+    def test_ledge_step_rechecks_patrol_and_releases_forward(self):
+        from tests.offline.test_questing import FakeGame
+        from src.automation import questing_automation as quest
+        game = FakeGame()
+        def model(_):
+            game.wait(.25)
+            return Scene(clearance=True, shelf=1)
+        route = GroundRoute(model)
+        caption = quest.read.caption(game.frame())
+        with patch.object(combat, "near_lane_rank", return_value=True):
+            self.assertFalse(quest._step_to_bank(game, route, caption, 1))
+            self.assertFalse(game.keys)
+        with patch.object(combat, "near_lane_rank", side_effect=[False]*4+[True]):
+            self.assertTrue(quest._step_to_bank(game, route, caption, 1))
+            self.assertFalse(game.forward)
+            self.assertEqual(game.keys, ["w"])
+            self.assertEqual(route.side, 1)
+            self.assertFalse(route.crossing.started)
+
     def test_partial_far_boundary_is_not_a_destination(self):
         self.depth[78:99, :224] += 1.2
         self.assertFalse(ground(self.depth).landing)

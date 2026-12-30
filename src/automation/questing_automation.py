@@ -574,6 +574,45 @@ def _toward_curb(game, frame, curb, deadline):
     return high > 780
 
 
+def _step_to_bank(game, route, caption, side):
+    """One short return onto an adjacent ledge, never across an open lane."""
+    start = game.clock()
+    reference = None
+    for i in range(6):
+        frame = game.frame()
+        if (not _can_exit(frame) or not read.same_caption(caption, read.caption(frame))
+                or combat.near_lane_rank(frame) or route.model(frame).shelf != side):
+            return False
+        view = cv2.resize(frame[280:860, 930:2510], (160, 58), interpolation=cv2.INTER_AREA)
+        view = cv2.cvtColor(view, cv2.COLOR_BGR2GRAY)
+        view[23:, 65:95] = 0
+        if reference is None:
+            reference = view
+        elif cv2.countNonZero(cv2.inRange(cv2.absdiff(view, reference), 26, 255)) > .012*view.size:
+            return False
+        if i >= 3 and game.clock()-start >= 1.1:
+            break
+        game.wait(.13)
+    else:
+        return False
+    logger.info("Quest returning to edge")
+    stop = game.clock()+.36
+    with game.pressed("w"):
+        while game.clock() < stop:
+            game.wait(.03)
+            frame = game.frame()
+            if (not _can_exit(frame) or not read.same_caption(caption, read.caption(frame))
+                    or combat.near_lane_rank(frame)):
+                break
+    route.crossing.reset()
+    route.samples.clear()
+    route.side = side
+    route.last_seen = game.clock()
+    route.scanned = True
+    game.wait(.12)
+    return True
+
+
 def _rejoin_side(game, route):
     """One short correction on a stable approach. Always stop and remeasure."""
     gate = route.crossing
@@ -843,6 +882,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
     waiting_since = None
     bypassing = False
     inspection_count = 0
+    stepped_to_bank = False
     inspected_heading = pivoted = False
     tried_curb = False
     missing_since = None
@@ -994,6 +1034,11 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             if model:
                 # Occlusion and busy crossings never fall through to
                 # the colour-based recovery or an arrow-only advance.
+                if route.shelf and not stepped_to_bank and not nearby and not tracker:
+                    if _step_to_bank(game, route, caption, route.shelf):
+                        stepped_to_bank = True
+                        waiting_since = None
+                        continue
                 if not route.pivot and not nearby:
                     route.pivot = route.inspect_side(angle)
                 if route.pivot and inspection_count < 5:

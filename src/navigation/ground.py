@@ -59,6 +59,7 @@ class Scene:
     strip: Optional[Strip] = None
     strip_clear: bool = False
     join_side: int = 0
+    shelf: int = 0
 
     @property
     def approach_side(self):
@@ -85,6 +86,28 @@ class Scene:
     @property
     def at_side(self):
         return self.reached()
+
+
+def shelf_side(relief):
+    """Identify a low diagonal ledge running alongside a raised bank."""
+    mid = relief.shape[1]//2
+    for side in (-1, 1):
+        view = relief[:, ::side]
+        # The ledge must have a flat top, a higher bank beyond it,
+        # and end against the lower plane beside the avatar.
+        if (np.mean(view[74:94, mid+46:mid+80] > .32) < .80 or
+                np.mean(abs(view[107:130, mid+56:mid+110]-.23) < .085) < .88 or
+                np.mean(abs(view[107:152, mid-80:mid-26]) < .12) < .87):
+            continue
+        rows = np.arange(110, 152)
+        ledge = view[rows, mid+18:mid+108] > .16
+        start = ledge.argmax(axis=1)+18
+        line = np.polyfit(rows, start, 1)
+        if (ledge.any(axis=1).all() and .65 < line[0] < 2 and
+                np.percentile(abs(start-np.polyval(line, rows)), 85) < 9 and
+                48 < np.polyval(line, 150) < 90):
+            return side
+    return 0
 
 
 def ground(depth, frame=None):
@@ -224,7 +247,8 @@ def ground(depth, frame=None):
     join = 0
     if frame is not None and clear and not path and not landing and not any(e.underfoot for e in edges):
         join = oblique_bank(frame, relief)
-    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear), join)
+    shelf = shelf_side(relief) if clear and not (landing or path or join or edges) else 0
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear), join, shelf)
 
 
 class Crossing:
@@ -286,6 +310,7 @@ class GroundRoute(Route):
         self.open_views = 0
         self.peripheral = 0
         self.probe = False
+        self.shelf = 0
         self.blocked_aim = None
 
     def approach(self, game, frame, objective, heading, *, nearby=False):
@@ -331,7 +356,7 @@ class GroundRoute(Route):
     def inspect_side(self, heading):
         # When looking out across an unbounded patch of ground, try
         # the tangent closer to the marker. Never walk on this guess.
-        if self.scanned or self.open_views < 2 or abs(heading) > self.heading_limit:
+        if self.shelf or self.scanned or self.open_views < 2 or abs(heading) > self.heading_limit:
             return 0
         self.scanned = True
         self.open_views = 0
@@ -363,6 +388,7 @@ class GroundRoute(Route):
         angle = None
         self.bend = 0
         self.probe = False
+        self.shelf = scene.shelf if -105 <= heading*scene.shelf <= -55 else 0
         local = [edge for edge in scene.edges if edge.underfoot]
         occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
         prior_aim = self.blocked_aim

@@ -75,6 +75,15 @@ def _ranked(frame, *, wide=False):
             yield int(x+w//2+start), y, label
 
 
+def near_lane_rank(frame):
+    """Guard a short lateral return. Include large peripheral ranks."""
+    for x, y, label in _ranked(frame, wide=True):
+        h, w = label.shape
+        if abs(x-frame.shape[1]//2)-w/2 < 780 or h >= 42 or y+14*h >= 860:
+            return True
+    return False
+
+
 def any_rank(frame):
     # Inspect both peripheral regions as well before entering open ground.
     return next(_ranked(frame, wide=True), None) is not None
