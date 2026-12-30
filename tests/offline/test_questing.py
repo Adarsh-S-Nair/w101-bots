@@ -60,6 +60,17 @@ class QuestVisionTests(unittest.TestCase):
         image[258:293, 1830:2150] = (0, 0, 105)
         self.assertIsNone(read.journal(image))
 
+    def test_new_wizard_journal_without_world_filter(self):
+        image = book("finder", False)
+        image[180:220, 2060:2295] = 0
+        self.assertIsNone(read.journal(image))
+        for y in (375, 490, 603, 717, 829):
+            cv2.circle(image, (1083, y), 9, GOLD, 3)
+        for width in (3439, 3440):
+            self.assertEqual(read.journal(image[:, :width]), read.Card("finder", 1410, 275, False))
+        image[308:855, 985:1055] = 0
+        self.assertFalse(read.journal_open(image))
+
     def test_arrow_at_every_heading(self):
         frame = screen()
         for angle in range(-180, 180):

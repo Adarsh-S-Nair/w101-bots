@@ -44,12 +44,17 @@ class Card:
 
 
 def journal_open(frame):
-    if frame.shape[:2] != (1440, 3440):
+    if frame.shape[:2] not in ((1440, 3439), (1440, 3440)):
         return False
     world = frame[180:220, 2060:2295]
+    # A fresh wizard has no world filter. The five quest category counters
+    # still appear on the left, even when every count is zero.
+    if cv2.countNonZero(_yellow(world)) < 420 and not all(
+            cv2.countNonZero(_yellow(frame[y-22:y+22, 1061:1105])) >= 100
+            for y in (375, 490, 603, 717, 829)):
+        return False
     tabs = frame[308:855, 985:1055]
-    return (cv2.countNonZero(_yellow(world)) >= 420 and
-            cv2.countNonZero(cv2.inRange(tabs, (105, 35, 0), (255, 190, 100))) >= 4000)
+    return cv2.countNonZero(cv2.inRange(tabs, (105, 35, 0), (255, 190, 100))) >= 4000
 
 
 def journal(frame):
