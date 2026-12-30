@@ -569,6 +569,9 @@ def pass_speaker(game, frame, objective, distance, deadline):
 def _supported_lane(votes, steer):
     if votes is None or steer is None or abs(steer) > 17:
         return False
+    side = path_shoulder(votes)
+    if side and 0 <= side*steer <= 15 and _near_lane(votes) is not None:
+        return True
     if (_wall_lane(votes) or _wall_lane(votes[:, ::-1])
             or floor_support(votes) > .72 and _grass(votes) < .2):
         return True
@@ -1299,13 +1302,30 @@ def _flank(votes):
     return 0
 
 
+def _oblique_shoulder(votes):
+    """Look along an attached lane that runs out of the forward view."""
+    side = path_shoulder(votes)
+    if not side:
+        return 0
+    view = votes[:, ::side]
+    # The heel may be split by the avatar. Require broad connected
+    # paving on the same side and agreement ahead of the mask.
+    if min(view[y:y+8, 231:258, PATH].mean() for y in (100, 108, 116, 124)) < .65:
+        return 0
+    mid, far = (_band_center(view, y) for y in (117, 106))
+    if mid is None or far is None or min(mid, far) < 28 or abs(mid-far) > 16:
+        return 0
+    return side
+
+
 def inspect_flank(game, caption, frame, angle):
     votes = segment(frame)
     side = 1 if angle > 0 else -1
     corner = 32 <= abs(angle) <= 110 and _corner_path(votes[:, ::side])
-    if not corner and abs(angle) > 24:
+    shoulder = _oblique_shoulder(votes) if not corner and abs(angle) < 60 else 0
+    if not corner and not shoulder and abs(angle) > 24:
         return False
-    direction = side if corner else _flank(votes)
+    direction = side if corner else shoulder or _flank(votes)
     if not direction:
         return False
     game.wait(.1)
@@ -1314,12 +1334,15 @@ def inspect_flank(game, caption, frame, angle):
         return True
     heading = read.heading(fresh)
     check = segment(fresh)
-    consistent = _corner_path(check[:, ::direction]) if corner else _flank(check) == direction
+    if shoulder:
+        consistent = _oblique_shoulder(check) == direction
+    else:
+        consistent = _corner_path(check[:, ::direction]) if corner else _flank(check) == direction
     if heading is None or abs(delta(heading-angle)) > 5 or not consistent:
         return False
     diagonal = _diagonal_flank(votes[:, ::direction]) and _diagonal_flank(segment(fresh)[:, ::direction])
     lateral = _lateral_path(votes[:, ::direction]) and _lateral_path(segment(fresh)[:, ::direction])
-    turn = (43 if corner else 68 if lateral else 48 if diagonal else 30) * direction
+    turn = (23 if shoulder else 43 if corner else 68 if lateral else 48 if diagonal else 30) * direction
     vision.report(fresh, "Inspecting path", heading, turn)
     logger.info("Passage inspecting flank yaw=%d", turn)
     game.hold("d" if turn > 0 else "a", abs(turn)/145)

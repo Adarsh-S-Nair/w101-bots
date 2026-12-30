@@ -694,6 +694,16 @@ class BendTests(unittest.TestCase):
         self.assertIsNone(row(.75, x=2120))
         self.assertIsNone(row(1.2))
 
+    def test_oblique_look_only_along_attached_shoulder(self):
+        votes = np.zeros_like(self.votes)
+        votes[104:131, 130:165, terrain.STREET] = 1.
+        votes[96:140, 231:285, terrain.PATH] = 1.
+        with patch.object(passage, "_band_center", side_effect=[38, 40]*3):
+            self.assertEqual(passage._oblique_shoulder(votes), 1)
+            self.assertEqual(passage._oblique_shoulder(votes[:, ::-1]), -1)
+            votes[110:118, 231:245, terrain.PATH] = 0.
+            self.assertEqual(passage._oblique_shoulder(votes), 0)
+
     def test_wall_lane_steering_uses_only_matching_depth(self):
         votes = np.zeros_like(self.votes)
         votes[96:132, 180:199, terrain.BLOCKED] = 1
