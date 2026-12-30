@@ -102,12 +102,15 @@ def start(game, wizard, enter_new):
         if not _world(frame) or combat_reader.choosing(frame) or quest_reader.dialogue_open(frame):
             raise RuntimeError("Quest world unavailable")
         game.tap("c")
+    first = None
     for _ in range(2):
         frame = game.frame()
-        reading = pve_reader.character(frame)
-        if not reading or reading[0].key != wizard.key or reading[0].name.upper() != wizard.name.upper():
+        identity = pve_reader.character_identity(frame)
+        if (not identity or identity.key != wizard.key or identity.name.upper() != wizard.name.upper()
+                or first is not None and identity.level != first.level):
             raise RuntimeError("Wizard identity unverified")
+        first = identity
     if game.report_book:
-        game.report_book(frame, reading[0])
-    logger.info("Verified %s, level %d %s", wizard.name, reading[0].level, wizard.school)
+        game.report_book(frame, identity)
+    logger.info("Verified %s, level %d %s", wizard.name, identity.level, wizard.school)
     game.tap("c")

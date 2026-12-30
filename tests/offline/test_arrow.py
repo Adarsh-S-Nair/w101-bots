@@ -17,6 +17,25 @@ class ArrowTests(unittest.TestCase):
         self.route = ArrowRoute()
         self.route.patrols.update([], 0.)
 
+    def test_preflight_requires_two_matching_headers_without_combat_stats(self):
+        from src.automation import quest_entry
+        from src.wizard_profiles import Wizard
+        game = FakeGame()
+        game.report_book = None
+        adam = Wizard("Adam Iceblade", "Ice", 3)
+        for second in (None, Wizard("Adam Raven", "Fire", 3), Wizard("Adam Iceblade", "Ice", 4), adam):
+            with patch.object(quest_entry, "realm_open", return_value=False), \
+                    patch.object(quest_entry.pve_reader, "book_open", return_value=True), \
+                    patch.object(quest_entry.pve_reader, "character", side_effect=AssertionError), \
+                    patch.object(quest_entry.pve_reader, "character_identity", side_effect=[adam, second]):
+                if second is adam:
+                    quest_entry.start(game, adam, False)
+                    self.assertEqual(game.keys, ["c"])
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "identity"):
+                        quest_entry.start(game, adam, False)
+                    self.assertFalse(game.keys)
+
     def test_open_street_follows_arrow_with_no_lane(self):
         for goal in (-26, 0, 21):
             self.assertAlmostEqual(self.route.choose_turn(self.votes, goal, 0), goal, delta=2)

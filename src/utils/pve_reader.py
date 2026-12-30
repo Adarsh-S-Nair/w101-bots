@@ -66,12 +66,19 @@ def _row(mask, y, maximum):
     return tuple(next(values) if full else 0 for full in occupied)
 
 
-def character(frame):
+def character_identity(frame):
+    """Verify the book header independently of tooltips over the stats grid."""
     if not book_open(frame):
         return None
     x = frame.shape[1]//2 - 720
     wizard = _parse(_book_fields(frame[165:440, x:x+1120]), True)
-    if not wizard or wizard.key != os.getenv(EXPECTED_ENV, wizard.key):
+    if wizard and wizard.key == os.getenv(EXPECTED_ENV, wizard.key):
+        return wizard
+
+
+def character(frame):
+    wizard = character_identity(frame)
+    if not wizard:
         return None
     mask = cv2.inRange(frame, (0,)*3, (90,)*3)
     try:
