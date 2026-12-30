@@ -216,7 +216,7 @@ def identify(frame, slots, titles, images):
     return tuple(names)
 
 
-def read_turn(frame, images=None):
+def read_turn(frame, images=None, *, previous=None):
     if not choosing(frame):
         return None
     slots = centers(frame)
@@ -226,8 +226,15 @@ def read_turn(frame, images=None):
         return None
     fire = cv2.inRange(frame[1365:1421, 2593:2649], (0, 0, 160), (64, 75, 255))
     pips = _pips(frame, 2705, 1405, cv2.countNonZero(fire) > .08*fire.size)
-    titles = hand(frame, slots)
-    names = identify(frame, slots, titles, images) if images else titles
+    # Reuse title OCR only for byte-identical cards in consecutive captures
+    # of this turn. Always read HP, pips and enemy identity on the new frame.
+    if (previous and previous[1].centers == slots
+            and all(np.array_equal(frame[637:804, x-53:x+54],
+                                   previous[0][637:804, x-53:x+54]) for x in slots)):
+        names = previous[1].names
+    else:
+        titles = hand(frame, slots)
+        names = identify(frame, slots, titles, images) if images else titles
     return Turn(hp[0], pips, enemy, slots, names, tuple(enabled(frame, x) for x in slots))
 
 

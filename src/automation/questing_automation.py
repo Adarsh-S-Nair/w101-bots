@@ -244,35 +244,62 @@ def _talk(game, frame, objective, speaker):
     _conversation(game, speaker)
 
 
+def _confirmed_attack(game, frame, battle):
+    """Require two matching reads, allowing the deal and countdown to settle."""
+    images = battle.images if battle else None
+    previous = None
+    failure = "Quest combat unverified"
+    deadline = game.clock() + 9
+    for attempt in range(6):
+        if attempt:
+            game.wait(.15)
+            frame = game.frame()
+        if not combat.choosing(frame) or game.clock() >= deadline:
+            break
+        turn = combat.read_turn(frame, images, previous=previous)
+        if not turn:
+            previous = None
+            failure = "Quest combat unverified"
+            continue
+        move = turn.plan(battle)
+        if not move:
+            previous = None
+            failure = "Quest no attack"
+            continue
+        stable = previous is not None and previous[1] == turn
+        previous = (frame, turn)
+        if not stable:
+            failure = "Quest combat unstable"
+            continue
+        if battle:
+            counts = combat.counter(frame, turn.centers)
+            if counts and (counts[1] != battle.size or counts[0] + len(turn.centers) > battle.size):
+                raise RuntimeError("Quest deck changed")
+        x = turn.centers[move.card]
+        # Check time after OCR. A blank read during a digit transition is
+        # inconclusive. A positive, short countdown ends the attempt.
+        seconds = combat.time_left(game.frame())
+        if not seconds:
+            failure = "Quest combat timer unreadable"
+            continue
+        if seconds < 6:
+            raise RuntimeError("Quest combat timer low")
+        if not combat.same_card(frame, game.frame(), x):
+            previous = None
+            failure = "Quest combat card moved"
+            continue
+        return turn, move, x
+    raise RuntimeError(failure)
+
+
 def _combat_turn(game, frame):
     """Commit one card. Never click again until this selection phase has ended."""
     logger.info("Quest checking hand")
-    # Pass can light up while the hand is still sliding into place.
     battle = getattr(game, "battle", None)
-    images = battle.images if battle else None
-    turn = combat.read_turn(frame, images)
-    if not turn or not turn.plan(battle):
-        game.wait(.35)
-        frame = game.frame()
-        turn = combat.read_turn(frame, images)
-    if not turn:
-        raise RuntimeError("Quest combat unverified")
-    if battle:
-        counts = combat.counter(frame, turn.centers)
-        if counts and (counts[1] != battle.size or counts[0] + len(turn.centers) > battle.size):
-            raise RuntimeError("Quest deck changed")
-    move = turn.plan(battle)
-    if not move:
-        raise RuntimeError("Quest no attack")
+    turn, move, x = _confirmed_attack(game, frame, battle)
     attack = (battle.spells if battle else ATTACKS)[turn.names[move.card]]
-    x = turn.centers[move.card]
     if turn.enemy.threat is not None and turn.health <= turn.enemy.threat:
         logger.info("Quest combat danger")
-    # Re-read before moving the mouse. Hovering enlarges a card and hides its title.
-    fresh = game.frame()
-    if (combat.read_turn(fresh, images) != turn or combat.time_left(game.frame()) < 6
-            or not combat.same_card(fresh, game.frame(), x)):
-        raise RuntimeError("Quest combat changed")
     if battle:
         battle.observe(turn.health)
     logger.info(f"Quest playing attack {attack.name} hp={turn.enemy.health} pips={turn.enemy.pips}")
@@ -286,9 +313,18 @@ def _combat_turn(game, frame):
             selected = game.frame()
             if not combat.targeting(selected, x):
                 continue
-            if (combat.lost_soul(selected) != turn.enemy or combat.time_left(selected) < 2
-                    or combat.centers(selected) != turn.centers):
+            if combat.centers(selected) != turn.centers:
+                raise RuntimeError("Quest combat card moved")
+            enemy = combat.lost_soul(selected)
+            if enemy is None:
+                continue
+            if enemy != turn.enemy:
                 raise RuntimeError("Quest combat changed")
+            seconds = combat.time_left(selected)
+            if not seconds:
+                continue
+            if seconds < 2:
+                raise RuntimeError("Quest combat timer low")
             game.combat_click((1215, 414), lambda image: combat.highlighted(image, x))
             break
         else:

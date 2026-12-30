@@ -1,5 +1,6 @@
 """Offline combat choices. All example spell and enemy values are synthetic."""
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
 import numpy as np
@@ -166,6 +167,46 @@ class CombatRunTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "Quest combat"):
                 quest._combat_turn(self.game, self.hand)
         self.assertEqual(self.game.keys, [])
+
+    def test_deal_and_timer_retry_before_committing_one_attack(self):
+        game = self.game
+        target = selected(self.hand)
+        game.frame = lambda: (self.hand, target, game.world)[len(game.keys)]
+        game.combat_click = lambda point, verify: game.keys.append(point)
+        dealing = replace(self.turn, names=("Imp",) + (None,)*5)
+        with patch.object(reader, "read_turn", side_effect=[dealing, self.turn, self.turn, self.turn]), \
+                patch.object(reader, "lost_soul", return_value=self.enemy), \
+                patch.object(reader, "time_left", side_effect=[0, 22, 0, 20]), \
+                patch.object(reader, "_text", return_value="select target"):
+            quest._combat_turn(game, self.hand)
+        self.assertEqual(game.keys, [(1469, 711), (1215, 414)])
+
+    def test_timer_and_card_failures_are_bounded_and_never_click(self):
+        for seconds, same, failure in ((0, True, "timer unreadable"), (5, True, "timer low"),
+                                       (20, False, "card moved")):
+            game = FakeGame()
+            game.frame = lambda: self.hand
+            game.combat_click = lambda point, verify: self.fail("unsafe click")
+            with patch.object(reader, "read_turn", return_value=self.turn) as reads, \
+                    patch.object(reader, "time_left", return_value=seconds), \
+                    patch.object(reader, "same_card", return_value=same), \
+                    self.assertRaisesRegex(RuntimeError, failure):
+                quest._combat_turn(game, self.hand)
+            self.assertLessEqual(reads.call_count, 6)
+            self.assertIsNotNone(parse_event("Quest combat " + failure))
+
+    def test_reuse_titles_only_on_identical_hand_and_always_recheck_enemy(self):
+        changed = self.hand.copy()
+        changed[650, 1468] ^= 255
+        with patch.object(reader, "lost_soul", return_value=self.enemy) as enemy, \
+                patch.object(reader, "_hp", return_value=(500, 500)), \
+                patch.object(reader, "hand", return_value=self.turn.names) as titles:
+            previous = (self.hand, self.turn)
+            reader.read_turn(self.hand.copy(), previous=previous)
+            titles.assert_not_called()
+            reader.read_turn(changed, previous=previous)
+            titles.assert_called_once()
+            self.assertEqual(enemy.call_count, 2)
 
     def test_area_hit_after_dealing_does_not_click_a_target(self):
         game = self.game
