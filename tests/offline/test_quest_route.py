@@ -402,6 +402,36 @@ class TrialTests(unittest.TestCase):
         model.start()
         self.addCleanup(model.stop)
 
+    def test_only_final_quest_failure_requests_idle(self):
+        for reason, expected in ((RuntimeError("Quest passage blocked"), 1),
+                                 (RuntimeError("Release the keyboard and try again."), 0),
+                                 (quest.InputStop("F8"), 0),
+                                 (RuntimeError("Quest navigation test interrupted"), 0)):
+            bot = quest.QuestingAutomation(None)
+            bot.navigation_runs = 2
+            with patch.object(quest, "QuestGame") as game, \
+                    patch("src.automation.quest_trials.run_trials", side_effect=reason):
+                self.assertFalse(bot.execute().success)
+                self.assertEqual(game.return_value.idle_after_failure.call_count, expected)
+
+    def test_idle_requires_two_unobstructed_world_views_and_released_keys(self):
+        from unittest.mock import Mock
+        import sys
+        game = Mock(_forward=False)
+        keys = Mock()
+        keys.GetAsyncKeyState.return_value = 0
+        with patch.dict(sys.modules, {"win32api": keys}), \
+                patch("src.launcher_exit._press") as press, \
+                patch.object(quest, "_can_exit", side_effect=[True, False, True, True, True, True]):
+            quest.QuestGame.idle_after_failure(game)
+            press.assert_not_called()
+            keys.GetAsyncKeyState.return_value = 0x8000
+            quest.QuestGame.idle_after_failure(game)
+            press.assert_not_called()
+            keys.GetAsyncKeyState.return_value = 0
+            quest.QuestGame.idle_after_failure(game)
+            press.assert_called_once_with(game, "D", ctrl=True)
+
     def test_movement_only_and_stop_short(self):
         game = FakeGame()
         bot = quest.QuestingAutomation(None)

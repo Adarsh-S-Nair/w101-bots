@@ -74,6 +74,21 @@ class QuestGame(NavigationGame):
         pyautogui.hotkey("ctrl", "t", _pause=False)
         self.wait(.6)
 
+    def idle_after_failure(self):
+        """One guarded Ctrl+D after the route has fully released its keys."""
+        import win32api
+        from src.launcher_exit import _press
+        if self._forward:
+            return
+        for delay in (.12, .18):
+            self.wait(delay)
+            if not _can_exit(self.frame()):
+                return
+        if any(win32api.GetAsyncKeyState(ord(k)) & 0x8000 for k in "WASD"):
+            return
+        _press(self, "D", ctrl=True)
+        logger.info("Quest failed in world, sent Ctrl+D")
+
     def realms(self):
         from src.launcher_exit import _press
         _press(self, "M", ctrl=True)
@@ -1380,6 +1395,7 @@ class QuestingAutomation(AutomationBase):
     report_book = None
 
     def execute(self):
+        game = None
         try:
             if self.entry:
                 from src.automation.quest_entry import targeted_game
@@ -1401,6 +1417,14 @@ class QuestingAutomation(AutomationBase):
         except InputStop as exc:
             return ActionResult.failure_result(f"Quest stopped by input ({exc.control})")
         except OcrUnavailable:
-            return ActionResult.failure_result("Quest OCR unavailable")
+            error = "Quest OCR unavailable"
         except RuntimeError as exc:
-            return ActionResult.failure_result(str(exc))
+            error = str(exc)
+        # Only quest failures after entry, never a stop, keyboard guard,
+        # lost window or failed identity verification. Preserve the error.
+        if game is not None and error.startswith("Quest ") and error != "Quest navigation test interrupted":
+            try:
+                game.idle_after_failure()
+            except Exception as exc:
+                logger.info("Quest idle skipped (%s)", type(exc).__name__)
+        return ActionResult.failure_result(error)
