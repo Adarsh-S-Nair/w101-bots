@@ -14,14 +14,15 @@ SKELETAL_PIRATE = Enemy("Skeletal Pirate", 80, 1, STARTER_HITS)
 
 
 def creature(name, hp, spells, zone="Unicorn Way", **fields):
-    return dict(name=name, health=hp, locations=[zone], spells=spells, **{"revision": 1, **fields})
+    return dict(name=name, health=hp, locations=[zone], spells=spells, **{"revision": 1, "minions": [], **fields})
 
 
 def catalog(test):
     temp = TemporaryDirectory()
     test.addCleanup(temp.cleanup)
     root = Path(temp.name)
-    folder = patch.object(enemy_catalog, "account_folder", return_value=root)
+    folder = patch.multiple(enemy_catalog, account_folder=lambda: root, MINIMUM=(1, 1),
+                            BASELINE=root / "bundled" / "enemy-wiki.json")
     folder.start()
     test.addCleanup(folder.stop)
     rows = [
@@ -34,10 +35,10 @@ def catalog(test):
         creature("Hollow Fairy", 120, ["Imp", "Unmodeled Effect"], "Tin Mine"),
     ]
     spells = [
-        dict(name="Spark (Spell)", school="Storm", accuracy=90, range=[65, 105], pips="1", types=["Damage"]),
-        dict(name="Flash", school="Life", accuracy=100, range=[220, 220], pips="2", types=["Damage"]),
+        dict(name="Spark (Spell)", revision=1, school="Storm", accuracy=90, range=[65, 105], pips="1", types=["Damage"]),
+        dict(name="Flash", revision=1, school="Life", accuracy=100, range=[220, 220], pips="2", types=["Damage"]),
     ]
     path = enemy_catalog.catalog_path()
-    path.write_text(json.dumps(dict(creatures={r["name"]: r for r in rows},
+    path.write_text(json.dumps(dict(updated="2026-01-01T00:00:00Z", creatures={r["name"]: r for r in rows},
                                     spells={s["name"]: s for s in spells})), encoding="utf8")
     return path

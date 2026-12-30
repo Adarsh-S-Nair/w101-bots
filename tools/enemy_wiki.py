@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from src.enemy_catalog import lookup, install, catalog_path
+from src.enemy_catalog import lookup, install
 
 
 API = "https://wizard101.fandom.com/api.php"
@@ -100,7 +100,7 @@ def parse(page):
     return "spells", row
 
 
-def refresh():
+def refresh(*, baseline=False):
     data = {"creatures": {}, "spells": {}, "updated": datetime.now(timezone.utc).isoformat(),
             "source": API, "license": "Wizard101 Wiki contributors, CC BY-SA, https://www.fandom.com/licensing"}
     skipped = 0
@@ -111,19 +111,21 @@ def refresh():
             data[kind][row["name"]] = row
         else:
             skipped += 1
-    install(data)
+    path = install(data, baseline=baseline)
     print(f"{len(data['creatures'])} creatures, {len(data['spells'])} spells, {skipped} pages without an infobox")
-    print(catalog_path())
+    print(path)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument("--refresh", action="store_true")
+    choice.add_argument("--refresh", action="store_true", help="update this installation's local catalog")
+    choice.add_argument("--refresh-baseline", action="store_true",
+                        help="refresh the repository snapshot for review and commit")
     choice.add_argument("--show", metavar="CREATURE")
     args = parser.parse_args()
-    if args.refresh:
-        refresh()
+    if args.refresh or args.refresh_baseline:
+        refresh(baseline=args.refresh_baseline)
     else:
         entry = lookup(args.show)
         if not entry:

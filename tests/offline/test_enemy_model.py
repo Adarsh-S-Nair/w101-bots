@@ -57,18 +57,68 @@ Unrelated prose"""))
             self.assertEqual(query.call_args_list[1].kwargs["cmcontinue"], "more")
             self.assertEqual(query.call_args.kwargs["pageids"], "1|2")
 
-    def test_refresh_preserves_good_copy(self):
+    def test_fresh_install_reads_repository_offline_without_writing_user_files(self):
         with TemporaryDirectory() as td, patch.object(enemy_catalog, "account_folder", return_value=Path(td)):
-            path = enemy_catalog.catalog_path()
-            self.assertEqual(enemy_catalog.names(), [])
-            path.write_text(json.dumps(dict(creatures={"Example": dict(name="Example",
-                            spells=["Imp"], revision=1)}, spells={})))
-            with self.assertRaises(ValueError):
-                enemy_catalog.install({"creatures": {}, "spells": {}})
-            self.assertEqual(enemy_catalog.names(), ["Example"])
-            self.assertEqual(enemy_catalog.lookup("example")["details"], [{"name": "Imp"}])
-            path.write_text("{")
-            self.assertIsNone(enemy_catalog.lookup("example"))
+            names = enemy_catalog.names()
+            self.assertGreaterEqual(len(names), 500)
+            self.assertIn("Skeletal Pirate (Creature)", names)
+            entry, zone = enemy_catalog.resolve("defeatskeletalpirateinunicornway0of2")
+            self.assertEqual(zone, "Unicorn Way")
+            self.assertEqual(entry["count"], len(names))
+            self.assertGreaterEqual(entry["spell_count"], 150)
+            self.assertEqual(enemy_catalog.lookup(entry["name"]), entry)
+            self.assertTrue(any(spell.get("range") for spell in entry["details"]))
+            self.assertFalse(list(Path(td).iterdir()))
+
+    def test_refresh_preserves_good_copy(self):
+        path = catalog(self)
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            enemy_catalog.install({"creatures": {}, "spells": {}})
+        self.assertEqual(path.read_bytes(), before)
+        self.assertIsNotNone(enemy_catalog.lookup("Copper Wisp"))
+        path.write_text("{")
+        self.assertIsNone(enemy_catalog.lookup("Copper Wisp"))
+        self.assertEqual(enemy_catalog.names(), [])
+
+    def test_newest_valid_snapshot_wins_and_readers_agree(self):
+        local = catalog(self)
+        data = json.loads(local.read_text())
+        baseline = enemy_catalog.install(data, baseline=True)
+        content = baseline.read_bytes()
+        data["creatures"]["Lost Soul"]["health"] = 99
+
+        def check(hp):
+            self.assertEqual(enemy_catalog.lookup("lost soul")["health"], hp)
+            row, _ = enemy_catalog.resolve("defeatlostsoulinunicornway0of2")
+            self.assertEqual(row["health"], hp)
+            self.assertIn(row["name"], enemy_catalog.names())
+
+        for date, expected in (("2025-12-31", 65), ("2026-01-01", 65), ("2026-01-02", 99)):
+            data["updated"] = date + "T00:00:00Z"
+            self.assertEqual(enemy_catalog.install(data), local)
+            check(expected)
+        self.assertEqual(baseline.read_bytes(), content)
+        for invalid in ("{", "{}", json.dumps(dict(data, spells={})), json.dumps(dict(data, updated="bad"))):
+            local.write_text(invalid)
+            check(65)
+        local.unlink()
+        check(65)
+
+    def test_importer_updates_only_requested_file(self):
+        path = catalog(self)
+        original = path.read_bytes()
+        data = json.loads(original)
+        rows = [(section, row) for section in ("creatures", "spells") for row in data[section].values()]
+        with patch.object(enemy_wiki, "pages", return_value=rows), \
+                patch.object(enemy_wiki, "parse", side_effect=lambda row: row):
+            enemy_wiki.refresh(baseline=True)
+            baseline = enemy_catalog.BASELINE.read_bytes()
+            self.assertEqual(original, path.read_bytes())
+            self.assertEqual(json.loads(baseline)["source"], enemy_wiki.API)
+            enemy_wiki.refresh()
+            self.assertNotEqual(original, path.read_bytes())
+            self.assertEqual(baseline, enemy_catalog.BASELINE.read_bytes())
 
 
 class LearningTests(unittest.TestCase):

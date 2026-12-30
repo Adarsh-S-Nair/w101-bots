@@ -1201,12 +1201,23 @@ reach 99% before moving. Unreadable
 tooltips on recognized icons use catalog estimates. The model omits criticals, power pip
 bonuses, cheats and other special effects.
 
-The **Enemy guide** searches an offline catalog. From the repository root, run
-`python -m tools.enemy_wiki --refresh` to install or update it, then
-`python -m tools.enemy_wiki --show "Lost Soul"` to inspect a record. The importer reads
-public creature and spell infoboxes from the [Wizard101 Wiki](https://wizard101.fandom.com/wiki/Category:Creatures)
-by its contributors ([CC BY-SA](https://www.fandom.com/licensing)). It keeps structured
-facts and source revision IDs in `enemy-wiki.json` in the launcher account folder.
+The **Enemy guide** ships with a versioned [offline catalog](assets/enemy-wiki.json).
+New installations can search it and plan fights without downloading anything.
+The importer extracts structured facts and revision IDs from public creature and
+spell infoboxes by [Wizard101 Wiki contributors](https://wizard101.fandom.com/wiki/Category:Creatures)
+([CC BY-SA](https://www.fandom.com/licensing)). From the repository root, use
+
+- `python -m tools.enemy_wiki --show "Lost Soul"` to inspect the active entry.
+- `python -m tools.enemy_wiki --refresh` to refresh the local copy in
+  `%LOCALAPPDATA%\W101 Bot Launcher\enemy-wiki.json`. This leaves the checkout unchanged.
+- `python -m tools.enemy_wiki --refresh-baseline` to fetch the public data into
+  `assets/enemy-wiki.json` for review and commit. This leaves local imports and
+  per-wizard combat history untouched.
+
+The launcher and quest bot use the newest valid import by its embedded UTC
+timestamp. The repository wins ties. An absent or invalid local file falls
+back to the bundled snapshot. No personal fight history is included.
+
 The guide shows which entries have enough data to simulate a solo fight. The
 planner reads the listed spells' school, cost, accuracy and damage range. It can
 fill missing fields from known starter spells. It estimates evenly spaced damage
