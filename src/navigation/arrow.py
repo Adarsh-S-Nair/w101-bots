@@ -1,5 +1,6 @@
 """Quest arrow steering with a local collision check, independent of road type."""
 import math
+from itertools import groupby
 
 import cv2 as cv
 import numpy as np
@@ -9,14 +10,32 @@ from src.navigation.camera import (FloorCamera, FloorEstimator, PULSE_LIMIT, TUR
                                    YAW_RATE, steering_arc)
 from src.navigation.engine import delta
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
-from src.navigation.patrol_projection import compact_body, figure
+from src.navigation.patrol_projection import compact_body, figure, moving_contact
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
 from src.navigation.terrain import BLOCKED, PATH, STREET, segment
 from src.utils import combat_reader as combat
 
 
-def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bottom=None):
+def _ranks(frame):
+    # Split subtitles share the original name image for glyph measurement.
+    # Its total width describes the group, never each individual patrol.
+    for _, group in groupby(combat.patrol_labels(frame, wide=True), key=lambda item: id(item[2])):
+        members = list(group)
+        for x, y, label in members:
+            glyph = combat._label_height(label)
+            yield x, y+len(label)-glyph, glyph, label.shape[1]/len(members)
+
+
+def _can_range(x, y, h, camera):
+    # Low ranks near the direction of travel keep the original close
+    # contact bound. Off-axis labels can be stretched by perspective.
+    limit = 2.5 if abs(x-1720) > 680 else 1.
+    return 20 <= h <= 44 and y <= camera.horizon+limit*h
+
+
+def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bottom=None,
+                ground_contact=None):
     """Ground anchor, conservative depth row and radius for one ranked figure."""
     top = y + round(2.65*h)
     feet = y + round(6.6*h + 13*max(0, h-25) + 1.1*max(0, y-450))
@@ -44,6 +63,14 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bott
         anchor = round(max(body_bottom+scale, contact or 0))
         row = math.ceil(max(anchor, body_bottom+1.8*scale, y+5.75*scale,
                             camera.horizon+6.35*scale))
+    elif (ground_contact is not None and _can_range(x, y, h, camera)
+          and 4*h <= ground_contact-y <= 7.5*h):
+        # A visible silhouette or coherent foot motion has a direct floor
+        # measurement. The large text-only bound must not displace it into
+        # the foreground. Still reserve one glyph for obscured feet.
+        scale = max(25., h*FOCAL/math.hypot(FOCAL, x-1720))
+        anchor = round(max(ground_contact, contact or 0))
+        row = math.ceil(max(anchor+.95*scale, camera.horizon+6.2*scale))
     extra = max(0, width-11*h)*(camera.feet-camera.horizon)/(2*FOCAL*(row-camera.horizon))
     return x, anchor, row, PATROL_RADIUS+extra
 
@@ -221,18 +248,19 @@ class ArrowRoute(Route):
                 or abs(camera.horizon-self.camera.horizon) > 15):
             self.contacts.clear()
             mask = None
-        self.contacts = [entry for entry in self.contacts if 0 <= now-entry[0] < .65]
+        self.contacts = [entry for entry in self.contacts if 0 <= now-entry[0] < 1.]
         self.heading = heading
         self.camera = camera
         observations, zones = [], []
         self.figures = []
         c, s = rotation(heading)
         contacts = []
-        for x, y, label in combat.patrol_labels(frame, wide=True):
-            h, w = label.shape
-            glyph = combat._label_height(label)
-            y += h-glyph
+        for x, y, glyph, w in _ranks(frame):
             measured = patrols.motion.feet(mask, x, y, glyph)
+            high = _can_range(x, y, glyph, camera)
+            motion = moving_contact(mask, x, y, glyph) if high else None
+            if motion is not None:
+                measured = max(measured or 0, motion)
             if measured is not None:
                 contacts.append((now, x, y, glyph, measured-y))
             # Retain a recent foot measurement through gaps in the motion
@@ -253,6 +281,24 @@ class ArrowRoute(Route):
                 gy = anchor
             else:
                 gx, gy, outline = figure(frame, x, y, glyph, anchor)
+                if high:
+                    ground = measured
+                    if nearby:
+                        ground = max(ground or 0, prior)
+                    if outline:
+                        _, top, width, height = cv.boundingRect(np.asarray(outline, np.int32))
+                        if (top-y < 4*glyph and 1.3*glyph <= height <= 4.5*glyph
+                                and width <= 4.5*glyph and abs(gx-x) <= 1.65*glyph
+                                and abs(gy-(top+height)) < glyph):
+                            ground = max(ground or 0, gy)
+                        elif top-y > 4.5*glyph and width > 4.5*glyph:
+                            # A broad shape starting well below the rank
+                            # is commonly a foreground parapet or a sign.
+                            gx, gy, outline = x, anchor, []
+                    if ground is not None and 4*glyph <= ground-y <= 7.5*glyph:
+                        _, anchor, row, radius = patrol_zone(
+                            x, y, glyph, w, measured, camera, ground_contact=ground)
+                        gy = anchor
             if outline:
                 self.figures.append(outline)
             # Motion measurements are preferable to partial boot contours.

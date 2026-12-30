@@ -3,6 +3,25 @@ import cv2 as cv
 import numpy as np
 
 
+def moving_contact(mask, x, y, h):
+    """Locate a distant moving body at rest, even if it ends above five glyphs."""
+    if mask is None or abs(x-1720) < 180:
+        return None
+    # MotionFloor works at quarter resolution. Stay close to this rank
+    # so adjacent patrols, wisps and motion below a wall don't join it.
+    top = round((y+2.3*h)/4)
+    left, right = max(0, round((x-1.45*h)/4)), round((x+1.45*h)/4)
+    patch = mask[top:top+round(2.2*h), left:right]
+    rows = np.flatnonzero(patch.sum(axis=1) >= 2)
+    if len(rows) < .24*h or rows[0] > .53*h:
+        return None
+    gaps = np.flatnonzero(np.diff(rows) > 3)
+    end = rows[gaps[0]] if len(gaps) else rows[-1]
+    if end-rows[0] < .22*h or rows[-1]-end > .35*h:
+        return None
+    return (top+int(end)+1)*4
+
+
 def compact_body(frame, x, y, h):
     """Find a small, isolated figure below a high rank, independent of ground color."""
     if not 20 <= h <= 48 or x < 2*h or x+2*h > frame.shape[1]:

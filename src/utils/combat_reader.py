@@ -197,18 +197,22 @@ def _rank_centers(frame, x, y, label):
     if w < 12*h:
         return [(x, False)]
     left = x-w//2
-    patch = frame[y+h:y+2*h, left:left+w]
-    ink = _rank_ink(patch)
-    bands = cv2.dilate(ink, np.ones((2, max(4, round(h*.36))), np.uint8))
-    stats = cv2.connectedComponentsWithStats(bands)[2][1:]
-    # Rank text is shifted right by the school icon. A wide connected
-    # subtitle stays a group, never infer a precise count from its width.
-    centers = sorted((int(left+i+width/2-.55*h), bool(width > 4*h))
-                     for i, _, width, height, _ in stats
-                     if width >= 1.8*h and .4*h <= height <= .95*h)
-    if len(centers) < 2 or any(b[0]-a[0] < 2*h for a, b in zip(centers, centers[1:])):
-        return [(x, any(group for _, group in centers))]
-    return centers
+    # A second name at a different depth can leave its rank partially
+    # outside the first name's subtitle band. Retry wide, unsplit groups
+    # with a taller crop and bridge the spaces between subtitle words.
+    group = False
+    for start, end, join in ((1., 2., .36), (.90, 2.25, .70)):
+        patch = frame[y+round(start*h):y+round(end*h), left:left+w]
+        ink = _rank_ink(patch)
+        bands = cv2.dilate(ink, np.ones((2, max(4, round(h*join))), np.uint8))
+        stats = cv2.connectedComponentsWithStats(bands)[2][1:]
+        centers = sorted((int(left+i+width/2-.55*h), bool(width > 4*h))
+                         for i, _, width, height, _ in stats
+                         if width >= 1.8*h and .4*h <= height <= .95*h)
+        group |= any(wide for _, wide in centers)
+        if len(centers) >= 2 and all(b[0]-a[0] >= 2*h for a, b in zip(centers, centers[1:])):
+            return centers
+    return [(x, group)]
 
 
 def _label_height(label):

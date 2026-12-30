@@ -7,7 +7,7 @@ from src.automation import questing_automation as quest
 from src.navigation.arrow import ArrowRoute, path_heading, patrol_zone
 from src.navigation.camera import FloorCamera, vanishing_horizon
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
-from src.navigation.patrol_projection import compact_body
+from src.navigation.patrol_projection import compact_body, moving_contact
 from src.navigation.terrain import STREET, BLOCKED, PATH
 from tests.offline.test_questing import FakeGame
 
@@ -172,6 +172,39 @@ class ArrowTests(unittest.TestCase):
         camera = FloorCamera(325, 1078)
         args = (1764, 382, 26, 200)
         self.assertEqual(patrol_zone(*args, camera=camera, body_bottom=480),
+                         patrol_zone(*args, camera=camera))
+
+    def test_separate_pirates_dont_each_inherit_the_whole_groups_width(self):
+        label = np.ones((30, 584), np.uint8)
+        frame = FakeGame().frame()
+        # Two subtitles at slightly different heights in a merged name.
+        frame[419:434, 2850:2910] = (0, 190, 255)
+        frame[430:447, 2580:2650] = (0, 190, 255)
+        with patch.object(quest.combat, "_ranked", return_value=[(2739, 392, label)]):
+            zones = self.route.observe(frame, 0., 0., False)
+        self.assertEqual(len(zones), 2)
+        self.assertLess(zones[0][0], 2650)
+        self.assertGreater(zones[1][0], 2800)
+        self.assertEqual([z[3] for z in zones], [PATROL_RADIUS]*2)
+
+    def test_distant_motion_above_wall_wins_over_oversized_name(self):
+        mask = np.zeros((300, 860), np.uint8)
+        mask[101:114, 355:363] = 1
+        self.assertEqual(moving_contact(mask, 1438, 331, 27), 456)
+        camera = FloorCamera(317, 1074)
+        _, anchor, row, _ = patrol_zone(1438, 331, 27, 220, camera=camera,
+                                        ground_contact=456)
+        self.assertEqual(anchor, 456)
+        self.assertTrue(480 <= row < 500)
+        self.assertGreater(camera.ground(1438, row)[1], 3.)
+        # More motion lower down could be the same figure's legs.
+        mask[136:145, 355:363] = 1
+        self.assertIsNone(moving_contact(mask, 1438, 331, 27))
+
+    def test_range_evidence_never_overrides_low_closing_rank(self):
+        camera = FloorCamera(210, 1020)
+        args = (1292, 294, 28, 258)
+        self.assertEqual(patrol_zone(*args, camera=camera, ground_contact=450),
                          patrol_zone(*args, camera=camera))
 
     def test_intercept_deflects_and_close_contact_brakes(self):
