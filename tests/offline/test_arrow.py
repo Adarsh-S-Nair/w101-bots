@@ -76,6 +76,22 @@ class ArrowTests(unittest.TestCase):
         self.assertLess(self.route._clearance(0, .65, 0.), 0)
         self.assertGreater(self.route._clearance(60, .65, 0.), 0)
 
+    def test_high_fairy_labels_leave_sidewalk_open_but_close_feet_override(self):
+        camera = self.route.camera = FloorCamera(336, 1083)
+        for x, y, h in [(1704, 289, 27), (1351, 296, 25)]:
+            _, _, row, radius = patrol_zone(x, y, h, 181, camera=camera)
+            self.route.patrols.tracks.append(Track(*camera.ground(x, row), 0, radius=radius))
+        self.assertEqual(self.route.choose_turn(self.votes, 0, 0), 0)
+        self.assertEqual(patrol_zone(1704, 289, 27, 181, 650, camera)[2], 650)
+        self.assertGreaterEqual(patrol_zone(1704, 383, 27, 181, camera=camera)[2], 579)
+
+    def test_pivot_checks_for_wall_beyond_short_probe(self):
+        self.route.patrols.tracks = [Track(.6, 1.65, 0., count=5)]
+        with patch("src.navigation.arrow.free_rays",
+                   side_effect=lambda _, turns, reach, camera: np.full(len(turns), reach < 1.)):
+            self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+            self.assertFalse(self.route.pivot)
+
     def test_intercept_deflects_and_close_contact_brakes(self):
         track = Track(.65, 2.35, 0, vx=-.25, count=6)
         self.route.patrols.tracks.append(track)
@@ -173,7 +189,7 @@ class ArrowTests(unittest.TestCase):
                 patch.object(quest, "_walk", side_effect=AssertionError), \
                 patch.object(quest.read, "caption", return_value=caption), \
                 patch.object(quest.read, "heading", return_value=0), \
-                patch.object(quest.read, "distance", return_value=217), \
+                patch.object(quest.read, "distance", side_effect=lambda _: 215 if game.keys else 217), \
                 patch.object(quest.read, "prompt_open", return_value=False), \
                 self.assertRaises(RuntimeError):
             quest._follow_route(game, caption, "talktocereninunicornway", 3, 1.)

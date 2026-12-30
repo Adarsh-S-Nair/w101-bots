@@ -29,7 +29,13 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera()):
         # Peripheral labels stay large even for distant figures. Use the
         # position relative to the *current* horizon for the height offset.
         anchor = y + round(6.6*h + max(-65, min(210, .85*(y-camera.horizon))))
-    row = max(min(1439, max(feet, anchor)), camera.horizon+9*h)
+    # A small rank above the horizon can belong to a figure far down the
+    # street. Its text stays readable as the body shrinks. Do not project
+    # that minimum text size into a nearby obstacle. Keep the larger bound
+    # for peripheral distortion, close ranks and any nearer foot evidence.
+    distant = 400 <= x <= 3040 and h <= 32 and y+.35*h < camera.horizon
+    bound = (6.35 if distant else 9)*h
+    row = max(min(1439, max(feet, anchor)), camera.horizon+bound)
     extra = max(0, width-11*h)*(camera.feet-camera.horizon)/(2*FOCAL*(row-camera.horizon))
     return x, anchor, row, PATROL_RADIUS+extra
 
@@ -79,6 +85,7 @@ class ArrowRoute(Route):
         self.estimator = FloorEstimator()
         self.camera = FloorCamera()
         self.bend = 0.
+        self.pivot_urgent = False
         self.course = None
         self.flow = None
         self.heading = None
@@ -263,7 +270,7 @@ class ArrowRoute(Route):
         # When even the start of the curve is unsafe, face a promising
         # gap at rest. This never authorizes forward motion by itself.
         sides = turns[abs(turns) >= 28]
-        open_side = free_rays(votes, sides, .65, self.camera)
+        open_side = free_rays(votes, sides, 1.45, self.camera)
         options = []
         # When a patrol is already close, bias the look toward a clear
         # lateral exit rather than a small correction back into its path.
@@ -279,9 +286,13 @@ class ArrowRoute(Route):
                 options.append((reach <= 0, cost, float(angle)))
         if options:
             self.pivot = min(options)[-1]
+            # Looking down a clear corridor is not a commitment to run
+            # sideways. Only preserve the side for an imminent intercept.
+            self.pivot_urgent = urgent
 
     def choose_turn(self, votes, heading, now, *, moving=False):
         self.pivot = 0.
+        self.pivot_urgent = False
         self.update_detour(now)
         if self.patrols.tracks or self.detour:
             return self._avoid(votes, heading, now, moving)

@@ -973,7 +973,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     # off-path maneuvers remain exclusive to the movement-only trial.
     hybrid = stand_off and mapped_path
     arrow = ArrowRoute() if stand_off and isinstance(model, DepthModel) else None
-    last_pivot = 0.
+    pivot_distance = None
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -1148,7 +1148,6 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 closest = distance
                 stalled = 0
                 waiting_since = None
-                last_pivot = 0.
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
@@ -1167,11 +1166,13 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 if now-waiting_since > 26:
                     raise RouteLost("Quest route unverified")
                 # One look per stall. Never alternate left and right in place.
-                if fresh and distance > 6 and arrow.pivot and not last_pivot:
+                if fresh and distance > 6 and arrow.pivot and pivot_distance is None:
+                    pivot_distance = distance
                     last_pivot = arrow.pivot
                     logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
                     game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
-                    arrow.start_detour(last_pivot-angle, game.clock())
+                    if arrow.pivot_urgent:
+                        arrow.start_detour(last_pivot-angle, game.clock())
                     game.wait(.10)
                     continue
                 game.wait(.06)
@@ -1183,6 +1184,10 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             arrow.bend = steer
             logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
             _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow)
+            # Distance can still fall while the camera settles after W
+            # comes up. Only re-arm the pivot after an actual walking leg.
+            if pivot_distance is not None and distance <= pivot_distance-4:
+                pivot_distance = None
             last_distance = distance
             game.wait(.10)
             continue
