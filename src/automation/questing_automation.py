@@ -974,7 +974,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             if (model and not prompt and objective.startswith("talkto") and
                     distance is not None and 6 < distance <= 42 and
                     unsafe and route.crossing.since is None and
-                    route.approach(game, frame, objective, angle)):
+                    route.approach(game, frame, objective, angle, nearby=nearby)):
                 logger.info("Quest approaching visible speaker at distance=%s", distance)
                 unsafe = False
             if blocked:

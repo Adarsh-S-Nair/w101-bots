@@ -111,6 +111,15 @@ class SurfaceTests(unittest.TestCase):
             self.assertEqual(surface(f, raised).side, -1)
             self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
 
+    def test_occluded_label_ending_is_only_a_nearby_steering_hint(self):
+        from src.utils import quest_reader as read
+        with patch.object(read, "friendly_labels", return_value=[(278, None)]), \
+                patch.object(read, "_read", return_value="shtchant"):
+            objective = "talktocerennightchantinunicornway"
+            self.assertFalse(read.visible_speaker(None, objective))
+            self.assertTrue(read.visible_speaker(None, objective, nearby=True))
+            self.assertFalse(read.visible_speaker(None, "talktooliviainunicornway", nearby=True))
+
     def test_visible_target_requires_clear_ground_and_brakes_for_any_rank(self):
         from tests.offline.test_questing import FakeGame
         from src.utils import quest_reader as read

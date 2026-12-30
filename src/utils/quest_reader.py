@@ -120,17 +120,20 @@ def friendly_labels(frame):
             yield offset, mask[y:y+h, x:x+w]
 
 
-def visible_speaker(frame, objective):
+def visible_speaker(frame, objective, *, nearby=False):
     """A steering hint only. Interaction still requires exact prompt OCR."""
     if not objective.startswith("talkto"):
         return False
-    for _, label in sorted(friendly_labels(frame), key=lambda item: abs(item[0]))[:3]:
+    for offset, label in sorted(friendly_labels(frame), key=lambda item: abs(item[0]))[:3]:
         text = _read(label)
         # A quest badge can obscure the first few glyphs of the name.
         # Require a long intact ending before a location delimiter.
         if len(text) >= 5 and re.match("talkto" + text + r"(?:in|at|on|$)", objective):
             return True
-        if len(text) >= 11 and re.match("talkto[a-z]{1,7}" + text[-10:] + r"(?:in|at|on|$)", objective):
+        # At close range foreground scenery can split a label. Allow
+        # a shorter intact suffix only near the center of the view.
+        length = 7 if nearby and abs(offset) < 350 else 10
+        if len(text) > length and re.match("talkto[a-z]{1,10}" + text[-length:] + r"(?:in|at|on|$)", objective):
             return True
     return False
 

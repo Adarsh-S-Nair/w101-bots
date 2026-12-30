@@ -279,11 +279,11 @@ class GroundRoute(Route):
         self.open_views = 0
         self.blocked_aim = None
 
-    def approach(self, game, frame, objective, heading):
+    def approach(self, game, frame, objective, heading, *, nearby=False):
         """Verify the visible destination across clear ground from rest."""
         self.approaching = False
         if (abs(heading) > 18 or combat.any_rank(frame) or
-                not read.visible_speaker(frame, objective)):
+                not read.visible_speaker(frame, objective, nearby=nearby)):
             return False
         first = game.clock()
         reference = None
