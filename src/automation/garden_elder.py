@@ -16,11 +16,11 @@ log = logging.getLogger("w101_bot")
 
 
 def interrupted_harvest():
-    """Activity is a hint to inspect the plot, never proof of how many plants remain."""
+    """Return the interrupted step as a hint. Live counts must still agree."""
     folder = local_folder()
     today = date.today()
     cycle = None
-    pending = False
+    pending = None
     for offset in reversed(range(7)):
         for row in _rows(folder / f"{today - timedelta(days=offset)}.jsonl"):
             code, run = row.get("code"), row.get("run")
@@ -29,11 +29,16 @@ def interrupted_harvest():
             if code == "garden.harvest":
                 cycle = run
             elif code == "garden.elder_front" and run == cycle:
-                pending = True
-            elif (code in ("garden.replanted", "garden.elder_pass")
-                  or (code == "garden.first_seed" and row.get("level") == "success")
+                pending = "harvest"
+            elif code == "garden.replant" and pending == "harvest":
+                pending = "replant"
+            elif code == "garden.first_seed" and row.get("level") == "success":
+                pending = "seeded" if pending in ("replant", "seeded") else None
+            elif (code in ("garden.replanted", "garden.elder_pass", "garden.plant_all_step")
+                  or (code == "garden.plant_all" and row.get("level") == "success")
                   or (code == "scan.result" and row.get("stage") in ("Seedling", "Young"))):
-                pending = False
+                # Never replay a Plant All target click or confirmation.
+                pending = None
     return pending
 
 

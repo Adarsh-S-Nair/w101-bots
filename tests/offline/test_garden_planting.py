@@ -80,11 +80,30 @@ class SingleSeedTests(unittest.TestCase):
         self.assertFalse(self.run_once())
         self._click.assert_not_called()
 
-    def test_bed_moved_after_selection_no_soil_click(self):
+    def test_temporary_obstruction_waits_for_two_clean_frames_without_reselecting(self):
+        obstructed = np.zeros_like(self.frame)
+        self.capture.side_effect = [self.frame, self.frame, obstructed, self.frame, obstructed,
+                                    self.frame, self.frame, self.frame, self.frame]
+        self.assertTrue(self.run_once())
+        self.assertEqual(self.capture.call_count, 9)
+        self.assertEqual(self._click.call_count, 2)
+        self.assertEqual(self.menu.move.call_count, 3)  # Slot, center, park.
+
+    @patch.object(planting, "capture_failure")
+    def test_bed_moved_after_selection_no_soil_click(self, save):
         shifted = np.roll(self.frame, 30, axis=1)
-        self.capture.side_effect = [self.frame, self.frame, shifted]
+        self.capture.side_effect = [self.frame, self.frame] + [shifted]*8
         self.assertFalse(self.run_once())
         self._click.assert_called_once_with(self.menu, (-2979, 1280))
+        save.assert_called_once_with(planting.local_folder().parent, "gardening", "garden.first_seed_aim",
+                                     session=self.menu.view.session)
+
+    @patch.object(planting, "capture_failure")
+    def test_repeated_bad_frames_never_count_as_a_stable_target(self, save):
+        self.capture.side_effect = [self.frame, self.frame] + [self.frame, np.zeros_like(self.frame)]*4
+        self.assertFalse(self.run_once())
+        self.assertEqual(self._click.call_count, 1)
+        save.assert_called_once()
 
     def test_manual_inspection_only_or_unverified_inputs_never_plant(self):
         with patch.object(inspection, "View", return_value=self.menu.view), \

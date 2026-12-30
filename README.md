@@ -945,6 +945,14 @@ presses X only on confirmed Elder prompts. With all seeds recovered, it
 skips the walk and checks the bed for replanting. Recovery pauses if the
 counts disagree or the Backpack needs clearing.
 
+If replanting pauses before the soil click, use **Launch Gardening** or
+**Play All** again on the same wizard. The bot rechecks the plot, seeds
+and energy. It waits for two matching views of the bed before placing the
+center seed. If it cannot verify alignment, it saves a game screenshot
+when possible and stops without clicking the soil. If the center seed is
+already planted, recovery checks the remaining stack and the sprout
+before using **Plant All**. It does not retry a recorded Plant All cast.
+
 For the 69-plant setup, the bot returns to the bed and checks for bare soil,
 155 house items, room for 69 more, exactly 69 Couch Potato seeds and at
 least 138 energy. It plants the center seed and verifies 156 house items

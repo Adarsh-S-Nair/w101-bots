@@ -172,15 +172,21 @@ class GardeningAutomation(AutomationBase):
                 return pause_for_review("elder_walk", "Elder route preview complete")
             from src.automation.garden_elder import interrupted_harvest
             remaining = None
+            recovery = None
             if (actions.get("enabled") is True and actions.get("elder_harvest") is True
                     and self.garden_config.get("plot_plant_type") == "couch_potatoes"
-                    and interrupted_harvest()):
+                    and (recovery := interrupted_harvest())):
                 from src.automation.garden_inspection import remaining_elders
                 logger.info("Checking interrupted Elder harvest")
                 remaining = remaining_elders(client, actions["empty_house_items"])
-                if remaining is not None:
-                    logger.info("Elder recovery remaining=%d", remaining)
-            if remaining:
+            # After a placement, one house item may be a new sprout, not
+            # the last Elder. Only Plant All's live checks can establish that.
+            seeded = recovery in ("replant", "seeded") and remaining == 1 and not couch_potatoes_ready
+            if recovery == "seeded" and remaining is not None and not seeded:
+                raise RuntimeError("Cannot verify remaining Elder plants and seeds.")
+            if remaining is not None and not seeded:
+                logger.info("Elder recovery remaining=%d", remaining)
+            if remaining and not seeded:
                 from src.automation.garden_backpack import elder_space
                 if elder_space(client, remaining=remaining, check_only=True) is not True:
                     raise RuntimeError("Insufficient backpack space for Elder seeds. Harvest paused.")
@@ -209,15 +215,21 @@ class GardeningAutomation(AutomationBase):
                 logger.info("Couch potatoes are elder and ready! Starting harvest and replant cycle...")
 
             if couch_potatoes_ready or remaining is not None:
-                if remaining != 0:
+                if remaining != 0 and not seeded:
                     harvest_result = self.harvest_couch_potatoes(client, resume=remaining is not None)
                     if not harvest_result.success:
                         raise RuntimeError(harvest_result.message)
                     actions_performed.append("harvest")
-                from src.automation.garden_snacks import refresh_snacks
-                refresh_snacks(client)
-                logger.info("Starting replanting process...")
-                planted = self.replant_couch_potatoes(client, at_plot=remaining == 0)
+                if seeded:
+                    from src.automation.garden_plant_all import plant_remaining
+                    logger.info("Checking interrupted center planting")
+                    planted = plant_remaining(client, actions["empty_house_items"])
+                else:
+                    if remaining != 0 or recovery != "replant":
+                        from src.automation.garden_snacks import refresh_snacks
+                        refresh_snacks(client)
+                    logger.info("Starting replanting process...")
+                    planted = self.replant_couch_potatoes(client, at_plot=remaining == 0)
                 if not planted:
                     return pause_for_review("replant", "Could not verify replanting")
                 actions_performed.append("replant")

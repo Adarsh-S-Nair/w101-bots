@@ -179,9 +179,9 @@ class ElderWalkTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             folder.return_value = Path(tmp)
             today = date.today()
-            def record(code, run="failed", day=today):
+            def record(code, run="failed", day=today, **fields):
                 with (Path(tmp) / f"{day}.jsonl").open("a") as stream:
-                    stream.write(json.dumps(dict(code=code, run=run)) + "\n")
+                    stream.write(json.dumps(dict(code=code, run=run, **fields)) + "\n")
             record("garden.elder_front", "diagnostic")
             self.assertFalse(elder.interrupted_harvest())
             record("garden.harvest", day=today-timedelta(days=1))
@@ -190,7 +190,17 @@ class ElderWalkTests(unittest.TestCase):
             record("bot.error")
             record("run.end")
             record("run.start", "retry")
-            self.assertTrue(elder.interrupted_harvest())
+            self.assertEqual(elder.interrupted_harvest(), "harvest")
+            record("garden.replant", "retry")
+            record("garden.first_seed", "retry", level="warning")
+            self.assertEqual(elder.interrupted_harvest(), "replant")
+            record("garden.first_seed", "retry", level="success")
+            record("garden.plant_all_ready", "retry")
+            self.assertEqual(elder.interrupted_harvest(), "seeded")
+            record("garden.plant_all_step", "retry")
+            self.assertFalse(elder.interrupted_harvest())
+            record("garden.harvest")
+            record("garden.elder_front")
             record("garden.replanted", "retry")
             self.assertFalse(elder.interrupted_harvest())
 

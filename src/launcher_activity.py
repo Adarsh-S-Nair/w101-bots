@@ -154,6 +154,7 @@ STEPS = {
     "Garden client closed": ("garden.closed", "Wizard101 closed"),
     "Seed sale verified before Elder harvest": ("garden.sale_verified", "Backpack space verified · Checking Elder plants"),
     "Successfully clicked on confirm plant all": ("garden.planted", "Confirmed Plant All"),
+    "Checking interrupted center planting": ("garden.resume", "Checking the center sprout before Plant All"),
     "Starting replanting process": ("garden.replant", "Replanting crops"),
     "Plant needs detected": ("garden.tend", "Tending plants"),
     "Couch potatoes are elder and ready": ("garden.harvest", "Harvesting crops"),
@@ -396,8 +397,8 @@ def parse_event(line):
         return event("warning", "garden.first_seed", "Planting skipped",
                      "Couldn’t verify the seed stack and empty bed again.")
     if line == "First seed aim changed":
-        return event("warning", "garden.first_seed", "Bed moved · No soil click",
-                     "A seed may still be selected. Cancel it before continuing.")
+        return event("warning", "garden.first_seed", "Couldn’t verify the bed · No soil click",
+                     "Run Gardening again to recheck the plot and seeds before planting.")
     if line == "First seed placement clicked":
         return event("info", "garden.first_seed", "Waiting for the seed and house counts to update")
     missed = re.fullmatch(
@@ -415,7 +416,7 @@ def parse_event(line):
                      "Check the soil and seed count. No second click or Plant All.")
     ready = re.fullmatch(r"Plant All ready items=(\d{1,3}/\d{1,3}) seeds=(\d{1,3}) energy=(\d{1,3})", line)
     if ready:
-        return event("info", "garden.plant_all_step", f"{ready[2]} seeds · Checking the planted Couch Potato")
+        return event("info", "garden.plant_all_ready", f"{ready[2]} seeds · Checking the planted Couch Potato")
     if line == "Plant All target clicked":
         return event("info", "garden.plant_all_step", "Checking the Plant All question")
     if line == "Plant All confirmed":

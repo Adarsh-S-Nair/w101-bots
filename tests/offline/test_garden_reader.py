@@ -628,6 +628,39 @@ class GardenRunTests(unittest.TestCase):
     @patch("src.automation.garden_inspection.remaining_elders")
     @patch("src.automation.garden_plant_all.plant_remaining")
     @patch("src.automation.garden_inspection.inspect_plot", return_value=True)
+    @patch("src.automation.garden_elder.harvest_route")
+    def test_replant_retry_rechecks_plot_and_skips_completed_actions(self, harvest, inspect, plant, count):
+        client = self.prepare_elder()
+        self.bot.check_couch_potatoes_ready.return_value = ActionResult.success_result(
+            "cleared", data={"couch_potatoes_ready": False})
+        bed = plant.return_value = Mock(attempts=1)
+        bed.read_seedling.return_value = replace(parse_tooltip(SAMPLE), observed_at=101,
+            stage="Seedling", progress=0, needs=("None currently",), pests="None currently", condition=None)
+        for stage, plants in (("replant", 0), ("seeded", 1), ("replant", 1), ("seeded", 0)):
+            with self.subTest(stage=stage, plants=plants):
+                self.pending.return_value = stage
+                count.return_value = plants
+                inspect.reset_mock()
+                plant.reset_mock()
+                result = self.bot.execute()
+                if stage == "seeded" and not plants:
+                    self.assertFalse(result.success)
+                    plant.assert_not_called()
+                    inspect.assert_not_called()
+                    continue
+                self.assertEqual(result.data, {"garden_complete": True})
+                if plants:
+                    inspect.assert_not_called()
+                else:
+                    inspect.assert_called_once_with(client, 155, plant_one=True, full_cycle=True)
+                plant.assert_called_once_with(client, 155)
+        harvest.assert_not_called()
+        self.snacks.assert_not_called()
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+
+    @patch("src.automation.garden_inspection.remaining_elders")
+    @patch("src.automation.garden_plant_all.plant_remaining")
+    @patch("src.automation.garden_inspection.inspect_plot", return_value=True)
     @patch("src.automation.garden_elder.harvest_route", return_value=53)
     @patch("src.automation.garden_backpack.elder_space")
     def test_retry_without_front_prompt_resumes_with_live_counts(self, space, harvest, inspect, plant, count):
