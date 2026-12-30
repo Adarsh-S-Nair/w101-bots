@@ -1,0 +1,95 @@
+"""Synthetic route decisions and ranked label sequences, no game input."""
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from src.automation import questing_automation as quest
+from src.navigation.quest_route import Pursuit, Route
+from src.utils import combat_reader as combat
+from src.utils.quest_reader import Edge
+from tests.offline.encounter_fixtures import SKELETAL_PIRATE
+from tests.offline.test_questing import FakeGame
+
+
+class TravelTests(unittest.TestCase):
+    def test_hold_physical_side_through_bend_occlusion_and_reacquisition(self):
+        route = Route()
+        other = Edge(1, 200, paved=True)
+        self.assertLess(route.choose([Edge(-1, -360, True, True), other], [], 0, 18), 0)
+        self.assertEqual(route.choose([other], [], .15, 32), 0)
+        self.assertIsNone(route.choose([other], [], .5, 32))
+        self.assertGreater(route.choose([Edge(-1, 300, True, True), other], [], .6, -10), 0)
+        self.assertEqual(route.side, -1)
+        self.assertIsNone(route.choose([other], [(100, 30)], 3, 0))
+        self.assertGreater(route.choose([other], [], 4, 0), 0)
+        self.assertEqual(route.side, 1)
+
+    def test_avoid_patrol_between_wizard_and_distant_edge(self):
+        route = Route()
+        self.assertIsNone(route.choose([Edge(1, 1100)], [(810, 28)], 0, -20))
+        self.assertIsNone(route.choose([], [(15, 32)], .1, 0))
+        self.assertIsNone(route.choose([Edge(1, 50, True, True)], [(0, 33)], .2, 0))
+        self.assertIsNotNone(route.choose([Edge(1, 50, True, True)], [(0, 24)], .3, 0))
+
+    def test_scan_from_edge_without_entering_spawn_when_target_missing(self):
+        game = FakeGame()
+        game.battle = type("Prepared", (), {"enemy": SKELETAL_PIRATE})()
+        with patch.object(quest.read, "distance", return_value=9), \
+                patch.object(quest.read, "heading", return_value=75), \
+                self.assertRaisesRegex(RuntimeError, "patrol missing"):
+            quest._follow_objective(game, quest.read.caption(game.frame()), "defeatpirates")
+        self.assertEqual(game.keys, ["d"]*12)
+
+    def test_ordinary_travel_stops_before_pressing_forward_on_unsafe_route(self):
+        game = FakeGame()
+        with patch.object(quest.read, "distance", return_value=42), \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(Route, "steer", return_value=None), \
+                self.assertRaisesRegex(RuntimeError, "patrol blocked"):
+            quest._follow_objective(game, quest.read.caption(game.frame()), "talktoexample")
+        self.assertFalse(game.keys)
+
+
+class TargetTests(unittest.TestCase):
+    @staticmethod
+    def scene(x, other=None):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        for left, y, name in ((x, 350, "SKELETAL PIRATE"), (other, 210, "LOST SOUL")):
+            if left is None:
+                continue
+            cv2.putText(frame, name, (left, y), 0, 1, (0, 165, 255), 2)
+            cv2.putText(frame, "RANK 1", (left+40, y+25), 0, .7, (0, 165, 255), 2)
+        return frame
+
+    def test_crossing_non_target_blocks_even_outside_center_cone(self):
+        tracker = combat.StreetTracker(SKELETAL_PIRATE)
+        with patch.object(combat, "_text", return_value="SKELETAL PIRATE"):
+            x = tracker.locate(self.scene(2390))
+            self.assertIsNotNone(x)
+            self.assertAlmostEqual(tracker.confirm(self.scene(2410), x), x+20, delta=2)
+            self.assertIsNone(tracker.confirm(self.scene(2410, 2150), x))
+            self.assertIsNone(tracker.confirm(self.scene(None, 2380), x))
+            self.assertIsNone(tracker.confirm(self.scene(1690), x))
+
+    def test_no_movement_on_lost_second_read(self):
+        game = FakeGame()
+        tracker = combat.StreetTracker(SKELETAL_PIRATE)
+        with patch.object(combat, "_text", return_value="SKELETAL PIRATE"):
+            x = tracker.locate(self.scene(1600))
+            quest._approach_mob(game, quest.read.caption(game.frame()), x, 5, 0, tracker)
+        self.assertFalse(game.keys)
+
+    def test_lead_resets_after_turn_and_stale_sample(self):
+        track = Pursuit(1550, 0)
+        track.update(1620, .1)
+        self.assertGreater(track.lead, 0)
+        self.assertEqual(track.correction(1720, .1), 0)
+        track.turned = .2
+        track.update(1950, .3)
+        self.assertEqual(track.lead, 0)
+        self.assertEqual(track.correction(1720, .31), 0)
+        self.assertGreater(track.correction(1720, .4), 0)
+        track.update(1800, 1.1)
+        self.assertEqual(track.lead, 0)

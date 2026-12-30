@@ -9,6 +9,7 @@ from src.encounters import encounter
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
+from src.navigation.quest_route import Pursuit, Route
 from src.quest_combat import ATTACKS
 from src.utils import combat_reader as combat
 from src.utils import pve_reader, quest_reader as read
@@ -138,7 +139,7 @@ def _patrol_edge(frame, close):
         return edge
 
 
-def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None):
+def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None):
     """Keep forward held through gentle bends. Check the HUD while OCR runs."""
     start = game.clock()
     # Close in on foot at roughly ten units per second. Leave a little
@@ -158,8 +159,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     end = min(deadline, approach_limit(start, distance))
     last_steer = start - 1
     best = distance
-    following_edge = False
-    lost_edge = None
+    route = route or Route()
     progress = start
     pending = None
     # Key-up must precede waiting for a slow OCR process on every exit path.
@@ -182,10 +182,13 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     close = tracker.close_patrol
                     scan = None
                     if target is not None and now-scanned_at < .45:
-                        if abs(target-frame.shape[1]//2) <= PURSUIT_WIDTH:
-                            logger.info(f"Quest approaching {tracker.enemy.name}")
-                            _pursue(game, caption, target, pool, deadline, scanned_at, tracker)
-                        return target
+                        confirmed = tracker.confirm(frame, target)
+                        if confirmed is not None:
+                            if abs(confirmed-frame.shape[1]//2) <= PURSUIT_WIDTH:
+                                logger.info(f"Quest approaching {tracker.enemy.name}")
+                                _pursue(game, caption, confirmed, pool, deadline, now, tracker)
+                            return confirmed
+                        break
                 if scan is None and now >= next_scan and end-now > .2:
                     scanned_at = now
                     next_scan = now + .15
@@ -212,23 +215,16 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
-            if (not leaving_prompt and best is not None and (best > 10 or blocked)
-                    and now-last_steer >= .23 and end-now > .15):
-                offset = _patrol_edge(frame, close) if blocked else read.travel_edge(frame)
-                if blocked and offset is None:
+            if not leaving_prompt and (best is None or best > 6 or blocked):
+                if hunting and best is not None and best <= 13:
                     break
-                if offset is not None:
-                    # The arrow gives the destination. On a long stretch,
-                    # steer along the side even before a patrol is visible.
-                    following_edge = True
-                    lost_edge = None
-                    angle = max(-32, min(32, offset/29))
-                elif following_edge:
-                    if lost_edge is None:
-                        lost_edge = now
-                    if now-lost_edge > .35:
-                        break
-                    angle = 0
+                # Check the actual corridor on every frame, even while
+                # name OCR is pending or steering is on cooldown.
+                angle = route.steer(frame, now, angle)
+                if angle is None:
+                    break
+                if blocked and _patrol_edge(frame, close) is None:
+                    break
             if abs(angle) > 8 and now-last_steer >= .25 and end-now > .15:
                 game.hold("d" if angle > 0 else "a", min(.15, .75*abs(angle)/150))
                 last_steer = game.clock()
@@ -441,8 +437,8 @@ def _pursue(game, caption, target, pool, deadline, seen, tracker):
     end = min(deadline, game.clock() + 8)
     scan = None
     misses = 0
-    last_steer = seen - 1
-    while game.clock() < min(end, seen + .55):
+    pursuit = Pursuit(target, seen)
+    while game.clock() < min(end, pursuit.seen + .55):
         game.wait(.04)
         frame = game.frame()
         if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
@@ -457,21 +453,21 @@ def _pursue(game, caption, target, pool, deadline, seen, tracker):
                 if tracker.blocked or misses >= 2:
                     return
             else:
-                target, seen, misses = visible, sampled, 0
-        if now >= min(end, seen + .55):
+                pursuit.update(visible, sampled)
+                misses = 0
+        if now >= min(end, pursuit.seen + .55):
             return
-        offset = target - frame.shape[1]//2
-        if abs(offset) > PURSUIT_WIDTH:
+        center = frame.shape[1]//2
+        if abs(pursuit.x-center) > PURSUIT_WIDTH:
             return
-        # Apply each observation at most once and wait for a post-turn
-        # frame before correcting again.
-        if not misses and abs(offset) > 140 and seen > last_steer and now-last_steer >= .16:
-            game.hold("d" if offset > 0 else "a", min(.12, abs(offset)/5100))
-            last_steer = game.clock()
+        correction = pursuit.correction(center, now)
+        if not misses and correction:
+            game.hold("d" if correction > 0 else "a", abs(correction))
+            pursuit.turned = game.clock()
             continue
-        if scan is None and now-seen >= .08:
+        if scan is None and now-pursuit.seen >= .08:
             sampled = now
-            scan = pool.submit(tracker.locate, frame, target)
+            scan = pool.submit(tracker.locate, frame, pursuit.x)
 
 
 def _approach_mob(game, caption, target, deadline, seen, tracker):
@@ -479,6 +475,9 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
     if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
             or read.prompt_open(frame) or not read.same_caption(caption, read.caption(frame))
             or game.clock() >= min(deadline, seen + .55)):
+        return
+    target = tracker.confirm(frame, target)
+    if target is None:
         return
     offset = target - frame.shape[1]//2
     if abs(offset) > PURSUIT_WIDTH:
@@ -625,7 +624,9 @@ def _follow_objective(game, caption, objective):
     target = None
     steps = 0
     pursuit_left = 12.0
+    route = Route()
     scans = 0
+    hunt_scans = 0
     waiting_since = None
     bypassing = False
     missing_since = None
@@ -682,24 +683,6 @@ def _follow_objective(game, caption, objective):
                 game.wait(.16)
                 continue
         blocked = tracker and not prompt and tracker.blocked
-        distance = None
-        if blocked:
-            edge = _patrol_edge(frame, tracker.close_patrol)
-            if edge is not None:
-                distance = read.distance(frame)
-            if edge is None or distance is None or distance <= 6:
-                bypassing = False
-                if waiting_since is None:
-                    waiting_since = game.clock()
-                    logger.info("Quest waiting for patrol")
-                elif game.clock() - waiting_since >= 10:
-                    raise RuntimeError("Quest patrol blocked")
-                game.wait(.16)
-                continue
-            if not bypassing:
-                logger.info("Quest passing patrol on sidewalk")
-        waiting_since = None
-        bypassing = bool(blocked)
         angle = read.heading(frame)
         if angle is None:
             if missing_since is None:
@@ -720,10 +703,43 @@ def _follow_objective(game, caption, objective):
             game.wait(.2)
             continue
         missing_since = None
-        if distance is None:
-            distance = read.distance(frame)
+        distance = read.distance(frame)
         if game.clock() >= deadline:
             break
+        if tracker and not prompt and distance is not None and distance <= 13:
+            # The arrow marks a spawn area, not a creature. Search from
+            # the edge instead of charging the marker in the road.
+            if hunt_scans >= 12:
+                raise RuntimeError("Quest patrol missing")
+            if not hunt_scans:
+                logger.info("Quest scanning for patrol")
+                hunt_direction = "d" if angle >= 0 else "a"
+            game.hold(hunt_direction, .30)
+            game.wait(.10)
+            hunt_scans += 1
+            continue
+        # Don't take even the first step across a patrol. A temporary
+        # loss of the edge is a reason to look again, not to run down
+        # the middle while waiting on OCR.
+        unsafe = False
+        if not prompt and (distance is None or distance > 6 or blocked):
+            unsafe = route.steer(frame, game.clock(), angle) is None
+            if blocked:
+                unsafe |= (distance is None or distance <= 6 or
+                           _patrol_edge(frame, tracker.close_patrol) is None)
+        if unsafe:
+            bypassing = False
+            if waiting_since is None:
+                waiting_since = game.clock()
+                logger.info("Quest waiting for patrol")
+            elif game.clock()-waiting_since >= 10:
+                raise RuntimeError("Quest patrol blocked")
+            game.wait(.14)
+            continue
+        if blocked and not bypassing:
+            logger.info("Quest passing patrol on sidewalk")
+        waiting_since = None
+        bypassing = bool(blocked)
         if distance is not None and distance <= 3:
             near += 1
             if near == 2:
@@ -749,7 +765,8 @@ def _follow_objective(game, caption, objective):
                 if last_distance is not None and distance < last_distance:
                     deadline = game.clock() + 120
                 last_distance = distance
-            target = _walk(game, caption, distance, deadline, leaving_prompt=prompt, tracker=tracker)
+            target = _walk(game, caption, distance, deadline, leaving_prompt=prompt, tracker=tracker,
+                           route=route)
             if target is not None:
                 last_distance = None
                 stalled = 0

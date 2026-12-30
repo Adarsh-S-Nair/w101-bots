@@ -6,6 +6,27 @@ The navigator returns when it sees the destination's arrival indicator. It
 raises `RuntimeError` if it loses the game, cannot verify the map, runs out
 of recovery options or cannot confirm arrival. It never presses X.
 
+## Quest Helper travel
+
+Questing uses `quest_route.Route` while walking to a moving objective.
+It tracks which side the outer wall or grass is on, independently of the
+current steering angle. The reader prefers paving underfoot. Where no
+paving is visible, sustained contrast along a ground boundary provides a
+weaker cue. A scenery edge alone cannot establish that the path is walkable.
+Short occlusions preserve direction. Losing the edge near a patrol stops
+forward motion. Unobstructed travel without a visible edge can follow the
+quest arrow.
+
+The spawn marker is a search area. The bot looks around in place there.
+A pursuit starts with an exact ranked name and a second observation of the
+same lettering on a clear approach. `Pursuit` estimates lateral movement
+between samples, resetting its estimate after a camera turn. A disappearing
+label, a different nearby patrol, or a stale observation interrupts pursuit.
+The combat reader verifies the opponent separately once a duel starts.
+
+Run `python -m unittest tests.offline.test_quest_route tests.offline.test_quest_pve`
+to exercise the route decisions and their integration with the quest loop.
+
 ## Use an existing destination
 
 The [Pets worker](../../tools/pet_collection.py) uses this pattern in live mode.

@@ -213,21 +213,41 @@ def sidewalk(frame):
     return _pavement(frame[520:720, 80:3360], near=False)
 
 
+@dataclass(frozen=True)
+class Edge:
+    # Side is the outer wall/lawn, not the current steering correction.
+    side: int
+    offset: int
+    underfoot: bool = False
+    paved: bool = False
+
+
+def road_edges(frame):
+    """Examine both sides separately. Keep the physical side through bends."""
+    near = _paving(frame[720:960, 80:3360], near=True)
+    feet = _paving(frame[960:1090, 80:3360], near=True)
+    far = _paving(frame[520:720, 80:3360], near=False)
+    edges = []
+    for side in (-1, 1):
+        foot = feet.get(side)
+        here = foot is not None and abs(foot) <= 210
+        ahead = near.get(side, far.get(side))
+        if ahead is not None and (not here or abs(ahead-foot) <= 500):
+            edges.append(Edge(side, ahead, here, True))
+        elif here:
+            edges.append(Edge(side, foot, True, True))
+    if not any(e.underfoot for e in edges):
+        edges.extend(e for e in _boundaries(frame) if e.side not in near)
+    return edges
+
+
 def travel_edge(frame):
-    """Prefer paving. Otherwise follow a long, contrasting ground boundary."""
-    offset = sidewalk(frame)
-    if offset is not None and abs(offset) <= 500:
-        return offset
-    # Don't aim across the street if the foreground still shows our strip.
-    feet = _pavement(frame[960:1090, 80:3360], near=True)
-    if feet is not None and abs(feet) <= 200:
-        return feet
-    if offset is not None:
-        return offset
-    return ground_boundary(frame)
+    edges = road_edges(frame)
+    if edges:
+        return min(edges, key=lambda e: (not e.underfoot, abs(e.offset))).offset
 
 
-def ground_boundary(frame):
+def _boundaries(frame):
     # The horizon, HUD and avatar can all produce long spurious lines.
     # Look only beside the wizard, in the lower half of the visible ground.
     patch = cv2.resize(frame[560:1080, 80:3360], (820, 130), interpolation=cv2.INTER_AREA)
@@ -235,7 +255,7 @@ def ground_boundary(frame):
     lines = cv2.HoughLinesP(cv2.Canny(smooth, 22, 50), 1, np.pi/180, 30,
                             minLineLength=47, maxLineGap=14)
     if lines is None:
-        return None
+        return []
     candidates = []
     for x, y, a, b in lines[:, 0]:
         if abs(b-y) < 78:
@@ -262,8 +282,8 @@ def ground_boundary(frame):
         blue, green, red = np.median(inside, axis=0)
         paving = red > green > blue and green-blue > 55 and contrast[0] > 45
         aim = middle + (42 if paving else -55)*side
-        candidates.append(round(4*aim))
-    return min(candidates, key=abs) if candidates else None
+        candidates.append(Edge(side, round(4*aim), paved=bool(paving)))
+    return candidates
 
 
 def sidewalk_underfoot(frame, offset):
@@ -273,6 +293,10 @@ def sidewalk_underfoot(frame, offset):
 
 
 def _pavement(patch, *, near):
+    return min(_paving(patch, near=near).values(), key=abs, default=None)
+
+
+def _paving(patch, *, near):
     strip = cv2.resize(patch, (410, 25), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
     grass = cv2.inRange(hsv, (32, 80, 70), (65, 255, 255))
@@ -283,7 +307,7 @@ def _pavement(patch, *, near):
         # the paving. Exclude only that silhouette from the grass evidence.
         center = grass.shape[1] // 2
         grass[:, center-14:center+14] = 0
-    candidates = []
+    candidates = {}
     for direction in (1, -1):
         centers = []
         for y in range(2, 24, 2):
@@ -304,8 +328,8 @@ def _pavement(patch, *, near):
                     centers.append((int(starts[-1])+int(x))//2)
                     break
         if len(centers) >= (5 if near else 4) and max(centers)-min(centers) < 90:
-            candidates.append((int(np.median(centers))-205)*8*direction)
-    return min(candidates, key=abs) if candidates else None
+            candidates[-direction] = (int(np.median(centers))-205)*8*direction
+    return candidates
 
 
 def heading(frame):

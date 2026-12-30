@@ -286,22 +286,22 @@ class CombatRunTests(unittest.TestCase):
     def test_sidewalk_approach_turns_then_releases_on_battle_or_lost_paving(self):
         game = self.game
         world = game.frame()
-        with patch.object(quest.read, "sidewalk", side_effect=[920, 100]), \
+        with patch.object(quest.read, "travel_edge", side_effect=[920, 100]), \
                 patch.object(game, "frame", side_effect=[world, self.hand]):
             self.assertTrue(quest._leave_road(game, world))
         self.assertEqual(game.keys, ["d", "w"])
         self.assertFalse(game.forward)
         game.keys.clear()
-        with patch.object(quest.read, "sidewalk", side_effect=[-880, None]):
+        with patch.object(quest.read, "travel_edge", side_effect=[-880, None]):
             quest._leave_road(game, world)
         self.assertEqual(game.keys, ["a"])
-        with patch.object(quest.read, "sidewalk", return_value=0), \
+        with patch.object(quest.read, "travel_edge", return_value=0), \
                 patch.object(quest.read, "sidewalk_underfoot", return_value=True):
             self.assertFalse(quest._leave_road(game, world))
         self.assertEqual(game.keys, ["a"])
 
     def test_visible_pavement_never_means_unbounded_forward_motion(self):
-        with patch.object(quest.read, "sidewalk", return_value=0):
+        with patch.object(quest.read, "travel_edge", return_value=0):
             quest._leave_road(self.game, self.game.frame())
         self.assertFalse(self.game.forward)
         self.assertEqual(self.game.keys, ["w"])

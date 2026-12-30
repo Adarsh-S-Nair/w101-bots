@@ -223,7 +223,8 @@ class StreetNavigation(unittest.TestCase):
 
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
                 patch.object(combat_reader.StreetTracker, "locate", locate), \
-                patch.object(quest.read, "sidewalk", return_value=None):
+                patch.object(combat_reader.StreetTracker, "confirm", return_value=2400), \
+                patch.object(quest.read, "road_edges", return_value=[]):
             self.assertEqual(quest._follow_objective(game, quest.read.caption(road), PIRATES), "loading")
         self.assertGreater(len(calls), 3)
         self.assertEqual(game.keys.count("w"), 1)
@@ -271,7 +272,7 @@ class StreetNavigation(unittest.TestCase):
         from tests.offline.test_questing import FakeGame
         game = FakeGame()
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
-                patch.object(quest.read, "travel_edge", return_value=620), \
+                patch.object(quest.read, "road_edges", return_value=[quest.read.Edge(1, 620)]), \
                 patch.object(quest.read, "heading", return_value=-31), \
                 patch.object(quest.read, "distance", return_value=21):
             quest._walk(game, quest.read.caption(game.frame()), 21, .6)
@@ -323,7 +324,7 @@ class StreetNavigation(unittest.TestCase):
         tracker.blocked = True
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
                 patch.object(combat_reader.StreetTracker, "locate", return_value=None), \
-                patch.object(quest.read, "sidewalk", return_value=-620), \
+                patch.object(quest.read, "road_edges", return_value=[quest.read.Edge(-1, -620)]), \
                 patch.object(quest.read, "distance", return_value=20):
             quest._walk(game, quest.read.caption(game.frame()), 20, .6, tracker=tracker)
         self.assertEqual(game.keys.count("w"), 1)
@@ -339,7 +340,8 @@ class StreetNavigation(unittest.TestCase):
         game.battle = True
         world, hand = game.frame(), selection()
         game.frame = lambda: world if game.clock() < .18 else hand
-        with patch.object(combat_reader.StreetTracker, "locate", return_value=1587), \
+        with patch.object(combat_reader.StreetTracker, "confirm", return_value=1587), \
+                patch.object(combat_reader.StreetTracker, "locate", return_value=1587), \
                 patch.object(quest.read, "distance", return_value=8) as distance:
             result = quest._follow_objective(game, quest.read.caption(world), QUEST)
         self.assertEqual(result, "loading")
@@ -368,6 +370,7 @@ class StreetNavigation(unittest.TestCase):
             return 1950 if game.clock() < 1.9 else 1470
 
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(combat_reader.StreetTracker, "confirm", return_value=1950), \
                 patch.object(combat_reader.StreetTracker, "locate", side_effect=locate), \
                 patch.object(quest.read, "distance", side_effect=lambda _: 35-int(10*game.clock())):
             result = quest._follow_objective(game, quest.read.caption(world), QUEST)
@@ -381,7 +384,8 @@ class StreetNavigation(unittest.TestCase):
         from tests.offline.test_questing import FakeGame
         for delay in (False, True):
             game = FakeGame()
-            with patch.object(quest.ThreadPoolExecutor, "submit", return_value=Future()) as submit:
+            with patch.object(combat_reader.StreetTracker, "confirm", return_value=1720), \
+                    patch.object(quest.ThreadPoolExecutor, "submit", return_value=Future()) as submit:
                 if not delay:
                     submit.return_value.set_result(None)
                 quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0, combat_reader.StreetTracker(LOST_SOUL))

@@ -173,6 +173,7 @@ FAILURES = {
     "Quest talk unverified": ("quest.talk_unknown", "Couldn’t match the talk prompt to the quest"),
     "Quest dialogue unverified": ("quest.dialogue_unknown", "Check the conversation for a choice or a stalled page"),
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
+    "Quest patrol missing": ("quest.no_patrol", "No clear approach to the quest enemy after looking around"),
     "Quest patrol blocked": ("quest.blocked", "No clear sidewalk past another patrol for 10 seconds"),
     "QuestingAutomation failed: Mouse moved or game took control of the cursor": (
         "quest.pointer", "Questing stopped because the pointer moved unexpectedly"),

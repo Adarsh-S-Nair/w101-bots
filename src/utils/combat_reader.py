@@ -64,8 +64,34 @@ def _nameplates(frame):
             yield int(x+w//2+500), ink[y:y+h, x:x+w]
 
 
+def patrols(frame):
+    """Read geometry without waiting for text recognition."""
+    center = frame.shape[1] // 2
+    return tuple((x-center, mask.shape[0]) for x, mask in _nameplates(frame)
+                 if mask.shape[0] >= 21)
+
+
+def _shape(mask):
+    return cv2.resize(mask[1:-1, 10:-10], (120, 24), interpolation=cv2.INTER_AREA)
+
+
+def _obstructed(plates, center, x, height):
+    # Labels expand as creatures come closer. Test the swept corridor from
+    # the avatar to the target, including patrols outside the forward cone.
+    for other, mask in plates:
+        h = mask.shape[0]
+        if other == x and h == height:
+            continue
+        if h < max(20, height*.85):
+            continue
+        margin = min(380, 9*h)
+        if min(center, x)-margin <= other <= max(center, x)+margin:
+            return True
+    return False
+
+
 class StreetTracker:
-    """One objective at a time. Only an exact OCR match can start a pursuit."""
+    """A fresh OCR identification anchors a short visual track of one mob."""
     def __init__(self, enemy):
         self.enemy = enemy
         self.name = token(enemy.name)
@@ -73,42 +99,58 @@ class StreetTracker:
         self.matches = 0
         self.blocked = False
         self.close_patrol = False
+        self.height = 0
+
+    def _same(self, shape):
+        return (self.template is not None
+                and cv2.matchTemplate(shape, self.template, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80)
+
+    def confirm(self, frame, previous):
+        """A second, independent frame must show the target and a clear path."""
+        center = frame.shape[1] // 2
+        plates = list(_nameplates(frame))
+        candidates = [(x, mask) for x, mask in plates if abs(x-previous) <= 340
+                      and .72*self.height <= mask.shape[0] <= self.height*1.4
+                      and self._same(_shape(mask))]
+        if len(candidates) != 1:
+            return None
+        x, mask = candidates[0]
+        if not _obstructed(plates, center, x, mask.shape[0]):
+            return x
 
     def locate(self, frame, previous=None):
         center = frame.shape[1]//2
         aim = previous if previous is not None else center
+        plates = list(_nameplates(frame))
+        self.blocked = self.close_patrol = False
+        for x, mask in plates:
+            h = mask.shape[0]
+            if abs(x-center) < max(340, 12*h) and h >= 24:
+                self.blocked = True
+                self.close_patrol |= h >= 32
 
         def priority(pair):
             x, mask = pair
-            in_lane = abs(x-center) < 340 and mask.shape[0] >= 24
-            return not in_lane, abs(x-aim) - (4 if previous is not None else 14)*mask.shape[0]
+            return abs(x-aim) - (4 if previous is not None else 15)*mask.shape[0]
 
-        self.blocked = False
-        self.close_patrol = False
-        for x, mask in sorted(_nameplates(frame), key=priority):
+        for x, mask in sorted(plates, key=priority):
             h, w = mask.shape
-            # Compare approximate glyph width before spending time on OCR.
-            plausible = .39 < (w-20)/(h-2)/len(self.name) < 1.23
-            if plausible:
-                # Normalize position and scale. Refresh from text regularly
-                # and never learn a new template from an approximate match.
-                shape = cv2.resize(mask[1:-1, 10:-10], (120, 24), interpolation=cv2.INTER_AREA)
-                if (previous is not None and abs(x-previous) <= 360 and self.template is not None
-                        and self.matches < 5 and
-                        cv2.matchTemplate(shape, self.template, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80):
-                    self.matches += 1
-                    return x
-                if token(_text(mask, 2)) == self.name:
-                    self.template = shape
-                    self.matches = 0
-                    return x
-            if abs(x-center) < 340 and h >= 24:
-                # A different or unreadable patrol is in our lane. Avoid
-                # steering through it just to reach a target beyond it.
-                self.blocked = True
-                # Large labels can be a patrol crossing the pavement itself.
-                self.close_patrol = h >= 32
-                return None
+            if not .39 < (w-20)/(h-2)/len(self.name) < 1.23:
+                continue
+            if _obstructed(plates, center, x, h):
+                continue
+            shape = _shape(mask)
+            if (previous is not None and abs(x-previous) <= 360 and self.matches < 5
+                    and .65*self.height <= h <= self.height*1.5 and self._same(shape)):
+                self.matches += 1
+            elif token(_text(mask, 2)) == self.name:
+                self.template = shape
+                self.matches = 0
+            else:
+                continue
+            self.height = h
+            self.blocked = self.close_patrol = False
+            return x
 
 
 @lru_cache(maxsize=4)
