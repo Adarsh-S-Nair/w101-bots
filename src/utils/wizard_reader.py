@@ -55,6 +55,11 @@ def _parse(fields, book):
             pass
 
 
+def with_portrait(wizard, header):
+    return Wizard(wizard.name, wizard.school, wizard.level,
+                  _photo(header[89:263, 11:185]), _photo(header[180:264, 154:238]))
+
+
 def _yellow(region):
     return cv2.inRange(region, (0, 150, 150), (100, 255, 255))
 
@@ -123,8 +128,7 @@ def sample_wizard(frame, previous=None):
     wizard = _parse(fields, book)
     reading = None
     if wizard and book:
-        wizard = Wizard(wizard.name, wizard.school, wizard.level,
-                        _photo(header[89:263, 11:185]), _photo(header[180:264, 154:238]))
+        wizard = with_portrait(wizard, header)
         if panel is not None:
             reading = panel_balances(panel, int(time.time()))
     if not frame.current():

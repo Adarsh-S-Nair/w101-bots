@@ -16,7 +16,7 @@ from src.account_settings import AccountSettings
 from src.launcher_companion import Companion
 from src.launcher import (ROOT, bot_command, load_settings, save_settings,
                           start_process)
-from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
+from src.launcher_control import QUEST_BOOK, CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.activity_timeline import record_task
 from src.run_diagnostics import capture_failure
@@ -536,7 +536,7 @@ class Launcher(QWidget):
         self.process.finished.connect(self.creation_finished)
         self.lock(True)
         self.observer.wake()
-        self.game_monitor.present("New wizard", self.colors, self.screen(), stream=stream)
+        self.game_monitor.present("New wizard", self.colors, self.screen(), stream=stream, creating=request)
         self.hide()
         self.process.start()
 
@@ -626,7 +626,7 @@ class Launcher(QWidget):
         self.lock(True)
         self.observer.wake()
         if source == "home":
-            self.game_monitor.present("Save & exit", self.colors, self.screen())
+            self.game_monitor.present("Save & exit", self.colors, self.screen(), wizard=self.run_wizard())
             self.hide()
         else:
             self.exit_step("Starting Save & Exit…")
@@ -759,7 +759,7 @@ class Launcher(QWidget):
         self.lock(busy)
         if busy:
             label = "Find Partner" if library.searching else library.trainee.name if library.training else "pets"
-            visible = self.game_monitor.present(label, self.colors, self.screen())
+            visible = self.game_monitor.present(label, self.colors, self.screen(), wizard=self.run_wizard())
             library.record("monitor", visible=visible)
             self.hide()
         elif self.closing:
@@ -1213,6 +1213,11 @@ class Launcher(QWidget):
             if self.game_monitor.timer.isActive():
                 self.game_monitor.show()
 
+    def run_wizard(self):
+        if self.wizards:
+            profiles = self.wizards.profiles
+            return profiles.entries.get(profiles.active)
+
     def toggle_run(self, *, automatic=False, start_game=False, review_request=None, creation_request=None,
                    quest_options=None, custom_only=False, stream=False):
         if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
@@ -1276,7 +1281,8 @@ class Launcher(QWidget):
             self.garden.show_index(0)
         visible = self.game_monitor.present(
             label if start_game else self.bot, self.colors, self.screen(),
-            run_timer=self.run_timer if self.bot == "trivia" else None, stream=stream or quest_options is not None)
+            run_timer=self.run_timer if self.bot == "trivia" else None, stream=stream or quest_options is not None,
+            wizard=self.run_wizard() if self.bot in ("questing", "gardening") else None)
         self.hide()
         if not visible:
             self.log.add(Event("warning", "Status panel hidden to keep screenshots clear", "monitor.hidden"))
@@ -1384,6 +1390,10 @@ class Launcher(QWidget):
             if line is None:
                 self.eof = True
                 break
+            if line.startswith(QUEST_BOOK):
+                if self.bot == "questing" and self.wizards:
+                    self.wizards.quest_book(line[len(QUEST_BOOK):])
+                continue
             if line == "[W101:PRE_ACTION_FAILURE]":
                 self.repair_safe = True
             elif line in (LOGIN_PROMPT, CAPTCHA_PROMPT):

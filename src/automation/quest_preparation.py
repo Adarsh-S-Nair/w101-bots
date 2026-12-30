@@ -179,13 +179,16 @@ def prepare(game, objective):
     if quest_reader.objective(quest_reader.caption(game.frame())) != objective:
         raise RuntimeError("Quest objective unreadable")
     game.tap("c")
-    result = reader.character(game.frame())
+    book = game.frame()
+    result = reader.character(book)
     if not result:
         raise RuntimeError("Quest stats unverified")
     wizard, stats = result
     previous = getattr(game, "battle", None)
     if previous and previous.wizard != wizard.key:
         raise RuntimeError("Quest stats unverified")
+    if getattr(game, "report_book", None):
+        game.report_book(book, wizard)
     game.tap("c")
     world = game.frame()
     if reader.book_open(world) or quest_reader.objective(quest_reader.caption(world)) != objective:

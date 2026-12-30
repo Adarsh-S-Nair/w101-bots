@@ -8,6 +8,26 @@ LOGIN_PROMPT = "[W101:CONFIRM_LOGIN]"
 CAPTCHA_PROMPT = "[W101:CAPTCHA]"
 REWARD_PROMPT = "[W101:CONFIRM_REWARD]"
 SAVE_EXIT_PROMPT = "[W101:SAVE_EXIT]"
+QUEST_BOOK = "[W101:QUEST_BOOK] "
+
+
+def report_book(frame, wizard):
+    """Private child pipe only. Do not send portraits through the activity logger."""
+    import json
+    import time
+    from dataclasses import asdict
+    from src.utils.character_stats import panel_balances
+    from src.utils.wizard_reader import with_portrait
+    from src.wizard_profiles import EXPECTED_ENV
+
+    if not wizard or wizard.key != os.environ.get(EXPECTED_ENV):
+        return
+    x = frame.shape[1]//2 - 720
+    profile = with_portrait(wizard, frame[165:440, x:x+1120])
+    reading = panel_balances(frame[440:1230, x+120:x+660], int(time.time()))
+    data = dict(profile=asdict(profile), balances=asdict(reading[0]) if reading else None,
+                seconds=reading[1] if reading else None)
+    print(QUEST_BOOK + json.dumps(data), flush=True)
 
 
 class DesktopControl:

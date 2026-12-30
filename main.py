@@ -147,6 +147,9 @@ def main():
 
         # Create and run the bot
         bot = ModularBot(args.type)
+        if args.desktop and args.type == "questing":
+            from src.launcher_control import report_book
+            bot.framework.custom_modules[0].report_book = report_book
         if args.quest_profile:
             bot.framework.custom_modules[0].entry = (args.quest_profile, args.quest_pid,
                                                      args.enter_new, args.steps)

@@ -921,6 +921,18 @@ details summary {
   flex-wrap: wrap;
   font-size: 13px;
 }
+.runPortrait {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--accent);
+}
+.runWizard {
+  display: block;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
 .running > div {
   flex: 1;
 }

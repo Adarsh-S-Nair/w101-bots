@@ -709,15 +709,21 @@ def follow_quest(game, *, steps=None):
 
 class QuestingAutomation(AutomationBase):
     entry = None
+    report_book = None
 
     def execute(self):
         try:
             if self.entry:
                 from src.automation.quest_entry import targeted_game
                 profile, pid, enter, steps = self.entry
-                start_questing(targeted_game(profile, pid, enter), steps=steps)
+                game = targeted_game(profile, pid, enter, self.report_book)
             else:
-                start_questing(QuestGame())
+                game, steps = QuestGame(), None
+            game.report_book = self.report_book
+            start_questing(game, steps=steps)
+            if steps and self.report_book and _world(game.frame()):
+                from src.automation.quest_entry import refresh_book
+                refresh_book(game)
             return ActionResult.success_result("Questing complete")
         except OcrUnavailable:
             return ActionResult.failure_result("Quest OCR unavailable")

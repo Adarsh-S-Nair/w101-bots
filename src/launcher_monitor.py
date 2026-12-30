@@ -1,11 +1,12 @@
 """Small non-activating status window for game workers."""
+from base64 import b64decode
 import ctypes
 from ctypes import wintypes
 import sys
 import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QRegion
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPixmap, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from src.launcher_progress import format_run_time
@@ -117,6 +118,18 @@ class GameMonitor(GoldFrame):
         self.stop_hint = QLabel("F8 to stop")
         header.addWidget(self.stop_hint)
         layout.addLayout(header)
+        self.profile = QWidget()
+        row = QHBoxLayout(self.profile)
+        row.setContentsMargins(0, 1, 0, 1)
+        row.setSpacing(9)
+        self.photo = QLabel()
+        self.photo.setFixedSize(40, 40)
+        self.wizard_label = QLabel(objectName="wizardName", wordWrap=True)
+        self.wizard_label.setTextFormat(Qt.PlainText)
+        row.addWidget(self.photo)
+        row.addWidget(self.wizard_label, 1)
+        self.profile.hide()
+        layout.addWidget(self.profile)
         self.meters = TriviaMeters(progress) if progress is not None else None
         if self.meters is not None:
             layout.addWidget(self.meters)
@@ -221,11 +234,37 @@ class GameMonitor(GoldFrame):
             f"border-radius: {self.RADIUS}px; }}"
             f"QWidget {{ color: {colors['muted']}; font: 500 13px '{body_font()}'; }}"
             f"#title {{ color: {colors['text']}; font-size: 15px; font-weight: 600; }}"
+            f"#wizardName {{ color: {colors['brand']}; font-weight: 600; }}"
             f"#elapsed {{ color: {colors['secondary']}; }}"
         )
 
-    def present(self, bot, colors, screen, *, run_timer=None, stream=False):
+    def set_wizard(self, wizard=None, *, creating=None):
+        self.photo.clear()
+        self.photo.hide()
+        self.wizard_label.clear()
+        if wizard:
+            self.wizard_label.setText(f"{wizard.name}\nLevel {wizard.level}  ·  {wizard.school}")
+            if wizard.portrait.startswith("data:image/jpeg;base64,"):
+                photo = QPixmap()
+                try:
+                    if photo.loadFromData(b64decode(wizard.portrait.split(",")[1], validate=True)):
+                        self.photo.setPixmap(photo.scaled(40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                        self.photo.show()
+                except ValueError:
+                    pass
+        elif creating:
+            name = ""
+            if creating.parts:
+                first, prefix, suffix = creating.parts
+                name = f"{first.title()} {prefix.title()}{suffix.title()}  ·  "
+            self.wizard_label.setText(name + creating.school)
+        self.profile.setVisible(bool(wizard or creating))
+        if self.timer.isActive():
+            self._fit()
+
+    def present(self, bot, colors, screen, *, run_timer=None, stream=False, wizard=None, creating=None):
         self.dismiss()
+        self.set_wizard(wizard, creating=creating)
         self.stop_hint.show()
         self._theme(colors)
         self.title.setText("Pet scan" if bot == "pets" else bot.title())
@@ -256,6 +295,9 @@ class GameMonitor(GoldFrame):
     def set_step(self, text, level="info"):
         self.dot.setStyleSheet(f"background-color: {self.colors[level]}; border-radius: 4px;")
         self.detail.setText(text)
+        self._fit()
+
+    def _fit(self):
         self.layout().activate()
         self.setFixedHeight(self.layout().heightForWidth(self.width()))
         path = QPainterPath()

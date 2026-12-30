@@ -1185,6 +1185,9 @@ function Navigation(props) {
   const positions = useRef({})
   const content = useRef(null)
   const { d, offline, refresh, send, ask, busy } = props
+  const runner = ['Questing', 'Gardening', 'Save & Exit', 'Training', 'Pet scan', 'Kiosk'].includes(d.job)
+    ? d.profiles?.wizards.find((wizard) => wizard.id === d.profiles.active)
+    : null
   useLayoutEffect(() => {
     content.current.scrollTop = positions.current[tab] || 0
   }, [tab])
@@ -1228,7 +1231,13 @@ function Navigation(props) {
           </button>
         ) : d.job ? (
           <section className="running">
+            {runner?.portrait && <img className="runPortrait" src={runner.portrait} alt="" />}
             <div>
+              {runner && (
+                <strong className="runWizard">
+                  {runner.name} · Level {runner.level} {runner.school}
+                </strong>
+              )}
               <div className="label">
                 {d.playAll?.stage ? 'Play All' : 'Running'} · {d.job === 'Play All' ? 'Energy' : d.job}
               </div>

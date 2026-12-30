@@ -57,7 +57,7 @@ def _enter(game, wizard):
     game.wait(.6)
 
 
-def targeted_game(profile, pid, enter_new):
+def targeted_game(profile, pid, enter_new, report_book=None):
     profiles = Profiles()
     if (profile != profiles.active or profile == profiles.owner or profile not in profiles.entries
             or os.getenv(EXPECTED_ENV) != profile or os.getenv(PROFILE_ENV) != profile):
@@ -66,8 +66,24 @@ def targeted_game(profile, pid, enter_new):
     if session.kind != "client" or session.pid != pid or not session.activate():
         raise RuntimeError("Wizard101 window unavailable")
     game = QuestGame(expected_session=session)
+    game.report_book = report_book
     start(game, profiles.entries[profile], enter_new)
     return game
+
+
+def refresh_book(game):
+    """At a bounded stop, snapshot any level or balance changes in the world."""
+    frame = game.frame()
+    if not _world(frame) or quest_reader.dialogue_open(frame) or pve_reader.book_open(frame):
+        return
+    game.tap("c")
+    frame = game.frame()
+    if pve_reader.book_open(frame):
+        reading = pve_reader.character(frame)
+        if reading:
+            game.report_book(frame, reading[0])
+        if pve_reader.book_open(game.frame()):
+            game.tap("c")
 
 
 def start(game, wizard, enter_new):
@@ -81,8 +97,11 @@ def start(game, wizard, enter_new):
             raise RuntimeError("Quest world unavailable")
         game.tap("c")
     for _ in range(2):
-        reading = pve_reader.character(game.frame())
+        frame = game.frame()
+        reading = pve_reader.character(frame)
         if not reading or reading[0].key != wizard.key or reading[0].name.upper() != wizard.name.upper():
             raise RuntimeError("Wizard identity unverified")
+    if game.report_book:
+        game.report_book(frame, reading[0])
     logger.info("Verified %s, level %d %s", wizard.name, reading[0].level, wizard.school)
     game.tap("c")

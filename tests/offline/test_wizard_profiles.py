@@ -24,6 +24,37 @@ class WizardTests(unittest.TestCase):
         self.profiles = Profiles()
         self.profiles.bind()
 
+    def test_quest_book_updates_only_the_selected_profile(self):
+        from contextlib import redirect_stdout
+        import io
+        from src.launcher_control import QUEST_BOOK, report_book
+        from src.launcher_wizards import WizardMonitor
+        from PySide6.QtCore import QObject
+
+        window = QObject()
+        window.game_monitor = Mock()
+        window.energy = Mock()
+        self.profiles.remember(self.fire)
+        self.profiles.remember(self.ice, select=True)
+        self.profiles.bind()
+        monitor = WizardMonitor(window, self.profiles)
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        with patch("src.utils.character_stats.panel_balances", return_value=None), \
+                redirect_stdout(io.StringIO()) as stream:
+            report_book(frame, self.fire)
+            self.assertEqual(stream.getvalue(), "")
+            report_book(frame, Wizard(self.ice.name, "Ice", 2))
+        message = stream.getvalue().removeprefix(QUEST_BOOK)
+        monitor.quest_book(message)
+        updated = Profiles().entries[self.ice.key]
+        self.assertEqual(updated.level, 2)
+        self.assertTrue(updated.portrait.startswith("data:image/jpeg;base64,"))
+        window.game_monitor.set_wizard.assert_called_once_with(updated)
+        self.profiles.remember(self.fire, select=True)
+        monitor.quest_book(message)
+        self.assertEqual(Profiles().active, self.fire.key)
+        self.assertEqual(window.game_monitor.set_wizard.call_count, 1)
+
     def test_both_banners_resolve_to_same_identity_across_levels(self):
         with patch("src.utils.wizard_reader._text", side_effect=[
                 "ROBIN FROST", "NOVICE (LEVEL 1)", "THAUMA TURGE",

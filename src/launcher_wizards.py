@@ -1,5 +1,10 @@
 """Passive identity and profile switching on the launcher's Qt thread."""
+import json
+
 from PySide6.QtCore import QObject, Signal
+
+from src.utils.character_stats import Balances
+from src.wizard_profiles import Wizard
 
 from src.launcher_energy import EnergyMonitor
 from src.utils.wizard_reader import sample_wizard
@@ -86,6 +91,22 @@ class WizardMonitor(QObject):
                 other.start(folder)
                 other.record_book(*reading)
                 other.stop()
+
+    def quest_book(self, message):
+        """Refresh only the selected wizard. A worker cannot switch profiles."""
+        try:
+            data = json.loads(message)
+            wizard = Wizard(**data["profile"])
+            saved = self.profiles.entries.get(self.profiles.active)
+            if (not saved or wizard.key != saved.key or wizard.name.upper() != saved.name.upper()
+                    or wizard.level < saved.level):
+                return
+            reading = (Balances(**data["balances"]), data["seconds"]) if data["balances"] else None
+            self._observe(wizard, reading)
+            self.status = "playing"
+            self.window.game_monitor.set_wizard(wizard)
+        except (ValueError, KeyError, TypeError, OSError):
+            return
 
     def reset(self, status="checking"):
         if status in ("closed", "launcher", "multiple", "unknown"):
