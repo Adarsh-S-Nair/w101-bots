@@ -14,7 +14,7 @@ class EnemyModel:
         self.zone = zone
         self.stats = stats
         self.path = folder / "enemy-history.sqlite3"
-        self.wiki = lookup(enemy.name)
+        self.wiki = lookup("Skeletal Pirate (Creature)" if enemy.name == "Skeletal Pirate" else enemy.name)
         if self.wiki and zone not in self.wiki["locations"]:
             self.wiki = None
         self.listed = set(self.wiki["spells"]) if self.wiki else set()

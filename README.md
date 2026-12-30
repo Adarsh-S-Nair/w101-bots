@@ -1180,7 +1180,7 @@ lone Quest Finder card and can enable the helper. A visible objective takes prio
 tracked side quest. Movement stops if the arrow is lost, progress stalls or the game loses focus.
 The bot waits up to one minute for the next step.
 
-**Experimental solo PvE** supports the Unicorn Way objective to defeat two Lost Souls.
+**Experimental solo PvE** supports Lost Soul and Skeletal Pirate defeat objectives in Unicorn Way.
 Start outside battle with the objective visible. Questing can close an open Character
 or Spell Deck page. Before approaching each fight it checks the active wizard, current
 HP and mana, school damage, resist and accuracy, then reads the Starter Deck and hovers
@@ -1205,7 +1205,7 @@ These historical entries are incomplete. For example, the [Lost Soul entry](http
 lists 65 HP. Questing requires the 55 HP variant seen in game. The guide does not
 enable combat for new enemies.
 
-The enemy hand is hidden. For solo Lost Souls, the simulation gives listed attacks
+The enemy hand is hidden. For these solo fights, the simulation gives listed attacks
 twice the initial weight of other plausible starter attacks. Without a catalog it
 starts with equal weights. Questing compares verified HP before and after a round,
 including a final check on return to the street. It matches damage against affordable
@@ -1224,10 +1224,16 @@ its changes on the next objective. **F8** stops input immediately. After an inte
 restart Questing on the same wizard to resume or restore from the saved toggle record.
 If the layout or wizard changed, check the item row before continuing.
 
-On straight stretches of ordinary travel, Questing favors nearby pale sidewalks
-with grass and a gold curb when visible. The arrow guides it elsewhere. Once prepared,
-it can approach a visible Lost Soul before reaching the marker. During battle it checks
-for one 55-HP opponent, reads the hand and pips again each round, and confirms the
+Questing steers toward visible sidewalks using grass, pale paving and gold curbs.
+During a hunt it can steer around a different ranked mob or wait for it to pass
+when no clear edge is visible. It follows the quest arrow between sightings and
+can leave the edge for a verified target before reaching the marker. It tracks
+the lettering between full name reads. This is visual guidance only. Occlusion
+and moving patrols can still cause an unwanted battle.
+
+In combat it requires a single matching enemy with 55 max HP for Lost Soul or
+80 for [Skeletal Pirate](https://wizard101folio.com/encyclopedia/skeletal-pirate/).
+It reads the hand and pips again each round and confirms the
 target highlight before clicking. Leave the mouse still. Other defeat objectives,
 multiple enemies, unfamiliar decks and unclear targets stop the run. Healing,
 bosses and general deck construction are outside this first combat model.

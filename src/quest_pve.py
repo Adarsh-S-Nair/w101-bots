@@ -16,7 +16,9 @@ SCHOOL = {"Frost Beetle": "Ice", "Fire Cat": "Fire", "Thunder Snake": "Storm",
           "Meteor Strike": "Fire", "Sunbird": "Fire", "Heartbeat": "Life"}
 # Historical Unicorn Way spell list. Stress the strongest affordable attack
 # instead of assuming we know the enemy's current hand or draw probabilities.
-LOST_SOUL = Enemy("Lost Soul", 55, 1, tuple(a for a in ATTACKS.values() if a.cost == 1))
+STARTER_HITS = tuple(a for a in ATTACKS.values() if a.cost == 1)
+LOST_SOUL = Enemy("Lost Soul", 55, 1, STARTER_HITS)
+SKELETAL_PIRATE = Enemy("Skeletal Pirate", 80, 1, STARTER_HITS)
 # The starter wand's Scarab tooltip differs from the trained version.
 WAND = {**ATTACKS, "Scarab": replace(ATTACKS["Scarab"], damage=(55, 65, 75, 85, 95))}
 HAND = 7
@@ -207,7 +209,7 @@ def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True, model=None):
     return Plan(deck, base, start, start)
 
 
-def report(plan, stats):
+def report(plan, stats, enemy=LOST_SOUL):
     deck, estimate = plan.deck, plan.forecast
     observed = {a.name for a in deck.variants if a.name in deck.items}
     spells = deck.spells(stats)
@@ -219,9 +221,10 @@ def report(plan, stats):
                           bonus=stats.damage[SCHOOLS.index(SCHOOL[name])] if spell else None,
                           effect=f"{min(spell.damage)}–{max(spell.damage)}" if spell else "Heal 245",
                           fizzle=100-accuracy, draw=draw_chance(len(deck.names), copies)))
-    enemy = [dict(name=a.name, cost=a.cost, damage=f"{min(a.damage)}–{max(a.damage)}",
+    hits = [dict(name=a.name, cost=a.cost, damage=f"{min(a.damage)}–{max(a.damage)}",
                   accuracy=a.accuracy, resist=stats.resist[SCHOOLS.index(SCHOOL[a.name])])
-             for a in LOST_SOUL.attacks]
-    return dict(hp=stats.health, mana=stats.mana, first=estimate.first, second=estimate.second, enemy=enemy,
+             for a in enemy.attacks]
+    return dict(hp=stats.health, mana=stats.mana, first=estimate.first, second=estimate.second,
+                opponent=enemy.name, enemyHP=enemy.health, enemy=hits,
                 safe=estimate.safe, stress=estimate.stress, trials=estimate.trials, rounds=estimate.rounds,
                 before=plan.before, after=plan.after, size=len(deck.names), cards=cards)

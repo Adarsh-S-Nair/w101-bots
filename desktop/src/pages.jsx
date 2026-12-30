@@ -267,7 +267,7 @@ function Bestiary({ names }) {
           <small>
             Wizard101 Wiki on Fandom · CC BY-SA · Revision {entry.revision} ·{' '}
             {entry.updated.slice(0, 10)}. Entries may be incomplete or outdated. Automated fights
-            currently support solo Lost Souls.
+            currently support solo Lost Souls and Skeletal Pirates in Unicorn Way.
           </small>
         </>
       )}
@@ -276,13 +276,17 @@ function Bestiary({ names }) {
 }
 
 function BattleReport({ battle }) {
+  const opponent = battle.opponent ?? 'Lost Soul'
+  const enemyHP = battle.enemyHP ?? 55
   const percent = (n) => (100 * n).toFixed(1) + '%'
   const win = (n) => (n === 1 ? 'All trials' : percent(n))
   const date = new Date(battle.seen * 1000)
   return (
     <div className="battleReport">
       <div className="battleHeading">
-        <strong>Lost Soul · 55 HP</strong>
+        <strong>
+          {opponent} · {enemyHP} HP
+        </strong>
         <span>{battle.safe ? 'Ready at last check' : 'High risk'}</span>
       </div>
       <small>
@@ -350,16 +354,16 @@ function BattleReport({ battle }) {
         </small>
       </details>
       <details>
-        <summary>Lost Soul · possible attacks</summary>
+        <summary>{opponent} · possible attacks</summary>
         {battle.learning && (
           <p>
             {battle.learning.hits} incoming hits · {battle.learning.ambiguous} with multiple matches ·{' '}
             {battle.learning.unknown} unresolved
             {battle.learning.unavailable && ' · History unavailable'}
-            {battle.learning.wikiHP && battle.learning.wikiHP !== 55 && (
+            {battle.learning.wikiHP && battle.learning.wikiHP !== enemyHP && (
               <>
                 <br />
-                Wiki lists {battle.learning.wikiHP} HP. Using 55 HP from the game.
+                Wiki lists {battle.learning.wikiHP} HP. Questing requires {enemyHP} max HP in battle.
               </>
             )}
           </p>
@@ -428,8 +432,8 @@ function Questing({ data }) {
         <h3>{data.battle ? 'Quest activity' : 'Follow the Quest Helper arrow'}</h3>
         {!data.battle && (
           <p>
-            For solo Lost Souls, Questing checks your stats, simulates the fight and temporarily adjusts
-            Starter Deck item cards.
+            For solo Lost Souls and Skeletal Pirates, Questing checks your stats, simulates the fight and
+            temporarily adjusts Starter Deck item cards.
           </p>
         )}
         <Log data={data} />

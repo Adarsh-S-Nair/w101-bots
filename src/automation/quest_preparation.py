@@ -12,7 +12,13 @@ from src.utils.logger import logger
 from src.wizard_profiles import data_folder
 
 
-SOULS = re.compile(r"defeatlostsoulinunicornway[01]of2")
+def encounter(objective):
+    """Require the whole helper line, including the zone and unfinished count."""
+    match = re.fullmatch(r"defeat(lostsoul|skeletalpirate)s?(?:andcollect[a-z]+)?"
+                         r"inunicornway(?:(\d)of([1-9]))?", objective or "")
+    if not match or (match[2] and int(match[2]) >= int(match[3])):
+        return None
+    return pve.LOST_SOUL if match[1] == "lostsoul" else pve.SKELETAL_PIRATE
 
 
 @dataclass
@@ -23,6 +29,7 @@ class Battle:
     wizard: str
     images: dict = None
     model: EnemyModel = None
+    enemy: pve.Enemy = pve.LOST_SOUL
 
     def observe(self, health):
         if self.model and self.model.observe(health):
@@ -163,7 +170,7 @@ def _recover(game, path, key, current, restore):
 
 def prepare(game, objective):
     """Run before movement, including a fresh scan after each duel."""
-    fighting = SOULS.fullmatch(objective)
+    fighting = encounter(objective)
     path = data_folder() / "quest_toggles.json"
     if not fighting and not path.exists():
         return None
@@ -196,15 +203,15 @@ def prepare(game, objective):
     battle = None
     if fighting:
         scanned = _scan(game, deck)
-        model = EnemyModel(path.parent, wizard.key, pve.LOST_SOUL, "Unicorn Way", stats)
-        setup = pve.plan(scanned, stats, allow_changes=not path.exists(), model=model)
+        model = EnemyModel(path.parent, wizard.key, fighting, "Unicorn Way", stats)
+        setup = pve.plan(scanned, stats, fighting, allow_changes=not path.exists(), model=model)
         if setup.disabled:
             logger.info("Quest tuning deck")
             applied = _apply(game, path, wizard.key, deck, setup.disabled)
             if len(applied) != len(setup.disabled):
-                actual = pve.plan(scanned.disable(applied), stats, allow_changes=False, model=model)
+                actual = pve.plan(scanned.disable(applied), stats, fighting, allow_changes=False, model=model)
                 setup = replace(actual, before=setup.before, disabled=applied)
-        details = pve.report(setup, stats)
+        details = pve.report(setup, stats, fighting)
         details["learning"] = model.summary()
         details["disabled"] = [deck.items[i] for i in setup.disabled]
         _save(path.with_name("quest_battle.json"), dict(details, wizard=wizard.key, seen=int(time.time())))
@@ -213,9 +220,10 @@ def prepare(game, objective):
         final = game.frame()
         if reader.starter(final) != deck.disable(setup.disabled):
             raise RuntimeError("Quest deck changed")
-        logger.info(f"Quest forecast {details['size']} cards first={details['first']:.4f} second={details['second']:.4f}")
+        logger.info(f"Quest forecast {details['size']} cards first={details['first']:.4f} "
+                    f"second={details['second']:.4f} enemy={fighting.name}")
         battle = Battle(setup.deck.spells(stats), stats.mana, len(setup.deck.names), wizard.key,
-                        reader.thumbnails(final, setup.deck), model)
+                        reader.thumbnails(final, setup.deck), model, fighting)
     if not reader.deck_open(game.frame()):
         raise RuntimeError("Quest deck changed")
     game.tap("p")

@@ -44,26 +44,57 @@ def counter(frame, slots):
             return remaining, total
 
 
-def street_target(frame, previous=None):
-    """Require a yellow Lost Soul nameplate with the smaller rank line below."""
+def _nameplates(frame):
+    """Yellow world labels with a smaller line of rank lettering underneath."""
     ink = cv2.inRange(frame[:850, 500:2940], (0, 195, 210), (75, 255, 255))
     grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
-    labels = cv2.connectedComponentsWithStats(grouped)[2][1:]
-    # Favor a large, centered nameplate. Track the same one as it moves
-    # rather than switching whenever two patrolling mobs pass each other.
-    aim = (previous if previous is not None else frame.shape[1]//2) - 500
-    def priority(box):
-        x, _, w, h, _ = box
-        return abs(x + w/2 - aim) - 18*h
-
-    for x, y, w, h, _ in sorted(labels, key=priority):
-        if not (100 < w < 360 and 16 < h < 68 and 4.6 < w/h < 7.5):
+    for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
+        if not (95 < w < 740 and 16 < h < 68 and 3 < w/h < 15):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
-        if cv2.countNonZero(rank) < .04*w*h:
-            continue
-        if _letters(_text(ink[y:y+h, x:x+w], 2)) == "lostsoul":
-            return int(x+w//2+500)
+        if cv2.countNonZero(rank) >= .03*w*h:
+            yield int(x+w//2+500), ink[y:y+h, x:x+w]
+
+
+class StreetTracker:
+    """One objective at a time. Only an exact OCR match can start a pursuit."""
+    def __init__(self, enemy):
+        self.enemy = enemy
+        self.template = None
+        self.matches = 0
+        self.blocked = False
+
+    def locate(self, frame, previous=None):
+        center = frame.shape[1]//2
+        aim = previous if previous is not None else center
+
+        def priority(pair):
+            x, mask = pair
+            in_lane = abs(x-center) < 340 and mask.shape[0] >= 24
+            return not in_lane, abs(x-aim) - (4 if previous is not None else 14)*mask.shape[0]
+
+        self.blocked = False
+        for x, mask in sorted(_nameplates(frame), key=priority):
+            h, w = mask.shape
+            plausible = 4.6 < w/h < 7.5 if self.enemy == LOST_SOUL else 7 < w/h < 13
+            if plausible:
+                # Normalize position and scale. Refresh from text regularly
+                # and never learn a new template from an approximate match.
+                shape = cv2.resize(mask[1:-1, 10:-10], (120, 24), interpolation=cv2.INTER_AREA)
+                if (previous is not None and abs(x-previous) <= 360 and self.template is not None
+                        and self.matches < 5 and
+                        cv2.matchTemplate(shape, self.template, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80):
+                    self.matches += 1
+                    return x
+                if _letters(_text(mask, 2)) == _letters(self.enemy.name):
+                    self.template = shape
+                    self.matches = 0
+                    return x
+            if abs(x-center) < 340 and h >= 24:
+                # A different or unreadable patrol is in our lane. Avoid
+                # steering through it just to reach a target beyond it.
+                self.blocked = True
+                return None
 
 
 @lru_cache(maxsize=4)
@@ -144,7 +175,7 @@ def world_health(frame):
         return int(value)
 
 
-def lost_soul(frame):
+def opponent(frame, expected=LOST_SOUL):
     if not _matches(frame, "first_enemy", 145, 52):
         return None
     second = _icon("second_enemy")
@@ -152,8 +183,8 @@ def lost_soul(frame):
         return None
     name = _letters(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
     hp = _hp(frame[69:103, 215:427])
-    if name == "lostsoul" and hp and hp[1] == 55:
-        return replace(LOST_SOUL, health=hp[0], pips=_pips(frame, 222, 14))
+    if name == _letters(expected.name) and hp and hp[1] == expected.health:
+        return replace(expected, health=hp[0], pips=_pips(frame, 222, 14))
 
 
 def centers(frame):
@@ -216,11 +247,11 @@ def identify(frame, slots, titles, images):
     return tuple(names)
 
 
-def read_turn(frame, images=None, *, previous=None):
+def read_turn(frame, images=None, *, previous=None, expected=LOST_SOUL):
     if not choosing(frame):
         return None
     slots = centers(frame)
-    enemy = lost_soul(frame)
+    enemy = opponent(frame, expected)
     hp = _hp(frame[1350:1381, 2698:2894])
     if not slots or not enemy or not hp:
         return None

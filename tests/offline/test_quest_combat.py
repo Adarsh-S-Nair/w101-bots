@@ -7,6 +7,7 @@ import numpy as np
 
 from src.automation import questing_automation as quest
 from src.launcher_activity import parse_event
+from src.quest_pve import SKELETAL_PIRATE
 from src.quest_combat import Attack, Enemy, choose_attack
 from src.utils import combat_reader as reader
 from tests.offline.test_questing import FakeGame, screen
@@ -105,11 +106,11 @@ class CombatReaderTests(unittest.TestCase):
         frame = selection()
         for name, hp in (("Lost Soul", "56/55"), ("Lost Soul", "5555"), ("Ghost", "55/55")):
             with patch.object(reader, "_text", side_effect=[name, hp]):
-                self.assertIsNone(reader.lost_soul(frame))
+                self.assertIsNone(reader.opponent(frame))
         icon = reader._icon("second_enemy")
         h, w = icon.shape[:2]
         frame[210:210+h, 150:150+w] = icon
-        self.assertIsNone(reader.lost_soul(frame))
+        self.assertIsNone(reader.opponent(frame))
 
     def test_target_requires_rim_highlight_and_instruction(self):
         frame = selected(selection())
@@ -135,6 +136,15 @@ class CombatRunTests(unittest.TestCase):
         self.turn = reader.Turn(500, 1, self.enemy, reader.centers(self.hand),
                                 ("Frost Beetle",) + (None,)*5, (True,) + (False,)*5)
 
+    def test_pirate_turn_requires_solo_expected_name_and_maximum_even_after_damage(self):
+        with patch.object(reader, "_text", side_effect=["Skeletal Pirate", "15/80", "500/500"]), \
+                patch.object(reader, "hand", return_value=self.turn.names):
+            turn = reader.read_turn(self.hand, expected=SKELETAL_PIRATE)
+        self.assertEqual((turn.enemy.name, turn.enemy.health), ("Skeletal Pirate", 15))
+        for name, hp in (("Lost Soul", "55/55"), ("Skeletal Pirate", "15/95"), ("Lost Soul", "55/80")):
+            with patch.object(reader, "_text", side_effect=[name, hp]):
+                self.assertIsNone(reader.opponent(self.hand, SKELETAL_PIRATE))
+
     def test_single_target_cast_only_once_and_wait_for_hand_to_clear(self):
         game = self.game
         target = selected(self.hand)
@@ -153,7 +163,7 @@ class CombatRunTests(unittest.TestCase):
         game.frame = capture
         game.combat_click = click
         with patch.object(reader, "read_turn", return_value=self.turn), \
-                patch.object(reader, "lost_soul", return_value=self.enemy), \
+                patch.object(reader, "opponent", return_value=self.enemy), \
                 patch.object(reader, "time_left", return_value=22), \
                 patch.object(reader, "_text", return_value="select target"):
             quest._combat_turn(game, self.hand)
@@ -175,7 +185,7 @@ class CombatRunTests(unittest.TestCase):
         game.combat_click = lambda point, verify: game.keys.append(point)
         dealing = replace(self.turn, names=("Imp",) + (None,)*5)
         with patch.object(reader, "read_turn", side_effect=[dealing, self.turn, self.turn, self.turn]), \
-                patch.object(reader, "lost_soul", return_value=self.enemy), \
+                patch.object(reader, "opponent", return_value=self.enemy), \
                 patch.object(reader, "time_left", side_effect=[0, 22, 0, 20]), \
                 patch.object(reader, "_text", return_value="select target"):
             quest._combat_turn(game, self.hand)
@@ -198,7 +208,7 @@ class CombatRunTests(unittest.TestCase):
     def test_reuse_titles_only_on_identical_hand_and_always_recheck_enemy(self):
         changed = self.hand.copy()
         changed[650, 1468] ^= 255
-        with patch.object(reader, "lost_soul", return_value=self.enemy) as enemy, \
+        with patch.object(reader, "opponent", return_value=self.enemy) as enemy, \
                 patch.object(reader, "_hp", return_value=(500, 500)), \
                 patch.object(reader, "hand", return_value=self.turn.names) as titles:
             previous = (self.hand, self.turn)

@@ -21,6 +21,7 @@ from src.wizard_profiles import Wizard
 DECK = pve.Deck(("Frost Beetle",)*3, tuple(i[0] for i in reader.ICONS))
 STATS = pve.Stats(500, 15, accuracy=(5,)*8)
 QUEST = "defeatlostsoulinunicornway0of2"
+PIRATES = "defeatskeletalpirateinunicornway0of2"
 
 
 class Plans(unittest.TestCase):
@@ -133,6 +134,78 @@ class Plans(unittest.TestCase):
 
 
 class StreetNavigation(unittest.TestCase):
+    @staticmethod
+    def patrol(name="SKELETAL PIRATE", x=1600):
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        cv2.putText(image, name, (x, 250), 0, 1, (0, 255, 255), 2)
+        cv2.putText(image, "RANK 1", (x+40, 275), 0, .7, (0, 255, 255), 2)
+        return image
+
+    def test_track_verified_pirate_between_reads_and_stop_at_lost_soul(self):
+        tracker = combat_reader.StreetTracker(pve.SKELETAL_PIRATE)
+        with patch.object(combat_reader, "_text", return_value="SKELETAL PIRATE") as text:
+            x = tracker.locate(self.patrol())
+            self.assertAlmostEqual(x, 1735, delta=4)
+            for i in range(1, 6):
+                self.assertEqual(tracker.locate(self.patrol(x=1600+10*i), x), x+10*i)
+            text.assert_called_once()
+            self.assertEqual(tracker.locate(self.patrol(), x), x)
+            self.assertEqual(text.call_count, 2)
+        # This font makes the short label wide enough for either enemy.
+        # A fresh read is required when its lettering no longer matches.
+        with patch.object(combat_reader, "_text", return_value="LOST SOUL") as text:
+            self.assertIsNone(tracker.locate(self.patrol("LOST SOUL"), x))
+            self.assertTrue(tracker.blocked)
+            text.assert_called_once()
+        with patch.object(combat_reader, "_text", return_value="SKELETAL WARRIOR"):
+            self.assertIsNone(tracker.locate(self.patrol("SKELETAL WARRIOR"), x))
+
+    def test_pirate_hunt_waits_for_obstruction_then_steers_without_stopping_on_one_miss(self):
+        from tests.offline.test_questing import FakeGame
+        from tests.offline.test_quest_combat import selection
+        game = FakeGame()
+        game.battle = True
+        road, hand = game.frame(), selection()
+        game.frame = lambda: road if game.clock() < .85 else hand
+        calls = []
+
+        def locate(tracker, frame, previous=None):
+            self.assertEqual(tracker.enemy, pve.SKELETAL_PIRATE)
+            calls.append(game.clock())
+            tracker.blocked = len(calls) == 1
+            if tracker.blocked:
+                self.assertFalse(game.forward)
+                return None
+            if len(calls) == 2:
+                self.assertFalse(game.keys)
+                return 2400
+            return None if len(calls) == 3 else 1700
+
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(combat_reader.StreetTracker, "locate", locate), \
+                patch.object(quest.read, "sidewalk", return_value=None):
+            self.assertEqual(quest._follow_objective(game, quest.read.caption(road), PIRATES), "loading")
+        self.assertGreater(len(calls), 3)
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertEqual(game.steering, ["d"])
+        self.assertFalse(game.forward)
+
+    def test_steer_toward_visible_edge_while_walking_past_unrelated_patrol(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        tracker = combat_reader.StreetTracker(pve.SKELETAL_PIRATE)
+        tracker.blocked = True
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(combat_reader.StreetTracker, "locate", return_value=None), \
+                patch.object(quest.read, "sidewalk", return_value=-620), \
+                patch.object(quest.read, "distance", return_value=20):
+            quest._walk(game, quest.read.caption(game.frame()), 20, .6, tracker=tracker)
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertIn("a", game.steering)
+        self.assertNotIn("d", game.steering)
+        self.assertFalse(game.forward)
+
+
     def test_mob_overrides_stale_marker_and_releases_forward_on_combat(self):
         from tests.offline.test_questing import FakeGame
         from tests.offline.test_quest_combat import selection
@@ -140,7 +213,7 @@ class StreetNavigation(unittest.TestCase):
         game.battle = True
         world, hand = game.frame(), selection()
         game.frame = lambda: world if game.clock() < .18 else hand
-        with patch.object(combat_reader, "street_target", return_value=1587), \
+        with patch.object(combat_reader.StreetTracker, "locate", return_value=1587), \
                 patch.object(quest.read, "distance", return_value=8) as distance:
             result = quest._follow_objective(game, quest.read.caption(world), QUEST)
         self.assertEqual(result, "loading")
@@ -169,7 +242,7 @@ class StreetNavigation(unittest.TestCase):
             return 1950 if game.clock() < 1.9 else 1470
 
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
-                patch.object(combat_reader, "street_target", side_effect=locate), \
+                patch.object(combat_reader.StreetTracker, "locate", side_effect=locate), \
                 patch.object(quest.read, "distance", side_effect=lambda _: 35-int(10*game.clock())):
             result = quest._follow_objective(game, quest.read.caption(world), QUEST)
         self.assertEqual(result, "loading")
@@ -185,7 +258,7 @@ class StreetNavigation(unittest.TestCase):
             with patch.object(quest.ThreadPoolExecutor, "submit", return_value=Future()) as submit:
                 if not delay:
                     submit.return_value.set_result(None)
-                quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0)
+                quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0, combat_reader.StreetTracker(pve.LOST_SOUL))
             self.assertEqual(game.keys, ["w"])
             self.assertFalse(game.forward)
             self.assertLess(game.clock(), .6 if delay else .3)
@@ -263,6 +336,28 @@ class Preparation(unittest.TestCase):
             change = patch.object(obj, name, method)
             change.start()
             self.addCleanup(change.stop)
+
+    def test_prepare_pirate_with_distinct_model_and_forecast(self):
+        self.objective = PIRATES
+        with patch("src.enemy_model.lookup", return_value=None) as lookup:
+            battle = prep.prepare(self.game, PIRATES)
+            lookup.assert_called_once_with("Skeletal Pirate (Creature)")
+        self.assertEqual(battle.enemy, pve.SKELETAL_PIRATE)
+        self.assertEqual(battle.model.key[1:], ("Skeletal Pirate", "Unicorn Way", 80))
+        report = prep.last_report(self.wizard.key)
+        self.assertTrue(report["safe"])
+        self.assertEqual((report["opponent"], report["enemyHP"]), ("Skeletal Pirate", 80))
+        self.assertIsNone(self.game.menu)
+        for message in ("Quest forecast 8 cards first=1.0000 second=0.9900",
+                        "Quest playing attack Frost Beetle hp=80 pips=1"):
+            self.assertIn("Skeletal Pirate", parse_event(message + " enemy=Skeletal Pirate").title)
+
+    def test_require_known_unfinished_encounter_in_unicorn_way(self):
+        self.assertEqual(prep.encounter("defeatskeletalpiratesinunicornway1of3"), pve.SKELETAL_PIRATE)
+        self.assertEqual(prep.encounter("defeatskeletalpirateinunicornway"), pve.SKELETAL_PIRATE)
+        for text in (None, "defeatskeletalpirateinotherzone0of2", "defeatskeletalpiratekinginunicornway",
+                     "defeatskeletalpirateinunicornway2of2", "defeatskeletalpirate", "talktoskeletalpirate"):
+            self.assertIsNone(prep.encounter(text))
 
     def test_prepares_each_fight_and_only_restores_our_changes(self):
         original = self.game.deck
