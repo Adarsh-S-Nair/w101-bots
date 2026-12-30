@@ -297,6 +297,12 @@ def _talk(game, frame, objective, speaker):
 
 def _confirmed_attack(game, frame, battle):
     """Require two matching reads, allowing the deal and countdown to settle."""
+    # Capture and input stay on this thread. Only immutable frame reads overlap.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return _read_attack(game, frame, battle, pool)
+
+
+def _read_attack(game, frame, battle, pool):
     images = battle.images if battle else None
     previous = None
     failure = "Quest combat unverified"
@@ -307,7 +313,10 @@ def _confirmed_attack(game, frame, battle):
             frame = game.frame()
         if not combat.choosing(frame) or game.clock() >= deadline:
             break
-        turn = combat.read_turn(frame, images, previous=previous, expected=battle.enemy if battle else None)
+        counts_read = (pool.submit(combat.counter, frame, previous[1].centers)
+                       if battle and previous and combat.centers(frame) == previous[1].centers else None)
+        turn = combat.read_turn(frame, images, previous=previous, pool=pool,
+                                expected=battle.enemy if battle else None)
         if not turn:
             previous = None
             failure = "Quest combat unverified"
@@ -323,7 +332,7 @@ def _confirmed_attack(game, frame, battle):
             failure = "Quest combat unstable"
             continue
         if battle:
-            counts = combat.counter(frame, turn.centers)
+            counts = counts_read.result() if counts_read else combat.counter(frame, turn.centers)
             if counts and (counts[1] != battle.size or counts[0] + len(turn.centers) > battle.size):
                 raise RuntimeError("Quest deck changed")
         x = turn.centers[move.card]
@@ -367,12 +376,14 @@ def _combat_turn(game, frame):
                 continue
             if combat.centers(selected) != turn.centers:
                 raise RuntimeError("Quest combat card moved")
-            enemy = combat.opponent(selected, battle.enemy if battle else None)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                countdown = pool.submit(combat.time_left, selected)
+                enemy = combat.opponent(selected, battle.enemy if battle else None)
             if enemy is None:
                 continue
             if enemy != turn.enemy:
                 raise RuntimeError("Quest combat changed")
-            seconds = combat.time_left(selected)
+            seconds = countdown.result()
             if not seconds:
                 continue
             if seconds < 2:

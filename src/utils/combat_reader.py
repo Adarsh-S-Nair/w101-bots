@@ -231,13 +231,18 @@ def _name(readings):
     return matches[0] if len(matches) == 1 else None
 
 
-def hand(frame, slots):
-    readings = [[] for _ in slots]
-    # Thin anti-aliased titles lose strokes at the higher thresholds.
-    for cutoff, scale in ((140, 5), (155, 5), (230, 5), (240, 5), (225, 3), (247, 3)):
+def hand(frame, slots, pool=None):
+    # Every threshold votes, even if the first two agree. Independent OCR
+    # processes may finish out of order, but each page preserves slot order.
+    def page_text(settings):
+        cutoff, scale = settings
         labels = [cv2.inRange(frame[640:656, x-52:x+53], (cutoff,)*3, (255,)*3) for x in slots]
         page = np.vstack([np.pad(m, ((4, 4), (5, 5))) for m in labels])
-        lines = _text(page, scale=scale, mode=6).splitlines()
+        return _text(page, scale=scale, mode=6).splitlines()
+
+    readings = [[] for _ in slots]
+    thresholds = ((140, 5), (155, 5), (230, 5), (240, 5), (225, 3), (247, 3))
+    for lines in (pool.map if pool else map)(page_text, thresholds):
         if len(lines) == len(slots):
             for slot, line in zip(readings, lines):
                 slot.append(_letters(line.replace("$", "S")))
@@ -267,14 +272,21 @@ def identify(frame, slots, titles, images):
     return tuple(names)
 
 
-def read_turn(frame, images=None, *, previous=None, expected):
+def read_turn(frame, images=None, *, previous=None, expected, pool=None):
     if not choosing(frame):
         return None
     slots = centers(frame)
-    enemy = opponent(frame, expected)
-    hp = _hp(frame[1350:1381, 2698:2894])
-    if not slots or not enemy or not hp:
+    if not slots:
         return None
+    panel = frame[1350:1381, 2698:2894]
+    if pool:
+        enemy_read = pool.submit(opponent, frame, expected)
+        hp_read = pool.submit(_hp, panel)
+    else:
+        enemy = opponent(frame, expected)
+        hp = _hp(panel)
+        if not enemy or not hp:
+            return None
     fire = cv2.inRange(frame[1365:1421, 2593:2649], (0, 0, 160), (64, 75, 255))
     pips = _pips(frame, 2705, 1405, cv2.countNonZero(fire) > .08*fire.size)
     # Reuse title OCR only for byte-identical cards in consecutive captures
@@ -284,8 +296,12 @@ def read_turn(frame, images=None, *, previous=None, expected):
                                    previous[0][637:804, x-53:x+54]) for x in slots)):
         names = previous[1].names
     else:
-        titles = hand(frame, slots)
+        titles = hand(frame, slots, pool)
         names = identify(frame, slots, titles, images) if images else titles
+    if pool:
+        enemy, hp = enemy_read.result(), hp_read.result()
+        if not enemy or not hp:
+            return None
     return Turn(hp[0], pips, enemy, slots, names, tuple(enabled(frame, x) for x in slots))
 
 

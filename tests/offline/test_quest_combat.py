@@ -103,6 +103,19 @@ class CombatReaderTests(unittest.TestCase):
         changed[665:730, 1438:1500] = 0
         self.assertFalse(reader.same_card(frame, changed, 1469))
 
+    def test_parallel_hand_reads_preserve_votes_and_reject_changed_opponent(self):
+        frame = selection()
+        titles = "Frost Beetle\nImp\nEpic\nMystery\nFireblade\nFire Cat"
+        with patch.object(reader, "opponent", side_effect=[LOST_SOUL, None]), \
+                patch.object(reader, "_hp", return_value=(500, 500)), \
+                patch.object(reader, "_text", return_value=titles) as pages, \
+                quest.ThreadPoolExecutor(max_workers=4) as pool:
+            turn = reader.read_turn(frame, expected=LOST_SOUL, pool=pool)
+            self.assertEqual(turn.names[:4], ("Frost Beetle", "Imp", "Epic", None))
+            self.assertIsNone(reader.read_turn(frame.copy(), previous=(frame, turn),
+                                               expected=LOST_SOUL, pool=pool))
+            self.assertEqual(pages.call_count, 6)
+
     def test_hover_covering_pass_requires_the_verified_art_and_both_badges(self):
         frame = selection()
         x = 1469
