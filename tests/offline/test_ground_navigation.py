@@ -694,6 +694,20 @@ class BendTests(unittest.TestCase):
         self.assertIsNone(row(.75, x=2120))
         self.assertIsNone(row(1.2))
 
+    def test_depth_lane_needs_live_inner_paving_and_matching_continuous_edge(self):
+        votes = np.zeros_like(self.votes)
+        votes[106:136, 181:199, terrain.PATH] = .9
+        votes[120:138, 232:250, terrain.PATH] = .5
+        def supported(side=1, continuous=True, clearance=True):
+            edge = Edge(side, -94, underfoot=True, continuous=continuous, lookahead=26)
+            return passage._depth_lane(None, votes, 5, lambda _: Scene((edge,), clearance))
+        self.assertTrue(supported())
+        self.assertFalse(supported(-1))
+        self.assertFalse(supported(continuous=False))
+        self.assertFalse(supported(clearance=False))
+        votes[112:118, :, terrain.PATH] = 0
+        self.assertFalse(supported())
+
     def test_wall_seam_requires_two_continuous_shoulders_and_alignment(self):
         votes = np.zeros_like(self.votes)
         votes[98:138, 179:199, terrain.PATH] = .85

@@ -581,6 +581,25 @@ def _supported_lane(votes, steer):
     return shoulders.min() > .40 and shoulders.mean(1).max() > .75
 
 
+def _depth_lane(frame, votes, steer, model):
+    """Resolve a weak shoulder only when the independent depth edge agrees."""
+    if model is None or steer is None or abs(steer) > 12 or floor_support(votes) < .4:
+        return False
+    for side in (1, -1):
+        # The wall can cover part of the outer shoulder. The inner
+        # shoulder must still connect the feet to the braking horizon.
+        view = votes[:, ::side]
+        strip = view[106:136, 181:199, PATH].reshape(5, -1).mean(1)
+        if strip.min() < .55 or strip.mean() < .7:
+            continue
+        scene = model(frame)
+        return (scene.clearance and not scene.tight_side and not scene.turn
+                and any(e.side == side and e.underfoot and e.continuous
+                        and e.lookahead is not None and abs(e.lookahead) <= 150
+                        and abs(e.offset) <= 180 for e in scene.edges))
+    return False
+
+
 def _near_patrol(frame, width=940, depth=685):
     """Screen guard for maneuvers without a continuously tracked ground map."""
     blocked = None
@@ -975,6 +994,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             if angle is None or game.clock()-last > .5:
                 break
             supported = _supported_lane(votes, steer)
+            if not supported and votes is not None and steer is not None and not lane_only:
+                supported = _depth_lane(frame, votes, steer, model)
             if votes is None:
                 if _near_patrol(frame):
                     break
@@ -1028,8 +1049,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                         logger.info("Passage lane patrol hold moving=%s supported=%s tracks=%d",
                                     walking, supported, len(route.patrols.tracks))
                     waiting = True
-                    if supported and not walking and not open_start:
-                        last = now
+                    if supported and not walking and not open_start and not lane_only:
+                        last = game.clock()
                         game.wait(.04)
                         continue
                     break
