@@ -389,12 +389,12 @@ def _look_past_speaker(game, frame, objective, name, deadline):
     heading = read.heading(frame)
     if heading is None:
         # The translucent raised arrow disappears over some outfits.
-        # A full name at the edge of the screen can guide a look only.
-        offset = read.peripheral_speaker(frame, objective)
+        # Require a full name or a matching badge and arrow direction.
+        offset = read.peripheral_speaker(frame, objective) or read.peripheral_marker(frame)
         if offset is None:
             return False
         check = game.frame()
-        other = read.peripheral_speaker(check, objective)
+        other = read.peripheral_speaker(check, objective) or read.peripheral_marker(check)
         if other is None or abs(other-offset) > 45:
             return False
         again = math.degrees(math.atan2(other, FOCAL))
@@ -415,51 +415,76 @@ def _look_past_speaker(game, frame, objective, name, deadline):
 
 def _approach_arrow(frame, objective, distance):
     heading = read.heading(frame)
-    if heading is None or abs(heading) > 12 or not 5 <= distance <= 16:
+    if heading is None or abs(heading) > 12 or not 2 <= distance <= 16:
         return False
-    remaining = read.distance(frame) or read.raised_distance(frame)
+    remaining = read.distance(frame)
+    if remaining is None and read.prompt_open(frame):
+        remaining = read.raised_distance(frame)
     return (remaining is not None and abs(remaining-distance) <= 1
             and read.objective(read.caption(frame)) == objective)
 
 
-def _last_speaker_step(game, frame, objective, name, distance, deadline):
-    # A foreground NPC can hide the pavement behind the wizard. Only
-    # take a short final step toward a centered, marked quest giver.
+def approach_marked_speaker(game, frame, objective, name, distance, deadline):
+    """Finish a short approach while the quest arrow is still visible."""
+    if not 2 <= distance <= 6:
+        return False
+    # A foreground NPC can hide the paving. Verify the target badge,
+    # quest and distance twice while stationary. Never wait on OCR with W down.
+    raised = name is not None
+    header = frame[1140:1175, 1400:1980, 1] < 70 if raised else None
     for _ in range(2):
         heading = read.heading(frame)
         if (heading is None or abs(heading) > 7 or combat.any_rank(frame)
                 or not read.centered_quest_marker(frame, objective)
                 or not _approach_arrow(frame, objective, distance)
-                or read.other_talk_prompt(frame, objective) != name):
+                or read.prompt_open(frame) != raised
+                or (raised and read.other_talk_prompt(frame, objective) != name)):
             return False
         frame = game.frame()
-    heading = read.heading(frame)
-    if (game.clock()+.5 >= deadline or combat.any_rank(frame)
-            or heading is None or abs(heading) > 7
-            or not read.prompt_open(frame) or read.dialogue_open(frame)):
+
+    def valid(view):
+        # The scroll can switch speakers without closing. Check the ink
+        # before pressing W and during the approach without another OCR.
+        if raised and np.count_nonzero((view[1140:1175, 1400:1980, 1] < 70) != header) > 100:
+            return False
+        angle = read.heading(view)
+        return (angle is not None and abs(angle) <= 10 and not combat.any_rank(view)
+                and read.prompt_open(view) == raised and not read.dialogue_open(view))
+
+    if game.clock()+.5 >= deadline or not valid(frame):
         return False
-    game.hold("w", .18)
-    game.wait(.25)
+    end = min(deadline, game.clock()+min(.40, (distance-1)/12))
+    with game.pressed("w"):
+        while game.clock() < end:
+            game.wait(.025)
+            check = game.frame()
+            if not valid(check):
+                break
+    game.wait(.20)
     return True
 
 
 def pass_speaker(game, frame, objective, distance, deadline):
     """Walk past a positively identified different NPC without interacting."""
-    if combat.any_rank(frame) or not 4 < distance < 32:
+    if combat.any_rank(frame) or (distance is not None and not 2 <= distance < 32):
         return False
     name = read.other_talk_prompt(frame, objective)
     if not name:
         return False
     offset = read.speaker_offset(frame, objective)
     logger.info("Navigation target offset=%s", offset)
+    if distance is None:
+        # No estimate, no forward movement. Re-read the HUD after the look.
+        return offset is None and _look_past_speaker(game, frame, objective, name, deadline)
     if offset is None and _look_past_speaker(game, frame, objective, name, deadline):
         frame = game.frame()
         if combat.any_rank(frame) or read.other_talk_prompt(frame, objective) != name:
             return False
         offset = read.speaker_offset(frame, objective)
     occluded = offset is None
-    if distance <= 6 and (occluded or (abs(offset) < 80 and read.centered_quest_marker(frame, objective))):
-        return _last_speaker_step(game, frame, objective, name, distance, deadline)
+    if distance <= 4 or (distance <= 6 and (
+            occluded or abs(offset) < 80 and read.centered_quest_marker(frame, objective))):
+        return approach_marked_speaker(game, frame, objective, name, distance, deadline)
     if occluded:
         # A player label may cover the target until we pass the first
         # NPC. Only advance down verified paving along the quest arrow.

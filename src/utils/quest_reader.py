@@ -147,6 +147,32 @@ def friendly_labels(frame):
             yield x+w//2, label
 
 
+def peripheral_marker(frame):
+    """Recover only the side of a faded arrow when the tail blends into paving."""
+    if not prompt_open(frame):
+        return None
+    patch = frame[889:1059, 1560:1880].astype(np.int16)
+    inside, outside = _arrow_edges()
+    diff = patch[inside]-patch[outside]
+    gold = np.minimum(diff[:, :, :, 1], diff[:, :, :, 2])-diff[:, :, :, 0]
+    support = np.clip(gold, 0, 30).mean(axis=2)/30
+    best = support.mean(axis=1).argmax()
+    angle = 2*best-180
+    # Require both wings, both notches and at least one shaft edge.
+    if (not 40 <= abs(angle) <= 115 or support[best].mean() < .53
+            or support[best, [0, 1, 5, 6]].min() < .4
+            or support[best, [2, 4]].max() < .75):
+        return None
+    matches = []
+    for left, y, label in _friendly_regions(frame, wide=True):
+        h, w = label.shape
+        offset = left+w//2
+        if (620 <= abs(offset) and offset*angle > 0 and w >= 4*h
+                and _quest_badge(frame, offset, y, h)):
+            matches.append(offset)
+    return matches[0] if len(matches) == 1 else None
+
+
 def _split_speaker(regions, objective):
     """Recover a centered steering hint behind another NPC, never an arrival."""
     matches = []
@@ -189,18 +215,22 @@ def visible_speaker(frame, objective, *, nearby=False):
     return False
 
 
+def _quest_badge(frame, offset, y, h):
+    if not 20 <= h <= 45 or y < 4*h:
+        return False
+    x = 1720+offset
+    badge = frame[y-4*h:y, x-2*h:x+2*h]
+    red = cv2.inRange(badge, (0, 0, 150), (75, 90, 255))
+    return cv2.countNonZero(_yellow(badge)) >= h*h and cv2.countNonZero(red) >= .55*h*h
+
+
 def centered_quest_marker(frame, objective):
     """Close-range steering evidence only, never a substitute for the talk scroll."""
     matches = 0
     for left, y, label in _friendly_regions(frame):
         h, w = label.shape
         offset = left+w//2
-        if not (20 <= h <= 45 and abs(offset) <= 80 and y >= 4*h):
-            continue
-        x = 1720+offset
-        badge = frame[y-4*h:y, x-2*h:x+2*h]
-        red = cv2.inRange(badge, (0, 0, 150), (75, 90, 255))
-        if cv2.countNonZero(_yellow(badge)) < h*h or cv2.countNonZero(red) < .55*h*h:
+        if abs(offset) > 80 or not _quest_badge(frame, offset, y, h):
             continue
         name = _read(label)
         if len(name) >= 5 and objective.startswith("talkto"+name[:5]):
@@ -241,6 +271,14 @@ def raised_distance(frame):
         clean = cv2.inRange(contrast, 55, 255)
         clean[:, :45] = clean[:, 61:] = 0
         digits = _digits(cv2.morphologyEx(clean, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
+    if not digits:
+        # The robe seam may extend a glyph below its baseline or split
+        # its top bar. Keep the two-digit exclusion above and require
+        # both OCR modes to agree after reconnecting a narrow break.
+        clean = cv2.inRange(contrast, 40, 255)
+        clean[:4] = clean[27:] = 0
+        clean[:, :45] = clean[:, 62:] = 0
+        digits = _digits(cv2.morphologyEx(clean, cv2.MORPH_CLOSE, np.ones((2, 3), np.uint8)))
     if digits and digits[1] == 1:
         text = _read(digits[0], 7)
         if len(text) == 1 and text in "123456789" and text == _read(digits[0], 8):
@@ -701,7 +739,7 @@ def heading(frame):
     faded[gradient.max(axis=2) >= 30] = 0
     angle = _outline(faded)
     if angle is None:
-        angle = _faded_heading(patch)
+        angle = _faded_heading(patch, raised=raised)
     if angle is None and raised:
         # At interaction range the robe shows through the arrow. The two
         # horizontal shadow edges under its wings still identify straight ahead.
@@ -737,7 +775,7 @@ def _arrow_edges():
     return indices(4), indices(-4)
 
 
-def _faded_heading(patch):
+def _faded_heading(patch, *, raised=False):
     # A gold stripe can join the arrow to the floor or split it in two.
     # Score contrast across the expected edges instead of requiring a single
     # connected region. Cap each sample so one bright stripe cannot dominate.
@@ -763,7 +801,11 @@ def _faded_heading(patch):
     face = patch[inside[0][best], inside[1][best]]
     yellow = cv2.inRange(face, (0, 90, 124), (160, 255, 255))
     if cv2.countNonZero(yellow) < .7 * yellow.size:
-        return None
+        # At a talk prompt the robe shows through even a complete
+        # silhouette. Require relative gold on the same supported edges.
+        blue, green, red = cv2.split(face.astype(np.int16))
+        if not raised or np.mean(np.minimum(green, red)-blue > 40) < .80:
+            return None
     return float(2*best - 180)
 
 

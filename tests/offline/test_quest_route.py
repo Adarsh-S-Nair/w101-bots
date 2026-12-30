@@ -431,15 +431,65 @@ class SpeakerApproachTests(unittest.TestCase):
         game = FakeGame()
         with patch.object(quest.read, "centered_quest_marker", side_effect=[True, False]+[True]*4), \
                 patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
-                patch.object(quest.read, "heading", side_effect=[0, 0, 0, 0, 20, 0, 0, 0]), \
+                patch.object(quest.read, "heading", side_effect=[0, 0, 0, 0, 20, 0, 0, 0, None]), \
                 patch.object(passage, "_approach_arrow", return_value=True), \
                 patch.object(quest.read, "prompt_open", return_value=True), \
                 patch.object(combat, "any_rank", return_value=False):
             for expected in (False, False, True):
-                self.assertEqual(passage._last_speaker_step(
+                self.assertEqual(passage.approach_marked_speaker(
                     game, game.frame(), "talktotarget", "othernpc", 5, 10), expected)
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)
+
+    def test_new_speaker_on_open_scroll_brakes_before_or_during_last_step(self):
+        from src.navigation import passage
+        for before in (True, False):
+            game = FakeGame()
+            initial = game.frame()
+            changed = initial.copy()
+            changed[1145:1165, 1430:1550] = 255
+            frames = [initial, changed] if before else [initial, initial, changed]
+            with patch.object(game, "frame", side_effect=frames), \
+                    patch.object(quest.read, "centered_quest_marker", return_value=True), \
+                    patch.object(quest.read, "prompt_open", return_value=True), \
+                    patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                    patch.object(quest.read, "heading", return_value=0), \
+                    patch.object(passage, "_approach_arrow", return_value=True), \
+                    patch.object(combat, "any_rank", return_value=False):
+                moved = passage.approach_marked_speaker(
+                    game, initial, "talktotarget", "othernpc", 5, 10)
+            self.assertEqual(moved, not before)
+            self.assertEqual(game.keys, [] if before else ["w"])
+            self.assertFalse(game.forward)
+
+    def test_final_approach_uses_trial_controls_and_releases_when_arrow_vanishes(self):
+        from src.automation.quest_trials import Trial
+        from src.navigation import passage
+        game = FakeGame()
+        trial = Trial(game, quest.read.caption(game.frame()))
+        with patch.object(quest.read, "centered_quest_marker", return_value=True), \
+                patch.object(quest.read, "heading", side_effect=[0, 1, 0, 0, None]), \
+                patch.object(passage, "_approach_arrow", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            self.assertTrue(passage.approach_marked_speaker(
+                trial, game.frame(), "talktotarget", None, 3, 10))
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        self.assertAlmostEqual(trial.inputs[0][2]-trial.inputs[0][1], .05)
+
+    def test_missed_distance_allows_only_a_stationary_look(self):
+        from src.navigation import passage
+        game = FakeGame()
+        with patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "speaker_offset", return_value=None), \
+                patch.object(quest.read, "heading", return_value=None), \
+                patch.object(quest.read, "objective", return_value="talktotarget"), \
+                patch.object(quest.read, "peripheral_speaker", return_value=None), \
+                patch.object(quest.read, "peripheral_marker", side_effect=[-980, 950, -980, -978]), \
+                patch.object(combat, "any_rank", return_value=False):
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", None, 10))
+            self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", None, 10))
+        self.assertEqual(game.keys, ["a"])
 
     def test_marker_can_guide_last_step_but_never_confirms_arrival(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)

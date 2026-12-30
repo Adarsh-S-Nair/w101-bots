@@ -323,6 +323,32 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(read.talk_target(frame, "talktozekeinthecommons"), "zeke")
             self.assertIsNone(read.talk_target(frame, "talktosybil"))
 
+    def test_raised_arrow_over_dark_robe_needs_gold_contrast(self):
+        frame = talk_prompt()
+        view = frame[889:1059, 1560:1880]
+        mask = hud(screen(), -22, 5)[1140:1310, 1560:1880, 2] > 0
+        view[:] = (25, 42, 19)
+        view[mask] = (35, 115, 102)
+        self.assertAlmostEqual(read.heading(frame), -22, delta=2)
+        self.assertIsNone(read._faded_heading(view))
+        view[mask] = (106, 115, 102)
+        self.assertIsNone(read._faded_heading(view, raised=True))
+
+    def test_peripheral_marker_needs_arrow_agreement_and_unique_badge(self):
+        image = talk_prompt()
+        image[889:1059, 1560:1880] = hud(screen(), -72, 5)[1140:1310, 1560:1880]
+        label = np.zeros((30, 240), np.uint8)
+        with patch.object(read, "_friendly_regions", return_value=[(-1100, 580, label)]) as regions:
+            self.assertIsNone(read.peripheral_marker(image))
+            for x in (740, 980, 2700):
+                image[470:575, x-50:x+50] = (0, 0, 235)
+                image[475:520, x-25:x+25] = GOLD
+            self.assertEqual(read.peripheral_marker(image), -980)
+            regions.return_value = [(860, 580, label)]
+            self.assertIsNone(read.peripheral_marker(image))
+            regions.return_value = [(-1100, 580, label), (-860, 580, label)]
+            self.assertIsNone(read.peripheral_marker(image))
+
     def test_tan_path_is_not_a_conversation_or_interaction(self):
         frame = screen()
         frame[1100:1380, 1250:2420] = (115, 170, 205)

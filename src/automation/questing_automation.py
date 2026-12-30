@@ -13,7 +13,8 @@ from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
-    RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, follow_shelter,
+    RouteLost, approach_marked_speaker, around_corner, face_start, finish_crossing,
+    follow_path, follow_refuge, follow_shelter,
     inspect_flank, navigate_passage, on_bend, pass_speaker, rejoin_path,
 )
 from src.navigation.terrain import MODEL as TERRAIN_MODEL
@@ -1000,6 +1001,10 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 if hybrid and not combat.any_rank(frame):
                     remaining = read.distance(frame) or read.raised_distance(frame)
                     logger.info("Navigation alternate prompt remaining=%s", remaining)
+                    if (remaining is None and prompt_retries == 0 and passing_at is None
+                            and pass_speaker(game, frame, objective, None, deadline)):
+                        prompt_retries += 1
+                        continue
                     if (remaining and (passing_at is None or remaining < passing_at)
                             and pass_speaker(game, frame, objective, remaining, deadline)):
                         passing_at = remaining
@@ -1050,6 +1055,11 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.progress(distance)
             logger.info("Navigation distance=%s closest=%s samples=%s", distance, closest, list(route.trace)[-2:])
             if distance <= stand_off:
+                if (hybrid and not prompt and (passing_at is None or distance < passing_at)
+                        and approach_marked_speaker(game, frame, objective, None, distance, deadline)):
+                    passing_at = distance
+                    near = 0
+                    continue
                 near += 1
                 if near >= 3:
                     raise RuntimeError("Quest talk unverified")
