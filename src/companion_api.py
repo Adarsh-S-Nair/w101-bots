@@ -250,6 +250,8 @@ def game_image():
             if pixels is not None:
                 scale = min(1, 1152/frame.width, 720/frame.height)
                 reduced = cv2.resize(pixels, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+                from src.launcher_vision import decorate_preview
+                decorate_preview(reduced, frame)
                 ok, jpeg = cv2.imencode(".jpg", reduced, [cv2.IMWRITE_JPEG_QUALITY, 75])
                 if ok and frame.current() and desktop_blocker() != "locked":
                     return jpeg.tobytes()

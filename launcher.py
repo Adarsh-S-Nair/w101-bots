@@ -16,6 +16,8 @@ from src.account_settings import AccountSettings
 from src.launcher_companion import Companion
 from src.launcher import (ROOT, bot_command, load_settings, save_settings,
                           start_process)
+from src.launcher_vision import QuestVision
+from src.quest_vision import PREFIX as QUEST_VISION
 from src.launcher_control import QUEST_BOOK, CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.activity_timeline import record_task
@@ -206,6 +208,7 @@ class Launcher(QWidget):
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(0)
         self.progress = TriviaProgress()
+        self.vision = QuestVision()
         self.game_monitor = GameMonitor(self.progress, placement=self.widget_position)
         self.pet_notice = PetNotice(self)
         self.gear.notice.connect(self.pet_notice.notify)
@@ -1392,6 +1395,10 @@ class Launcher(QWidget):
             if line is None:
                 self.eof = True
                 break
+            if line.startswith(QUEST_VISION):
+                if self.bot == "questing" and not self.stopping:
+                    self.vision.receive(line[len(QUEST_VISION):])
+                continue
             if line.startswith(QUEST_BOOK):
                 if self.bot == "questing" and self.wizards:
                     self.wizards.quest_book(line[len(QUEST_BOOK):])
@@ -1572,6 +1579,7 @@ class Launcher(QWidget):
             self.stop()
 
     def stop(self):
+        self.vision.dismiss()
         if self.play_all.active:
             self.play_all.cancelled = True
             if self.play_all.stage == "energy":
@@ -1593,6 +1601,7 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success", *, detail=""):
+        self.vision.dismiss()
         review, self.review_after_start = self.review_after_start, None
         creation, self.creation_after_start = self.creation_after_start, None
         if (color == "error" and status != "Stopped" and not self.stopping and self.schedule.folder

@@ -52,6 +52,15 @@ class GameFrame:
             return self._regions[rect]
 
 
+def capture_client(window, rect):
+    """Direct client pixels for workers that render diagnostics over the game."""
+    import win32gui
+    try:
+        return _grab(window, rect)
+    except (win32gui.error, OSError) as exc:
+        raise RuntimeError("Game capture unavailable") from exc
+
+
 def _grab(window, rect):
     import ctypes
     import numpy as np

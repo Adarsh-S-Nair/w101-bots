@@ -55,6 +55,8 @@ def bot_command(bot, mode=None):
 
 def start_process(command, output, *, trivia_started=None):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    if "questing" in command:
+        env["W101_QUEST_VISION"] = "1"
     if trivia_started is not None:
         env["W101_TRIVIA_STARTED"] = str(trivia_started)
     # The project's OCR utilities use this Windows installation even when

@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import cv2 as cv
 import numpy as np
 
+from src import quest_vision as vision
 from src.navigation.engine import delta
 from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
 from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, segment
@@ -198,9 +199,9 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
                 direction = _grass_detour(votes)
                 logger.info("Passage refuge edge support=%.2f", support)
                 break
-            if any(abs(x-1720) < 600 and y+12*label.shape[0] > 770
-                   for x, y, label in combat._ranked(frame, wide=True)):
+            if _near_patrol(frame, 600, 770):
                 break
+            vision.report(frame, "Following verge", heading, 0)
             if not walking:
                 keys.enter_context(game.pressed("w"))
                 walking = True
@@ -323,9 +324,13 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
-def _near_patrol(frame):
-    return any(abs(x-1720) < 620 and y+12*label.shape[0] > 775
-               for x, y, label in combat._ranked(frame, wide=True))
+def _near_patrol(frame, width=620, depth=775):
+    for x, y, label in combat._ranked(frame, wide=True):
+        if abs(x-1720) < width and y+12*label.shape[0] > depth:
+            vision.blocked_by(x)
+            vision.report(frame, "Avoiding patrol")
+            return True
+    return False
 
 
 def around_corner(game, caption, frame, distance, model, deadline):
@@ -419,6 +424,7 @@ def follow_path(game, caption, frame, distance, deadline):
                 break
             if _near_patrol(frame):
                 break
+            vision.report(frame, "Following path", angle, steer)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
             if not walking:
                 keys.enter_context(game.pressed("w"))
@@ -489,6 +495,7 @@ def rejoin_path(game, caption, frame, model, deadline):
     check = _side_path(segment(fresh))
     if check is None or abs(check-turn) > 5:
         return False
+    vision.report(fresh, "Inspecting side", read.heading(fresh), turn)
     logger.info("Passage inspecting adjacent path yaw=%.1f", turn)
     game.hold("d" if turn > 0 else "a", abs(turn)/145)
     game.wait(.34)
@@ -509,6 +516,7 @@ def face_start(game, caption, heading):
     angle = read.heading(frame)
     if angle is None or abs(delta(heading-angle)) > 6:
         return True
+    vision.report(frame, "Turning toward quest", angle, angle)
     logger.info("Passage orienting toward objective heading=%.1f", angle)
     game.hold("d" if angle > 0 else "a", min(1.2, abs(angle)/145))
     game.wait(.35)
@@ -602,6 +610,7 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
             votes = segment(frame)
             support = floor_support(votes)
             clearance = _free(patrols, position, target, game.clock())
+            vision.report(frame, "Crossing" if clearance > 0 else "Patrol in crossing", heading, 0)
             logger.info("Passage motion=%.2f length=%.2f support=%.2f margin=%.2f",
                         travel, length, support, clearance)
             departed |= support < .42
@@ -692,6 +701,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             if plan is not None and not grid.clear_segment(plan.end):
                 plan = None if from_grass else grid.plan(goal)
         if plan is None or plan.exposure < .30 or math.hypot(*plan.end) > 3.75:
+            vision.report(frame, "Finding landing", heading)
             clear_since = None
             observations = 0
             history.clear()
@@ -713,6 +723,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             continue
         angle = delta(heading+plan.bearing)
         if aligned is None:
+            vision.report(frame, "Checking crossing", heading, angle)
             history.append(plan)
             if len(history) < 3 or max(math.dist(p.end, plan.end) for p in history) > .45:
                 continue
@@ -765,12 +776,14 @@ def navigate_passage(game, caption, distance, model, deadline):
         # Apply the same obstruction veto while standing on the edge
         # that we will use on the first moving frame.
         if motion or _obstructed(votes) or margin <= .06 or game.clock()-stamp > .42:
+            vision.report(frame, "Patrol in crossing" if margin <= .06 else "Waiting for gap", heading)
             if not warned:
                 logger.info("Quest waiting for gap")
                 warned = True
             clear_since = None
             observations = 0
             continue
+        vision.report(frame, "Checking gap", heading, angle)
         if clear_since is None or math.dist(anchor, target) > .35:
             clear_since, anchor, observations = stamp, target, 0
         observations += 1

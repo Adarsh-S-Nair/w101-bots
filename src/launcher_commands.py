@@ -116,7 +116,8 @@ def dispatch(w, body):
             elif not job:
                 w.reveal()
         return dict(job=job, step=monitor.detail.text() if job else "",
-                    widget=bool(job and monitor.isVisible()), profile=w.wizards.profiles.active)
+                    widget=bool(job and monitor.isVisible()), profile=w.wizards.profiles.active,
+                    vision=bool(job and getattr(w, "vision", None) and w.vision.isVisible()))
     if job:
         raise ValueError(f"{job} is already running.")
     reason = blocked(w)

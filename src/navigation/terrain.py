@@ -54,4 +54,6 @@ def segment(frame):
     result[67:74, 208:222] = 0
     result[74:82, 204:226] = 0
     result[82:144, 199:231] = 0
+    from src import quest_vision
+    quest_vision.terrain(frame, result)
     return result

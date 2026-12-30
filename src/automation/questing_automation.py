@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 
+from src import quest_vision as vision
 from src.automation.quest_preparation import intercept, prepare
 from src.automation.quest_realms import choose_realm
 from src.encounters import encounter
@@ -27,6 +28,15 @@ from src.utils.logger import logger
 
 class QuestGame(NavigationGame):
     allowed_keys = ("c", "p", "q", "a", "d", "w", "x", " ")
+
+    def frame(self):
+        # Desktop screenshots can include our translucent route overlay.
+        # Read the game's own client surface between the same input guards.
+        from src.utils.game_capture import capture_client
+        self.wait(0)
+        pixels = capture_client(self.window, (0, 0, *self.area[2:]))
+        self.wait(0)
+        return pixels.copy()
 
     def tap(self, key):
         self.hold(key, .045 if key == " " else .065)
@@ -491,6 +501,7 @@ def _pursue(game, caption, target, pool, deadline, seen, tracker):
         center = frame.shape[1]//2
         if abs(pursuit.x-center) > PURSUIT_WIDTH:
             return
+        vision.report(frame, "Tracking quest mob", target=pursuit.x)
         correction = pursuit.correction(center, now)
         if not misses and correction:
             game.hold("d" if correction > 0 else "a", abs(correction))
@@ -1038,6 +1049,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.wait(.2)
             continue
         missing_since = None
+        if last_distance is None and not waiting_since:
+            vision.report(frame, "Reading quest arrow", angle)
         if not stand_off:
             distance = read.distance(frame)
         if game.clock() >= deadline:
@@ -1157,6 +1170,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 if route.pivot and route.survey.allow(
                         angle, route.pivot, open_ground=route.open_ground):
                     pivoted = True
+                    vision.report(frame, "Inspecting side", angle, route.pivot)
                     game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
                     route.samples.clear()
                 elif (not route.pivot and not inspected_heading and not pivoted and not route.observing
@@ -1337,6 +1351,7 @@ class QuestingAutomation(AutomationBase):
             else:
                 game, steps = QuestGame(), None
             game.report_book = self.report_book
+            vision.bind(game)
             if self.navigation_runs is not None:
                 from src.automation.quest_trials import run_trials
                 run_trials(game, self.navigation_runs)

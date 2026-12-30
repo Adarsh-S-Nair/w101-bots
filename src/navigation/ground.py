@@ -6,6 +6,7 @@ import hashlib
 import cv2
 import numpy as np
 
+from src import quest_vision as vision
 from src.navigation.quest_route import Route
 from src.navigation.surface import oblique_bank, inspection_angle, surface, Strip
 from typing import Optional
@@ -220,6 +221,7 @@ def ground(depth, frame=None):
         offset = round((near-74)*6.75*side)
         clearance = 34 + (ahead_row-109)*40/46
         aim = round((far-clearance)*6.75*side)
+        vision.bank(frame, side, line, rows[keep])
         edges.append(Edge(side, offset, abs(offset) < SIDE_TOLERANCE, False, True, aim))
     # A broad surface beyond the visible floor provides a destination
     # for a short crossing. Empty sky or an unbounded plane cannot.
@@ -448,7 +450,9 @@ class GroundRoute(Route):
         if scene is None:
             scene = self.model(frame)
         if self.approaching:
-            return heading if abs(heading) <= 22 and self._open_to_target(frame, scene) else None
+            angle = heading if abs(heading) <= 22 and self._open_to_target(frame, scene) else None
+            vision.report(frame, "Approaching NPC" if angle is not None else "Checking approach", heading, angle)
+            return angle
         patrols = combat.patrols(frame)
         self.observing = self.strip = self.bypass = False
         self.pivot = 0
@@ -564,6 +568,7 @@ class GroundRoute(Route):
             self.look_side = self.tangent = 0
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle
+        vision.route(frame, heading, angle, self.pivot, scene.strip)
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],
                            patrols[:4], scene.clearance, scene.landing, scene.strip,

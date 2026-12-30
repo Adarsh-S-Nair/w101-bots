@@ -3,6 +3,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from statistics import median
 
+from src import quest_vision as vision
 from src.utils import combat_reader as combat, quest_reader as read
 
 
@@ -31,6 +32,7 @@ class Route:
             angle = 0
         if self.edge_only and not self.strip:
             angle = None
+        vision.route(frame, heading, angle, self.pivot)
         if not self.trace or now-self.trace[-1][0] >= .24 or angle is None:
             self.trace.append((round(now, 2), round(heading), self.side,
                                [(e.side, e.offset, e.lookahead, int(e.continuous))
@@ -119,10 +121,12 @@ class Route:
                     if clear_exit or corner:
                         self.pivot = max(-24, min(24, aim/21))
                 if not edge or not edge.underfoot or height >= 32 or (depth and not distant):
+                    vision.blocked_by(1720+offset)
                     return None
                 # Distant street patrols can overlap a sidewalk in projection.
                 # Only pass on a verified strip continuing beneath the feet.
                 if abs(aim) > 200 or not edge.paved:
+                    vision.blocked_by(1720+offset)
                     return None
 
         if not edge:

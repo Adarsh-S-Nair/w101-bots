@@ -8,6 +8,7 @@ import re
 import cv2
 import numpy as np
 
+from src import quest_vision as vision
 from src.quest_combat import ATTACKS, Enemy, choose_attack
 from src.enemy_catalog import token
 from src.utils.local_ocr import recognize
@@ -72,6 +73,7 @@ def _ranked(frame, *, wide=False):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
+            vision.rank(frame, x+w//2+start, y, w, h)
             yield int(x+w//2+start), y, label
 
 
