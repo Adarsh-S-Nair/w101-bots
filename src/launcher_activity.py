@@ -26,6 +26,8 @@ class ProgressEvent(Event):
 STEPS = {
     "Quest journal check": ("quest.journal", "Checking the quest journal"),
     "Quest helper enable": ("quest.helper", "Turning on Quest Helper"),
+    "Quest waiting for patrol": ("quest.patrol", "Waiting for a clear path past another patrol"),
+    "Quest passing patrol on sidewalk": ("quest.sidewalk", "Following the sidewalk past another patrol"),
     "Quest following arrow": ("quest.follow", "Following the quest arrow"),
     "Quest starting dialogue": ("quest.talk", "Starting conversation"),
     "Quest reading dialogue": ("quest.dialogue", "Advancing dialogue"),
@@ -156,6 +158,9 @@ FAILURES = {
     "Quest talk unverified": ("quest.talk_unknown", "Couldn’t match the talk prompt to the quest"),
     "Quest dialogue unverified": ("quest.dialogue_unknown", "Check the conversation for a choice or a stalled page"),
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
+    "Quest patrol blocked": ("quest.blocked", "No clear sidewalk past another patrol for 10 seconds"),
+    "QuestingAutomation failed: Mouse moved or game took control of the cursor": (
+        "quest.pointer", "Questing stopped because the pointer moved unexpectedly"),
     "Quest stalled": ("quest.stalled", "No progress toward the quest destination"),
     "Quest time limit": ("quest.timeout", "No quest progress for two minutes"),
     "Quest OCR unavailable": ("quest.ocr", "Check the Tesseract installation"),

@@ -122,6 +122,16 @@ MOVING_TURN_LIMIT = 45
 PURSUIT_WIDTH = 850
 
 
+def _patrol_edge(frame, close):
+    edge = read.sidewalk(frame)
+    if edge is None or abs(edge) >= 160:
+        return edge
+    # Zero is a valid steering correction on a straight sidewalk. Confirm
+    # it independently at the feet before walking past a distant nameplate.
+    if not close and read.sidewalk_underfoot(frame, edge):
+        return edge
+
+
 def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None):
     """Keep forward held through gentle bends. Check the HUD while OCR runs."""
     start = game.clock()
@@ -136,6 +146,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     # can take over steering without a key-up and a second stationary scan.
     hunting = not leaving_prompt and tracker is not None
     blocked = hunting and tracker.blocked
+    close = blocked and tracker.close_patrol
     scan = None
     next_scan = start
     end = min(deadline, approach_limit(start, distance))
@@ -160,6 +171,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 if scan is not None and scan.done():
                     target = scan.result()
                     blocked = tracker.blocked
+                    close = tracker.close_patrol
                     scan = None
                     if target is not None and now-scanned_at < .45:
                         if abs(target-frame.shape[1]//2) <= PURSUIT_WIDTH:
@@ -194,8 +206,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 pending = pool.submit(read.distance, frame)
             if (not leaving_prompt and best is not None and (best > 10 or blocked)
                     and now-last_steer >= .23 and end-now > .15):
-                offset = read.sidewalk(frame)
-                if blocked and (offset is None or abs(offset) < 160):
+                offset = _patrol_edge(frame, close) if blocked else read.sidewalk(frame)
+                if blocked and offset is None:
                     break
                 if offset is not None and (blocked or abs(angle) <= 25):
                     # Aim along the visible pavement. Let a bend take over
@@ -508,6 +520,8 @@ def _follow_objective(game, caption, objective):
     target = None
     steps = 0
     pursuit_left = 12.0
+    waiting_since = None
+    bypassing = False
     missing_since = None
     changed = False
     while game.clock() < deadline:
@@ -545,6 +559,8 @@ def _follow_objective(game, caption, objective):
                 if target is None:
                     logger.info(f"Quest approaching {tracker.enemy.name}")
                 target = visible
+                waiting_since = None
+                bypassing = False
                 steps += 1
                 turns = stalled = near = 0
                 last_distance = missing_since = None
@@ -557,13 +573,25 @@ def _follow_objective(game, caption, objective):
                 target = None
                 game.wait(.16)
                 continue
-            if tracker.blocked:
-                edge = read.sidewalk(frame)
-                if edge is None or abs(edge) < 160:
-                    # Wait for the crossing patrol instead of marching
-                    # toward the arrow through a different encounter.
-                    game.wait(.16)
-                    continue
+        blocked = tracker and not prompt and tracker.blocked
+        distance = None
+        if blocked:
+            edge = _patrol_edge(frame, tracker.close_patrol)
+            if edge is not None:
+                distance = read.distance(frame)
+            if edge is None or distance is None or distance <= 6:
+                bypassing = False
+                if waiting_since is None:
+                    waiting_since = game.clock()
+                    logger.info("Quest waiting for patrol")
+                elif game.clock() - waiting_since >= 10:
+                    raise RuntimeError("Quest patrol blocked")
+                game.wait(.16)
+                continue
+            if not bypassing:
+                logger.info("Quest passing patrol on sidewalk")
+        waiting_since = None
+        bypassing = bool(blocked)
         angle = read.heading(frame)
         if angle is None:
             if missing_since is None:
@@ -573,12 +601,10 @@ def _follow_objective(game, caption, objective):
             game.wait(.2)
             continue
         missing_since = None
-        distance = read.distance(frame)
+        if distance is None:
+            distance = read.distance(frame)
         if game.clock() >= deadline:
             break
-        if tracker and tracker.blocked and (distance is None or distance <= 6):
-            game.wait(.16)
-            continue
         if distance is not None and distance <= 3:
             near += 1
             if near == 2:

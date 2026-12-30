@@ -220,6 +220,50 @@ class StreetNavigation(unittest.TestCase):
         self.assertEqual(game.steering, ["d"])
         self.assertFalse(game.forward)
 
+    def test_centered_sidewalk_continues_past_distant_patrol_without_turning_into_street(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        game.battle = True
+        road = game.frame()
+        road[720:1090, :1400] = (65, 150, 100)
+        road[720:1090, 1400:2040] = (145, 185, 218)
+        road[720:1090, 2040:2130] = (45, 149, 200)
+        self.assertLess(abs(quest._patrol_edge(road, False)), 160)
+        self.assertIsNone(quest._patrol_edge(road, True))
+        game.frame = lambda: road if game.clock() < .8 else np.zeros_like(road)
+
+        def locate(tracker, frame, previous=None):
+            tracker.blocked = True
+
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(combat_reader.StreetTracker, "locate", locate), \
+                patch.object(quest.read, "heading", return_value=19), \
+                patch.object(quest.read, "distance", return_value=119):
+            result = quest._follow_objective(game, quest.read.caption(road), PIRATES)
+        self.assertEqual(result, "loading")
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        road[960:1090] = 0
+        self.assertIsNone(quest._patrol_edge(road, False))
+
+    def test_patrol_with_no_verified_path_stays_put_and_reports_reason(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        game.battle = True
+
+        def locate(tracker, frame, previous=None):
+            tracker.blocked = True
+
+        with patch.object(combat_reader.StreetTracker, "locate", locate), \
+                patch.object(quest.read, "sidewalk", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Quest patrol blocked"):
+                quest._follow_objective(game, quest.read.caption(game.frame()), PIRATES)
+        self.assertLess(game.clock(), 11)
+        self.assertEqual(game.keys, [])
+        self.assertEqual(parse_event("Quest patrol blocked").code, "quest.blocked")
+        msg = "Custom module QuestingAutomation failed: Mouse moved or game took control of the cursor."
+        self.assertEqual(parse_event(msg).code, "quest.pointer")
+
     def test_steer_toward_visible_edge_while_walking_past_unrelated_patrol(self):
         from tests.offline.test_questing import FakeGame
         game = FakeGame()

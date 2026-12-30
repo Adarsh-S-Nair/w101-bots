@@ -208,6 +208,12 @@ def sidewalk(frame):
     return _pavement(frame[520:720, 80:3360], near=False)
 
 
+def sidewalk_underfoot(frame, offset):
+    """Verify a centered strip continues beneath us, not just across the road."""
+    feet = _pavement(frame[960:1090, 80:3360], near=True)
+    return feet is not None and abs(feet) <= 200 and abs(feet - offset) <= 160
+
+
 def _pavement(patch, *, near):
     strip = cv2.resize(patch, (410, 25), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)

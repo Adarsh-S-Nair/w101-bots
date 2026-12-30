@@ -64,6 +64,7 @@ class StreetTracker:
         self.template = None
         self.matches = 0
         self.blocked = False
+        self.close_patrol = False
 
     def locate(self, frame, previous=None):
         center = frame.shape[1]//2
@@ -75,6 +76,7 @@ class StreetTracker:
             return not in_lane, abs(x-aim) - (4 if previous is not None else 14)*mask.shape[0]
 
         self.blocked = False
+        self.close_patrol = False
         for x, mask in sorted(_nameplates(frame), key=priority):
             h, w = mask.shape
             # Compare approximate glyph width before spending time on OCR.
@@ -96,6 +98,8 @@ class StreetTracker:
                 # A different or unreadable patrol is in our lane. Avoid
                 # steering through it just to reach a target beyond it.
                 self.blocked = True
+                # Large labels can be a patrol crossing the pavement itself.
+                self.close_patrol = h >= 32
                 return None
 
 
