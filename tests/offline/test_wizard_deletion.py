@@ -51,6 +51,35 @@ class Protection(unittest.TestCase):
         self.path.write_text('{"name":"Adam IceBlade","school":"Ice","level":3}')
         self.assertIsNone(deletion.disposable(self.profiles))
 
+    def test_archive_preserves_history_and_reuse_is_clean(self):
+        self.path.write_text('{"name":"Adam IceBlade","school":"Ice","level":2}')
+        folder = self.profiles.folder(ICE.key)
+        folder.mkdir(parents=True)
+        (folder / "character.json").write_text("old stats")
+        dest = self.profiles.archive_deleted(ICE)
+        saved = Profiles()
+        self.assertEqual(saved.active, MAIN.key)
+        self.assertEqual(saved.entries, {MAIN.key: MAIN})
+        self.assertFalse(self.path.exists())
+        self.assertEqual((dest / ICE.key / "character.json").read_text(), "old stats")
+        saved.remember(ICE, select=True)
+        self.assertFalse(saved.folder(ICE.key).exists())
+        self.assertIsNone(deletion.disposable(saved))
+
+    def test_archive_protects_owner_and_changed_target_and_rolls_back(self):
+        self.path.write_text('{"name":"Adam IceBlade","school":"Ice","level":2}')
+        for target in (MAIN, Wizard(ICE.name, ICE.school, 1)):
+            with self.assertRaises(ValueError):
+                self.profiles.archive_deleted(target)
+        folder = self.profiles.folder(ICE.key)
+        folder.mkdir(parents=True)
+        with patch.object(self.profiles, "_save", side_effect=OSError):
+            with self.assertRaises(OSError):
+                self.profiles.archive_deleted(ICE)
+        self.assertTrue(folder.exists())
+        self.assertTrue(self.path.exists())
+        self.assertEqual(Profiles().entries[ICE.key], ICE)
+
     def test_confirmation_bound_to_wizard_word_and_dialog(self):
         review = DeletionReview(ICE)
         valid = dict(token=review.token, id=ICE.key, phrase="abracadabra")
@@ -185,7 +214,7 @@ class Workflow(unittest.TestCase):
         self.game = Mock()
         self.verify = Mock()
         for name, mock in (("_reach_selection", Mock()), ("detect_game", Mock(return_value=self.session)),
-                           ("_settled_button", Mock()), ("_selection_visible", Mock(return_value=True)),
+                           ("_settled_button", Mock()), ("_returned_wizard", Mock(return_value=Wizard("Other Wizard", "Fire", 10))),
                            ("DeletionGame", Mock(return_value=self.game)), ("_verify", self.verify)):
             context = patch.object(deletion, name, mock)
             context.start()
@@ -217,6 +246,13 @@ class Workflow(unittest.TestCase):
                 self.review()
             self.assertEqual(self.game.click.call_count, clicks)
 
+    def test_unchanged_or_unstable_roster_is_uncertain(self):
+        deletion._returned_wizard.side_effect = [ICE, ICE, None, Wizard("Other", "Fire", 100)] * 4
+        with patch.object(deletion, "_same_prompt", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "uncertain"):
+                self.review()
+        self.assertEqual(self.game.click.call_count, 3)
+
     def test_no_retry_if_submission_uncertain(self):
         self.game.click.side_effect = [None, None, RuntimeError()]
         with self.assertRaisesRegex(RuntimeError, "uncertain"):
@@ -224,7 +260,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.game.click.call_count, 3)
 
     def test_no_retry_if_prompt_remains_after_click(self):
-        deletion._selection_visible.return_value = False
+        deletion._returned_wizard.return_value = None
         with patch.object(deletion, "_same_prompt", return_value=True):
             with self.assertRaisesRegex(RuntimeError, "stayed open"):
                 self.review()

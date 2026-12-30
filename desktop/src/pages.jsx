@@ -75,13 +75,11 @@ function HomeActions({ home, data }) {
   const wizard = home.profiles?.wizards.find(
     (item) => item.id === home.profiles.active && item.id === data.deletableWizard,
   )
-  const canCreate = !home.canExit && ['closed', 'launcher', 'client'].includes(home.Questing?.session)
-  if (!wizard && !home.canExit && !canCreate) return null
+  if (!wizard && !home.canExit) return null
   const hint =
     'Equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
-      {canCreate && <NewWizard />}
       {wizard && (
         <button
           className="primary deleteWizard"
@@ -105,6 +103,8 @@ function HomeActions({ home, data }) {
 }
 
 function Home({ home, data }) {
+  const createDialog = useRef(null)
+  const canCreate = !home.canExit && ['closed', 'launcher', 'client'].includes(home.Questing?.session)
   const [energy, showEnergy] = useState(false)
   const [activity, showActivity] = useState(false)
   if (activity) return <Timeline home={home} back={() => showActivity(false)} />
@@ -117,6 +117,7 @@ function Home({ home, data }) {
       </div>
       <HomeBanner
         profiles={home.profiles}
+        create={canCreate ? () => createDialog.current.showModal() : undefined}
         locked={!!data.wizardBlock}
         choose={(id) => send('wizard', id)}
         energy={home.energy}
@@ -129,6 +130,7 @@ function Home({ home, data }) {
         startGame={['closed', 'launcher'].includes(home.Questing?.session) && (() => send('startGame'))}
         run={() => send('playAll', home.playAll?.petStep?.id)}
       />
+      {canCreate && <NewWizard dialog={createDialog} />}
       <div className="overview">
         {['Gardening', 'Pets', 'Trivia', 'Questing']
           .filter((name) => home[name])

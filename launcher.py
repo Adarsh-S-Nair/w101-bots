@@ -584,12 +584,26 @@ class Launcher(QWidget):
         worker.deleteLater()
         self.lock(False)
         self.wizards.reset("unknown")
+        level = "warning"
+        if worker.returned_to_roster:
+            profiles = self.wizards.profiles
+            try:
+                profiles.archive_deleted(worker.request.target)
+            except (ValueError, OSError):
+                worker.message = "Check the roster. Local profile could not be archived. Do not retry deletion."
+            else:
+                self.switch_wizard(profiles.bind())
+                self.refresh_overview(reuse=True)
+                if self.desktop:
+                    self.desktop.bridge.publish()
+                level = "success"
+                worker.message = "Returned to the roster. Archived the local profile and its history."
         self.observer.wake()
         if self.closing:
             self.close()
             return
         self.reveal()
-        self.game_monitor.show_result("Character review", worker.message, "warning", timeout=12000)
+        self.game_monitor.show_result("Character review", worker.message, level, timeout=12000)
 
     def save_exit(self):
         session = self.observer.world_session
@@ -1383,7 +1397,7 @@ class Launcher(QWidget):
                 if event:
                     self.log.add(event)
                     if (event.code == "game.character" and self.wizards
-                            and len(self.wizards.profiles.entries) > 1):
+                            and self.wizards.profiles.requires_identity):
                         # The worker verified this selection before clicking Play.
                         # The passive poll may have missed the brief banner.
                         self.wizards.entering(detect_game())

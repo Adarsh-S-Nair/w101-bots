@@ -251,6 +251,11 @@ class DeletionGame(FocusedGame):
                 pyautogui.hotkey("shift", letter, _pause=False)
 
 
+def _returned_wizard(frame):
+    if _selection_visible(frame) and _text(_bright(frame[1359:1405, 1600:1840])) == "PLAY":
+        return _parse(_header(frame, False), False)
+
+
 def review_deletion(request, session, canceled, eligible, *, selection_only=False,
                     report=lambda message: None):
     """Use one preconfirmed request on one focused client. Never retry submission."""
@@ -301,11 +306,14 @@ def review_deletion(request, session, canceled, eligible, *, selection_only=Fals
     report("Submitting once and checking for character selection")
     try:
         game.click()
-        for _ in range(10):
+        previous = None
+        for _ in range(16):
             game.wait(.2)
             after = game.frame()
-            if _selection_visible(after):
-                return "Returned to character selection. Check the roster. Local data was kept."
+            selected = _returned_wizard(after)
+            if selected and selected.key != target.key and selected == previous:
+                return "Returned to character selection with a different wizard."
+            previous = selected
     except Exception as error:
         raise RuntimeError("Submission uncertain. Check the game. No automatic retry.") from error
     if _same_prompt(blank, after):

@@ -26,8 +26,8 @@ profiles. Finish a running job or save pending edits before switching.
 
 ### Preview a new wizard
 
-On desktop **Home**, choose **New wizard** with a free slot on the existing
-account. Start at character selection or with the game closed. This flow is
+On desktop **Home**, open the wizard name dropdown and choose **New wizard**.
+Use a free slot on the existing account. Start at character selection or with the game closed. This flow is
 calibrated for English at 3440 x 1440. Choose the school, Style A or B, and
 optionally a numbered appearance preset. The default keeps the game's preset.
 
@@ -78,8 +78,12 @@ F8, focus loss during input or a mismatched screen stops the attempt.
 The last stage and result are kept in `wizard-deletion-last.json` in the
 launcher data folder. Failed checks also use the local failure capture below.
 Cancel any remaining prompt in the game. Check the result there before
-continuing. The launcher keeps the local profile and its history, including
-when a new wizard reuses the same name and school. No scheduled job, retry,
+continuing. When two consecutive reads show the roster with a different
+wizard selected, the launcher removes the deleted profile from both selectors
+and returns to the original profile. This is a screen check, not a server
+receipt. An uncertain result leaves the saved roster intact. History and the
+opt-in file move to `archived-wizards` so reusing a name starts fresh.
+No scheduled job, retry,
 phone control or Questing run can approve deletion.
 
 With one windowed or borderless Wizard101 client focused and the launcher idle,

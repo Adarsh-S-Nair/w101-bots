@@ -25,7 +25,7 @@ class WizardMonitor(QObject):
         if self.detected and self.detected != self.profiles.active:
             other = self.profiles.entries[self.detected]
             return f"Choose {other.name} ({other.school}) on Home to run tasks with this wizard."
-        if (len(self.profiles.entries) > 1 and not self.detected
+        if (self.profiles.requires_identity and not self.detected
                 and (self.status == "unconfirmed" or self.window.observer.kind == "client")):
             return "Open the Character book (C) to verify the wizard before running tasks."
         return ""

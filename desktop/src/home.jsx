@@ -31,6 +31,7 @@ export function StartGame({ onClick, disabled }) {
 export function HomeBanner({
   energy,
   profiles,
+  create,
   mobile,
   choose,
   open,
@@ -72,6 +73,7 @@ export function HomeBanner({
             profiles={profiles}
             mobile={mobile}
             choose={choose}
+            create={create}
             energy={energy}
             open={open}
           />

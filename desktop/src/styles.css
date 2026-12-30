@@ -461,10 +461,10 @@ small {
   flex: none;
   gap: 12px;
 }
-.home:has(.deleteWizard, .newWizard) .overview {
+.home:has(.deleteWizard) .overview {
   grid-template-rows: repeat(4, minmax(54px, 1fr));
 }
-.homeFooter:has(.deleteWizard + button, .newWizard ~ .deleteWizard) .activityLink time {
+.homeFooter:has(.deleteWizard + button) .activityLink time {
   display: none;
 }
 .exitBar .deleteWizard {
@@ -546,20 +546,129 @@ small {
   letter-spacing: 1px;
   text-transform: uppercase;
 }
-.exitBar .newWizard {
+/* Use the same gilded controls and paper as the Home screen. */
+.wizardPicker .wizardArrow,
+.wizardPicker .wizardTick {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  color: #ffe58e;
+  background:
+    linear-gradient(#cc3c40, #770f25) padding-box,
+    var(--button-rim) border-box;
+  box-shadow: 0 1px 3px #13090080;
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+.wizardPicker .wizardArrow svg {
+  color: inherit;
+}
+.wizardName[aria-expanded='true'] .wizardArrow {
+  transform: rotate(180deg);
+}
+.wizardPicker .wizardTick {
+  background:
+    linear-gradient(#55a133, #14603a) padding-box,
+    var(--button-rim) border-box;
+  padding: 2px;
+}
+.wizardPicker .menu.wizardList,
+.createDialog {
+  border: 2px solid transparent;
+  border-radius: 17px;
+  background: var(--button-rim) border-box;
+  box-shadow:
+    0 0 0 1px #45250d,
+    0 10px 28px #11070088;
+  isolation: isolate;
+}
+.wizardPicker .menu.wizardList::before,
+.createDialog::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 15px;
+  background: var(--paper), var(--base);
+  box-shadow: inset 0 0 0 2px #85481180;
+  pointer-events: none;
+}
+.wizardPicker .menu.wizardList {
+  width: 274px;
+  padding: 8px;
+  max-height: 290px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.wizardPicker .wizardList .savedWizards {
+  overflow-y: auto;
+  min-height: 0;
+}
+.wizardPicker .wizardList button {
+  border-radius: 11px;
   font:
-    400 14px 'Skranji',
+    400 15px Skranji,
     Georgia,
     serif;
-  white-space: nowrap;
+  padding-block: 8px;
 }
-.newWizard svg,
-.createDialog header svg,
-.createDialog small {
+.wizardPicker .wizardList button[aria-current] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
+.wizardPicker .wizardList small {
+  font:
+    700 12px Nunito,
+    sans-serif;
+  margin-top: 2px;
+  color: var(--text);
+}
+.wizardPicker .wizardList .newWizard {
+  margin-top: 6px;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(#b73248, #700d26) padding-box,
+    var(--button-rim) border-box;
+  color: #fff1b4;
+  flex: none;
+  padding: 4px 10px;
+  min-height: 44px;
+  justify-content: center;
+  text-shadow: 0 2px #621426;
+}
+.wizardPicker .wizardList .newWizard:enabled:is(:hover, :focus-visible) {
+  background:
+    linear-gradient(#d34955, #910d2e) padding-box,
+    var(--button-rim) border-box;
+  color: #fff;
+}
+.newWizard img {
+  width: 36px;
+}
 .createDialog {
-  width: min(440px, 92vw);
+  width: min(466px, 92vw);
+  position: absolute;
+  padding: 22px 24px;
+}
+.createDialog header img {
+  width: 58px;
+}
+.createDialog header {
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  gap: 12px;
+}
+.createDialog header span {
+  color: var(--text);
+  font-size: 13px;
+}
+.createDialog h2 {
+  color: var(--accent);
+  font-size: 24px;
 }
 .creationFields {
   display: grid;
@@ -576,7 +685,7 @@ small {
   width: 100%;
   background: var(--base);
   color: var(--ink);
-  border: 1px solid var(--track);
+  border: 1px solid color-mix(in srgb, var(--accent) 58%, transparent);
   border-radius: 10px;
   padding: 8px;
   font: inherit;
@@ -586,6 +695,10 @@ small {
 }
 .createDialog small {
   display: block;
+  color: var(--accent);
+  text-align: center;
+  font-weight: 800;
+  padding-top: 5px;
   margin-top: 7px;
   font-size: 13px;
   overflow-wrap: anywhere;

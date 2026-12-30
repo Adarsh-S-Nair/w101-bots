@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+from tempfile import mkdtemp
 
 
 PROFILE_ENV = "W101_WIZARD_KEY"
@@ -63,11 +64,16 @@ class Profiles:
         except FileNotFoundError:
             pass
 
+    @property
+    def requires_identity(self):
+        # Retiring the last secondary profile must not disable identity checks.
+        return len(self.entries) > 1 or (self.path.parent / "archived-wizards").is_dir()
+
     def bind(self):
         # Existing files stay in place for the original wizard. Never copy
         # an inventory, garden schedule or energy estimate into a new wizard.
         os.environ[PROFILE_ENV] = "" if self.active == self.owner else self.active
-        if len(self.entries) > 1:
+        if self.requires_identity:
             os.environ[EXPECTED_ENV] = self.active
         else:
             os.environ.pop(EXPECTED_ENV, None)
@@ -93,6 +99,9 @@ class Profiles:
             return
         entries = {**self.entries, wizard.key: wizard}
         owner = self.owner or wizard.key
+        self._save(entries, owner, active, crowns)
+
+    def _save(self, entries, owner, active, crowns):
         payload = dict(owner=owner, active=active, crowns=crowns,
                        wizards=[asdict(item) for item in entries.values()])
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -100,6 +109,47 @@ class Profiles:
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         tmp.replace(self.path)
         self.entries, self.owner, self.active, self.crowns = entries, owner, active, crowns
+
+    def archive_deleted(self, target):
+        """Retire an exact disposable profile, preserving its history and opt-in."""
+        key = target.key
+        saved = self.entries.get(key)
+        root = self.path.parent
+        opt_in = root / "disposable-wizard.json"
+        if (target.level > 2 or key == self.owner or self.owner not in self.entries
+                or not saved or saved.level != target.level or saved.name.upper() != target.name.upper()
+                or json.loads(opt_in.read_text(encoding="utf-8")) != dict(
+                    name=target.name, school=target.school, level=target.level)):
+            raise ValueError("Deletion target changed")
+        latest = Profiles()
+        if (latest.entries != self.entries or latest.active != self.active
+                or latest.owner != self.owner or latest.crowns != self.crowns):
+            raise ValueError("Wizard roster changed")
+        source = self.folder(key)
+        archives = root / "archived-wizards"
+        archives.mkdir(exist_ok=True)
+        if (source.resolve() != root.resolve() / "wizards" / key
+                or archives.resolve() != root.resolve() / "archived-wizards"):
+            raise ValueError("Unexpected wizard directory")
+        dest = Path(mkdtemp(prefix=key+"-", dir=archives))
+        (dest / "profile.json").write_text(json.dumps(asdict(saved)), encoding="utf-8")
+        moved = []
+        try:
+            for path in (opt_in, source):
+                if path == source and not path.exists():
+                    continue
+                backup = dest / path.name
+                path.rename(backup)
+                moved.append((path, backup))
+            remaining = dict(self.entries)
+            del remaining[key]
+            active = self.owner if self.active == key else self.active
+            self._save(remaining, self.owner, active, self.crowns)
+        except Exception:
+            for path, backup in reversed(moved):
+                backup.rename(path)
+            raise
+        return dest
 
     def snapshot(self):
         return dict(active=self.active, wizards=[dict(id=w.key, **asdict(w)) for w in self.entries.values()])

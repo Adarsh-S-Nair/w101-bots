@@ -43,6 +43,7 @@ class DeletionWorker(QThread):
         super().__init__()
         self.request, self.session = request, session
         self.selection_only = selection_only
+        self.returned_to_roster = False
         self.message = "Stopped. Check Wizard101 and cancel any open prompt."
 
     def run(self):
@@ -58,6 +59,7 @@ class DeletionWorker(QThread):
             self.message = review_deletion(self.request, self.session, self.isInterruptionRequested,
                                            lambda: disposable(Profiles()) == self.request.target,
                                            selection_only=self.selection_only, report=report)
+            self.returned_to_roster = True
         except InputStop as error:
             self.message = str(error)
         except OcrUnavailable:

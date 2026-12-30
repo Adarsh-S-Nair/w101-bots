@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { ChevronDown, ChevronRight, Check, WandSparkles } from 'lucide-react'
 import { Countdown } from './ui'
 import { EnergyOrb } from './energy'
+import newWizard from './new-wizard.webp'
 import './wizard.css'
 
 export function Portrait({ wizard }) {
@@ -13,13 +14,13 @@ export function Portrait({ wizard }) {
   )
 }
 
-export function Wizard({ profiles, choose, energy, open, mobile }) {
+export function Wizard({ profiles, choose, create, energy, open, mobile }) {
   const [expanded, expand] = useState(false)
   const { active, wizards, detected, status, canSwitch } = profiles
   const other = detected && detected !== active
   const liveLabel = status === 'selection' ? 'Character select' : 'In game'
   const wizard = wizards.find((item) => item.id === active)
-  const picker = choose && canSwitch && wizards.length > 1
+  const picker = choose && canSwitch && (wizards.length > 1 || create)
   const state = other
     ? 'Viewing saved profile'
     : {
@@ -71,28 +72,45 @@ export function Wizard({ profiles, choose, energy, open, mobile }) {
               onClick={() => expand(!expanded)}
             >
               <span>{name}</span>
-              <ChevronDown size={16} />
+              <span className="wizardArrow" aria-hidden="true">
+                <ChevronDown size={15} strokeWidth={3} />
+              </span>
             </button>
             {expanded && (
               <div className="menu wizardList">
-                {wizards.map((item) => (
+                <div className="savedWizards">
+                  {wizards.map((item) => (
+                    <button
+                      key={item.id}
+                      aria-current={item.id === active ? 'true' : undefined}
+                      onClick={() => {
+                        expand(false)
+                        choose(item.id)
+                      }}
+                    >
+                      <Portrait wizard={item} />
+                      <span>
+                        {item.name}
+                        <small>
+                          {item.id === detected && liveLabel + ' / '}Level {item.level} · {item.school}
+                        </small>
+                      </span>
+                      {item.id === active && <Check className="wizardTick" size={20} strokeWidth={3} />}
+                    </button>
+                  ))}
+                </div>
+                {create && (
                   <button
-                    key={item.id}
+                    className="newWizard"
+                    aria-haspopup="dialog"
                     onClick={() => {
                       expand(false)
-                      choose(item.id)
+                      create()
                     }}
                   >
-                    <Portrait wizard={item} />
-                    <span>
-                      {item.name}
-                      <small>
-                        {item.id === detected && liveLabel + ' / '}Level {item.level} · {item.school}
-                      </small>
-                    </span>
-                    {item.id === active && <Check size={16} />}
+                    <img src={newWizard} alt="" draggable={false} /> New wizard
                   </button>
-                ))}
+                )}
               </div>
             )}
           </div>
