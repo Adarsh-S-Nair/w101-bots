@@ -470,12 +470,27 @@ def distance(frame):
 
 def _digits(ink):
     _, labels, stats, _ = cv2.connectedComponentsWithStats(ink)
-    digits = [i for i, (x, y, w, h, _) in enumerate(stats[1:], 1)
-              if 0 < x and x+w < ink.shape[1] and 16 <= h <= 24 and 4 <= w <= 22 and abs(y+h/2-16) <= 3]
-    if not 1 <= len(digits) <= 5:
+    digits = []
+    count = 0
+    for i, (x, y, w, h, _) in enumerate(stats[1:], 1):
+        if not (0 < x and x+w < ink.shape[1] and 16 <= h <= 24 and abs(y+h/2-16) <= 3):
+            continue
+        if 4 <= w <= 22:
+            count += 1
+        elif 27 <= w <= 36:
+            # Some pairs (e.g. 48) touch at a serif. Require a thin join
+            # near the middle AND two OCR digits for the full component.
+            middle = labels[y:y+h, x+w//2-3:x+w//2+4]
+            if np.count_nonzero(middle == i, axis=0).min() > 3:
+                return None
+            count += 2
+        else:
+            continue
+        digits.append(i)
+    if not 1 <= count <= 5:
         return None
     mask = np.isin(labels, digits).astype(np.uint8)*255
     x, y, w, h = cv2.boundingRect(mask)
     if abs(x + w/2 - 55) > 5:
         return None
-    return mask[y:y+h, x:x+w], len(digits)
+    return mask[y:y+h, x:x+w], count

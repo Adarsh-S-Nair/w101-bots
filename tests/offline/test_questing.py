@@ -101,6 +101,16 @@ class QuestVisionTests(unittest.TestCase):
         with patch.object(read, "recognize", return_value="1"):
             self.assertIsNone(read.distance(hud(screen(), 0, 11)))
 
+    def test_touching_digits_require_two_ocr_digits(self):
+        frame = screen()
+        frame[1206:1239, 1665:1775] = GOLD
+        ink = frame[1206:1239, 1665:1775]
+        ink[6:26, 39:54] = ink[6:26, 56:71] = ink[16:18, 54:56] = 0
+        with patch.object(read, "recognize", return_value="48"):
+            self.assertEqual(read.distance(frame), 48)
+        with patch.object(read, "recognize", return_value="4"):
+            self.assertIsNone(read.distance(frame))
+
     def test_carpet_does_not_change_objective(self):
         frame = screen()
         cv2.putText(frame, "Talk To Zeke", (1610, 1337), 0, .85, GOLD, 2)

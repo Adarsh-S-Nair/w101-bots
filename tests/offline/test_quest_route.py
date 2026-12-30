@@ -41,7 +41,10 @@ class TravelTests(unittest.TestCase):
             patrols = [(-430*sign, 27), (-196*sign, 26)]
             self.assertIsNone(route.choose([edge], patrols, 0, 1))
             self.assertEqual(route.pivot, 24*sign)
-            for x, h in [(10, 26), (190, 27), (-200, 32)]:
+            self.assertIsNone(route.choose([Edge(sign, 536*sign, paved=True)],
+                              [(-162*sign, 26), (131*sign, 26)], .05, 11))
+            self.assertGreater(sign*route.pivot, 0)
+            for x, h in [(550, 26), (840, 27), (-200, 32)]:
                 self.assertIsNone(route.choose([edge], patrols+[(x*sign, h)], .1, 1))
                 self.assertEqual(route.pivot, 0)
             self.assertIsNotNone(route.choose([edge], [(-840*sign, 26)], .4, -24*sign))

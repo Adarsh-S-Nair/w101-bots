@@ -42,11 +42,12 @@ class Route:
             margin = min(500, 12*height)
             if min(0, aim)-margin <= offset <= max(0, aim)+margin:
                 # The avatar is still in the street. A distant patrol
-                # projects into the forward cone but is on the opposite
-                # side of a visible exit. Turn in place, then remeasure.
+                # projects into the forward cone. Check clearance at
+                # the intended bearing before a stationary turn. Check
+                # again from the new viewpoint before any forward step.
                 if (edge and edge.paved and not edge.underfoot and abs(aim) >= 400
                         and abs(heading) <= 20 and aim*edge.side > 0
-                        and all(h < 32 and x*edge.side < -3*h for x, h in patrols)):
+                        and all(h < 32 and (aim-x)*edge.side > 12*h for x, h in patrols)):
                     self.pivot = max(-24, min(24, aim/29))
                 if not edge or not edge.underfoot or height >= 32:
                     return None
