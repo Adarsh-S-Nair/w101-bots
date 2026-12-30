@@ -7,8 +7,9 @@ import time
 
 from src import quest_pve as pve
 from src.encounters import encounter
+from src.enemy_catalog import token
 from src.enemy_model import EnemyModel
-from src.utils import pve_reader as reader, quest_reader
+from src.utils import combat_reader, pve_reader as reader, quest_reader
 from src.utils.logger import logger
 from src.wizard_profiles import EXPECTED_ENV, data_folder
 
@@ -28,6 +29,7 @@ class Battle:
     verified_at: float = 0
     exit_health: int = None
     require_counter: bool = False
+    intended: pve.Enemy = None
 
     def matches(self, enemy):
         return self.reusable() and self.enemy == replace(enemy, pips=self.enemy.pips)
@@ -195,6 +197,26 @@ def _report(path, key, setup, stats, enemy, model, disabled):
                 f"second={details['second']:.4f} enemy={enemy.name}")
 
 
+def intercept(battle, frame):
+    """An unexpected solo pull can only replace an unstarted encounter."""
+    if (not battle.reusable() or not battle.model or battle.model.rounds or battle.intended
+            or not battle.enemy.zone or not combat_reader.choosing(frame)):
+        return None
+    name = combat_reader.opponent_name(frame)
+    if not name or name == token(battle.enemy.name):
+        return None
+    enemy = encounter(f"defeat{name}in{battle.enemy.zone}")
+    if (not enemy or token(enemy.name) != name or enemy.zone != battle.enemy.zone
+            or enemy.unresolved or not combat_reader.opponent(frame, enemy)):
+        return None
+    health = combat_reader.world_health(frame)
+    if not health or health > battle.stats.health:
+        return None
+    logger.info("Quest unexpected battle")
+    redirected = replace(battle, intended=battle.enemy, enemy=enemy, exit_health=health)
+    return _repeat(data_folder() / "quest_toggles.json", redirected, enemy)
+
+
 def _repeat(path, battle, enemy):
     # Reuse only the setup. New HP, spent mana and the last observed outcome
     # all affect whether the next pull is safe.
@@ -233,6 +255,8 @@ def prepare(game, objective, *, at_npc=False):
         logger.info("Quest continuing prepared hunt")
         return replace(previous, require_counter=True)
     if recent and fighting and recent is previous:
+        if recent.intended:
+            recent = replace(recent, enemy=recent.intended, intended=None)
         repeated = _repeat(path, recent, fighting)
         if repeated:
             return repeated

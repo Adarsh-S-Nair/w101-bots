@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 
-from src.automation.quest_preparation import prepare
+from src.automation.quest_preparation import intercept, prepare
 from src.automation.quest_realms import choose_realm
 from src.encounters import encounter
 from src.core.action_result import ActionResult
@@ -324,6 +324,12 @@ def _read_attack(game, frame, battle, pool):
         turn = combat.read_turn(frame, images, previous=previous, pool=pool,
                                 expected=battle.enemy if battle else None)
         if not turn:
+            # Check for a different patrol only on a failed opening read.
+            # Re-read the replacement twice before allowing any clicks.
+            if battle and not previous and attempt < 2:
+                alternate = intercept(battle, frame)
+                if alternate:
+                    game.battle = battle = alternate
             previous = None
             failure = "Quest combat unverified"
             continue
@@ -366,6 +372,7 @@ def _combat_turn(game, frame):
     logger.info("Quest checking hand")
     battle = getattr(game, "battle", None)
     turn, move, x, reference = _confirmed_attack(game, frame, battle)
+    battle = getattr(game, "battle", None)
     attack = (battle.spells if battle else ATTACKS)[turn.names[move.card]]
     if turn.enemy.threat is not None and turn.health <= turn.enemy.threat:
         logger.info("Quest combat danger")

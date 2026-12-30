@@ -489,6 +489,32 @@ class Preparation(unittest.TestCase):
         self.assertEqual(self.game.deck, original)
         self.assertFalse((self.path / "quest_toggles.json").exists())
 
+    def test_unplanned_pull_requires_a_known_solo_opponent_then_resumes_hunt(self):
+        self.objective = PIRATES
+        hunt = prep.prepare(self.game, PIRATES)
+        with patch.object(combat_reader, "choosing", return_value=True), \
+                patch.object(combat_reader, "opponent_name", return_value="lostsoul") as name, \
+                patch.object(combat_reader, "world_health", return_value=450), \
+                patch.object(combat_reader, "opponent", return_value=None) as solo:
+            self.assertIsNone(prep.intercept(hunt, None))
+            solo.return_value = LOST_SOUL
+            name.return_value = "lostsou"
+            self.assertIsNone(prep.intercept(hunt, None))
+            name.return_value = "lostsoul"
+            incidental = prep.intercept(hunt, None)
+            self.assertEqual(incidental.enemy.name, "Lost Soul")
+            self.assertTrue(incidental.require_counter)
+            self.assertIsNone(prep.intercept(incidental, None))
+            hunt.model.rounds = 1
+            self.assertIsNone(prep.intercept(hunt, None))
+        self.game.battle = self.game.recent_battle = incidental
+        incidental.exit_health = 390
+        with patch.object(self.game, "tap", side_effect=AssertionError("opened book after pull")):
+            resumed = prep.prepare(self.game, PIRATES)
+        self.assertEqual(resumed.enemy.name, "Skeletal Pirate")
+        self.assertIsNone(resumed.intended)
+        self.assertEqual(resumed.model.stats.health, 390)
+
     def test_waypoint_before_first_cast_does_not_reopen_book(self):
         self.game.battle = prep.prepare(self.game, QUEST)
         with patch.object(self.game, "tap", side_effect=AssertionError("opened book on waypoint")):

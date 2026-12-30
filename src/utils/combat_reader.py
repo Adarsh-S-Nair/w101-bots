@@ -200,13 +200,17 @@ def world_health(frame):
         return int(value)
 
 
+def opponent_name(frame):
+    return token(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
+
+
 def opponent(frame, expected):
     if not expected or not _matches(frame, "first_enemy", 145, 52):
         return None
     second = _icon("second_enemy")
     if second is None or cv2.matchTemplate(frame[:780, :1200], second, cv2.TM_CCOEFF_NORMED).max() > .83:
         return None
-    name = token(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
+    name = opponent_name(frame)
     hp = _hp(frame[69:103, 215:427])
     if name == token(expected.name) and hp and hp[1] == expected.health:
         return replace(expected, health=hp[0], pips=_pips(frame, 222, 14))
