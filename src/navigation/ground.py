@@ -310,6 +310,7 @@ class GroundRoute(Route):
         self.observing = False
         self.scanned = False
         self.look_side = 0
+        self.tangent = 0
         self.open_views = 0
         self.checked_goal = False
         self.peripheral = 0
@@ -366,6 +367,14 @@ class GroundRoute(Route):
                   and abs(self.peripheral) < 50 and abs(heading) < 65)
         if self.shelf or self.open_views < 2 or abs(heading) > self.heading_limit or self.checked_goal:
             return 0
+        # Wide looks often stop short. Close the remaining angle from
+        # the observed marker instead of replaying a timed quarter turn.
+        if self.tangent and self.scanned:
+            target, self.tangent = self.tangent, 0
+            delta = heading-target
+            if 12 < abs(delta) < 60 and target*delta < 0:
+                self.open_views = 0
+                return delta*1.30
         if self.scanned and not second:
             if abs(heading) < 30 or self.open_views < 3:
                 return 0
@@ -385,6 +394,8 @@ class GroundRoute(Route):
             side = 1 if self.peripheral > 0 else -1
             if self.side in (0, side):
                 limit = max(0, 94-abs(heading))*1.2 if side*heading < -40 else 95
+                if abs(self.peripheral) == 95 and abs(heading) <= 30:
+                    self.tangent = -side*95
                 return side*min(abs(self.peripheral), limit)
         # A full quarter turn from a bend can point straight out into
         # traffic. Inspect the objective first, preserving the bank we
@@ -505,7 +516,7 @@ class GroundRoute(Route):
             self.peripheral = 0
         if angle is not None and self.strip:
             self.scanned = self.checked_goal = False
-            self.look_side = 0
+            self.look_side = self.tangent = 0
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,

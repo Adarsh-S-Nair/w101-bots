@@ -312,6 +312,21 @@ class SurfaceTests(unittest.TestCase):
                 self.assertFalse(route.inspect_side(-55*sign))
                 self.assertIsNone(route.crossing.started)
 
+    def test_check_tangent_from_visible_floor_at_feet_and_measured_rotation(self):
+        frame = np.random.default_rng(4).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
+        frame[1020:1200, 2400:] = 190
+        for sign in (-1, 1):
+            route = GroundRoute(lambda _: Scene(clearance=True))
+            with patch.object(combat, "patrols", return_value=[(80, 47, 1050)]):
+                for t in (0, .5):
+                    self.assertIsNone(route.steer(frame[:, ::sign], t, -4*sign))
+                self.assertEqual(route.inspect_side(-4*sign), 95*sign)
+                for t in (1, 1.5):
+                    self.assertIsNone(route.steer(None, t, -70*sign))
+                self.assertAlmostEqual(route.inspect_side(-70*sign), 32.5*sign)
+                self.assertFalse(route.tangent)
+                self.assertIsNone(route.crossing.started)
+
     def test_exhausted_inspection_checks_goal_once_without_permitting_forward(self):
         route = GroundRoute(lambda _: Scene(clearance=True))
         route.scanned = True

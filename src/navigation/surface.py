@@ -97,6 +97,11 @@ def inspection_angle(frame):
     scores = [smooth[55:160, ::-s][:, :105].mean() for s in (-1, 1)]
     if max(scores) >= .30 and abs(scores[0]-scores[1]) >= .15:
         return -95 if scores[0] > scores[1] else 95
+    # When looking out from a boundary the route may be visible
+    # only alongside the feet. Choose the better supported tangent.
+    feet = [smooth[137:, ::-s][:, :205].mean() for s in (-1, 1)]
+    if max(feet) > .50 and abs(feet[0]-feet[1]) > .35:
+        return -95 if feet[0] > feet[1] else 95
     return 0
 
 
