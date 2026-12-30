@@ -16,7 +16,9 @@ class Route:
         """Return a turn in degrees or None when forward motion is unsafe."""
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
-        if self.side and now - self.last_seen > 1.6 and not patrols:
+        ahead = any(abs(offset) <= min(500, 12*height) + abs(heading)*29
+                    for offset, height in patrols)
+        if self.side and now - self.last_seen > 1.6 and not ahead:
             self.side = 0
         options = [edge for edge in edges if not self.side or edge.side == self.side]
         edge = min(options, key=lambda e: (not e.underfoot,

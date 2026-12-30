@@ -59,9 +59,14 @@ def _nameplates(frame):
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
         if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):
             continue
+        label = ink[y:y+h, x:x+w]
+        # Dilation also links scattered gold pixels in flowerbeds. Require
+        # the ink density of a line of lettering before flagging a hazard.
+        if not .12 <= cv2.countNonZero(label) / label.size <= .75:
+            continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
-            yield int(x+w//2+500), ink[y:y+h, x:x+w]
+            yield int(x+w//2+500), label
 
 
 def patrols(frame):

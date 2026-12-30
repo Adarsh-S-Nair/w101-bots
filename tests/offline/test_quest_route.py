@@ -63,6 +63,12 @@ class TargetTests(unittest.TestCase):
             cv2.putText(frame, "RANK 1", (left+40, y+25), 0, .7, (0, 165, 255), 2)
         return frame
 
+    def test_sparse_gold_scenery_does_not_create_a_patrol(self):
+        frame = self.scene(None)
+        frame[248:290:2, 1620:1810:14] = (0, 180, 255)
+        frame[300:322:2, 1620:1810:14] = (0, 180, 255)
+        self.assertEqual(combat.patrols(frame), ())
+
     def test_crossing_non_target_blocks_even_outside_center_cone(self):
         tracker = combat.StreetTracker(SKELETAL_PIRATE)
         with patch.object(combat, "_text", return_value="SKELETAL PIRATE"):
