@@ -338,6 +338,10 @@ class GroundRoute(Route):
         self.samples.clear()
         self.crossing.reset()
         if self.peripheral and self.side in (0, self.peripheral):
+            # The camera may already be partway through the look.
+            # Aim across the route once, without turning all the way back.
+            if self.peripheral*heading < -40:
+                return self.peripheral*max(0, 94-abs(heading))*1.2
             return 95*self.peripheral
         # A full quarter turn from a bend can point straight out into
         # traffic. Inspect the objective first, preserving the bank we

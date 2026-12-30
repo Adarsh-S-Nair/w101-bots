@@ -245,6 +245,9 @@ class SurfaceTests(unittest.TestCase):
                     self.assertIsNone(route.steer(frame[:, ::sign], t, -6))
                 self.assertEqual(route.inspect_side(-6), sign*95)
                 self.assertFalse(route.crossing.started)
+                route.scanned = False
+                route.open_views = 2
+                self.assertAlmostEqual(route.inspect_side(-77*sign), 20.4*sign)
 
     def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):
         route = GroundRoute(lambda _: Scene(clearance=True))
