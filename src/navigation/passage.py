@@ -604,12 +604,12 @@ def _depth_lane(frame, votes, steer, model):
         # shoulder must still connect the feet to the braking horizon.
         view = votes[:, ::side]
         strip = view[106:136, 181:199, PATH].reshape(5, -1).mean(1)
-        if strip.min() < .55 or strip.mean() < .7:
+        if strip.min() < .36 or strip.mean() < .68 or np.count_nonzero(strip < .55) > 1:
             continue
         scene = model(frame)
         return (scene.clearance and not scene.tight_side and not scene.turn
                 and any(e.side == side and e.underfoot and e.continuous
-                        and e.lookahead is not None and abs(e.lookahead) <= 150
+                        and e.lookahead is not None and abs(e.lookahead) <= 180
                         and abs(e.offset) <= 180 for e in scene.edges))
     return False
 
@@ -1034,7 +1034,10 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                     break
                 boxes = {}
             else:
-                if not route.observe(frame, votes, angle, now, walking, lane=supported):
+                # Keep ranging independent from terrain confidence. A
+                # wisp over the paving must not replace a measured track
+                # with a new estimated one every other frame.
+                if not route.observe(frame, votes, angle, now, walking, lane=not lane_only):
                     logger.info("Passage lane lost motion estimate")
                     break
                 boxes = {x: (y, label.shape[1], label.shape[0], False)
@@ -1076,15 +1079,16 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                         and abs(guide-steer) <= 8 and abs(guide) <= abs(steer)):
                     steer = .75*steer + .25*guide
                 route.course = delta(steer-angle)
-                if not route.patrol_clear(steer, game.clock()):
-                    vision.report(frame, "Patrol ahead", angle, patrols=route.patrols)
+                uncertain = bool(route.patrols.tracks) and not supported and not lane_only
+                if uncertain or not route.patrol_clear(steer, game.clock()):
+                    vision.report(frame, "Checking lane" if uncertain else "Patrol ahead", angle, patrols=route.patrols)
                     if not waiting:
                         logger.info("Passage lane patrol hold moving=%s supported=%s tracks=%d",
                                     walking, supported, len(route.patrols.tracks))
                     # A transient obstruction cannot grant a stride, but
                     # keep observing the same lane until the view clears.
-                    waiting |= supported
-                    if waiting and not walking and not open_start and not lane_only:
+                    waiting = True
+                    if not walking and not open_start and not lane_only:
                         last = game.clock()
                         game.wait(.04)
                         continue

@@ -148,7 +148,7 @@ class MotionFloor:
         inverse-depth bound in Patrols. Large and joined ranks stay unknown.
         """
         h, w = label.shape
-        if not (20 <= h <= 27 and 5*h <= w <= 11*h and 200 <= y <= 475):
+        if not (20 <= h <= 28 and 5*h <= w <= 11*h and 200 <= y <= 475):
             return None
         stats = cv.connectedComponentsWithStats(label)[2][1:]
         if np.count_nonzero(stats[:, cv.CC_STAT_HEIGHT] >= .65*h) < 4:
@@ -163,7 +163,9 @@ class MotionFloor:
                    and abs(height-h) <= 3 and abs(width-w) <= .05*w]
         if len({at for at, _, _ in samples}) < 3 or now-samples[0][0] < .25:
             return None
-        return max(py+6.5*height for _, py, height in samples)
+        # The rank detector pads every line by one pixel above and
+        # below. Use ink height, not the padded extraction rectangle.
+        return max(py+1+6.5*(height-2) for _, py, height in samples)
 
     def measured_limit(self, x, y, h, now):
         """Upper foot row for display after repeated stationary observations."""
