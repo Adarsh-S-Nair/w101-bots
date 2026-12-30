@@ -1,13 +1,14 @@
 """Click-through route diagnostics. Game observations never include these pixels."""
 import json
 import time
-from math import radians, tan
+from math import cos, hypot, radians, sin, tan, tau
 
 from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_overlay import game_rect
+from src.navigation.local_map import FEET, FOCAL, HORIZON
 
 # Published by the Qt thread, read only by the paired phone preview thread.
 _current = None
@@ -103,18 +104,58 @@ def _curve(points, previous=None, progress=1.):
     return line
 
 
+_CIRCLE = tuple((cos(i*tau/64), sin(i*tau/64)) for i in range(64))
+
+
+def _prism(x, anchor, row, radius):
+    """Project a ground circle and its shallow bounding prism in client pixels."""
+    depth = (FEET-HORIZON)/(row-HORIZON)
+    lateral = (x-1720)*depth/FOCAL
+    # Keep the centre on the observed feet as the camera pitches. Any
+    # vertices behind the near plane fall below the viewport, never invert.
+    horizon = anchor-(row-HORIZON)
+
+    def pixel(u, v, lift=0):
+        scale = max(.24, depth+radius*v)
+        return QPointF(1720+FOCAL*(lateral+radius*u)/scale,
+                       horizon+(FEET-HORIZON-lift)/scale)
+
+    corners = ((-1, 1), (1, 1), (1, -1), (-1, -1))
+    base = QPolygonF([pixel(*point) for point in corners])
+    rim = QPolygonF([pixel(*point, 125) for point in corners])
+    ring = QPolygonF([pixel(*point) for point in _CIRCLE])
+    return base, rim, ring, hypot(lateral, depth-1) - radius
+
+
+def _draw_zone(p, zone):
+    base, rim, ring, margin = _prism(*zone)
+    rgb = (255, 78, 65) if margin < .9 else (255, 184, 47)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(*rgb, 44))
+    p.drawPolygon(ring)
+    p.setBrush(QColor(*rgb, 32))
+    for i in range(4):
+        p.drawPolygon(QPolygonF([base[i-1], base[i], rim[i], rim[i-1]]))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(*rgb, 200), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawPolygon(base)
+    p.drawPolygon(rim)
+    for bottom, top in zip(base, rim):
+        p.drawLine(bottom, top)
+    for width, ink in ((10, QColor(40, 10, 0, 150)), (6, QColor(*rgb))):
+        p.setPen(QPen(ink, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPolygon(ring)
+
+
 def _draw(p, sample, previous=None, progress=1.):
     points = _line(sample)
-    if not points and not sample.get("bodies"):
+    if not points and not sample.get("zones"):
         return
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
     p.setBrush(Qt.NoBrush)
-    for left, top, right, bottom in sample.get("bodies", ()):
-        color = QColor("#ff6464") if bottom >= 690 else QColor("#ffc857")
-        for width, ink in ((7, QColor(32, 13, 4, 180)), (4, color)):
-            p.setPen(QPen(ink, width))
-            p.drawRoundedRect(left, top, right-left, bottom-top, 8, 8)
+    for zone in sorted(sample.get("zones", ()), key=lambda z: z[2]):
+        _draw_zone(p, zone)
     if not points:
         return
     line = _curve(points, previous, progress)
@@ -188,7 +229,7 @@ class QuestVision(QWidget):
                 or win32gui.GetForegroundWindow() != _current["client"][0]):
             self.dismiss()
             return
-        if not _line(_current) and not _current.get("bodies"):
+        if not _line(_current) and not _current.get("zones"):
             # Keep the timestamp so a late worker cannot revive an old route.
             self.hide()
             return

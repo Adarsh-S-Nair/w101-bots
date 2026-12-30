@@ -4,8 +4,8 @@ from unittest.mock import patch
 import numpy as np
 
 from src.automation import questing_automation as quest
-from src.navigation.arrow import ArrowRoute, body
-from src.navigation.local_map import Track
+from src.navigation.arrow import ArrowRoute, patrol_zone
+from src.navigation.local_map import PATROL_RADIUS, Track
 from src.navigation.terrain import STREET, BLOCKED
 from tests.offline.test_questing import FakeGame
 
@@ -52,12 +52,14 @@ class ArrowTests(unittest.TestCase):
         self.route.patrols.update([], .9)
         self.assertEqual(self.route.choose_turn(self.votes, 0, .9), 0)
 
-    def test_measured_contact_and_clipped_body(self):
-        x, y, right, bottom = body(10, 420, 25, 230, 593)
-        self.assertEqual(x, 0)
-        self.assertGreater(right, 10)
-        self.assertGreater(y, 470)
-        self.assertEqual(bottom, 593)
+    def test_zones_keep_off_center_contact_and_group_clearance(self):
+        self.assertEqual(patrol_zone(10, 420, 25, 230, 593), (10, 593, 595, PATROL_RADIUS))
+        self.assertGreater(patrol_zone(10, 420, 25, 530, 593)[3], PATROL_RADIUS)
+        # A high peripheral label in the pirate replay stays on the
+        # distant road, while the planner retains the nearer safety bound.
+        _, anchor, row, _ = patrol_zone(264, 185, 39, 195)
+        self.assertTrue(335 <= anchor <= 410)
+        self.assertEqual(row, 721)
 
     def test_first_pulse_cannot_cut_across_unsafe_inner_bearing(self):
         # Only the intermediate 12 degree bearing is blocked. A check

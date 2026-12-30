@@ -11,16 +11,23 @@ from src.navigation.terrain import BLOCKED, segment
 from src.utils import combat_reader as combat
 
 
-def body(x, y, h, width, contact=None):
-    """Approximate the figure below both lines of text at the supported HUD scale."""
-    # In distant views lettering stops shrinking before the character does.
-    # At close range allow for limbs, weapons and the longer visible torso.
+def patrol_zone(x, y, h, width, contact=None):
+    """Ground anchor, conservative depth row and radius for one ranked figure."""
     top = y + round(2.65*h)
     feet = y + round(6.6*h + 13*max(0, h-25) + 1.1*max(0, y-450))
     if contact is not None:
         feet = max(top+2*h, round(contact))
-    half = round(max(1.5*h, .51*(feet-top)) + max(0, width-11*h)/2)
-    return max(0, x-half), top, min(3439, x+half), min(1439, feet)
+    # The collision check allows for a closer opponent when the camera
+    # pitches. Anchor the projection at the visible feet, not that bound.
+    anchor = feet
+    if contact is None:
+        # Peripheral labels stay large even for distant figures. Use the
+        # same fallback while walking and braking to avoid a jump on stop.
+        weight = min(1., max(0., (h-24)/5))
+        anchor = y + round(6.6*h + weight*max(-65, min(210, y-265)))
+    row = max(min(1439, feet), HORIZON+9*h)
+    extra = max(0, width-11*h)*(FEET-HORIZON)/(2*FOCAL*(row-HORIZON))
+    return x, anchor, row, PATROL_RADIUS+extra
 
 
 def free_rays(votes, turns, distance):
@@ -88,22 +95,19 @@ class ArrowRoute(Route):
                 track.x += s*step
                 track.y -= c*step
         self.heading = heading
-        observations, bodies = [], []
+        observations, zones = [], []
         for x, y, label in combat.patrol_labels(frame, wide=True):
             h, w = label.shape
             glyph = combat._label_height(label)
             y += h-glyph
             measured = patrols.motion.feet(mask, x, y, glyph)
-            rect = body(x, y, glyph, w, measured)
-            bodies.append(rect)
-            # Use the same ground contact as the box. A wide unresolved
-            # group gets an expanded radius rather than a precise center.
-            row = max(rect[3], HORIZON+9*glyph)
+            zone = patrol_zone(x, y, glyph, w, measured)
+            zones.append(zone)
+            _, _, row, radius = zone
             u, v = project(x, row, heading)
-            extra = max(0, w-11*glyph)*(FEET-HORIZON)/(2*FOCAL*(row-HORIZON))
-            observations.append((u, v, PATROL_RADIUS+extra))
+            observations.append((u, v, radius))
         patrols.update(observations, now)
-        return bodies
+        return zones
 
     def choose_turn(self, votes, heading, now):
         turns = self.turns
@@ -145,8 +149,8 @@ class ArrowRoute(Route):
                 return best[1]
 
     def steer(self, frame, now, heading, *, hunt_distance=None, moving=True):
-        bodies = self.observe(frame, now, heading, moving)
-        if bodies is None:
+        zones = self.observe(frame, now, heading, moving)
+        if zones is None:
             self.reason = "Stale view"
             return None
         votes = segment(frame, observe=False)
@@ -154,5 +158,5 @@ class ArrowRoute(Route):
         self.reason = "Following quest" if turn is not None else "Checking route"
         if turn is not None:
             self.course = delta(turn-heading)
-        vision.report(frame, self.reason, heading, turn, patrols=self.patrols, bodies=bodies)
+        vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones)
         return turn

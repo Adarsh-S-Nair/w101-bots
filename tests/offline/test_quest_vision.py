@@ -401,23 +401,40 @@ class VisionTests(unittest.TestCase):
         label[2:47, :] = 255
         self.assertEqual(combat._label_height(label), 49)
 
-    def test_mob_body_remains_visible_with_forward_released(self):
-        from src.navigation.arrow import body
+    def test_patrol_prism_remains_visible_with_forward_released(self):
+        from src.navigation.arrow import patrol_zone
         from src.navigation.local_map import Patrols
         frame = np.empty(1)
         output = io.StringIO()
-        box = body(2229, 524, 28, 259)
-        self.assertGreaterEqual(box[3], 790)
-        self.assertGreater(box[1], 524+2*28)
+        zone = patrol_zone(2229, 524, 28, 259)
         with redirect_stdout(output):
-            vision.report(frame, "Checking route", 20, None, patrols=Patrols(), bodies=[box])
+            vision.report(frame, "Checking route", 20, None, patrols=Patrols(), zones=[zone])
         sample = json.loads(output.getvalue()[len(vision.PREFIX):])
+        self.assertEqual(sample["zones"], [list(zone)])
         self.assertFalse(display._line(sample))
         display._current = sample
         pixels = np.zeros((360, 860, 3), np.uint8)
         display.decorate_preview(pixels, self.game)
         self.assertTrue(pixels[190:201].any())
         self.assertFalse(pixels[:140].any())
+
+    def test_floor_projection_foreshortens_and_matches_avoidance_radius(self):
+        from src.navigation.local_map import FEET, FOCAL, HORIZON, PATROL_RADIUS
+        depth = 3.
+        row = HORIZON+(FEET-HORIZON)/depth
+        base, rim, ring, margin = display._prism(1720, row, row, PATROL_RADIUS)
+        self.assertAlmostEqual(margin, depth-1-PATROL_RADIUS)
+        self.assertAlmostEqual(ring[0].x(), 1720+FOCAL*PATROL_RADIUS/depth)
+        self.assertAlmostEqual(ring[0].y(), row)
+        self.assertLess(base[1].x()-base[0].x(), base[2].x()-base[3].x())
+        for ground, top in zip(base, rim):
+            self.assertEqual(ground.x(), top.x())
+            self.assertGreater(ground.y(), top.y())
+        self.assertLess(base[0].y(), row)
+        self.assertGreater(base[3].y(), row)
+        # Even when the near edge passes the camera it stays below the HUD.
+        near, _, _, _ = display._prism(100, FEET, FEET, PATROL_RADIUS)
+        self.assertGreater(near[2].y(), 1440)
 
     def test_preview_only_draws_steering_line_even_with_full_floor(self):
         _, sample = self.packet()
