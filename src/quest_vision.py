@@ -14,6 +14,9 @@ _view = threading.local()
 def bind(game):
     if os.getenv("W101_QUEST_VISION") == "1":
         _view.client = (game.window, game.session.pid)
+        from src.navigation.floor_preview import FloorHistory
+        _view.history = FloorHistory()
+        _view.frame = lambda: None
         _view.last = None
         _view.sequence = 0
         _view.pending = None
@@ -30,6 +33,7 @@ def _seen(frame):
         _view.boxes = {}
         _view.risk = None
         _view.votes = None
+        _view.foreground = None
         _view.banks = []
     return True
 
@@ -42,6 +46,11 @@ def rank(frame, x, y, w, h, group=False):
 def terrain(frame, votes):
     if _seen(frame):
         _view.votes = votes
+
+
+def foreground(frame, relief):
+    if _seen(frame):
+        _view.foreground = relief
 
 
 def bank(frame, side, line, rows):
@@ -82,7 +91,7 @@ def _send(sample):
     sys.stdout.flush()
 
 
-def _depth_preview(frame, sample, boxes):
+def _depth_preview(frame, sample, boxes, history, foreground):
     # Depth-only steering doesn't need the terrain forest. Run this
     # optional display pass off the movement thread, never queue frames.
     import cv2
@@ -92,7 +101,8 @@ def _depth_preview(frame, sample, boxes):
         if MODEL.is_file():
             sample["route"] = preview(segment(frame), sample["banks"], None,
                                       sample["goal"], boxes, sample["obstacles"],
-                                      sample["lane"], sample["steer"])
+                                      sample["lane"], sample["steer"],
+                                      history=history, stamp=sample["at"], foreground=foreground)
     except (RuntimeError, OSError, cv2.error):
         pass
     if time.monotonic()-sample["at"] < .45:
@@ -111,9 +121,23 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
     try:
         from src.navigation.floor_preview import crossing_preview, preview
         tracks, landing = _predictions(patrols, heading, end)
-        ribbon = (crossing_preview(crossing) if crossing is not None else
-                  preview(_view.votes, _view.banks, patrols, heading, _view.boxes,
-                          obstacles, lane, steer))
+        # Keep visual history only between nearby same-lane observations.
+        # A veto or inspection invalidates even an unfinished depth pass.
+        if (crossing is not None or patrols is not None or obstacles or _view.risk is not None
+                or action not in ("Following edge", "Following path", "Following quest", "Checking route")):
+            from src.navigation.floor_preview import FloorHistory
+            _view.history = FloorHistory()
+            history = None
+        else:
+            history = _view.history
+        if _view.risk is not None:
+            ribbon = []
+        elif crossing is not None:
+            ribbon = crossing_preview(crossing)
+        else:
+            ribbon = preview(_view.votes, _view.banks, patrols, heading, _view.boxes,
+                             obstacles, lane, steer, history=history, stamp=now,
+                             foreground=_view.foreground)
         checks = []
         if obstacles and _view.votes is not None:
             from src.navigation.terrain import BLOCKED
@@ -130,9 +154,11 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                       banks=_view.banks, lane=lane, route=ribbon, checks=checks,
                       terrain=[], room=[])  # Older launchers expect both keys.
         if (crossing is None and _view.votes is None and patrols is None
-                and (lane or _view.banks or steer is not None)):
+                and (lane or _view.banks or steer is not None or action == "Checking route")
+                and _view.risk is None):
             if _view.pending is None or _view.pending.done():
-                _view.pending = _view.pool.submit(_depth_preview, frame, sample, _view.boxes.copy())
+                _view.pending = _view.pool.submit(_depth_preview, frame, sample, _view.boxes.copy(),
+                                                  history, _view.foreground)
         else:
             _send(sample)
     except (OSError, ValueError, TypeError, OverflowError):

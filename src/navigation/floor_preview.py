@@ -1,5 +1,6 @@
 """Ground estimates for display only. Never feed a drawn corridor back into steering."""
 import math
+import threading
 
 import cv2 as cv
 import numpy as np
@@ -19,10 +20,39 @@ def _attached(mask):
     return keep[labels]
 
 
-def side_floor(votes, banks):
+class FloorHistory:
+    """One raw observation per worker. Never recycle a restored pixel."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.previous = None
+
+    def stabilize(self, evidence, heading, stamp):
+        if heading is None or stamp is None:
+            return evidence
+        with self.lock:
+            previous = self.previous
+            if previous and stamp <= previous[0]:
+                return evidence
+            self.previous = stamp, heading, evidence
+        if previous is None:
+            return evidence
+        at, bearing, old = previous
+        if stamp-at > .65 or abs((heading-bearing+180)%360-180) > 4:
+            return evidence
+        # Do not carry pixels through a camera cut or a major shift.
+        if np.mean(abs(evidence[80:140, 145:285]-old[80:140, 145:285])) > .12:
+            return evidence
+        # Only support weak current observations. Walls, street, missing
+        # pixels, depth banks and patrols are always tested on this frame.
+        return np.where(evidence >= .20, np.maximum(evidence, .6*evidence+.4*old), evidence)
+
+
+def side_floor(votes, banks, *, history=None, heading=None, stamp=None):
     """Grow from confident path/verge samples into weaker contiguous ones."""
     side = votes[:, :, PATH] + votes[:, :, GRASS]
     evidence = cv.blur(side, (3, 5))
+    if history is not None:
+        evidence = history.stabilize(evidence, heading, stamp)
     known = votes.sum(axis=2) > .5
     veto = (votes[:, :, STREET] >= .52) | (votes[:, :, BLOCKED] >= .60)
     for (x0, y0), (x1, y1) in banks:
@@ -64,6 +94,56 @@ def side_floor(votes, banks):
     mask = cv.morphologyEx(mask.astype(np.uint8), cv.MORPH_OPEN,
                            cv.getStructuringElement(cv.MORPH_ELLIPSE, (9, 5)))
     return _attached(mask)
+
+
+def _underfoot(floor, votes, banks, lane, foreground):
+    """Restore a depth-confirmed track through the wizard's silhouette.
+
+    A near camera can hide one shoulder. Only extend through the centre
+    where we have a fitted bank AND side floor immediately beside the
+    character on that same row. Do this before applying hazard cutouts.
+    """
+    near, far = lane
+    if abs(near) > 180 or abs(far) > 190:
+        return
+    rows = np.arange(82, 142)
+    depth = rows*CELL
+    aim = 1720+near+(far-near)*np.clip((1064-depth)/384, 0, 1)
+    for (x0, y0), (x1, y1) in banks:
+        if y1 <= y0:
+            continue
+        side = 1 if x1 > 1720 else -1
+        bank = x0+(depth-y0)*(x1-x0)/(y1-y0)
+        clearance = (bank-aim)*side
+        valid = (depth >= y0) & (depth <= y1+64) & (clearance > 145) & (clearance < 630)
+        # Search only a shoulder-width beyond the usual avatar mask.
+        cols = 215+side*np.arange(16, 42)
+        visible = floor[rows[:, None], cols]
+        support = (votes[rows[:, None], cols, PATH]+votes[rows[:, None], cols, GRASS])
+        valid &= np.sum(visible & (support > .55), axis=1) >= 4
+        if valid.sum() < 24:
+            continue
+        # The camera can push an arm outside the masked area. Never
+        # paint over a visible gap to join the two. The path under the
+        # avatar can still be shown if a verified shoulder is close.
+        close = visible[:, :14].any(axis=1)
+        hidden = votes[rows, 199:231].sum(axis=(1, 2)) == 0
+        active = valid & close & hidden
+        floor[rows[active], 199:231] = True
+        if foreground is None or not active.any():
+            continue
+        # In close camera views the robe and arms extend beyond the
+        # default mask. Use the observed foreground silhouette only if
+        # the avatar is near and both outer shoulders return to ground.
+        cols = np.arange(-40, 41)
+        ix = np.rint(foreground.shape[1]/2+cols*CELL/6.75).astype(int)
+        iy = np.rint(depth*182/1200).astype(int)
+        relief = foreground[iy[:, None], ix]
+        active &= (relief[:, 36:44].mean(1) > .5) & (abs(relief[:, [0, -1]]) < .28).all(1)
+        for index in np.flatnonzero(active):
+            body = cols[(abs(cols) <= 30) & (relief[index] > .42)]
+            if len(body) >= 32:
+                floor[rows[index], 215+body.min():216+body.max()] = True
 
 
 def _room(floor, patrols, heading, labels, obstacles):
@@ -181,12 +261,22 @@ def _corridor(room, lane, steer):
     return np.rint(data[:, :3]).astype(int).tolist() if len(data) >= 8 else []
 
 
-def preview(votes, banks, patrols, heading, labels, obstacles, lane=None, steer=None):
+def preview(votes, banks, patrols, heading, labels, obstacles, lane=None, steer=None,
+            *, history=None, stamp=None, foreground=None):
     if votes is None:
         return []
-    floor = side_floor(votes, banks)
+    floor = side_floor(votes, banks, history=history, heading=heading, stamp=stamp)
+    if lane and banks:
+        _underfoot(floor, votes, banks, lane, foreground)
     room = _room(floor, patrols, heading, labels, obstacles)
-    return _corridor(room, lane, steer)
+    rows = _corridor(room, lane, steer)
+    if rows and lane is None and steer is None:
+        # A stationary survey has no chosen turn. Don't advertise an
+        # unrelated strip merely because it grazes the acquisition box.
+        _, left, right = rows[0]
+        if left > 1830 or right < 1610:
+            return []
+    return rows
 
 
 def crossing_preview(remaining):

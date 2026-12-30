@@ -39,7 +39,7 @@ def forest():
     return tree
 
 
-def segment(frame):
+def segment(frame, *, observe=True):
     # Restrict classification to the ground view. Unobserved areas have
     # zero votes, distinct from both visible obstacles and open ground.
     feat = features(frame, ground_only=True)[2:102:2, ::2].copy()
@@ -54,6 +54,7 @@ def segment(frame):
     # either side of its tip for far-side confirmation after a turn.
     for top, bottom, left, right in AVATAR_MASK:
         result[top:bottom, left:right] = 0
-    from src import quest_vision
-    quest_vision.terrain(frame, result)
+    if observe:
+        from src import quest_vision
+        quest_vision.terrain(frame, result)
     return result

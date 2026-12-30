@@ -924,8 +924,11 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     pursuit_left = 12.0
     model = getattr(game, "ground_model", None)
     route = GroundRoute(model) if model else Route()
-    hybrid = (stand_off and isinstance(model, DepthModel) and TERRAIN_MODEL.is_file()
-              and objective.startswith("talkto") and objective.endswith("inunicornway"))
+    mapped_path = (isinstance(model, DepthModel) and TERRAIN_MODEL.is_file()
+                   and objective.startswith("talkto") and objective.endswith("inunicornway"))
+    # Share continuous, visible lane tracking. Experimental crossing and
+    # off-path maneuvers remain exclusive to the movement-only trial.
+    hybrid = stand_off and mapped_path
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -933,6 +936,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     path_at = corner_at = passing_at = None
     prompt_retries = 0
     closest = float('inf')
+    suspect_distance = None
+    announced = False
     scans = 0
     hunt_scans = 0
     waiting_since = None
@@ -1049,10 +1054,21 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.wait(.2)
             continue
         missing_since = None
-        if last_distance is None and not waiting_since:
+        if not announced:
             vision.report(frame, "Reading quest arrow", angle)
+            announced = True
         if not stand_off:
             distance = read.distance(frame)
+        # A dropped leading digit poisons both the approach window and
+        # the detour budget. Re-read at rest before accepting a large jump.
+        if (model and distance is not None and distance > 3 and last_distance is not None
+                and abs(distance-last_distance) > 20
+                and (suspect_distance is None or abs(distance-suspect_distance) > 2)):
+            logger.info("Quest verifying distance change %s -> %s", last_distance, distance)
+            suspect_distance = distance
+            game.wait(.10)
+            continue
+        suspect_distance = None
         if game.clock() >= deadline:
             break
         if tracker and not prompt and distance is not None and distance <= 13:
@@ -1095,9 +1111,10 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             route = GroundRoute(model)
             waiting_since = None
             continue
-        if (hybrid and not prompt and distance is not None and distance > 15
+        if (mapped_path and not prompt and distance is not None and distance > 15
                 and (path_at is None or distance < path_at-1)
-                and follow_path(game, caption, frame, distance, deadline)):
+                and follow_path(game, caption, frame, distance, deadline, lane_only=not hybrid)):
+            last_distance = None
             path_at = distance
             route = GroundRoute(model)
             waiting_since = None
@@ -1260,6 +1277,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 closest = min(closest, distance)
             detouring = model and route.detour and route.strip
             if detouring and distance is not None and distance > closest+20:
+                logger.info("Quest detour beyond budget distance=%s closest=%s samples=%s",
+                            distance, closest, list(route.trace)[-3:])
                 raise RuntimeError("Quest route unverified")
             if distance is None or (last_distance is not None and distance >= last_distance):
                 stalled += 1
@@ -1290,6 +1309,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 if crossing and target is None:
                     check = game.frame()
                     if _can_exit(check) and not model(check).at_side:
+                        logger.info("Quest crossing lost edge samples=%s", list(route.trace)[-3:])
                         raise RuntimeError("Quest route unverified")
             if target is not None:
                 last_distance = None

@@ -34,13 +34,25 @@ This estimates visible geometry only. Flat open maps, steep slopes,
 occluded enemies and off-camera patrols remain limitations. A boundary
 can be scenery inside the map. It does not prove collision or aggro range.
 
+On Unicorn Way talk objectives at 3440×1440, both Questing and Navigate
+use the terrain model to track a continuous path. When shade makes the
+lane uncertain, they check a brighter copy of the same frame and require
+support beside both shoulders. Losing the lane releases forward before
+up to two fresh checks. A nearby patrol ends the attempt immediately.
+Ordinary Questing retains its depth checks for crossings and sharp turns.
+
+The blue route shows estimated space on the selected side. The overlay
+can use one previous observation up to 650 ms old to stabilize weak floor
+evidence on a similar bearing. It tests current street, obstacles and patrols
+again. At close camera distances the fitted bank and depth silhouette can
+locate the strip under the wizard. The display never authorizes movement.
+
 ### Movement-only trials
 
 With the depth model installed, run `python -m tools.wizard navigate <profile>`
 for the selected test wizard. The launcher verifies identity first. The
-movement worker only permits W, A and D. During a Unicorn Way talk objective
-at 3440×1440 it also uses the experimental planner in `passage.py`. Ordinary
-Questing and other areas continue to use the existing controller.
+movement worker only permits W, A and D. For Unicorn Way talk objectives
+only Navigate uses the experimental crossing planner in `passage.py`.
 
 The local random forest in `terrain.py` classifies texture, colour and
 gradients as blocked, street, path or grass. `local_map.py` projects the

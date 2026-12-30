@@ -91,6 +91,59 @@ class VisionTests(unittest.TestCase):
         votes[104:] = 0
         self.assertFalse(preview(votes, [], None, 0, {}, []))
 
+    def test_history_supports_one_weak_frame_but_never_overrides_a_veto(self):
+        from src.navigation.floor_preview import FloorHistory, preview
+        from src.navigation.terrain import PATH, STREET, BLOCKED
+        strong = np.zeros((180, 430, 4), np.float32)
+        strong[70:145, 170:260, PATH] = 1
+        weak = strong.copy()
+        weak[116:129, 170:260] = (.35, .4, .25, 0)
+
+        def run(votes, at, heading=0, obstacles=()):
+            return preview(votes, [], None, heading, {}, obstacles, steer=0,
+                           history=history, stamp=at)
+
+        for barrier in (STREET, BLOCKED):
+            history = FloorHistory()
+            original = run(strong, 1)
+            self.assertGreater(len(original), 60)
+            self.assertEqual(run(weak, 1.3), original)
+            self.assertLess(len(run(weak, 1.5)), 20)
+            run(strong, 2)
+            self.assertLess(len(run(weak, 2.2, 30)), 20)
+            run(strong, 3)
+            self.assertLess(len(run(weak, 4)), 20)
+            blocked = weak.copy()
+            blocked[116:122] = 0
+            blocked[116:122, :, barrier] = 1
+            run(strong, 5)
+            self.assertGreater(run(blocked, 5.2)[-1][0], 960)
+            run(strong, 6)
+            self.assertGreater(run(weak, 6.2, obstacles=[(1000, 928, 1500, 48)])[-1][0], 960)
+
+    def test_close_camera_needs_an_underfoot_lane_and_a_visible_shoulder(self):
+        from src.navigation.floor_preview import preview
+        from src.navigation.terrain import PATH, STREET
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[82:142, 239:257, PATH] = 1
+        bank = [[[2200, 650], [2250, 1080]]]
+        relief = np.zeros((182, 298))
+        relief[:, 119:179] = 1
+
+        def run(banks=bank, lane=(55, 107)):
+            return preview(votes, banks, None, -3, {}, [], lane, 8, foreground=relief)
+
+        self.assertFalse(run(banks=[]))
+        self.assertFalse(run(lane=None))
+        self.assertFalse(run(lane=(460, 236)))
+        rows = run()
+        self.assertGreater(len(rows), 45)
+        self.assertTrue(all(1450 < a < b < 2100 for _, a, b in rows))
+        votes[100:108, :, STREET] = 1
+        self.assertGreaterEqual(run()[-1][0], 108*8)
+        votes.fill(0)
+        self.assertFalse(run())
+
     def test_route_follows_steering_on_open_floor(self):
         from src.navigation.floor_preview import _corridor
         room = np.ones((180, 430), bool)

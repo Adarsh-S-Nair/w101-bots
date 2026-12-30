@@ -278,6 +278,49 @@ def lane_steering(votes):
     return float(np.clip(.20*mid+.46*far, -21, 21))
 
 
+def _shadow_lane(votes, brighter):
+    """Return fresh visual evidence and, only on a clear lane, a small correction."""
+    # Only reinterpret uncertain texture. Keep observed street, high
+    # confidence obstacles, and the unobserved avatar mask intact.
+    recover = ((votes[:, :, STREET] < .52) & (votes[:, :, BLOCKED] < .80)
+               & (votes[:, :, PATH] > 0) & (brighter[:, :, PATH] > .53)
+               & (brighter[:, :, PATH] > votes[:, :, PATH]))
+    adjusted = votes.copy()
+    adjusted[recover] = brighter[recover]
+    # Require a continuous strip immediately beside BOTH shoulders.
+    # A single distant patch, a wall on one side or a break across the
+    # lane cannot authorize an advance through the avatar mask.
+    for x in (192, 231):
+        band = adjusted[85:135, x:x+7]
+        support = band[:, :, PATH].reshape(5, -1).mean(axis=1)
+        if (support.min() < .28 or support.mean() < .42
+                or brighter[85:135, x:x+7, PATH].mean() < .5
+                or np.any((band[:, :, STREET]+band[:, :, BLOCKED]).mean(axis=1) > .85)):
+            return adjusted, None
+    # Both shoulders are on the path. Estimate its centre from the
+    # difference in supported width on either side of the avatar. This
+    # avoids switching between isolated hard-thresholded runs on a seam.
+    widths = [adjusted[85:135, x:x+22, PATH].reshape(5, -1).sum(1)/10
+              for x in (177, 231)]
+    offsets = (widths[1]-widths[0])/2
+    if np.ptp(offsets) > 10 or np.min(widths[0]+widths[1]) < 9:
+        return adjusted, None
+    return adjusted, float(.66*np.median(offsets))
+
+
+def _path_view(frame):
+    votes = segment(frame)
+    steer = lane_steering(votes)
+    if steer is None and floor_support(votes) >= .20:
+        # This second exposure is local to lane following. It must not
+        # change the evidence used for walls, crossings or the local map.
+        brighter = segment(cv.convertScaleAbs(frame, alpha=1.23), observe=False)
+        adjusted, steer = _shadow_lane(votes, brighter)
+        vision.terrain(frame, adjusted)
+        # Keep the original map for every other maneuver.
+    return votes, steer
+
+
 def pass_speaker(game, frame, objective, distance, deadline):
     """Walk past a positively identified different NPC without interacting."""
     if combat.any_rank(frame) or not 4 < distance < 32:
@@ -391,11 +434,12 @@ def around_corner(game, caption, frame, distance, model, deadline):
     return True
 
 
-def follow_path(game, caption, frame, distance, deadline):
+def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     """Follow a contiguous path without releasing forward at gentle bends."""
     angle = read.heading(frame)
-    votes = segment(frame)
-    steer = lane_steering(votes)
+    votes, steer = _path_view(frame)
+    if lane_only and (steer is None or abs(steer) > 15 or _near_patrol(frame)):
+        return False
     if angle is not None and steer is None and 24 < abs(angle) < 90:
         # Arriving at the inside corner, the next span may be nearly
         # perpendicular to our view. Turn once on confirmed paving.
@@ -413,6 +457,9 @@ def follow_path(game, caption, frame, distance, deadline):
     started = game.clock()
     last = started
     pending = 0.
+    # Reacquire a flickering lane here before switching to a different
+    # planner. The budget is per stretch of path, not per missed frame.
+    retries = 2
     logger.info("Quest following mapped path")
     with ExitStack() as keys:
         walking = False
@@ -422,11 +469,21 @@ def follow_path(game, caption, frame, distance, deadline):
                 return True
             now = game.clock()
             angle = read.heading(frame)
-            steer = lane_steering(segment(frame))
-            if (angle is None or steer is None or abs(delta(angle-steer)) > 70
-                    or now-last > .5):
+            _, steer = _path_view(frame)
+            if angle is None or game.clock()-last > .5 or _near_patrol(frame):
                 break
-            if _near_patrol(frame):
+            if steer is None:
+                keys.close()
+                walking = False
+                pending = 0.
+                vision.report(frame, "Checking route", angle)
+                if not retries:
+                    break
+                retries -= 1
+                game.wait(.08)
+                last = game.clock()
+                continue
+            if abs(delta(angle-steer)) > 70 or (lane_only and abs(steer) > 15):
                 break
             vision.report(frame, "Following path", angle, steer)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
@@ -444,7 +501,9 @@ def follow_path(game, caption, frame, distance, deadline):
             game.wait(.04)
     if walking:
         game.wait(.22)
-    return walking
+    # Even a rejected second observation supersedes the caller's frame.
+    # Start the next depth check from rest on a fresh capture.
+    return True
 
 
 def path_ahead(votes):

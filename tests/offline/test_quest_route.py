@@ -205,6 +205,69 @@ class VisionTravelTests(unittest.TestCase):
         self.assertIsInstance(walk.call_args.kwargs["route"], GroundRoute)
         self.assertFalse(game.keys)
 
+    def test_one_bad_distance_cannot_end_a_valid_detour(self):
+        from src.navigation.ground import Scene
+        from src.navigation.surface import Strip
+        game = FakeGame()
+        game.ground_model = lambda _: Scene(clearance=True, strip=Strip(1, 55, 107, 26))
+        with patch.object(quest.read, "distance", side_effect=[176, 76, 174, 774, 172, 3, 3]), \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(quest, "_walk", return_value=None) as walk:
+            self.assertEqual(quest._follow_objective(game, quest.read.caption(game.frame()),
+                                                     "talktoceren"), "arrived")
+        self.assertEqual([call.args[2] for call in walk.call_args_list], [176, 174, 172])
+
+    def test_shade_requires_both_shoulders_and_rejects_a_break(self):
+        from src.navigation.passage import _shadow_lane
+        from src.navigation.terrain import PATH, STREET, BLOCKED
+        base = np.zeros((180, 430, 4), np.float32)
+        for x in (177, 231):
+            base[80:140, x:x+22] = (.64, .06, .30, 0)
+        lit = np.zeros_like(base)
+        lit[80:140, 177:253, PATH] = 1
+        adjusted, steer = _shadow_lane(base, lit)
+        self.assertAlmostEqual(steer, 0)
+        self.assertFalse(adjusted[:, 199:231].any())
+        self.assertAlmostEqual(base[110, 180, PATH], .30)
+        for barrier in (STREET, BLOCKED):
+            blocked = base.copy()
+            blocked[100:105, :199] = 0
+            blocked[100:105, :199, barrier] = 1
+            self.assertIsNone(_shadow_lane(blocked, lit)[1])
+        lit[:, :199] = 0
+        self.assertIsNone(_shadow_lane(base, lit)[1])
+
+    def test_lane_rechecks_before_moving_and_brakes_for_patrol(self):
+        from src.navigation import passage
+        for danger, expected in (([False, True], []), ([False, False, True], ["w"])):
+            game = FakeGame()
+            with patch.object(passage, "_path_view", return_value=(None, 0)), \
+                    patch.object(passage, "_near_patrol", side_effect=danger), \
+                    patch.object(quest.read, "heading", return_value=0):
+                self.assertTrue(passage.follow_path(game, quest.read.caption(game.frame()),
+                                                    game.frame(), 158, 10, lane_only=True))
+            self.assertEqual(game.keys, expected)
+            self.assertFalse(game.forward)
+
+    def test_lost_lane_brakes_before_reacquiring_and_retries_are_bounded(self):
+        from src.navigation import passage
+        game = FakeGame()
+        moving = []
+        angles = iter([0, 0, None, 0, None, None])
+
+        def observe(frame):
+            moving.append(game.forward)
+            return None, next(angles)
+
+        with patch.object(passage, "_path_view", side_effect=observe), \
+                patch.object(passage, "_near_patrol", return_value=False), \
+                patch.object(quest.read, "heading", return_value=0):
+            self.assertTrue(passage.follow_path(game, quest.read.caption(game.frame()),
+                                                game.frame(), 158, 10, lane_only=True))
+        self.assertEqual(moving, [False, False, True, False, True, False])
+        self.assertEqual(game.keys, ["w", "w"])
+        self.assertFalse(game.forward)
+
     def test_duel_exit_checks_geometry_before_any_movement(self):
         from src.navigation.ground import Scene
         game = FakeGame()

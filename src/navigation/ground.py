@@ -131,6 +131,8 @@ def ground(depth, frame=None):
     if span <= .05 or np.median(abs(floor - slope*y - bias)) > .10*span:
         return Scene()
     relief = (d - (np.arange(182)*slope+bias)[:, None])/span
+    if frame is not None:
+        vision.foreground(frame, relief)
     # Keep obstacles on the flanks of the wizard separate from the
     # distant boundary. Unknown or steep transitions interrupt travel.
     def clear_path(patch):
@@ -568,7 +570,17 @@ class GroundRoute(Route):
             self.look_side = self.tangent = 0
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle
-        vision.route(frame, heading, angle, self.pivot, scene.strip)
+        # Pass the exact underfoot fit used to steer, including when
+        # only the depth edge survived. A distant strip is not our lane.
+        fit = None
+        if angle is not None and self.strip:
+            if scene.strip and scene.strip.side == self.side:
+                fit = scene.strip
+            else:
+                edge = next((e for e in local if e.side == self.side), None)
+                if edge is not None and edge.lookahead is not None:
+                    fit = Strip(edge.side, edge.offset, edge.lookahead, 0)
+        vision.route(frame, heading, angle, self.pivot, fit)
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],
                            patrols[:4], scene.clearance, scene.landing, scene.strip,
