@@ -5,7 +5,9 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.engine import delta
-from src.navigation.local_map import CENTER, FEET, HORIZON, STEP, LocalMap, Patrols, rotation
+from src.navigation.local_map import (
+    CENTER, FEET, FOCAL, HORIZON, PATROL_RADIUS, STEP, LocalMap, Patrols, project, rotation,
+)
 from src.navigation.terrain import BLOCKED, STREET
 
 
@@ -136,7 +138,29 @@ class RollingRoute:
         self.labels = self.patrols.observe(frame, heading, now, moving=moving)
         return True
 
-    def choose(self, goal, now):
+    def close_labels(self, steer):
+        """Retain the screen veto for nearby or ambiguous silhouettes.
+
+        A distant lateral nameplate can overlap the screen guard even
+        on a wide bank. Test the nearest edge against the entire next
+        stride, independent of the motion-based patrol estimate.
+        """
+        _, s = rotation(steer)
+        for x, y, label in self.labels:
+            h, w = label.shape
+            if h > 32 or w > 10*h or abs(x-1720) < 500 or y > 360:
+                yield x, y, label
+                continue
+            # Use the nominal foot projection with the full nameplate
+            # footprint and extra room for lateral motion.
+            row = y+11.5*h
+            u, v = project(x, row, 0)
+            half = w*(FEET-HORIZON)/(2*FOCAL*max(45, row-HORIZON))
+            clearance = math.hypot(max(0., abs(u)-half-.7*abs(s)), max(0., v-.7))
+            if clearance <= PATROL_RADIUS+.40:
+                yield x, y, label
+
+    def choose(self, goal, now, *, aligned=False):
         """Return steering and endpoint, or (None, reason) when held."""
         walk, width, _ = self.grid.layers()
         self.straight = False
@@ -168,6 +192,12 @@ class RollingRoute:
         valid &= progress >= .32
         if not valid.any():
             return None, "No supported route"
+        if aligned:
+            # Do not give up a clear stride just because a farther
+            # waypoint outside the steering range scores higher.
+            nearby = valid & (abs(TURNS[:, None]) <= 16)
+            if self.straight and nearby.any():
+                valid = nearby
         score = progress + .09*np.minimum(room, 5) - .005*abs(TURNS[:, None])
         if self.course is not None:
             drift = abs((TURNS-self.heading-self.course+180) % 360-180)

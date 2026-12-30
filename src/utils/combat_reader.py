@@ -81,6 +81,30 @@ def _joined_rank(label, below):
         return cut + 1
 
 
+def _stacked_rank(label, below):
+    """Recover a crowd when the lower name touches the upper subtitle."""
+    h, w = label.shape
+    if h < 44 or w < 5*h or not .12 <= cv2.countNonZero(label)/label.size <= .70:
+        return None
+    parts = cv2.connectedComponentsWithStats(label)[2][1:]
+    y, height = parts[:, 1], parts[:, 3]
+    glyphs = (height >= .30*h) & (height <= .65*h)
+    high = glyphs & (y < .24*h) & (y+height <= .67*h)
+    low = glyphs & (y >= .28*h) & (y+height >= .68*h)
+    if min(high.sum(), low.sum()) < 4:
+        return None
+    # Require two distinct baselines and smaller lettering underneath.
+    # Keep the whole group's width, even when only one rank is readable.
+    baseline = round(float(np.median((y+height)[low])))
+    if baseline-np.median((y+height)[high]) < .16*h:
+        return None
+    subtitle = np.vstack((label[baseline+2:], below[:round(.45*h)]))
+    heights = cv2.connectedComponentsWithStats(subtitle)[2][1:, 3]
+    if ((heights >= .15*h) & (heights <= .38*h)).sum() < 3:
+        return None
+    return min(h, int(np.percentile(height[glyphs], 85))+3)
+
+
 def _ranked(frame, *, wide=False):
     """Red, yellow or orange world labels with smaller rank lettering underneath."""
     start = 0 if wide else 500
@@ -93,6 +117,12 @@ def _ranked(frame, *, wide=False):
         label = ink[y:y+h, x:x+w]
         if h >= 36 and cv2.countNonZero(ink[y+h:y+2*h, x:x+w]) < .03*w*h:
             split = _joined_rank(label, ink[y+h:y+2*h, x:x+w])
+            if split is None and wide:
+                # Avoidance only. Never use an overlapping name for OCR.
+                extent = _stacked_rank(label, ink[y+h:y+2*h, x:x+w])
+                if extent is not None:
+                    yield int(x+w//2+start), y+h-extent, label[-extent:]
+                    continue
             if split is not None:
                 h = split
                 label = label[:h]

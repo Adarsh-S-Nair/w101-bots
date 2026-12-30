@@ -114,14 +114,29 @@ def _black(patch):
     return cv2.inRange(patch, (0,)*3, (70,)*3)
 
 
-def _friendly_regions(frame):
+def _friendly_regions(frame, *, wide=False):
     """Green label regions with client-relative bounds, including fragments."""
-    mask = cv2.inRange(frame[:810, 810:2630], (0, 206, 0), (90, 255, 110))
+    half = 1600 if wide else 910
+    mask = cv2.inRange(frame[:810, 1720-half:1720+half], (0, 206, 0), (90, 255, 110))
     grouped = cv2.dilate(mask, np.ones((3, 16), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
-        offset = x+w//2-910
-        if 48 < w < 810 and 12 < h < 65 and w > 2*h and abs(offset) < 620:
-            yield x-910, y, mask[y:y+h, x:x+w]
+        offset = x+w//2-half
+        if 48 < w < 810 and 12 < h < 65 and w > 2*h and abs(offset) < (1400 if wide else 620):
+            yield x-half, y, mask[y:y+h, x:x+w]
+
+
+def peripheral_speaker(frame, objective):
+    """Allow a stationary look only toward a unique exact peripheral name."""
+    matches = []
+    for x, _, label in _friendly_regions(frame, wide=True):
+        h, w = label.shape
+        if h < 19 or w < 3*h:
+            continue
+        name = _read(label)
+        if len(name) >= 5 and re.match("talkto" + name + r"(?:in|at|on|$)", objective):
+            matches.append(x+w//2)
+    if len(matches) == 1 and abs(matches[0]) >= 620:
+        return matches[0]
 
 
 def friendly_labels(frame):
@@ -172,6 +187,25 @@ def visible_speaker(frame, objective, *, nearby=False):
         if len(text) > length and re.match("talkto[a-z]{1,10}" + text[-length:] + r"(?:in|at|on|$)", objective):
             return True
     return False
+
+
+def centered_quest_marker(frame, objective):
+    """Close-range steering evidence only, never a substitute for the talk scroll."""
+    matches = 0
+    for left, y, label in _friendly_regions(frame):
+        h, w = label.shape
+        offset = left+w//2
+        if not (20 <= h <= 45 and abs(offset) <= 80 and y >= 4*h):
+            continue
+        x = 1720+offset
+        badge = frame[y-4*h:y, x-2*h:x+2*h]
+        red = cv2.inRange(badge, (0, 0, 150), (75, 90, 255))
+        if cv2.countNonZero(_yellow(badge)) < h*h or cv2.countNonZero(red) < .55*h*h:
+            continue
+        name = _read(label)
+        if len(name) >= 5 and objective.startswith("talkto"+name[:5]):
+            matches += 1
+    return matches == 1
 
 
 def speaker_offset(frame, objective):

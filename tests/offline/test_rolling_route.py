@@ -71,6 +71,23 @@ class RollingTests(unittest.TestCase):
         self.assertLess(steer, -12)
         self.assertLess(target[0], 0)
 
+    def test_shelter_checks_lateral_label_against_stride(self):
+        r = self.route
+        # Recorded name geometry on the far side of the raised island.
+        remote = (1050, 296, np.zeros((30, 270), np.uint8))
+        r.labels = [remote]
+        self.assertTrue(passage._near_patrol(self.frame, labels=r.labels))
+        self.assertFalse(passage._near_patrol(self.frame, labels=r.close_labels(4)))
+        for x, y, width in ((1500, 296, 270), (1050, 355, 270), (1050, 296, 470)):
+            r.labels = [(x, y, np.zeros((30, width), np.uint8))]
+            self.assertTrue(passage._near_patrol(self.frame, labels=r.close_labels(4)))
+
+    def test_aligned_route_chooses_a_shorter_supported_stride(self):
+        r = self.route
+        r.observe(self.frame, floor(), 44, 0, False)
+        self.assertGreater(r.choose(12, 0)[0], 16)
+        self.assertLessEqual(abs(r.choose(12, 0, aligned=True)[0]), 16)
+
     def test_predicted_intercept_vetoes_coasting_even_before_label_is_close(self):
         r = self.route
         r.observe(self.frame, floor(), 0, 0, False)

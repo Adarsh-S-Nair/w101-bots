@@ -607,6 +607,62 @@ class BendTests(unittest.TestCase):
         votes[117:123, 231:251, terrain.STREET] = 1
         self.assertFalse(passage._wall_lane(votes))
 
+    def test_trailing_post_needs_both_feet_and_clear_lane_ahead(self):
+        votes = np.zeros_like(self.votes)
+        votes[99:131, 231:248, terrain.PATH] = 1
+        votes[131:139, 231:240, terrain.PATH] = 1
+        votes[112:137, 193:199, terrain.PATH] = 1
+        votes[106:126, 249:280, terrain.BLOCKED] = 1
+        votes[104:128, 95:150, terrain.STREET] = 1
+        with patch.object(passage, "path_shoulder", return_value=1), patch.object(
+                passage, "_band_center", side_effect=[-4, 3, 9]*3):
+            self.assertAlmostEqual(passage._near_lane(votes), 3.6)
+            votes[116:125, 193:199] = 0
+            self.assertIsNone(passage._near_lane(votes))
+            votes[116:125, 193:199, terrain.PATH] = 1
+            votes[103:110, 231:248] = 0
+            self.assertIsNone(passage._near_lane(votes))
+
+    def test_mixed_grass_street_seam_is_exposed_and_never_bridges_a_wall(self):
+        from src.navigation.local_map import LocalMap, CENTER
+        grid = LocalMap()
+        y, x = CENTER+4, CENTER
+        grid.samples[:] = 1
+        grid.votes[:] = np.eye(4)[terrain.STREET]
+        grid.votes[y, x] = [.46, .12, .16, .26]
+        self.assertFalse(grid.layers()[0][y, x])
+        grid.votes[y-1, x] = np.eye(4)[terrain.GRASS]
+        walk, width, _ = grid.layers()
+        self.assertTrue(walk[y, x])
+        self.assertEqual(width[y, x], 0)
+        grid.votes[y, x] = [.60, .12, .08, .20]
+        self.assertFalse(grid.layers()[0][y, x])
+        grid.votes[y, x] = [.46, .12, .16, .26]
+        grid.votes[y, x-1] = np.eye(4)[terrain.BLOCKED]
+        self.assertFalse(grid.layers()[0][y, x])
+
+    def test_landing_adjustment_requires_nearby_clear_ray(self):
+        from src.navigation.local_map import LocalMap, X, Y, Plan
+        grid = LocalMap()
+        grid.samples[:] = 1
+        grid.votes[:] = np.eye(4)[terrain.STREET]
+        grid.votes[Y < .4] = np.eye(4)[terrain.GRASS]
+        target = (-.62, 2.85)
+        fresh = Plan(((.3, 3.1),), 2.5)
+        adjust = passage._landing_adjustment
+        self.assertIsNone(adjust(grid, target, fresh, 0))
+        grid.votes[(abs(X) < .65) & (abs(Y-3.1) < .24)] = np.eye(4)[terrain.PATH]
+        self.assertIsNone(grid.aligned_landing(target, 0))
+        self.assertAlmostEqual(adjust(grid, target, fresh, 0), 5.53, places=1)
+        self.assertIsNone(adjust(grid, target, fresh, 25))
+        self.assertIsNone(adjust(grid, (-1., 2.8), fresh, 0))
+        point = grid.aligned_landing(fresh.end, 0)
+        self.assertTrue(grid.clear_segment(point))
+        self.assertEqual(point[0], 0)
+        grid.votes[abs(Y-1.5) < .12] = np.eye(4)[terrain.BLOCKED]
+        self.assertIsNone(adjust(grid, target, fresh, 0))
+        self.assertIsNone(grid.aligned_landing(fresh.end, 0))
+
     def test_search_beyond_current_bank_needs_separate_clear_landing(self):
         from src.navigation.local_map import LocalMap, X, Y
         grid = LocalMap()

@@ -312,13 +312,20 @@ def _near_lane(votes):
     if not side:
         return None
     view = votes[:, ::side]
-    if min(view[y:y+8, 231:248, PATH].mean() for y in (99, 107, 115, 123, 131)) < .56:
-        return None
+    bands = [view[y:y+8, 231:248, PATH].mean() for y in (99, 107, 115, 123, 131)]
     centers = [_band_center(view, y) for y in (129, 117, 106)]
     if None in centers:
         return None
     near, mid, ahead = centers
-    if not (0 <= near <= 46 and -8 <= ahead <= 38 and abs(near-mid) < 23 and abs(mid-ahead) < 23):
+    if min(bands) < .56 or near < 0:
+        # A post beside the heel can narrow the trailing band without
+        # closing the path. Require support at both feet, a broad lane
+        # ahead and a gentle correction away from the street.
+        if (min(bands[:-1]) < .70 or bands[-1] < .46 or not _short_lane(votes, side)
+                or not (-9 <= near <= 8 and -3 <= mid <= 9 and 0 <= ahead <= 18)):
+            return None
+        return side*max(0., .18*mid+.34*ahead)
+    if not (near <= 46 and -8 <= ahead <= 38 and abs(near-mid) < 23 and abs(mid-ahead) < 23):
         return None
     return side*min(16., .18*mid+.34*ahead)
 
@@ -366,12 +373,74 @@ def _speaker_lane(frame, votes, close):
                and votes[rows[0]:rows[-1]+8, x:x+16, PATH].mean() > .58 for x in (182, 232))
 
 
-def _straight_past_speaker(frame, votes, model, close=False):
+def _straight_past_speaker(frame, votes, model, close=False, *, short=False):
     if not _speaker_lane(frame, votes, close):
         return False
     scene = model(frame)
+    if (short and close and scene.short_clear and scene.strip_clear and scene.strip
+            and scene.strip.inside and abs(scene.strip.aim) <= 65 and not scene.tight_side):
+        return True
     return (scene.clearance and (close or scene.reached())
             and not scene.turn and not scene.tight_side)
+
+
+def _look_past_speaker(game, frame, objective, name, deadline):
+    """Only turn in place when a crowd hides the destination label."""
+    heading = read.heading(frame)
+    if heading is None:
+        # The translucent raised arrow disappears over some outfits.
+        # A full name at the edge of the screen can guide a look only.
+        offset = read.peripheral_speaker(frame, objective)
+        if offset is None:
+            return False
+        check = game.frame()
+        other = read.peripheral_speaker(check, objective)
+        if other is None or abs(other-offset) > 45:
+            return False
+        again = math.degrees(math.atan2(other, FOCAL))
+    else:
+        if not 12 < abs(heading) <= 65:
+            return False
+        check = game.frame()
+        again = read.heading(check)
+        if again is None or abs(delta(again-heading)) > 4:
+            return False
+    if (combat.any_rank(check) or read.other_talk_prompt(check, objective) != name
+            or read.objective(read.caption(check)) != objective or game.clock()+.8 > deadline):
+        return False
+    game.hold("d" if again > 0 else "a", abs(again)/145)
+    game.wait(.30)
+    return True
+
+
+def _approach_arrow(frame, objective, distance):
+    heading = read.heading(frame)
+    if heading is None or abs(heading) > 12 or not 5 <= distance <= 16:
+        return False
+    remaining = read.distance(frame) or read.raised_distance(frame)
+    return (remaining is not None and abs(remaining-distance) <= 1
+            and read.objective(read.caption(frame)) == objective)
+
+
+def _last_speaker_step(game, frame, objective, name, distance, deadline):
+    # A foreground NPC can hide the pavement behind the wizard. Only
+    # take a short final step toward a centered, marked quest giver.
+    for _ in range(2):
+        heading = read.heading(frame)
+        if (heading is None or abs(heading) > 7 or combat.any_rank(frame)
+                or not read.centered_quest_marker(frame, objective)
+                or not _approach_arrow(frame, objective, distance)
+                or read.other_talk_prompt(frame, objective) != name):
+            return False
+        frame = game.frame()
+    heading = read.heading(frame)
+    if (game.clock()+.5 >= deadline or combat.any_rank(frame)
+            or heading is None or abs(heading) > 7
+            or not read.prompt_open(frame) or read.dialogue_open(frame)):
+        return False
+    game.hold("w", .18)
+    game.wait(.25)
+    return True
 
 
 def pass_speaker(game, frame, objective, distance, deadline):
@@ -383,8 +452,20 @@ def pass_speaker(game, frame, objective, distance, deadline):
         return False
     offset = read.speaker_offset(frame, objective)
     logger.info("Navigation target offset=%s", offset)
-    if offset is None:
-        return False
+    if offset is None and _look_past_speaker(game, frame, objective, name, deadline):
+        frame = game.frame()
+        if combat.any_rank(frame) or read.other_talk_prompt(frame, objective) != name:
+            return False
+        offset = read.speaker_offset(frame, objective)
+    occluded = offset is None
+    if distance <= 6 and (occluded or (abs(offset) < 80 and read.centered_quest_marker(frame, objective))):
+        return _last_speaker_step(game, frame, objective, name, distance, deadline)
+    if occluded:
+        # A player label may cover the target until we pass the first
+        # NPC. Only advance down verified paving along the quest arrow.
+        if not _approach_arrow(frame, objective, distance):
+            return False
+        offset = 0
     # At close range the translucent arrow can disappear under a robe.
     # Steer by the target label only above a verified patch of path.
     angle = math.degrees(math.atan2(offset, FOCAL))
@@ -400,6 +481,8 @@ def pass_speaker(game, frame, objective, distance, deadline):
                              for y in range(95, 128, 8)) > .6 for x in (185, 231)))
     close = alongside or (distance <= 9 and (abs(offset) <= 100 or angle == 0.))
     straight = abs(angle) <= 7 and _speaker_lane(frame, votes, close)
+    if occluded and not (straight and (alongside or distance <= 9)):
+        return False
     if not straight and votes[94:114, x-8:x+8, PATH].mean() < .52:
         # A wall can separate the visible nameplate from the grass
         # approach. Continue on the verge until clear of its end.
@@ -408,10 +491,15 @@ def pass_speaker(game, frame, objective, distance, deadline):
             return False
         angle = 0.
     check = game.frame()
-    again = read.speaker_offset(check, objective)
-    if (again is None or abs(again-offset) > 45 or read.other_talk_prompt(check, objective) != name
-            or combat.any_rank(check)):
+    if read.other_talk_prompt(check, objective) != name or combat.any_rank(check):
         return False
+    if occluded:
+        if not _approach_arrow(check, objective, distance):
+            return False
+    else:
+        again = read.speaker_offset(check, objective)
+        if again is None or abs(again-offset) > 45:
+            return False
     logger.info("Quest passing unrelated speaker")
     if abs(angle) > 7:
         game.hold("d" if angle > 0 else "a", abs(angle)/145)
@@ -423,14 +511,19 @@ def pass_speaker(game, frame, objective, distance, deadline):
         check = game.frame()
         if not read.prompt_open(check) or combat.any_rank(check):
             return False
-        if not straight or _straight_past_speaker(check, segment(check), game.ground_model, close):
+        if occluded and (read.other_talk_prompt(check, objective) != name
+                         or not _approach_arrow(check, objective, distance)):
+            return False
+        if not straight or _straight_past_speaker(
+                check, segment(check), game.ground_model, close, short=occluded and distance <= 9):
             break
         game.wait(.05)
     else:
         return False
     if game.clock() >= deadline:
         return False
-    end = min(deadline, game.clock()+min(.55, (distance-2)/16))
+    limit = (.30 if distance <= 9 else .40) if occluded else .55
+    end = min(deadline, game.clock()+min(limit, (distance-2)/16))
     with game.pressed("w"):
         while game.clock() < end:
             check = game.frame()
@@ -438,6 +531,10 @@ def pass_speaker(game, frame, objective, distance, deadline):
                 break
             if straight and not _speaker_lane(check, segment(check), close):
                 break
+            if occluded:
+                arrow = read.heading(check)
+                if arrow is None or abs(arrow) > 18:
+                    break
             vision.report(check, "Passing speaker", read.heading(check), 0)
             game.wait(.03)
     game.wait(.25)
@@ -757,8 +854,9 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
     ready = None
     launch = None
     reason = "survey"
+    survey_until = start+16
     with ExitStack() as keys:
-        while game.clock() < min(deadline, start+16):
+        while game.clock() < min(deadline, survey_until):
             stamp = game.clock()
             if launch is not None and stamp-launch >= min(7., (distance-10)/16):
                 reason = "progress check"
@@ -774,12 +872,12 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
             if not route.observe(frame, votes, heading, stamp, moving):
                 reason = "motion uncertain"
                 break
-            steer, target = route.choose(distance/12, game.clock())
+            steer, target = route.choose(distance/12, game.clock(), aligned=turned or moving)
             if steer is None and target != "Patrol ahead":
                 reason = target
                 break
             align = steer is not None and (abs(steer) > 16 or not route.straight)
-            if steer is None or (not align and _near_patrol(frame, labels=route.labels)):
+            if steer is None or (not align and _near_patrol(frame, labels=route.close_labels(steer))):
                 reason = "patrol"
                 vision.report(frame, "Waiting for patrol", heading, patrols=route.patrols)
                 if moving:
@@ -802,6 +900,7 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
                 game.hold("d" if steer > 0 else "a", abs(steer)/145)
                 game.wait(.31)
                 turned = True
+                survey_until = game.clock()+16
                 ready = None
             else:
                 if _obstructed(votes):
@@ -820,6 +919,7 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
                     break
                 if not moving:
                     launch = now
+                    survey_until = deadline
                     keys.enter_context(game.pressed("w"))
                     moving = True
                 route.course = delta(steer-heading)
@@ -909,9 +1009,15 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             if measured_until is not None and now >= measured_until:
                 break
             if _near_patrol(frame, boxes=boxes, along=along, labels=route.labels):
-                if lane_only or open_start or not _supported_lane(votes, steer):
+                if lane_only or open_start:
                     break
-                if not watch.distant(frame, boxes, angle, now, walking):
+                supported = _supported_lane(votes, steer)
+                # A confirmed narrow lane can wait at rest for the patrol
+                # to leave. Do not discard it after one blocked frame or
+                # grant it the measured-distance exception.
+                if not supported and not along:
+                    break
+                if not supported or not watch.distant(frame, boxes, angle, now, walking):
                     if walking:
                         break
                     last = now
@@ -958,6 +1064,10 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 route.course = delta(steer-angle)
                 if not route.patrol_clear(steer, game.clock()):
                     vision.report(frame, "Patrol ahead", angle, patrols=route.patrols)
+                    if along and not walking and not open_start:
+                        last = now
+                        game.wait(.04)
+                        continue
                     break
             vision.report(frame, "Following open ground" if direct is not None else "Following path",
                           angle, steer, patrols=route.patrols if route.patrols.tracks else None)
@@ -1344,6 +1454,10 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
     logger.info("Passage stop=%s travel=%.2f support=%.2f", reason, travel, support)
     if not departed or support < .55:
         if reason == "patrol":
+            if not departed and support >= .80 and travel < .25 and not model_clear:
+                # Still on the launch bank. Discard the target and require
+                # a complete new survey with the normal stall limit.
+                raise RouteLost("Quest patrol blocked before departure")
             raise RuntimeError("Quest crossing interrupted by patrol")
         if reason == "landed" and departed and _side_landing(segment(frame), read.heading(frame)):
             # Only return to the caller's stationary turn. A new motion
@@ -1363,8 +1477,16 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
     return True
 
 
+def _landing_adjustment(grid, original, fresh, heading):
+    if fresh is None or math.dist(original, fresh.end) > 1.0:
+        return None
+    angle = delta(heading+fresh.bearing)
+    if 4 <= abs(angle) <= 14 and grid.clear_segment(fresh.end):
+        return angle
+
+
 def navigate_passage(game, caption, distance, model, deadline):
-    """Choose a landing, face it once, then require a fresh safe corridor.
+    """Choose a landing, align at rest, then require a fresh safe corridor.
 
     Return False only when no mapped detour was found and no input was
     issued. Never fall through to old steering mid-crossing.
@@ -1372,7 +1494,7 @@ def navigate_passage(game, caption, distance, model, deadline):
     grid = LocalMap()
     patrols = Patrols()
     history = deque(maxlen=3)
-    turned = False
+    turned = corrected = False
     first = game.clock()
     aligned = clear_since = lost_since = None
     anchor = None
@@ -1421,7 +1543,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             clear_since = None
             observations = 0
             history.clear()
-            if from_grass and not turned and stamp-first > 1.1:
+            if from_grass and not turned and stamp-first > 3:
                 # Street coverage by itself is never a reason to turn.
                 # Connected refuge was evaluated before this survey.
                 break
@@ -1447,14 +1569,9 @@ def navigate_passage(game, caption, distance, model, deadline):
                 turned = True
                 game.wait(.33)
             aligned = plan.end
+            history.clear()
             continue
-        c, s = rotation(heading)
-        # Keep the same waypoint during the wait. Search only along the
-        # actual heading within the landing previously chosen by A*.
-        length = math.hypot(*aligned)
-        target = next(((-s*d, c*d) for d in length+np.array([0., -.1, .1, -.2, .2, .3])
-                       if math.dist(aligned, (-s*d, c*d)) < .55
-                       and grid.clear_segment((-s*d, c*d))), None)
+        target = grid.aligned_landing(aligned, heading)
         if stamp-report > 1.5:
             margin = None if target is None else round(_entry_margin(patrols, target, game.clock()), 2)
             logger.info("Passage heading=%.1f error=%.1f landing=%s tracks=%d entry_margin=%s",
@@ -1469,6 +1586,25 @@ def navigate_passage(game, caption, distance, model, deadline):
                 aligned = None
                 lost_since = None
                 history.clear()
+            elif turned and from_grass and not corrected and .6 < stamp-lost_since < 4.0:
+                # The turn revealed the landing behind the avatar or a
+                # blocked approach. Allow one small adjustment at rest
+                # after a consistent fresh survey. Never pivot in transit.
+                fresh = grid.crossing(goal)
+                adjust = _landing_adjustment(grid, aligned, fresh, heading)
+                if adjust is None:
+                    history.clear()
+                else:
+                    history.append(fresh)
+                    if len(history) == 3 and all(math.dist(q.end, fresh.end) < .30 for q in history):
+                        logger.info("Passage refining landing correction=%.1f", adjust)
+                        game.hold("d" if adjust > 0 else "a", abs(adjust)/145)
+                        game.wait(.33)
+                        corrected = True
+                        plan = fresh
+                        aligned = plan.end
+                        lost_since = None
+                        previous = None
             elif (from_grass and stamp-lost_since > 1 and _grass_flank(votes, heading)
                   and not _near_patrol(frame)):
                 # The distant landing vanished after the turn. Reposition
@@ -1480,6 +1616,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             observations = 0
             continue
         lost_since = None
+        history.clear()
         margin = _entry_margin(patrols, target, game.clock())
         # Moving silhouettes without a legible rank also interrupt
         # observation. Restrict this check to the intended passage.

@@ -291,6 +291,24 @@ class LocalMap:
         # Fill the narrow shadow hidden by the avatar only between
         # observed floor samples.
         open_cell = known & ~blocked & (p[:, :, BLOCKED] < .42)
+        # A tile straddling two materials can look like a low-confidence
+        # obstacle. Require confident grass and street on opposing sides
+        # of that single tile. It remains exposed, never a landing.
+        grass = (p[:, :, GRASS] > .75) & known
+        road = (p[:, :, STREET] > .75) & known
+        seam = np.zeros_like(known)
+        for axis in (0, 1):
+            # Max across each three-cell flank, so a diagonal boundary
+            # still works when one neighbor is obscured by the wizard.
+            kernel = np.ones((1, 3) if axis == 0 else (3, 1), np.uint8)
+            g = cv.dilate(grass.astype(np.uint8), kernel).astype(bool)
+            r = cv.dilate(road.astype(np.uint8), kernel).astype(bool)
+            if axis == 1:
+                g, r = g.T, r.T
+            edge = seam if axis == 0 else seam.T
+            edge[1:-1] |= (g[:-2] & r[2:]) | (g[2:] & r[:-2])
+        open_cell |= (seam & known & (p[:, :, BLOCKED] < .50)
+                      & (p[:, :, STREET] > .06) & (p[:, :, GRASS] > .15))
         bridge = cv.morphologyEx(open_cell.astype(np.uint8), cv.MORPH_CLOSE,
                                  cv.getStructuringElement(cv.MORPH_ELLIPSE, (11, 11))) > 0
         walk = (open_cell | (bridge & ~known & (RANGE < 2.85))) & ~blocked
@@ -309,13 +327,32 @@ class LocalMap:
         return walk, width, p
 
     def clear_segment(self, target):
-        walk, width, _ = self.layers()
+        return self._clear_segment(target, *self.layers()[:2])
+
+    @staticmethod
+    def _clear_segment(target, walk, width):
         x, y = (CENTER+int(round(v/STEP)) for v in target)
         if not (0 < x < SIZE-1 and 0 < y < SIZE-1 and width[y, x] >= 2):
             return False
         count = int(math.hypot(*target)/STEP*3)+2
         ys, xs = (np.rint(np.linspace(CENTER, v, count)).astype(int) for v in (y, x))
         return bool(walk[ys, xs].all())
+
+    def aligned_landing(self, target, heading):
+        """Check the forward ray after turning in place.
+
+        A diagonal can enter and leave a landing cell between two full
+        grid steps. Sample at quarter steps using a single map snapshot.
+        """
+        walk, width, _ = self.layers()
+        length = math.hypot(*target)
+        c, s = rotation(heading)
+        for i in sorted(range(-8, 13), key=abs):
+            d = length + i*STEP/4
+            point = -s*d, c*d
+            if (d <= 3.75 and math.dist(target, point) < .55
+                    and self._clear_segment(point, walk, width)):
+                return point
 
     def crossing(self, goal, *, onto_grass=False):
         """Rank unobstructed rays ending well inside a separate path.

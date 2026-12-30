@@ -179,6 +179,23 @@ class StreetNavigation(unittest.TestCase):
         frame[256:] = 0
         self.assertFalse(combat_reader.any_rank(frame))
 
+    def test_staggered_patrol_names_touching_inside_a_crowd(self):
+        # Two baselines connected through a third overlapping name. The
+        # last rank occupies too little of the group for a single label.
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        ink = (0, 190, 240)
+        for x, y in ((2000, 390), (2170, 412)):
+            for i in range(11):
+                cv2.rectangle(frame, (x+19*i, y), (x+19*i+11, y+23), ink, -1)
+        for i in range(4):
+            cv2.rectangle(frame, (2080+i*15, 412), (2088+i*15, 445), ink, -1)
+        for i in range(5):
+            cv2.rectangle(frame, (2230+i*12, 448), (2236+i*12, 460), ink, -1)
+        self.assertTrue(combat_reader.any_rank(frame))
+        self.assertFalse(list(combat_reader._nameplates(frame)))
+        frame[448:] = 0
+        self.assertFalse(combat_reader.any_rank(frame))
+
     def test_touching_rank_still_blocks_crossing(self):
         image = self.patrol()
         # Two adjacent labels can connect the name to its subtitle.

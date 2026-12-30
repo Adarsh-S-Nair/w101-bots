@@ -250,6 +250,30 @@ class VisionTravelTests(unittest.TestCase):
             self.assertEqual(game.keys, expected)
             self.assertFalse(game.forward)
 
+    def test_narrow_lane_waits_for_both_patrol_checks_before_starting(self):
+        from src.navigation import passage
+        game = FakeGame()
+        votes = np.zeros((180, 430, 4), np.float32)
+        moving = []
+
+        def observe(frame):
+            moving.append(game.forward)
+            return votes, 0
+
+        with patch.object(passage, "_path_view", side_effect=observe), \
+                patch.object(passage, "_open_steer", return_value=None), \
+                patch.object(passage, "_near_lane", return_value=0), \
+                patch.object(passage, "path_shoulder", return_value=-1), \
+                patch.object(passage, "_near_patrol", side_effect=[True, False, False, True]), \
+                patch.object(passage.RollingRoute, "observe", return_value=True), \
+                patch.object(passage.RollingRoute, "choose", return_value=(None, None)), \
+                patch.object(passage.RollingRoute, "patrol_clear", side_effect=[False, True]), \
+                patch.object(quest.read, "heading", return_value=0):
+            passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 84, 10)
+        self.assertEqual(moving, [False, False, False, False, True])
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
     def test_slow_clear_recalculations_do_not_pulse_forward(self):
         from src.navigation import passage
         game = FakeGame()
@@ -356,6 +380,19 @@ class SpeakerApproachTests(unittest.TestCase):
             ink[6:26, 34:39] = 96
             self.assertIsNone(quest.read.raised_distance(frame))
 
+    def test_occluded_target_can_only_turn_on_consistent_quest_arrow(self):
+        from src.navigation import passage
+        game = FakeGame()
+        with patch.object(quest.read, "speaker_offset", return_value=None), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "objective", return_value="talktotarget"), \
+                patch.object(quest.read, "heading", side_effect=[-46, 25, -46, -46, -45, 25]), \
+                patch.object(combat, "any_rank", return_value=False):
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 15, 10))
+            self.assertEqual(game.keys, [])
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 15, 10))
+            self.assertEqual(game.keys, ["a"])
+
     def test_close_speaker_waits_for_clearance_and_never_interacts(self):
         from src.navigation import passage, terrain
         from src.navigation.ground import Scene
@@ -377,6 +414,77 @@ class SpeakerApproachTests(unittest.TestCase):
             self.assertEqual(game.keys, [])
             rank.return_value = False
             self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", 6, 10))
+            self.assertEqual(game.keys, ["w"])
+            self.assertFalse(game.forward)
+
+    def test_peripheral_turn_requires_unique_full_name(self):
+        label = np.zeros((30, 200), np.uint8)
+        with patch.object(quest.read, "_friendly_regions", return_value=[(-1200, 500, label)]) as regions, \
+                patch.object(quest.read, "_read", return_value="targetnpc"):
+            self.assertEqual(quest.read.peripheral_speaker(None, "talktotargetnpcinarea"), -1100)
+            self.assertIsNone(quest.read.peripheral_speaker(None, "talktotargetnpcsecond"))
+            regions.return_value.append((-100, 500, label))
+            self.assertIsNone(quest.read.peripheral_speaker(None, "talktotargetnpcinarea"))
+
+    def test_final_step_rechecks_marker_then_brakes_if_heading_changes(self):
+        from src.navigation import passage
+        game = FakeGame()
+        with patch.object(quest.read, "centered_quest_marker", side_effect=[True, False]+[True]*4), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "heading", side_effect=[0, 0, 0, 0, 20, 0, 0, 0]), \
+                patch.object(passage, "_approach_arrow", return_value=True), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            for expected in (False, False, True):
+                self.assertEqual(passage._last_speaker_step(
+                    game, game.frame(), "talktotarget", "othernpc", 5, 10), expected)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
+    def test_marker_can_guide_last_step_but_never_confirms_arrival(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        label = np.zeros((25, 250), np.uint8)
+        with patch.object(quest.read, "_friendly_regions", return_value=[(-125, 500, label)]), \
+                patch.object(quest.read, "_read", return_value="targetxyz"):
+            self.assertFalse(quest.read.centered_quest_marker(frame, "talktotarget"))
+            frame[412:486, 1680:1760] = [0, 0, 240]
+            frame[426:470, 1690:1750] = [0, 220, 250]
+            self.assertTrue(quest.read.centered_quest_marker(frame, "talktotarget"))
+            self.assertFalse(quest.read.centered_quest_marker(frame, "talktoother"))
+            self.assertIsNone(quest.read.talk_target(frame, "talktotarget"))
+
+    def test_short_speaker_step_needs_near_clearance_and_inside_strip(self):
+        from src.navigation import passage
+        from src.navigation.ground import Scene, Strip
+        with patch.object(passage, "_speaker_lane", return_value=True):
+            for inside, clear, expected in [(False, True, False), (True, False, False), (True, True, True)]:
+                scene = Scene(turn=19, strip=Strip(-1, 178, -22, 10, inside),
+                              short_clear=clear, strip_clear=True)
+                self.assertEqual(passage._straight_past_speaker(
+                    None, None, lambda _: scene, True, short=True), expected)
+                self.assertFalse(passage._straight_past_speaker(None, None, lambda _: scene, True))
+
+    def test_hidden_label_requires_matching_arrow_paving_and_depth(self):
+        from src.navigation import passage, terrain
+        from src.navigation.ground import Scene
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[95:135, 231:248, terrain.PATH] = 1
+        game = FakeGame()
+        with patch.object(passage, "segment", return_value=votes), \
+                patch.object(quest.read, "speaker_offset", return_value=None), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "heading", return_value=-4), \
+                patch.object(quest.read, "distance", return_value=15), \
+                patch.object(quest.read, "objective", return_value="talktotarget"), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            game.ground_model = lambda _: Scene()
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 15, 10))
+            game.ground_model = lambda _: Scene(clearance=True)
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktoother", 15, 10))
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 8, 10))
+            self.assertEqual(game.keys, [])
+            self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", 15, 10))
             self.assertEqual(game.keys, ["w"])
             self.assertFalse(game.forward)
 
