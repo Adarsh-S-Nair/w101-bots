@@ -57,6 +57,7 @@ class Scene:
     turn: int = 0
     tight_side: int = 0
     strip: Optional[Strip] = None
+    strip_clear: bool = False
 
     @property
     def approach_side(self):
@@ -180,7 +181,16 @@ def ground(depth, frame=None):
     landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
                and all(clear_path(relief[101:142, x:x+18]) for x in (183-inset, 247-inset)))
     path = surface(frame, relief) if frame is not None else None
-    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path)
+    # A post alongside the wizard can be inside the wide crossing
+    # envelope yet outside a well-defined path. Check the nearer flank
+    # at each depth, including all of the opposite shoulder. This does
+    # not clear the full corridor for crossings or joining from outside.
+    strip_clear = False
+    if path and abs(path.offset) <= 230 and abs(path.aim) <= 150:
+        view = relief[:, ::-path.side]
+        strip_clear = (clear_path(view[106:151, 184-inset:199-inset])
+                       and clear_path(view[106:151, 251-inset:280-inset]))
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear))
 
 
 class Crossing:
@@ -266,11 +276,11 @@ class GroundRoute(Route):
         self.blocked_aim = None
         if self.crossing.started is not None and occupied:
             self.crossing.reset()
-        elif (not scene.clearance and not scene.tight_side and scene.turn
+        elif (not scene.clearance and not scene.strip_clear and not scene.tight_side and scene.turn
               and scene.turn*heading > 0 and abs(heading) > 15):
             self.crossing.reset()
             self.pivot = scene.turn
-        elif (scene.strip and scene.clearance and self.side in (0, scene.strip.side)
+        elif (scene.strip and (scene.clearance or scene.strip_clear) and self.side in (0, scene.strip.side)
               and self.crossing.started is None):
             path = scene.strip
             self.crossing.reset()
