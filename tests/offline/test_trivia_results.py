@@ -51,6 +51,18 @@ class AdblockRecoveryTests(unittest.TestCase):
     def recover(self):
         return self.recovery.recover(777, sleep=lambda _: None)
 
+    def test_pending_quiz_requires_exact_url_and_original_tab(self):
+        pending = {"second": {"url_path": "second"}}
+        url = results.quiz_url(pending["second"])
+        self.restore()
+        self.doc.iface_value.CurrentValue = url
+        self.assertEqual(results.pending_quiz(777, (1, 11), pending), "second")
+        self.assertIsNone(results.pending_quiz(777, (1, 22), pending))
+        self.assertIsNone(results.pending_quiz(778, (1, 11), pending))
+        for wrong in (url+"?other", url+"-extra", url.replace("https:", "http:"), TRIVIA_URL):
+            self.doc.iface_value.CurrentValue = wrong
+            self.assertIsNone(results.pending_quiz(777, (1, 11), pending))
+
     def test_close_only_verified_ad_once_then_check_trivia(self):
         self.assertTrue(self.recover())
         self.assertFalse(self.recover())

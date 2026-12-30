@@ -212,6 +212,39 @@ class WorkflowTests(unittest.TestCase):
         self.bot._handle_reward_claiming.assert_not_called()
         self.bot.quiz_history.record.assert_not_called()
 
+    def test_switch_after_next_credits_only_the_verified_pending_quiz(self):
+        self.bot.trivia_window, self.bot.trivia_tab_id = 777, (42,)
+        self.bot.trivia_database = {key: {"url_path": key, "questions": {key: "a"}}
+                                    for key in ("done", "first", "second")}
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result("nav"))
+        self.bot._handle_reward_claiming.return_value = ActionResult.success_result("ok")
+        first = (Question("first", (), (1, 2), (0, 200, 100, 240), "next question!"), 1, 0, 0)
+        second = (Question("second", (), (3, 4), (0, 200, 100, 240), "get my results!"), 1, 0, 0)
+        self.read.side_effect = [first, first, ReadError("page"), second, second]
+        identify = Mock(return_value="second")
+        with patch.dict(namespace, pending_quiz=identify):
+            result = self.bot._find_and_complete_single_trivia({"done"}, set())
+        self.assertEqual(result.data, {"trivia_name": "second"})
+        self.assertEqual(set(identify.call_args.args[2]), {"first", "second"})
+        self.assertEqual(self.read.call_args_list[3].args[1:], ({"second": "a"}, None, 1))
+        self.bot._navigate_to_trivia.assert_called_once_with("first")
+        self.bot._handle_reward_claiming.assert_called_once()
+
+    def test_switch_is_bounded_and_never_retries_submit(self):
+        self.bot._navigate_to_trivia = Mock(return_value=ActionResult.success_result("nav"))
+        q = (Question("q", (), (1, 2), (0, 200, 100, 240), "next question!"), 1, 0, 0)
+        self.bot.trivia_database["other"] = {"url_path": "other", "questions": {"q": "a"}}
+        identify = Mock(return_value="other")
+        self.read.side_effect = [q, q, ReadError("page")]*2
+        with patch.dict(namespace, pending_quiz=identify):
+            self.assertFalse(self.bot._find_and_complete_single_trivia(set(), set()).success)
+            identify.assert_called_once()
+            self.read.side_effect = [q, q, q, q]
+            self.reader.return_value.verify_submit.side_effect = [None, ReadError("page")]
+            self.assertFalse(self.bot._find_and_complete_single_trivia(set(), set()).success)
+            identify.assert_called_once()
+        self.bot._handle_reward_claiming.assert_not_called()
+
     def test_changed_address_stops_before_selecting(self):
         self.read.side_effect = ReadError("page")
         result = self.bot._complete_single_trivia("quiz")

@@ -18,7 +18,7 @@ from src.utils.bot_execution_tracker import TriviaBotTracker
 from config import config
 from src.constants import AssetPaths, AutomationConstants
 from src.utils.trivia_reader import ChromeQuiz, ReadError, quiz_url, wait_for_question
-from src.utils.trivia_results import AdblockRecovery, finish_reward_tab, remember_tab
+from src.utils.trivia_results import AdblockRecovery, finish_reward_tab, pending_quiz, remember_tab
 from src.utils.trivia_session import chrome_handle, wait_for_login_window, wait_for_session
 from src.account import credentials, AccountError
 from src.trivia_history import DAILY_LIMIT, HistoryError, QuizHistory
@@ -532,6 +532,16 @@ class TriviaAutomation(AutomationBase):
                     "Quiz page not recognized. Check login, page layout, or human verification; stopped",
                     data={"needs_human": True, "trivia_name": name})
             result = self._complete_single_trivia(name)
+            if not result.success and (result.data or {}).get("changed_after_next"):
+                # Once per quiz, only between questions. Never retry a click,
+                # results submission or claim. The original stays unfinished.
+                pending = {key: quiz for key, quiz in self.trivia_database.items()
+                           if key not in completed_trivias and key not in skipped_trivias}
+                active = pending_quiz(self.trivia_window, self.trivia_tab_id, pending)
+                if active is not None and active != name:
+                    logger.info("Quiz changed after Next. Rechecking verified pending quiz: %s", active)
+                    name = active
+                    result = self._complete_single_trivia(name)
             if not result.success or (result.data or {}).get("reward_unavailable"):
                 return result
             return ActionResult.success_result("Quiz flow confirmed", data={"trivia_name": name})
@@ -548,8 +558,14 @@ class TriviaAutomation(AutomationBase):
             for number in range(1, 13):
                 self.current_question_count = number
                 logger.info("Reading trivia question %d", number)
-                match, _, _, match_ms = wait_for_question(
-                    reader, quiz["questions"], previous, number)
+                try:
+                    match, _, _, match_ms = wait_for_question(
+                        reader, quiz["questions"], previous, number)
+                except ReadError as error:
+                    if previous and str(error) == "page":
+                        return ActionResult.failure_result(
+                            "Trivia reader stopped (page)", data={"changed_after_next": True})
+                    raise
 
                 def check_target():
                     reader.verify_target(match, quiz["questions"], previous, number)

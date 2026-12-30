@@ -45,6 +45,30 @@ def remember_tab(handle):
     return None
 
 
+def pending_quiz(handle, tab_id, pending):
+    """Identify a configured, unfinished quiz in the original tab after Next."""
+    if not handle or not tab_id or chrome_handle() != handle:
+        return None
+    try:
+        window = _window(handle)
+        tab = _active_tab(window)
+        if not tab or tuple(tab.element_info.runtime_id) != tab_id:
+            return None
+        pages = [doc for doc in window.descendants(control_type="Document")
+                 if doc.is_visible() and _top_level(doc)]
+        if len(pages) != 1:
+            return None
+        address = pages[0].iface_value.CurrentValue.rstrip("/")
+        matches = [name for name, quiz in pending.items() if quiz_url(quiz) == address]
+        if (len(matches) == 1 and pages[0].is_visible()
+                and pages[0].iface_value.CurrentValue.rstrip("/") == address
+                and tab.iface_selection_item.CurrentIsSelected and chrome_handle() == handle):
+            return matches[0]
+    except Exception:
+        # UIA can expose private page text in provider exceptions.
+        return None
+
+
 def _update_page(page):
     url = urlsplit(page.iface_value.CurrentValue)
     return (url.scheme == "https" and url.netloc == "adblockplus.org"
