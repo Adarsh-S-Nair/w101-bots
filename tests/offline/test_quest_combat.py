@@ -7,7 +7,7 @@ import numpy as np
 
 from src.automation import questing_automation as quest
 from src.launcher_activity import parse_event
-from src.quest_pve import SKELETAL_PIRATE
+from tests.offline.encounter_fixtures import SKELETAL_PIRATE, LOST_SOUL, catalog
 from src.quest_combat import Attack, Enemy, choose_attack
 from src.utils import combat_reader as reader
 from tests.offline.test_questing import FakeGame, screen
@@ -82,7 +82,7 @@ def selected(frame):
 
 class CombatReaderTests(unittest.TestCase):
     def test_only_known_attacks_appear_in_activity(self):
-        event = parse_event("Quest playing attack Frost Beetle hp=55 pips=1")
+        event = parse_event("Quest playing attack Frost Beetle hp=55 pips=1 enemy=Lost Soul")
         self.assertEqual(event.title, "Casting Frost Beetle on Lost Soul")
         self.assertEqual(event.detail, "55 HP · 1 enemy pip")
         self.assertIsNone(parse_event("Quest playing attack Unknown hp=55 pips=1"))
@@ -91,7 +91,7 @@ class CombatReaderTests(unittest.TestCase):
         frame = selection()
         titles = "Frost Beetle\nImp\nEpic\nMystery\nFireblade\nFire Cat"
         with patch.object(reader, "_text", side_effect=["Lost Soul", "55/55", "500/500"] + [titles]*6):
-            turn = reader.read_turn(frame)
+            turn = reader.read_turn(frame, expected=LOST_SOUL)
         self.assertEqual((turn.health, turn.pips, turn.enemy.health, turn.enemy.pips), (500, 1, 55, 1))
         self.assertEqual(turn.names[:4], ("Frost Beetle", "Imp", "Epic", None))
         self.assertEqual(turn.plan().card, 0)
@@ -106,11 +106,11 @@ class CombatReaderTests(unittest.TestCase):
         frame = selection()
         for name, hp in (("Lost Soul", "56/55"), ("Lost Soul", "5555"), ("Ghost", "55/55")):
             with patch.object(reader, "_text", side_effect=[name, hp]):
-                self.assertIsNone(reader.opponent(frame))
+                self.assertIsNone(reader.opponent(frame, LOST_SOUL))
         icon = reader._icon("second_enemy")
         h, w = icon.shape[:2]
         frame[210:210+h, 150:150+w] = icon
-        self.assertIsNone(reader.opponent(frame))
+        self.assertIsNone(reader.opponent(frame, LOST_SOUL))
 
     def test_target_requires_rim_highlight_and_instruction(self):
         frame = selected(selection())
@@ -212,9 +212,9 @@ class CombatRunTests(unittest.TestCase):
                 patch.object(reader, "_hp", return_value=(500, 500)), \
                 patch.object(reader, "hand", return_value=self.turn.names) as titles:
             previous = (self.hand, self.turn)
-            reader.read_turn(self.hand.copy(), previous=previous)
+            reader.read_turn(self.hand.copy(), previous=previous, expected=LOST_SOUL)
             titles.assert_not_called()
-            reader.read_turn(changed, previous=previous)
+            reader.read_turn(changed, previous=previous, expected=LOST_SOUL)
             titles.assert_called_once()
             self.assertEqual(enemy.call_count, 2)
 
@@ -240,6 +240,7 @@ class CombatRunTests(unittest.TestCase):
         self.assertEqual(game.keys, [(1469, 711)])
 
     def test_quest_continues_after_second_selection_and_ignores_other_objectives(self):
+        catalog(self)
         game = self.game
         world = game.frame()
         for old, attempts in (("defeatlostsoulinunicornway0of2", 2), ("talktozeke", 0)):

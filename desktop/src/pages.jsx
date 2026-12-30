@@ -187,7 +187,7 @@ function Trivia({ data }) {
 
 function Bestiary({ names }) {
   const [filter, setFilter] = useState('')
-  const [selected, setSelected] = useState('Lost Soul')
+  const [selected, setSelected] = useState('')
   const [entry, setEntry] = useState(null)
   const matches = names.filter((name) => name.toLowerCase().includes(filter.trim().toLowerCase()))
   const name = matches.includes(selected) ? selected : matches[0]
@@ -264,10 +264,11 @@ function Bestiary({ names }) {
           ) : (
             <p>No spells listed</p>
           )}
+          {entry.coverage && <p>{entry.coverage}</p>}
           <small>
             Wizard101 Wiki on Fandom · CC BY-SA · Revision {entry.revision} ·{' '}
-            {entry.updated.slice(0, 10)}. Entries may be incomplete or outdated. Automated fights
-            currently support solo Lost Souls and Skeletal Pirates in Unicorn Way.
+            {entry.updated.slice(0, 10)}. Entries may be incomplete or outdated. Questing checks the
+            location, deck and simulated risk before approaching a solo enemy.
           </small>
         </>
       )}
@@ -276,8 +277,9 @@ function Bestiary({ names }) {
 }
 
 function BattleReport({ battle }) {
-  const opponent = battle.opponent ?? 'Lost Soul'
-  const enemyHP = battle.enemyHP ?? 55
+  const opponent = battle.opponent ?? 'Previous fight'
+  const partial = Boolean(battle.unresolved?.length)
+  const enemyHP = battle.enemyHP
   const percent = (n) => (100 * n).toFixed(1) + '%'
   const win = (n) => (n === 1 ? 'All trials' : percent(n))
   const date = new Date(battle.seen * 1000)
@@ -285,13 +287,16 @@ function BattleReport({ battle }) {
     <div className="battleReport">
       <div className="battleHeading">
         <strong>
-          {opponent} · {enemyHP} HP
+          {opponent}
+          {enemyHP && ' · ' + enemyHP + ' HP'}
         </strong>
-        <span>{battle.safe ? 'Ready at last check' : 'High risk'}</span>
+        <span>{partial ? 'Partial estimate' : battle.safe ? 'Ready at last check' : 'High risk'}</span>
       </div>
       <small>
+        {battle.zone && battle.zone + ' · '}
         Last check {date.toLocaleString()} · {battle.hp} HP · {battle.mana} mana
       </small>
+      {partial && <p>Questing paused. The simulation excludes {battle.unresolved.join(', ')}.</p>}
       <div className="battleOdds">
         <div>
           You first<b>{win(battle.first)}</b>
@@ -359,6 +364,13 @@ function BattleReport({ battle }) {
           <p>
             {battle.learning.hits} incoming hits · {battle.learning.ambiguous} with multiple matches ·{' '}
             {battle.learning.unknown} unresolved
+            {battle.learning.starts && (
+              <>
+                {' '}
+                · {Object.values(battle.learning.starts).reduce((n, count) => n + count, 0)} observed
+                openings
+              </>
+            )}
             {battle.learning.unavailable && ' · History unavailable'}
             {battle.learning.wikiHP && battle.learning.wikiHP !== enemyHP && (
               <>
@@ -386,15 +398,24 @@ function BattleReport({ battle }) {
                   {c.name}
                   {battle.learning && (
                     <small>
-                      {battle.learning.listed.includes(c.name) ? 'Wiki' : 'Starter estimate'}
+                      {c.perPip
+                        ? 'Natural hit'
+                        : c.school ||
+                          (battle.learning.listed.includes(c.name) ? 'Wiki' : 'Starter estimate')}
                     </small>
                   )}
                 </td>
-                <td>{c.cost}</td>
-                <td>{c.damage}</td>
+                <td>{c.perPip ? 'All' : c.cost}</td>
+                <td>{c.perPip ? c.damage.split('–')[0] + ' / pip' : c.damage}</td>
                 <td>{c.accuracy}%</td>
                 <td>{c.resist}%</td>
-                {battle.learning && <td>{percent(battle.learning.opening[c.name])}</td>}
+                {battle.learning && (
+                  <td>
+                    {battle.learning.opening[c.name] == null
+                      ? '—'
+                      : percent(battle.learning.opening[c.name])}
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>
@@ -402,9 +423,9 @@ function BattleReport({ battle }) {
         <small>
           {battle.learning ? (
             <>
-              Opening estimates the next fight’s first choice among modeled direct hits. Wiki-listed
-              spells get more initial weight. Damage can match multiple spells. The separate strong-hit
-              check won {percent(battle.stress)} or more in both turn orders.
+              Opening shows relative chances among direct hits at {battle.learning.openingPips ?? 1}{' '}
+              starting pip(s). Damage can match multiple spells. The separate stress check won{' '}
+              {percent(battle.stress)} or more in both turn orders.
             </>
           ) : (
             'The enemy hand is hidden. Resist comes from your Character book.'
@@ -432,8 +453,8 @@ function Questing({ data }) {
         <h3>{data.battle ? 'Quest activity' : 'Follow the Quest Helper arrow'}</h3>
         {!data.battle && (
           <p>
-            For solo Lost Souls and Skeletal Pirates, Questing checks your stats, simulates the fight and
-            temporarily adjusts Starter Deck item cards.
+            Questing matches the enemy and location to the local guide and simulates both turn orders. It
+            can temporarily adjust Starter Deck item cards for supported solo fights.
           </p>
         )}
         <Log data={data} />

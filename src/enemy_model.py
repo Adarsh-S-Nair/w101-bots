@@ -3,8 +3,8 @@ from collections import Counter
 from contextlib import closing
 import sqlite3
 
-from src.enemy_catalog import lookup
-from src.quest_pve import SCHOOL, SCHOOLS
+from src.enemy_catalog import display_name, lookup
+from src.quest_pve import SCHOOLS, resistance
 
 
 class EnemyModel:
@@ -14,17 +14,25 @@ class EnemyModel:
         self.zone = zone
         self.stats = stats
         self.path = folder / "enemy-history.sqlite3"
-        self.wiki = lookup("Skeletal Pirate (Creature)" if enemy.name == "Skeletal Pirate" else enemy.name)
+        self.wiki = lookup(enemy.catalog_name or enemy.name)
         if self.wiki and zone not in self.wiki["locations"]:
             self.wiki = None
-        self.listed = set(self.wiki["spells"]) if self.wiki else set()
+        self.listed = {display_name(s) for s in self.wiki["spells"]} if self.wiki else set()
         self.history = Counter()
+        self.starts = Counter()
         self.pending = None
         self.rounds = 0
         self.unavailable = False
         if self.path.exists():
             try:
                 with closing(sqlite3.connect(self.path, timeout=.25)) as db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='starts'").fetchone():
+                        for pips, count in db.execute(
+                                "SELECT pips, fights FROM starts WHERE wizard=? AND name=? AND zone=? AND hp=?", self.key):
+                            if 1 <= pips <= 7 and count > 0:
+                                self.starts[pips] = count
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='outcomes'").fetchone():
+                        return
                     for pips, opening, matches, count in db.execute(
                             "SELECT pips, opening, matches, hits FROM outcomes "
                             "WHERE wizard=? AND name=? AND zone=? AND hp=?", self.key):
@@ -36,8 +44,23 @@ class EnemyModel:
     def key(self):
         return self.wizard, self.enemy.name, self.zone, self.enemy.health
 
+    def openings(self):
+        # One prior observation keeps a plausible low-pip opening in the mix.
+        return self.starts + Counter({self.enemy.pips: 1})
+
     def arm(self, turn):
         """Called once when the verified selection phase ends."""
+        if not self.rounds and 1 <= turn.enemy.pips <= 7:
+            self.starts[turn.enemy.pips] += 1
+            try:
+                with closing(sqlite3.connect(self.path, timeout=.25)) as db, db:
+                    db.execute("""CREATE TABLE IF NOT EXISTS starts (
+                        wizard TEXT, name TEXT, zone TEXT, hp INTEGER, pips INTEGER, fights INTEGER,
+                        PRIMARY KEY (wizard, name, zone, hp, pips))""")
+                    db.execute("""INSERT INTO starts VALUES (?,?,?,?,?,1)
+                               ON CONFLICT DO UPDATE SET fights=fights+1""", (*self.key, turn.enemy.pips))
+            except sqlite3.Error:
+                self.unavailable = True
         self.pending = turn.health, turn.enemy.pips, self.rounds == 0
         self.rounds += 1
 
@@ -52,11 +75,13 @@ class EnemyModel:
         for spell in self.enemy.attacks:
             if spell.cost > pips:
                 continue
-            resist = self.stats.resist[SCHOOLS.index(SCHOOL[spell.name])]
-            if any(round(d * (100-resist)/100) == loss for d in spell.damage):
+            resist = resistance(self.stats, spell)
+            scale = pips if spell.per_pip else 1
+            if any(round(d * scale * (100-resist)/100) == loss for d in spell.damage):
                 candidates.append(spell.name)
         # Natural attacks can overlap ordinary hits. Keep such evidence unresolved.
-        if self.wiki and self.wiki.get("damage_per_pip") and self.wiki.get("natural_school") in SCHOOLS:
+        if (not any(a.per_pip for a in self.enemy.attacks) and self.wiki
+                and self.wiki.get("damage_per_pip") and self.wiki.get("natural_school") in SCHOOLS):
             resist = self.stats.resist[SCHOOLS.index(self.wiki["natural_school"])]
             if any(round(self.wiki["damage_per_pip"] * n * (100-resist)/100) == loss
                    for n in range(1, pips+1)):
@@ -100,4 +125,5 @@ class EnemyModel:
         shared = sum(n for (_, _, names), n in self.history.items() if "|" in names)
         return dict(hits=seen, unknown=unmatched, ambiguous=shared, unavailable=self.unavailable,
                     listed=sorted(self.listed), wikiHP=self.wiki.get("health") if self.wiki else None,
-                    opening=self.weights(self.enemy.pips, True))
+                    starts=dict(self.starts), openingPips=max(self.openings()),
+                    opening=self.weights(max(self.openings()), True))

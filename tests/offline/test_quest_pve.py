@@ -16,6 +16,7 @@ from src.launcher_activity import parse_event
 from src.quest_combat import ATTACKS, Enemy
 from src.utils import combat_reader, pve_reader as reader
 from src.wizard_profiles import Wizard
+from tests.offline.encounter_fixtures import LOST_SOUL, SKELETAL_PIRATE, catalog
 
 
 DECK = pve.Deck(("Frost Beetle",)*3, tuple(i[0] for i in reader.ICONS))
@@ -25,20 +26,23 @@ PIRATES = "defeatskeletalpirateinunicornway0of2"
 
 
 class Plans(unittest.TestCase):
+    def setUp(self):
+        catalog(self)
+
     def test_exact_opening_and_disabled_item_cards(self):
         self.assertAlmostEqual(pve.draw_chance(11, 1), 7/11)
         self.assertAlmostEqual(pve.draw_chance(11, 4), 329/330)
-        self.assertAlmostEqual(pve.opening(DECK, STATS, pve.LOST_SOUL), .9306060606)
+        self.assertAlmostEqual(pve.opening(DECK, STATS, LOST_SOUL), .9306060606)
         for current in (DECK, DECK.disable([6])):
-            plan = pve.plan(current, STATS)
+            plan = pve.plan(current, STATS, LOST_SOUL)
             self.assertTrue(plan.forecast.safe)
             self.assertEqual(plan.deck.trained, current.trained)
             self.assertIn("Heartbeat", plan.deck.items)
             self.assertEqual(len(plan.deck.names), 7)
             self.assertTrue(all(current.items[i] for i in plan.disabled))
             self.assertAlmostEqual(plan.after, .95)
-            self.assertFalse(pve.plan(plan.deck, STATS).disabled)
-            report = pve.report(plan, STATS)
+            self.assertFalse(pve.plan(plan.deck, STATS, LOST_SOUL).disabled)
+            report = pve.report(plan, STATS, LOST_SOUL)
             self.assertEqual(next(c["effect"] for c in report["cards"] if c["name"] == "Scarab"), "55–95")
 
     def test_turn_order_is_material_and_unsafe_decks_are_left_alone(self):
@@ -48,13 +52,13 @@ class Plans(unittest.TestCase):
         self.assertEqual((p.forecast.first, p.forecast.second), (1, 0))
         self.assertFalse(p.forecast.safe)
         self.assertFalse(p.disabled)
-        self.assertFalse(pve.simulate(DECK, replace(STATS, mana=0), trials=5).safe)
-        self.assertFalse(pve.simulate(pve.Deck((), ("Heartbeat",)), STATS, trials=5).safe)
+        self.assertFalse(pve.simulate(DECK, replace(STATS, mana=0), LOST_SOUL, trials=5).safe)
+        self.assertFalse(pve.simulate(pve.Deck((), ("Heartbeat",)), STATS, LOST_SOUL, trials=5).safe)
         with self.assertRaises(ValueError):
             pve.simulate(DECK, STATS, Enemy("Unknown", 100, 2))
 
     def test_spending_and_refilling_with_multiple_rounds(self):
-        enemy = replace(pve.LOST_SOUL, health=120)
+        enemy = replace(LOST_SOUL, health=120)
         stats = replace(STATS, accuracy=(30,)*8, resist=(100,)*8)
         deck = pve.Deck(("Frost Beetle",)*8, ())
         forecast = pve.simulate(deck, stats, enemy, trials=10)
@@ -63,7 +67,7 @@ class Plans(unittest.TestCase):
         self.assertFalse(pve.simulate(deck, replace(stats, mana=1), enemy, trials=10).safe)
         self.assertFalse(pve.simulate(pve.Deck(("Frost Beetle",), ()), stats, enemy, trials=10).safe)
         # A three-pip spell needs two rounds of saving.
-        self.assertEqual(pve.simulate(pve.Deck(("Sunbird",), ()), stats, trials=10).rounds, 3)
+        self.assertEqual(pve.simulate(pve.Deck(("Sunbird",), ()), stats, LOST_SOUL, trials=10).rounds, 3)
 
     def test_tooltip_and_school_modifiers_drive_both_live_and_simulated_policy(self):
         stats = replace(STATS, damage=(0, 100) + (0,)*6)
@@ -71,13 +75,13 @@ class Plans(unittest.TestCase):
         spells = deck.spells(stats)
         self.assertEqual(spells["Frost Beetle"].damage[0], 130)
         self.assertEqual(spells["Imp"].accuracy, 65)
-        turn = combat_reader.Turn(500, 1, pve.LOST_SOUL, (1, 2, 3),
+        turn = combat_reader.Turn(500, 1, LOST_SOUL, (1, 2, 3),
                                   ("Heartbeat", "Frost Beetle", "Imp"), (True,)*3)
         battle = prep.Battle(spells, 1, 11, "ice-test")
         self.assertEqual(turn.plan(battle).card, 1)
         battle.mana = 0
         self.assertIsNone(turn.plan(battle))
-        self.assertLess(pve.opening(deck, stats, pve.LOST_SOUL), pve.opening(DECK, stats, pve.LOST_SOUL))
+        self.assertLess(pve.opening(deck, stats, LOST_SOUL), pve.opening(DECK, stats, LOST_SOUL))
 
     def test_reader_rejects_partial_numbers_and_red_art(self):
         patch_image = np.zeros((52, 52, 3), np.uint8)
@@ -134,6 +138,9 @@ class Plans(unittest.TestCase):
 
 
 class StreetNavigation(unittest.TestCase):
+    def setUp(self):
+        catalog(self)
+
     @staticmethod
     def patrol(name="SKELETAL PIRATE", x=1600):
         image = np.zeros((1440, 3440, 3), np.uint8)
@@ -142,7 +149,7 @@ class StreetNavigation(unittest.TestCase):
         return image
 
     def test_track_verified_pirate_between_reads_and_stop_at_lost_soul(self):
-        tracker = combat_reader.StreetTracker(pve.SKELETAL_PIRATE)
+        tracker = combat_reader.StreetTracker(SKELETAL_PIRATE)
         with patch.object(combat_reader, "_text", return_value="SKELETAL PIRATE") as text:
             x = tracker.locate(self.patrol())
             self.assertAlmostEqual(x, 1735, delta=4)
@@ -170,7 +177,7 @@ class StreetNavigation(unittest.TestCase):
         calls = []
 
         def locate(tracker, frame, previous=None):
-            self.assertEqual(tracker.enemy, pve.SKELETAL_PIRATE)
+            self.assertEqual(tracker.enemy.name, SKELETAL_PIRATE.name)
             calls.append(game.clock())
             tracker.blocked = len(calls) == 1
             if tracker.blocked:
@@ -193,7 +200,7 @@ class StreetNavigation(unittest.TestCase):
     def test_steer_toward_visible_edge_while_walking_past_unrelated_patrol(self):
         from tests.offline.test_questing import FakeGame
         game = FakeGame()
-        tracker = combat_reader.StreetTracker(pve.SKELETAL_PIRATE)
+        tracker = combat_reader.StreetTracker(SKELETAL_PIRATE)
         tracker.blocked = True
         with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
                 patch.object(combat_reader.StreetTracker, "locate", return_value=None), \
@@ -258,7 +265,7 @@ class StreetNavigation(unittest.TestCase):
             with patch.object(quest.ThreadPoolExecutor, "submit", return_value=Future()) as submit:
                 if not delay:
                     submit.return_value.set_result(None)
-                quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0, combat_reader.StreetTracker(pve.LOST_SOUL))
+                quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0, combat_reader.StreetTracker(LOST_SOUL))
             self.assertEqual(game.keys, ["w"])
             self.assertFalse(game.forward)
             self.assertLess(game.clock(), .6 if delay else .3)
@@ -316,6 +323,7 @@ class Game:
 
 class Preparation(unittest.TestCase):
     def setUp(self):
+        catalog(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name)
@@ -337,12 +345,30 @@ class Preparation(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
 
+    def test_new_catalog_mob_flows_through_real_preparation(self):
+        self.objective = "defeatcopperwispsintinmine0of3"
+        battle = prep.prepare(self.game, self.objective)
+        self.assertEqual(battle.model.key[1:], ("Copper Wisp", "Tin Mine", 87))
+        report = prep.last_report(self.wizard.key)
+        self.assertEqual([hit["name"] for hit in report["enemy"]], ["Spark", "Flash"])
+        self.assertEqual(report["zone"], "Tin Mine")
+        self.assertTrue(report["safe"])
+
+    def test_partial_forecast_without_toggles_or_world_movement(self):
+        self.objective = "defeathollowfairiesintinmine"
+        with self.assertRaisesRegex(RuntimeError, "spells incomplete"):
+            prep.prepare(self.game, self.objective)
+        self.assertFalse(self.game.clicks)
+        report = prep.last_report(self.wizard.key)
+        self.assertFalse(report["safe"])
+        self.assertEqual(report["unresolved"], ["Unmodeled Effect"])
+
     def test_prepare_pirate_with_distinct_model_and_forecast(self):
         self.objective = PIRATES
         with patch("src.enemy_model.lookup", return_value=None) as lookup:
             battle = prep.prepare(self.game, PIRATES)
             lookup.assert_called_once_with("Skeletal Pirate (Creature)")
-        self.assertEqual(battle.enemy, pve.SKELETAL_PIRATE)
+        self.assertEqual((battle.enemy.name, battle.enemy.health), ("Skeletal Pirate", 80))
         self.assertEqual(battle.model.key[1:], ("Skeletal Pirate", "Unicorn Way", 80))
         report = prep.last_report(self.wizard.key)
         self.assertTrue(report["safe"])
@@ -353,8 +379,8 @@ class Preparation(unittest.TestCase):
             self.assertIn("Skeletal Pirate", parse_event(message + " enemy=Skeletal Pirate").title)
 
     def test_require_known_unfinished_encounter_in_unicorn_way(self):
-        self.assertEqual(prep.encounter("defeatskeletalpiratesinunicornway1of3"), pve.SKELETAL_PIRATE)
-        self.assertEqual(prep.encounter("defeatskeletalpirateinunicornway"), pve.SKELETAL_PIRATE)
+        self.assertEqual(prep.encounter("defeatskeletalpiratesinunicornway1of3").name, SKELETAL_PIRATE.name)
+        self.assertEqual(prep.encounter("defeatskeletalpirateinunicornway").name, SKELETAL_PIRATE.name)
         for text in (None, "defeatskeletalpirateinotherzone0of2", "defeatskeletalpiratekinginunicornway",
                      "defeatskeletalpirateinunicornway2of2", "defeatskeletalpirate", "talktoskeletalpirate"):
             self.assertIsNone(prep.encounter(text))

@@ -1,4 +1,4 @@
-"""Read solo Unicorn Way turns at the original 3440 x 1440 game UI scale."""
+"""Read solo PvE turns at the original 3440 x 1440 game UI scale."""
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 from src.quest_combat import ATTACKS, Enemy, choose_attack
-from src.quest_pve import LOST_SOUL
+from src.enemy_catalog import token
 from src.utils.local_ocr import recognize
 from src.utils.pet_reader import _text as block_text
 
@@ -49,7 +49,7 @@ def _nameplates(frame):
     ink = cv2.inRange(frame[:850, 500:2940], (0, 195, 210), (75, 255, 255))
     grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
-        if not (95 < w < 740 and 16 < h < 68 and 3 < w/h < 15):
+        if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
@@ -60,6 +60,7 @@ class StreetTracker:
     """One objective at a time. Only an exact OCR match can start a pursuit."""
     def __init__(self, enemy):
         self.enemy = enemy
+        self.name = token(enemy.name)
         self.template = None
         self.matches = 0
         self.blocked = False
@@ -76,7 +77,8 @@ class StreetTracker:
         self.blocked = False
         for x, mask in sorted(_nameplates(frame), key=priority):
             h, w = mask.shape
-            plausible = 4.6 < w/h < 7.5 if self.enemy == LOST_SOUL else 7 < w/h < 13
+            # Compare approximate glyph width before spending time on OCR.
+            plausible = .39 < (w-20)/(h-2)/len(self.name) < 1.23
             if plausible:
                 # Normalize position and scale. Refresh from text regularly
                 # and never learn a new template from an approximate match.
@@ -86,7 +88,7 @@ class StreetTracker:
                         cv2.matchTemplate(shape, self.template, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80):
                     self.matches += 1
                     return x
-                if _letters(_text(mask, 2)) == _letters(self.enemy.name):
+                if token(_text(mask, 2)) == self.name:
                     self.template = shape
                     self.matches = 0
                     return x
@@ -175,15 +177,15 @@ def world_health(frame):
         return int(value)
 
 
-def opponent(frame, expected=LOST_SOUL):
-    if not _matches(frame, "first_enemy", 145, 52):
+def opponent(frame, expected):
+    if not expected or not _matches(frame, "first_enemy", 145, 52):
         return None
     second = _icon("second_enemy")
     if second is None or cv2.matchTemplate(frame[:780, :1200], second, cv2.TM_CCOEFF_NORMED).max() > .83:
         return None
-    name = _letters(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
+    name = token(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
     hp = _hp(frame[69:103, 215:427])
-    if name == _letters(expected.name) and hp and hp[1] == expected.health:
+    if name == token(expected.name) and hp and hp[1] == expected.health:
         return replace(expected, health=hp[0], pips=_pips(frame, 222, 14))
 
 
@@ -247,7 +249,7 @@ def identify(frame, slots, titles, images):
     return tuple(names)
 
 
-def read_turn(frame, images=None, *, previous=None, expected=LOST_SOUL):
+def read_turn(frame, images=None, *, previous=None, expected):
     if not choosing(frame):
         return None
     slots = centers(frame)

@@ -3,12 +3,12 @@ from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 
-from src.automation.quest_preparation import encounter, prepare
+from src.automation.quest_preparation import prepare
+from src.encounters import encounter
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.quest_combat import ATTACKS
-from src.quest_pve import LOST_SOUL
 from src.utils import combat_reader as combat
 from src.utils import pve_reader, quest_reader as read
 from src.utils.garden_reentry import spellbook_scale
@@ -289,7 +289,7 @@ def _confirmed_attack(game, frame, battle):
             frame = game.frame()
         if not combat.choosing(frame) or game.clock() >= deadline:
             break
-        turn = combat.read_turn(frame, images, previous=previous, expected=battle.enemy if battle else LOST_SOUL)
+        turn = combat.read_turn(frame, images, previous=previous, expected=battle.enemy if battle else None)
         if not turn:
             previous = None
             failure = "Quest combat unverified"
@@ -348,7 +348,7 @@ def _combat_turn(game, frame):
                 continue
             if combat.centers(selected) != turn.centers:
                 raise RuntimeError("Quest combat card moved")
-            enemy = combat.opponent(selected, battle.enemy if battle else LOST_SOUL)
+            enemy = combat.opponent(selected, battle.enemy if battle else None)
             if enemy is None:
                 continue
             if enemy != turn.enemy:
@@ -438,7 +438,7 @@ def _next_objective(game, previous, objective, reason):
     logger.info("Quest waiting for helper")
     deadline = game.clock() + 60
     candidate = None
-    enemy = encounter(objective)
+    enemy = getattr(getattr(game, "battle", None), "enemy", None) or encounter(objective)
     while game.clock() < deadline:
         game.wait(.25)
         frame = game.frame()
@@ -503,7 +503,7 @@ def _follow_objective(game, caption, objective):
     deadline = game.clock() + 120
     last_distance = None
     turns = stalled = near = 0
-    enemy = encounter(objective)
+    enemy = getattr(getattr(game, "battle", None), "enemy", None) or encounter(objective)
     tracker = combat.StreetTracker(enemy) if enemy and getattr(game, "battle", None) else None
     target = None
     steps = 0

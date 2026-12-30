@@ -32,8 +32,6 @@ STEPS = {
     "Quest dialogue complete": ("quest.dialogue_done", "Conversation finished"),
     "Quest waiting for helper": ("quest.wait", "Waiting for the next quest step"),
     "Quest learned enemy hit": ("quest.learning", "Recorded incoming enemy damage"),
-    "Quest approaching Skeletal Pirate": ("quest.approach", "Following a visible Skeletal Pirate into battle"),
-    "Quest approaching Lost Soul": ("quest.approach", "Following a visible Lost Soul into battle"),
     "Quest checking setup": ("quest.setup", "Reading character stats and Starter Deck"),
     "Quest checking toggles": ("quest.toggles", "Checking temporary item cards"),
     "Quest tuning deck": ("quest.prune", "Improving the opening hand"),
@@ -140,7 +138,12 @@ FAILURES = {
     "Quest stats unverified": ("quest.stats", "Check the active wizard and Character stats page"),
     "Quest deck unverified": ("quest.deck", "Couldn’t confirm the Starter Deck and wand cards"),
     "Quest deck changed": ("quest.deck_changed", "Review the deck and item card toggles before continuing"),
-    "Quest enemy unsupported": ("quest.enemy", "No verified fight model for this objective"),
+    "Quest enemy unsupported": ("quest.enemy", "No matching enemy and location in the local guide"),
+    "Quest enemy ambiguous": ("quest.ambiguous", "Multiple matches for this enemy and location"),
+    "Quest catalog unavailable": ("quest.catalog", "Enemy guide unreadable or missing. Refresh the local wiki."),
+    "Quest enemy incomplete": ("quest.incomplete", "Missing enemy health or usable attacks"),
+    "Quest spells incomplete": ("quest.spells", "Partial estimate only. Check missing spells in Questing."),
+    "Quest special encounter": ("quest.special", "This fight needs boss, minion or special mechanics"),
     "Quest high risk": ("quest.risk", "Low simulated win rate · Check health, mana and deck"),
     "Quest combat unverified": ("quest.battle", "Couldn’t verify the expected solo fight"),
     "Quest no attack": ("quest.hand_unknown", "No recognized playable attack in hand"),
@@ -248,14 +251,18 @@ def parse_event(line):
     def event(kind, code, title, detail=""):
         return Event(kind, title, code, source, detail)
 
-    opponent = r"(?: enemy=(Lost Soul|Skeletal Pirate))?"
+    name = r"([a-zA-Z0-9][a-zA-Z0-9 '.,()-]{0,89})"
+    approach = re.fullmatch("Quest approaching " + name, line)
+    if approach:
+        return event("info", "quest.approach", f"Following a visible {approach[1]} into battle")
+    opponent = "(?: enemy=" + name + ")?"
     forecast = re.fullmatch(r"Quest forecast (\d{1,2}) cards first=([01]\.\d{4}) second=([01]\.\d{4})" + opponent, line)
     if forecast:
-        return event("info", "quest.forecast", f"{forecast[4] or 'Lost Soul'} simulation · {forecast[1]} cards",
+        return event("info", "quest.forecast", f"{forecast[4] or 'Battle'} simulation · {forecast[1]} cards",
                      f"Win estimates · Going first {float(forecast[2]):.1%} · Going second {float(forecast[3]):.1%}")
-    attack = re.fullmatch(r"Quest playing attack ([A-Za-z ]+) hp=(\d{1,2}) pips=([0-7])" + opponent, line)
+    attack = re.fullmatch(r"Quest playing attack ([A-Za-z ]+) hp=(\d{1,6}) pips=([0-7])" + opponent, line)
     if attack and attack[1] in ATTACKS:
-        return event("info", "quest.attack", f"Casting {attack[1]} on {attack[4] or 'Lost Soul'}",
+        return event("info", "quest.attack", f"Casting {attack[1]}" + (f" on {attack[4]}" if attack[4] else ""),
                      f"{attack[2]} HP · {attack[3]} enemy pip" + ("" if attack[3] == "1" else "s"))
     remaining = re.fullmatch(r"Elder recovery remaining=(\d{1,3})", line)
     if remaining:

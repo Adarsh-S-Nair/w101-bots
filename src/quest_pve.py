@@ -14,11 +14,6 @@ SCHOOLS = ("Fire", "Ice", "Storm", "Myth", "Life", "Death", "Balance", "Shadow")
 SCHOOL = {"Frost Beetle": "Ice", "Fire Cat": "Fire", "Thunder Snake": "Storm",
           "Blood Bat": "Myth", "Imp": "Life", "Dark Sprite": "Death", "Scarab": "Balance",
           "Meteor Strike": "Fire", "Sunbird": "Fire", "Heartbeat": "Life"}
-# Historical Unicorn Way spell list. Stress the strongest affordable attack
-# instead of assuming we know the enemy's current hand or draw probabilities.
-STARTER_HITS = tuple(a for a in ATTACKS.values() if a.cost == 1)
-LOST_SOUL = Enemy("Lost Soul", 55, 1, STARTER_HITS)
-SKELETAL_PIRATE = Enemy("Skeletal Pirate", 80, 1, STARTER_HITS)
 # The starter wand's Scarab tooltip differs from the trained version.
 WAND = {**ATTACKS, "Scarab": replace(ATTACKS["Scarab"], damage=(55, 65, 75, 85, 95))}
 HAND = 7
@@ -105,7 +100,11 @@ class Forecast:
         return min(self.first, self.second, self.stress) >= .99
 
 
-def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None):
+def resistance(stats, attack):
+    return stats.resist[SCHOOLS.index(attack.school or SCHOOL[attack.name])]
+
+
+def simulate(deck, stats, enemy, trials=1500, seed=101, *, model=None, save_pips=False):
     """Sample without replacement, replan every turn, count timeouts as losses."""
     if not enemy.attacks or trials < 1 or enemy.health <= 0:
         raise ValueError("Missing encounter data")
@@ -114,6 +113,13 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None)
     cards = [spells.get(name) for name in deck.names]
     incoming = {}
     choices = {}
+    def strength(a, pips):
+        scale = pips if a.per_pip else 1
+        return max(a.damage) * scale * a.accuracy * (100 - resistance(stats, a))
+
+    # Stress both fast hits and saving for an expensive spell. Don't let a
+    # cheap cast every turn hide the existence of multi-pip attacks.
+    goal = max(enemy.attacks, key=lambda a: strength(a, max(1, a.cost))).cost
     for pips in range(8):
         legal = [a for a in enemy.attacks if a.cost <= pips]
         if legal:
@@ -121,8 +127,9 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None)
                 for opening_turn in (True, False):
                     weights = model.weights(pips, opening_turn)
                     choices[pips, opening_turn] = (legal, [weights[a.name] for a in legal])
-            incoming[pips] = max(legal, key=lambda a: max(a.damage) * a.accuracy *
-                                 (100 - stats.resist[SCHOOLS.index(SCHOOL[a.name])]))
+            if not save_pips or pips >= goal:
+                incoming[pips] = max(legal, key=lambda a: strength(a, pips))
+    openings = model.openings() if model else {}
     wins = [0, 0]
     rounds = 0
     for order in (0, 1):
@@ -132,6 +139,8 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None)
             hand = []
             hp, mana, pips = stats.health, stats.mana, 1
             foe, their_pips = enemy.health, min(7, enemy.pips)
+            if len(openings) > 1:
+                their_pips = rng.choices(list(openings), weights=list(openings.values()))[0]
             for turn_index in range(24):
                 if hp <= 0 or foe <= 0:
                     break
@@ -154,13 +163,17 @@ def simulate(deck, stats, enemy=LOST_SOUL, trials=1500, seed=101, *, model=None)
                     elif side == 1 and their_pips in incoming:
                         if model:
                             options, weights = choices[their_pips, turn_index == 0]
+                            # A pending higher-cost attack can consume a turn
+                            # saving pips. HP deltas alone cannot identify passes.
+                            if their_pips < goal and rng.randrange(len(options)+1) == 0:
+                                continue
                             hit = rng.choices(options, weights=weights)[0]
                         else:
                             hit = incoming[their_pips]
                         if rng.randrange(100) < hit.accuracy:
-                            their_pips -= hit.cost
-                            resist = stats.resist[SCHOOLS.index(SCHOOL[hit.name])]
-                            hp -= round(rng.choice(hit.damage) * (100-resist) / 100)
+                            scale = their_pips if hit.per_pip else 1
+                            their_pips -= scale if hit.per_pip else hit.cost
+                            hp -= round(rng.choice(hit.damage) * scale * (100-resistance(stats, hit)) / 100)
                     if hp <= 0 or foe <= 0:
                         break
                 pips, their_pips = min(7, pips+1), min(7, their_pips+1)
@@ -177,19 +190,21 @@ class Plan:
     disabled: tuple[int, ...] = ()
 
 
-def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True, model=None):
+def plan(deck, stats, enemy, *, allow_changes=True, model=None):
     """Only prune redundant item hits. Keep the heal, trained cards and a full hand."""
     def forecast(candidate):
         # Keep the stronger-opponent stress check even after many easy wins.
         stress = simulate(candidate, stats, enemy)
-        if not model:
-            return stress
-        weighted = simulate(candidate, stats, enemy, model=model)
-        return replace(weighted, stress=min(stress.first, stress.second))
+        worst = min(stress.first, stress.second)
+        if any(hit.cost > 1 for hit in enemy.attacks):
+            saved = simulate(candidate, stats, enemy, save_pips=True)
+            worst = min(worst, saved.first, saved.second)
+        weighted = simulate(candidate, stats, enemy, model=model) if model else stress
+        return replace(weighted, stress=worst)
 
     base = forecast(deck)
     start = opening(deck, stats, enemy)
-    if not allow_changes:
+    if not allow_changes or enemy.unresolved:
         return Plan(deck, base, start, start)
     best, slots = start, ()
     candidates = [i for i, name in enumerate(deck.items) if name in WAND]
@@ -209,7 +224,7 @@ def plan(deck, stats, enemy=LOST_SOUL, *, allow_changes=True, model=None):
     return Plan(deck, base, start, start)
 
 
-def report(plan, stats, enemy=LOST_SOUL):
+def report(plan, stats, enemy):
     deck, estimate = plan.deck, plan.forecast
     observed = {a.name for a in deck.variants if a.name in deck.items}
     spells = deck.spells(stats)
@@ -222,9 +237,11 @@ def report(plan, stats, enemy=LOST_SOUL):
                           effect=f"{min(spell.damage)}–{max(spell.damage)}" if spell else "Heal 245",
                           fizzle=100-accuracy, draw=draw_chance(len(deck.names), copies)))
     hits = [dict(name=a.name, cost=a.cost, damage=f"{min(a.damage)}–{max(a.damage)}",
-                  accuracy=a.accuracy, resist=stats.resist[SCHOOLS.index(SCHOOL[a.name])])
+                  accuracy=a.accuracy, resist=resistance(stats, a), school=a.school or SCHOOL[a.name],
+                  perPip=a.per_pip)
              for a in enemy.attacks]
     return dict(hp=stats.health, mana=stats.mana, first=estimate.first, second=estimate.second,
-                opponent=enemy.name, enemyHP=enemy.health, enemy=hits,
-                safe=estimate.safe, stress=estimate.stress, trials=estimate.trials, rounds=estimate.rounds,
+                opponent=enemy.name, enemyHP=enemy.health, enemy=hits, zone=enemy.zone,
+                school=enemy.school, unresolved=list(enemy.unresolved),
+                safe=estimate.safe and not enemy.unresolved, stress=estimate.stress, trials=estimate.trials, rounds=estimate.rounds,
                 before=plan.before, after=plan.after, size=len(deck.names), cards=cards)

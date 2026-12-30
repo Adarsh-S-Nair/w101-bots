@@ -9,6 +9,8 @@ class Attack:
     accuracy: int
     damage: tuple[int, ...]  # Possible damage rolls for this card variant.
     area: bool = False
+    school: str = ""
+    per_pip: bool = False
 
     def __post_init__(self):
         if not self.name or self.cost < 0 or not 0 < self.accuracy <= 100:
@@ -40,13 +42,18 @@ class Enemy:
     health: int
     pips: int
     attacks: tuple[Attack, ...] = ()
+    zone: str = ""
+    catalog_name: str = ""
+    school: str = ""
+    unresolved: tuple[str, ...] = ()
 
     @property
     def threat(self):
         """Highest known affordable hit. Missing spell data is not zero risk."""
         if not self.attacks:
             return None
-        return max((max(a.damage) for a in self.attacks if a.cost <= self.pips), default=0)
+        return max((max(a.damage) * (self.pips if a.per_pip else 1)
+                    for a in self.attacks if a.cost <= self.pips), default=0)
 
 
 @dataclass(frozen=True)

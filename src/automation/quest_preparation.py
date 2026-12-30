@@ -2,23 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 import json
-import re
 import time
 
 from src import quest_pve as pve
+from src.encounters import encounter
 from src.enemy_model import EnemyModel
 from src.utils import pve_reader as reader, quest_reader
 from src.utils.logger import logger
 from src.wizard_profiles import data_folder
-
-
-def encounter(objective):
-    """Require the whole helper line, including the zone and unfinished count."""
-    match = re.fullmatch(r"defeat(lostsoul|skeletalpirate)s?(?:andcollect[a-z]+)?"
-                         r"inunicornway(?:(\d)of([1-9]))?", objective or "")
-    if not match or (match[2] and int(match[2]) >= int(match[3])):
-        return None
-    return pve.LOST_SOUL if match[1] == "lostsoul" else pve.SKELETAL_PIRATE
 
 
 @dataclass
@@ -29,10 +20,11 @@ class Battle:
     wizard: str
     images: dict = None
     model: EnemyModel = None
-    enemy: pve.Enemy = pve.LOST_SOUL
+    enemy: pve.Enemy = None
 
     def observe(self, health):
-        if self.model and self.model.observe(health):
+        if self.model and self.model.pending:
+            loss = self.model.observe(health)
             # Keep the last forecast intact and refresh only the evidence
             # for the next fight, including the last round of a one-shot win.
             report = last_report(self.wizard)
@@ -42,7 +34,8 @@ class Battle:
                     _save(data_folder() / "quest_battle.json", report)
                 except OSError:
                     logger.warning("Quest battle report unavailable")
-            logger.info("Quest learned enemy hit")
+            if loss:
+                logger.info("Quest learned enemy hit")
 
 
 def _save(path, data):
@@ -170,8 +163,16 @@ def _recover(game, path, key, current, restore):
 
 def prepare(game, objective):
     """Run before movement, including a fresh scan after each duel."""
-    fighting = encounter(objective)
     path = data_folder() / "quest_toggles.json"
+    # Restore a previous temporary deck even when the next objective is unsupported.
+    pending_error = None
+    try:
+        fighting = encounter(objective, required=True)
+    except RuntimeError as exc:
+        if not path.exists():
+            raise
+        pending_error = exc
+        fighting = None
     if not fighting and not path.exists():
         return None
     logger.info("Quest checking setup")
@@ -203,7 +204,10 @@ def prepare(game, objective):
     battle = None
     if fighting:
         scanned = _scan(game, deck)
-        model = EnemyModel(path.parent, wizard.key, fighting, "Unicorn Way", stats)
+        model = EnemyModel(path.parent, wizard.key, fighting, fighting.zone, stats)
+        # Stress the highest verified opening. The learned forecast samples
+        # all observed openings while retaining the cold-start prior.
+        fighting = replace(fighting, pips=max(model.openings()))
         setup = pve.plan(scanned, stats, fighting, allow_changes=not path.exists(), model=model)
         if setup.disabled:
             logger.info("Quest tuning deck")
@@ -215,6 +219,8 @@ def prepare(game, objective):
         details["learning"] = model.summary()
         details["disabled"] = [deck.items[i] for i in setup.disabled]
         _save(path.with_name("quest_battle.json"), dict(details, wizard=wizard.key, seen=int(time.time())))
+        if fighting.unresolved:
+            raise RuntimeError("Quest spells incomplete")
         if not setup.forecast.safe:
             raise RuntimeError("Quest high risk")
         final = game.frame()
@@ -230,4 +236,6 @@ def prepare(game, objective):
     frame = game.frame()
     if reader.deck_open(frame) or quest_reader.objective(quest_reader.caption(frame)) != objective:
         raise RuntimeError("Quest world unavailable")
+    if pending_error:
+        raise pending_error
     return battle

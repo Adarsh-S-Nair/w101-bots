@@ -284,7 +284,11 @@ class Bridge(QObject):
     def creature(self, name):
         if self.w.bot != "questing" or len(name) > 200:
             return "null"
-        return json.dumps(enemy_catalog.lookup(name))
+        entry = enemy_catalog.lookup(name)
+        if entry:
+            from src.encounters import coverage
+            entry["coverage"] = coverage(entry)
+        return json.dumps(entry)
 
     @Slot(str, result=str)
     def gardenPreview(self, key):

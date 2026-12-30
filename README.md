@@ -1180,7 +1180,12 @@ lone Quest Finder card and can enable the helper. A visible objective takes prio
 tracked side quest. Movement stops if the arrow is lost, progress stalls or the game loses focus.
 The bot waits up to one minute for the next step.
 
-**Experimental solo PvE** supports Lost Soul and Skeletal Pirate defeat objectives in Unicorn Way.
+**Experimental solo PvE** looks up the complete creature name and zone in the
+installed enemy guide when the helper shows a defeat objective. An updated guide
+can add an eligible encounter without a code change or restart. Questing accepts
+singular and common plural names and disambiguates wiki titles such as
+`(Creature)` and `(Spell)`. A missing, ambiguous or completed objective cannot
+start a fight.
 Start outside battle with the objective visible. Questing can close an open Character
 or Spell Deck page. Before approaching each fight it checks the active wizard, current
 HP and mana, school damage, resist and accuracy, then reads the Starter Deck and hovers
@@ -1190,8 +1195,9 @@ and the eight starter wand cards. Crossed-out items stay disabled.
 The desktop Questing page shows the last check for this wizard. It includes estimated
 opening draw and knockout odds, damage ranges, fizzle chances and possible enemy hits.
 The model samples 1,500 duels per turn order with shuffled draws, refills, pip and mana
-costs, misses and direct attacks. It repeats the simulation against an opponent favoring
-strong affordable attacks. All four win rates must reach 99% before moving. Unreadable
+costs, misses and direct attacks. It also tests strong immediate attacks and,
+when applicable, saving pips for a stronger spell. Every tested win rate must
+reach 99% before moving. Unreadable
 tooltips on recognized icons use catalog estimates. The model omits criticals, power pip
 bonuses, cheats and other special effects.
 
@@ -1201,20 +1207,35 @@ The **Enemy guide** searches an offline catalog. From the repository root, run
 public creature and spell infoboxes from the [Wizard101 Wiki](https://wizard101.fandom.com/wiki/Category:Creatures)
 by its contributors ([CC BY-SA](https://www.fandom.com/licensing)). It keeps structured
 facts and source revision IDs in `enemy-wiki.json` in the launcher account folder.
-These historical entries are incomplete. For example, the [Lost Soul entry](https://wizard101.fandom.com/wiki/Special:PermanentLink/165327)
-lists 65 HP. Questing requires the 55 HP variant seen in game. The guide does not
-enable combat for new enemies.
+The guide shows which entries have enough data to simulate a solo fight. The
+planner reads the listed spells' school, cost, accuracy and damage range. It can
+fill missing fields from known starter spells. It estimates evenly spaced damage
+rolls and treats a listed natural hit as an all-pip attack at 100% accuracy.
+The historical wiki can be outdated. Corrections in
+[src/encounter_corrections.json](src/encounter_corrections.json) apply only to
+a specific wiki page, revision and location. The live HUD must still agree on
+the name and maximum HP before the bot plays a card.
 
-The enemy hand is hidden. For these solo fights, the simulation gives listed attacks
-twice the initial weight of other plausible starter attacks. Without a catalog it
-starts with equal weights. Questing compares verified HP before and after a round,
-including a final check on return to the street. It matches damage against affordable
-rolls after resistance, splits ambiguous matches, and leaves unexplained hits and
-possible natural attacks unresolved. Unchanged HP gives no evidence of a pass or fizzle.
-Counts persist locally in `enemy-history.sqlite3` by wizard, encounter, pip count
-and opening versus later rounds. The opening percentages estimate relative choices
-among modeled attacks, with less weight for different contexts and a correction for
-spell accuracy. Simulated fights never train the model.
+If an entry has some usable attacks and some missing or unsupported effects,
+Questing shows a **partial estimate** with the omissions and stops before
+tuning the deck or walking to the enemy. Missing HP, no usable hits, bosses,
+listed minions and special mechanics block automatic engagement. Enemy armor,
+resistances, cheats and unlisted abilities may be absent from the source.
+
+The enemy hand is hidden. Questing starts with the listed direct hits and a
+lower initial weight for a natural hit. The first confirmed turn of a fight
+records the opening pip count, even on a one-shot victory. Future simulations
+sample past openings plus one baseline one-pip observation. Stress checks use
+the highest observed opening. Estimates of attack choice are conditional on an
+affordable direct hit. The simulation can also save pips for a stronger attack.
+
+Questing compares verified HP before and after a round, including a final check on
+return to the street. It matches damage against affordable rolls after resistance,
+splits ambiguous matches and keeps unexplained hits separate. Unchanged HP gives
+no evidence of a pass or fizzle. Counts persist locally in `enemy-history.sqlite3`
+by wizard, enemy, zone, maximum HP, pip count and opening versus later rounds.
+More observations shift future estimates, with less weight for different contexts
+and a correction for accuracy. Simulated fights never train the model.
 
 Questing compares subsets of active item attacks and can temporarily turn some off
 when the opening knockout chance improves by at least one percentage point and
@@ -1231,9 +1252,8 @@ can leave the edge for a verified target before reaching the marker. It tracks
 the lettering between full name reads. This is visual guidance only. Occlusion
 and moving patrols can still cause an unwanted battle.
 
-In combat it requires a single matching enemy with 55 max HP for Lost Soul or
-80 for [Skeletal Pirate](https://wizard101folio.com/encyclopedia/skeletal-pirate/).
-It reads the hand and pips again each round and confirms the
+In combat it requires a single matching enemy. It reads the hand and pips again
+each round and confirms the
 target highlight before clicking. Leave the mouse still. Other defeat objectives,
 multiple enemies, unfamiliar decks and unclear targets stop the run. Healing,
 bosses and general deck construction are outside this first combat model.

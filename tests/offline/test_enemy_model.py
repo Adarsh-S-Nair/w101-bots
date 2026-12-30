@@ -9,6 +9,7 @@ from src import enemy_catalog, quest_pve as pve
 from src.enemy_model import EnemyModel
 from src.automation import quest_preparation as prep
 from tools import enemy_wiki
+from tests.offline.encounter_fixtures import LOST_SOUL, catalog
 
 
 def article(text):
@@ -79,10 +80,10 @@ class LearningTests(unittest.TestCase):
                      spells=["Imp"], health=65, natural_school="Ice", damage_per_pip=90))
         self.addCleanup(wiki.stop)
         wiki.start()
-        self.turn = SimpleNamespace(health=500, enemy=pve.LOST_SOUL)
+        self.turn = SimpleNamespace(health=500, enemy=LOST_SOUL)
 
     def model(self, key="ice-adam", zone="Unicorn Way", stats=pve.Stats(500, 15)):
-        return EnemyModel(self.root, key, pve.LOST_SOUL, zone, stats)
+        return EnemyModel(self.root, key, LOST_SOUL, zone, stats)
 
     def test_learns_once_per_verified_round_and_wizard(self):
         m = self.model()
@@ -134,6 +135,7 @@ class LearningTests(unittest.TestCase):
         from src.automation import questing_automation as quest
         from tests.offline.test_questing import FakeGame
 
+        catalog(self)
         game = FakeGame()
         m = self.model()
         game.battle = prep.Battle({}, 15, 7, "ice-adam", model=m)
@@ -160,8 +162,8 @@ class LearningTests(unittest.TestCase):
         deck = pve.Deck(("Frost Beetle",)*3, ("Imp",))
         stats = pve.Stats(100, 15)
         model = self.model(stats=stats)
-        forecast = pve.plan(deck, stats, allow_changes=False, model=model).forecast
+        forecast = pve.plan(deck, stats, LOST_SOUL, allow_changes=False, model=model).forecast
         self.assertNotEqual(forecast.second, forecast.stress)
-        self.assertEqual(forecast.stress, pve.simulate(deck, stats).second)
+        self.assertEqual(forecast.stress, pve.simulate(deck, stats, LOST_SOUL).second)
         self.assertFalse(pve.Forecast(1, 1, 1, 1500, stress=.98).safe)
         self.assertEqual(model.summary()["hits"], 0)
