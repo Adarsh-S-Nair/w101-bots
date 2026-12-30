@@ -408,8 +408,9 @@ def crossing(frame):
         below = gold[rows[:, None]+np.arange(1, 5), cols[:, None]]
         if below.mean() < 150 or above.mean() < 95:
             continue
-        # Prefer a spot inside the visible span, near its middle.
-        aim = int((x+a)*2-1600)
+        # Aim inside the nearest part of the segment. A long curb can
+        # extend off one side of the view even when already centered.
+        aim = int(max(x+40, min(400, a-40))*4 - 1600)
         depth = int(420+2*(y+b))
         choices.append((depth + min(160, a-x) - abs(aim)*.1, aim, depth))
     if choices:
@@ -423,7 +424,10 @@ def paving_at_feet(frame):
         patch = frame[972:1100, x:x+130]
         stone = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV),
                             (9, 15, 122), (30, 114, 255))
-        if cv2.countNonZero(stone) < .72*stone.size:
+        # Pale cobblestones have similar hue but many high-contrast
+        # joints. Sidewalk slabs have broad, smooth interiors.
+        if (cv2.countNonZero(stone) < .72*stone.size
+                or cv2.Canny(patch, 40, 80).mean() > 8):
             return False
     return True
 

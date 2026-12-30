@@ -184,7 +184,7 @@ class RetreatTests(unittest.TestCase):
         frame[450:520, 1820:2860] = (145, 185, 218)
         for sign in (1, -1):
             aim, depth = quest.read.crossing(frame[:, ::sign])
-            self.assertGreater(aim*sign, 300)
+            self.assertGreater(aim*sign, 200)
             self.assertAlmostEqual(depth, 520, delta=8)
         self.assertFalse(quest.read.paving_at_feet(frame))
         frame[940:1110, 1450:2000] = (145, 185, 218)
@@ -193,10 +193,16 @@ class RetreatTests(unittest.TestCase):
     def test_look_again_when_duel_circle_hides_curb_and_verify_landing(self):
         game = FakeGame()
         game.battle = True
-        with patch.object(quest.read, "travel_edge", return_value=None),                 patch.object(quest.read, "crossing", side_effect=[None, (900, 560), (20, 630), (20, 970)]),                 patch.object(quest.read, "paving_at_feet", side_effect=[False, False, True, True]):
+        with patch.object(quest.read, "travel_edge", return_value=None),                 patch.object(quest.read, "crossing", side_effect=[None, (900, 560), (20, 630), (20, 970)]),                 patch.object(quest.read, "paving_at_feet", side_effect=[True, True]):
             self.assertTrue(quest._return_to_side(game, game.frame()))
         self.assertEqual(game.keys, ["d", "d", "w"])
         self.assertFalse(game.forward)
+
+    def test_turn_alone_never_confirms_pale_cobblestones_as_landing(self):
+        game = FakeGame()
+        with patch.object(quest.read, "travel_edge", return_value=None),                 patch.object(quest.read, "crossing", return_value=None),                 patch.object(quest.read, "paving_at_feet", return_value=True),                 self.assertRaisesRegex(RuntimeError, "exit unverified"):
+            quest._return_to_side(game, game.frame())
+        self.assertNotIn("w", game.keys)
 
     def test_retreat_releases_forward_when_another_mob_crosses(self):
         game = FakeGame()

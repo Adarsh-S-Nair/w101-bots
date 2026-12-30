@@ -533,8 +533,8 @@ def _toward_curb(game, frame, curb, deadline):
             current = game.frame()
             if not _can_exit(current) or obstructed(current):
                 return
-            if read.paving_at_feet(current) and high > 780:
-                return
+            if high > 780 and read.paving_at_feet(current):
+                return True
             curb = read.crossing(current)
             if curb and curb[1] >= high-100 and abs(curb[0]) < 760:
                 last_seen = game.clock()
@@ -543,27 +543,29 @@ def _toward_curb(game, frame, curb, deadline):
             # The wizard occludes the curb just as the feet cross it.
             grace = .32 if high > 780 else .14
             if game.clock()-last_seen > grace or game.clock()-progress > .95:
-                return
+                break
+    logger.info("Quest curb approach depth=%d peak=%d", depth, high)
+    return high > 780
 
 
 def _return_to_side(game, frame):
     """Finish the retreat before quest OCR, book work or another pursuit."""
     deadline = game.clock() + 5
     turns = 0
-    moved = False
+    moved = crossed = False
     # Sweep successive bearings when the duel circle hides
     # the first view. Never press forward just because a turn finished.
     direction = "a" if (read.heading(frame) or 0) < 0 else "d"
     while game.clock() < deadline and _can_exit(frame):
         edge = read.travel_edge(frame)
         if ((edge is not None and read.sidewalk_underfoot(frame, edge))
-                or (moved and read.paving_at_feet(frame))):
+                or (crossed and read.paving_at_feet(frame))):
             logger.info("Quest reached paving after battle")
             return moved
         curb = read.crossing(frame) if edge is None else None
         if curb:
             logger.info("Quest leaving battle area")
-            _toward_curb(game, frame, curb, min(game.clock()+2.4, deadline))
+            crossed = _toward_curb(game, frame, curb, min(game.clock()+2.4, deadline))
             moved = True
         elif edge is not None:
             _leave_road(game, frame)
@@ -578,8 +580,9 @@ def _return_to_side(game, frame):
         game.wait(.08)
         frame = game.frame()
     if _can_exit(frame):
-        if read.paving_at_feet(frame) or any(e.underfoot or (not e.paved and abs(e.offset) <= 160)
-                                              for e in read.road_edges(frame)):
+        if ((crossed and read.paving_at_feet(frame))
+                or any(e.underfoot or (not e.paved and abs(e.offset) <= 160)
+                       for e in read.road_edges(frame))):
             return moved
         raise RuntimeError("Quest battle exit unverified")
     return moved
