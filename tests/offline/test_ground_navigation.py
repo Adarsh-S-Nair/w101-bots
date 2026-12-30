@@ -425,6 +425,27 @@ class BendTests(unittest.TestCase):
                 self.assertFalse(passage.on_bend(None, -78*side, lambda _: Scene()))
                 self.assertFalse(passage.on_bend(None, -78*side, lambda _: Scene(clearance=True, turn=1)))
 
+    def test_inspect_continuous_flank_between_wall_and_road(self):
+        votes = np.zeros_like(self.votes)
+        votes[104:124, 295:350, terrain.STREET] = 1
+        votes[106:122, 176:198, terrain.BLOCKED] = 1
+        votes[106:130, 231:253, terrain.PATH] = 1
+        for direction in (-1, 1):
+            self.assertEqual(passage._flank(votes[:, ::direction]), direction)
+        votes[114:122, 231:253] = 0
+        self.assertFalse(passage._flank(votes))
+
+    def test_short_wall_lane_requires_both_feet_and_visible_flanks(self):
+        votes = np.zeros_like(self.votes)
+        votes[106:126, 249:280, terrain.BLOCKED] = 1
+        votes[104:128, 95:150, terrain.STREET] = 1
+        for x in (193, 231):
+            votes[112:137, x:x+6, terrain.PATH] = 1
+        for side in (1, -1):
+            self.assertTrue(passage._short_lane(votes[:, ::side], side))
+        votes[122:127, 193:199] = 0
+        self.assertFalse(passage._short_lane(votes, 1))
+
     def test_gap_to_distant_lane_does_not_count_as_underfoot(self):
         self.votes[110:116, 231:252] = 0
         self.votes[110:116, 231:252, terrain.STREET] = 1

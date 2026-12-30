@@ -61,6 +61,7 @@ class Scene:
     strip_clear: bool = False
     join_side: int = 0
     shelf: int = 0
+    short_clear: bool = False
 
     @property
     def approach_side(self):
@@ -254,7 +255,14 @@ def ground(depth, frame=None):
     shelf = shelf_side(relief) if clear and not (landing or path or join or edges) else 0
     if frame is not None and clear and not (shelf or landing or path or join or edges):
         shelf = oblique_bank(frame, relief, adjacent=True)
-    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear), join, shelf)
+    # A side obstruction can occupy the broad lookahead while the
+    # near ground beside both feet remains level. Never grant general
+    # clearance from this narrow, short-range measurement.
+    mid = relief.shape[1]//2
+    short = bool(turn and all(np.mean(abs(relief[135:166, mid+x:mid+x+5]) < .36) > .96
+                              for x in (-26, 21)))
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear),
+                 join, shelf, short)
 
 
 class Crossing:

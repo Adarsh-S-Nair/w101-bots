@@ -427,6 +427,19 @@ def _near_patrol(frame, width=620, depth=775):
     return False
 
 
+def _short_lane(votes, side):
+    """Check the visible ground immediately outside both masked feet."""
+    view = votes[:, ::side]
+    if (view[106:126, 249:280, BLOCKED].mean() < .60
+            or view[104:128, 95:150, STREET].mean() < .55):
+        return False
+    for x in (193, 231):
+        bands = view[112:137, x:x+6, PATH].reshape(5, -1)
+        if bands.mean(axis=1).min() < .50 or bands.mean() < .66:
+            return False
+    return True
+
+
 def around_corner(game, caption, frame, distance, model, deadline):
     """Clear a near wall end on the visible path before facing the marker."""
     angle = read.heading(frame)
@@ -440,6 +453,29 @@ def around_corner(game, caption, frame, distance, model, deadline):
         if not scene.turn:
             return False
         sign = -1 if scene.turn > 0 else 1
+        if (scene.short_clear and _short_lane(segment(frame), sign)
+                and not _near_patrol(frame)):
+            fresh = _frame(game, caption)
+            if fresh is None:
+                return True
+            heading = read.heading(fresh)
+            if (heading is None or abs(delta(heading-angle)) > 5 or _near_patrol(fresh)
+                    or not _short_lane(segment(fresh), sign)):
+                return False
+            confirmed = model(fresh)
+            if not confirmed.short_clear or confirmed.turn*sign >= 0:
+                return False
+            logger.info("Quest clearing inside corner")
+            vision.report(fresh, "Passing obstacle", heading, 0)
+            start = game.clock()
+            with game.pressed("w"):
+                while game.clock()-start < .24:
+                    check = _frame(game, caption)
+                    if check is None or _near_patrol(check) or not _short_lane(segment(check), sign):
+                        break
+                    game.wait(.02)
+            game.wait(.22)
+            return True
     else:
         if abs(angle) <= 35:
             return False
@@ -668,6 +704,15 @@ def _flank(votes):
         return 0
     for sign in (1, -1):
         view = votes[:, ::sign]
+        # A protruding wall can cover one foot. Look along the
+        # continuous lane between the obstruction and the street.
+        # Only rotate here. Recheck depth and patrols after the turn.
+        if (view[104:124, 295:350, STREET].mean() > .65
+                and (min(view[y:y+8, 176:198, BLOCKED].mean() for y in (106, 114)) > .75
+                     or (view[106:126, 150:181, BLOCKED].mean() > .62
+                         and view[121:136, 182:199, PATH].mean() < .36))
+                and min(view[y:y+8, 231:253, PATH].mean() for y in (106, 114, 122)) > .72):
+            return sign
         if (view[93:109, 68:140, STREET].mean() > .65
                 and min(view[y:y+8, 268:310, PATH].mean() for y in (102, 110, 118, 126)) > .68):
             return sign
