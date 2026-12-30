@@ -1,4 +1,5 @@
 """Solo PvE planning and reversible Starter Deck edits, without game input."""
+from concurrent.futures import Future
 from dataclasses import asdict, replace
 from pathlib import Path
 import tempfile
@@ -146,6 +147,59 @@ class StreetNavigation(unittest.TestCase):
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)
         distance.assert_not_called()
+
+    @staticmethod
+    def immediate(fn, *args):
+        # Make the OCR result available on the next simulated frame.
+        result = Future()
+        result.set_result(fn(*args))
+        return result
+
+    def test_walk_into_moving_target_without_releasing_forward(self):
+        from tests.offline.test_questing import FakeGame
+        from tests.offline.test_quest_combat import selection
+        game = FakeGame()
+        game.battle = True
+        world, hand = game.frame(), selection()
+        game.frame = lambda: world if game.clock() < 2.6 else hand
+
+        def locate(frame, previous=None):
+            if game.clock() < 1.4:
+                return None
+            return 1950 if game.clock() < 1.9 else 1470
+
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(combat_reader, "street_target", side_effect=locate), \
+                patch.object(quest.read, "distance", side_effect=lambda _: 35-int(10*game.clock())):
+            result = quest._follow_objective(game, quest.read.caption(world), QUEST)
+        self.assertEqual(result, "loading")
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertIn("a", game.steering)
+        self.assertIn("d", game.steering)
+        self.assertFalse(game.forward)
+
+    def test_approach_releases_forward_on_missing_or_stale_nameplate(self):
+        from tests.offline.test_questing import FakeGame
+        for delay in (False, True):
+            game = FakeGame()
+            with patch.object(quest.ThreadPoolExecutor, "submit", return_value=Future()) as submit:
+                if not delay:
+                    submit.return_value.set_result(None)
+                quest._approach_mob(game, quest.read.caption(game.frame()), 1720, 120, 0)
+            self.assertEqual(game.keys, ["w"])
+            self.assertFalse(game.forward)
+            self.assertLess(game.clock(), .6 if delay else .3)
+
+    def test_ordinary_walk_extends_only_while_making_progress(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(quest.read, "distance", side_effect=lambda _: 16-int(6*game.clock())):
+            quest._walk(game, quest.read.caption(game.frame()), 16, 120)
+        self.assertEqual(game.keys, ["w"])
+        self.assertGreater(game.clock(), 1.5)
+        self.assertLess(game.clock(), 2.3)
+        self.assertFalse(game.forward)
 
     def test_sidewalk_requires_grass_paving_and_curb(self):
         image = np.zeros((1440, 3440, 3), np.uint8)

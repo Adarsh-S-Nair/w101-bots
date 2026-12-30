@@ -127,25 +127,42 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False):
             return sampled + .15
         return sampled + max(0, remaining-3) * (.08 if remaining <= 6 else .1)
 
-    # Recheck moving targets frequently as we enter a combat area.
-    hunting = getattr(game, "battle", None) is not None
-    end = min(deadline, start + (1.1 if hunting else 12), approach_limit(start, distance))
+    # Run nameplate OCR alongside distance OCR. A patrol appearing ahead
+    # can take over steering without a key-up and a second stationary scan.
+    hunting = not leaving_prompt and getattr(game, "battle", None) is not None
+    scan = None
+    next_scan = start
+    end = min(deadline, approach_limit(start, distance))
     last_steer = start - 1
     best = distance
     progress = start
     pending = None
     # Key-up must precede waiting for a slow OCR process on every exit path.
-    with ThreadPoolExecutor(max_workers=1) as pool, game.pressed("w"):
+    with ThreadPoolExecutor(max_workers=2 if hunting else 1) as pool, game.pressed("w"):
         while game.clock() < end:
             game.wait(min(.04, max(0, end-game.clock())))
             if game.clock() >= end:
                 break
             frame = game.frame()
-            if not _world(frame) or read.dialogue_open(frame):
+            if not _world(frame) or read.dialogue_open(frame) or (hunting and combat.choosing(frame)):
                 break
             # An unrelated prompt may linger as we leave the previous NPC.
             if read.prompt_open(frame) != leaving_prompt or not read.same_caption(caption, read.caption(frame)):
                 break
+            if hunting:
+                now = game.clock()
+                if scan is not None and scan.done():
+                    target = scan.result()
+                    scan = None
+                    if target is not None and now-scanned_at < .45:
+                        if abs(target-frame.shape[1]//2) <= 560:
+                            logger.info("Quest approaching Lost Soul")
+                            _pursue(game, caption, target, pool, deadline, scanned_at)
+                        return target
+                if scan is None and now >= next_scan and end-now > .2:
+                    scanned_at = now
+                    next_scan = now + .22
+                    scan = pool.submit(combat.street_target, frame)
             angle = read.heading(frame)
             if angle is None or abs(angle) > 35:
                 break
@@ -155,8 +172,11 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False):
                 remaining = pending.result()
                 pending = None
                 if remaining is not None:
-                    end = min(end, approach_limit(sampled, remaining))
+                    limit = approach_limit(sampled, remaining)
                     if best is None or remaining < best:
+                        # Renew the walking window only on measured progress.
+                        # Slow stretches no longer force a stop at the old ETA.
+                        end = min(deadline, limit)
                         best, progress = remaining, now
                     elif remaining > best + 3:
                         break
@@ -348,25 +368,52 @@ def _combat_turn(game, frame):
     raise RuntimeError("Quest combat changed")
 
 
-def _approach_mob(game, caption, target):
-    """Take one short step and reacquire the moving nameplate on the next frame."""
-    def ready(frame):
-        return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
-                and not read.prompt_open(frame) and read.same_caption(caption, read.caption(frame)))
+def _pursue(game, caption, target, pool, deadline, seen):
+    """Steer under one forward hold while a fresh nameplate stays in view."""
+    end = min(deadline, game.clock() + 3)
+    scan = None
+    last_steer = seen - 1
+    while game.clock() < min(end, seen + .55):
+        game.wait(.04)
+        frame = game.frame()
+        if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
+                or read.prompt_open(frame) or not read.same_caption(caption, read.caption(frame))):
+            return
+        now = game.clock()
+        if scan is not None and scan.done():
+            target = scan.result()
+            if target is None:
+                return
+            seen = sampled
+            scan = None
+        if now >= min(end, seen + .55):
+            return
+        offset = target - frame.shape[1]//2
+        if abs(offset) > 560:
+            return
+        # Apply each observation at most once and wait for a post-turn
+        # frame before correcting again.
+        if abs(offset) > 150 and seen > last_steer and now-last_steer >= .2:
+            game.hold("d" if offset > 0 else "a", min(.1, abs(offset)/5100))
+            last_steer = game.clock()
+            continue
+        if scan is None and now-seen >= .12:
+            sampled = now
+            scan = pool.submit(combat.street_target, frame, target)
 
+
+def _approach_mob(game, caption, target, deadline, seen):
     frame = game.frame()
-    if not ready(frame):
+    if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
+            or read.prompt_open(frame) or not read.same_caption(caption, read.caption(frame))
+            or game.clock() >= min(deadline, seen + .55)):
         return
     offset = target - frame.shape[1]//2
-    if abs(offset) > 190:
+    if abs(offset) > 560:
         game.hold("d" if offset > 0 else "a", min(.18, abs(offset)/5100))
         return
-    end = game.clock() + .38
-    with game.pressed("w"):
-        while game.clock() < end:
-            game.wait(.05)
-            if not ready(game.frame()):
-                break
+    with ThreadPoolExecutor(max_workers=1) as pool, game.pressed("w"):
+        _pursue(game, caption, target, pool, deadline, seen)
 
 
 def _next_objective(game, previous, objective, reason):
@@ -442,6 +489,7 @@ def _follow_objective(game, caption, objective):
     hunting = bool(SOULS.fullmatch(objective) and getattr(game, "battle", None))
     target = None
     steps = 0
+    pursuit_left = 12.0
     missing_since = None
     changed = False
     while game.clock() < deadline:
@@ -471,9 +519,10 @@ def _follow_objective(game, caption, objective):
                 _talk(game, frame, objective, speaker)
                 return "talked"
         if hunting and not prompt:
+            seen = game.clock()
             visible = combat.street_target(frame, target)
             if visible is not None:
-                if steps >= 32:
+                if steps >= 32 or pursuit_left <= 0:
                     raise RuntimeError("Quest stalled")
                 if target is None:
                     logger.info("Quest approaching Lost Soul")
@@ -481,8 +530,9 @@ def _follow_objective(game, caption, objective):
                 steps += 1
                 turns = stalled = near = 0
                 last_distance = missing_since = None
-                _approach_mob(game, current, target)
-                game.wait(.08)
+                started = game.clock()
+                _approach_mob(game, current, target, min(deadline, started + pursuit_left), seen)
+                pursuit_left -= game.clock() - started
                 continue
             if target is not None:
                 # The nameplate can vanish as the duel circle forms.
@@ -526,8 +576,12 @@ def _follow_objective(game, caption, objective):
                 if last_distance is not None and distance < last_distance:
                     deadline = game.clock() + 120
                 last_distance = distance
-            _walk(game, caption, distance, deadline, leaving_prompt=prompt)
-        game.wait(.12)
+            target = _walk(game, caption, distance, deadline, leaving_prompt=prompt)
+            if target is not None:
+                last_distance = None
+                stalled = 0
+                continue
+        game.wait(.06)
     raise RuntimeError("Quest time limit")
 
 
