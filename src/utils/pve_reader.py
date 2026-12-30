@@ -10,6 +10,7 @@ import numpy as np
 
 from src.quest_pve import Deck, Stats, WAND
 from src.utils.character_stats import BOOK
+from src.utils.local_ocr import recognize
 from src.utils.pet_reader import _text
 from src.utils.wizard_reader import _book_fields, _parse
 from src.wizard_profiles import EXPECTED_ENV
@@ -38,7 +39,15 @@ def book_open(frame):
 
 
 def _pool(mask):
-    match = re.fullmatch(r"(\d{1,5})/(\d{1,5})", _text(mask).replace(",", "").replace(" ", ""))
+    # A slash can touch the next digit at the native book scale. Read
+    # the whole numeric line at higher resolution without the surrounding UI.
+    x, y, w, h = cv2.boundingRect(mask)
+    if not w or not h:
+        raise ValueError("Unreadable pool")
+    line = cv2.resize(mask[y:y+h, x:x+w], None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+    page = cv2.copyMakeBorder(255-line, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
+    text = recognize(page, 7).strip().replace(",", "").replace(" ", "")
+    match = re.fullmatch(r"(\d{1,5})/(\d{1,5})", text)
     if not match or int(match[1]) > int(match[2]) or not int(match[2]):
         raise ValueError("Unreadable pool")
     return int(match[1])
@@ -66,7 +75,9 @@ def character(frame):
         return None
     mask = cv2.inRange(frame, (0,)*3, (90,)*3)
     try:
-        return wizard, Stats(_pool(mask[535:576, 1147:1373]), _pool(mask[527:578, 1410:1649]),
+        # Both values share a baseline. The mana icon extends to y=527.
+        pools = mask[535:576]
+        return wizard, Stats(_pool(pools[:, 1147:1373]), _pool(pools[:, 1410:1649]),
                              _row(mask, 560, 250), _row(mask, 862, 100), _row(mask, 1183, 100))
     except ValueError:
         return None

@@ -83,6 +83,29 @@ class Plans(unittest.TestCase):
         self.assertIsNone(turn.plan(battle))
         self.assertLess(pve.opening(deck, stats, LOST_SOUL), pve.opening(DECK, stats, LOST_SOUL))
 
+    def test_character_reads_only_the_pool_line_below_the_mana_icon(self):
+        wizard = Wizard("Example", "Ice", 2)
+        frame = np.full((1440, 3440, 3), 255, np.uint8)
+        frame[527, 1431:1452] = 0  # bottom edge of the mana icon
+        frame[542:565, 1192:1315] = 0
+        frame[542:565, 1488:1573] = 0
+        with patch.object(reader, "book_open", return_value=True), \
+                patch.object(reader, "_parse", return_value=wizard), \
+                patch.dict(reader.os.environ, {reader.EXPECTED_ENV: wizard.key}), \
+                patch.object(reader, "recognize", side_effect=["531/531", "17/17"]) as ocr:
+            self.assertEqual(reader.character(frame), (wizard, pve.Stats(531, 17)))
+        for call, width in zip(ocr.call_args_list, (123, 85)):
+            self.assertEqual(call.args[0].shape, (23*3+40, width*3+40))
+            self.assertEqual(call.args[1], 7)
+
+    def test_pool_rejects_impossible_or_incomplete_reads(self):
+        mask = np.ones((23, 100), np.uint8)
+        for text in ("47/17", "17/", "17/17/17", "0/0"):
+            with patch.object(reader, "recognize", return_value=text), self.assertRaises(ValueError):
+                reader._pool(mask)
+        with self.assertRaises(ValueError):
+            reader._pool(mask * 0)
+
     def test_reader_rejects_partial_numbers_and_red_art(self):
         patch_image = np.zeros((52, 52, 3), np.uint8)
         patch_image[12:42, 22:30, 2] = 240
