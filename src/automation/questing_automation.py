@@ -494,9 +494,100 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
         _pursue(game, caption, target, pool, deadline, seen, tracker)
 
 
+def _can_exit(frame):
+    return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
+            and not read.prompt_open(frame) and not pve_reader.book_open(frame)
+            and not pve_reader.deck_open(frame))
+
+
+def _toward_curb(game, frame, curb, deadline):
+    """Face a transverse curb, then close the distance under visual feedback."""
+    aim, depth = curb
+    for _ in range(2):
+        if abs(aim) <= 380:
+            break
+        game.hold("d" if aim > 0 else "a", min(.34, abs(aim)/3500))
+        game.wait(.09)
+        frame = game.frame()
+        if not _can_exit(frame):
+            return
+        view = read.crossing(frame)
+        if not view:
+            return
+        aim, depth = view
+    if abs(aim) > 520 or game.clock() >= deadline:
+        return
+
+    def obstructed(view):
+        return any(abs(x) < 420 and (height >= 34 or extent >= 780)
+                   for x, height, extent in combat.patrols(view))
+
+    if obstructed(frame):
+        return
+    last_seen = game.clock()
+    high = depth
+    progress = last_seen
+    with game.pressed("w"):
+        while game.clock() < deadline:
+            game.wait(.05)
+            current = game.frame()
+            if not _can_exit(current) or obstructed(current):
+                return
+            if read.paving_at_feet(current) and high > 780:
+                return
+            curb = read.crossing(current)
+            if curb and curb[1] >= high-100 and abs(curb[0]) < 760:
+                last_seen = game.clock()
+                if curb[1] > high+20:
+                    high, progress = curb[1], last_seen
+            # The wizard occludes the curb just as the feet cross it.
+            grace = .32 if high > 780 else .14
+            if game.clock()-last_seen > grace or game.clock()-progress > .95:
+                return
+
+
+def _return_to_side(game, frame):
+    """Finish the retreat before quest OCR, book work or another pursuit."""
+    deadline = game.clock() + 5
+    turns = 0
+    moved = False
+    # Sweep successive bearings when the duel circle hides
+    # the first view. Never press forward just because a turn finished.
+    direction = "a" if (read.heading(frame) or 0) < 0 else "d"
+    while game.clock() < deadline and _can_exit(frame):
+        edge = read.travel_edge(frame)
+        if ((edge is not None and read.sidewalk_underfoot(frame, edge))
+                or (moved and read.paving_at_feet(frame))):
+            logger.info("Quest reached paving after battle")
+            return moved
+        curb = read.crossing(frame) if edge is None else None
+        if curb:
+            logger.info("Quest leaving battle area")
+            _toward_curb(game, frame, curb, min(game.clock()+2.4, deadline))
+            moved = True
+        elif edge is not None:
+            _leave_road(game, frame)
+            moved = True
+        else:
+            if turns == 4:
+                break
+            logger.info("Quest looking for a clear battle exit")
+            game.hold(direction, .32)
+            turns += 1
+            moved = True
+        game.wait(.08)
+        frame = game.frame()
+    if _can_exit(frame):
+        if read.paving_at_feet(frame) or any(e.underfoot or (not e.paved and abs(e.offset) <= 160)
+                                              for e in read.road_edges(frame)):
+            return moved
+        raise RuntimeError("Quest battle exit unverified")
+    return moved
+
+
 def _exit_edge(frame):
-    if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
-            or read.prompt_open(frame) or pve_reader.book_open(frame) or pve_reader.deck_open(frame)):
+    if not _can_exit(frame) or any(abs(x) < 420 and (height >= 34 or extent >= 780)
+                                   for x, height, extent in combat.patrols(frame)):
         return None
     edge = read.travel_edge(frame)
     if edge is not None and not read.sidewalk_underfoot(frame, edge):
@@ -574,7 +665,7 @@ def _next_objective(game, previous, objective, reason):
             continue
         if leaving:
             leaving = False
-            if _leave_road(game, frame):
+            if _return_to_side(game, frame):
                 continue
         current = read.caption(frame)
         if cv2.countNonZero(current) <= 150:
@@ -637,6 +728,7 @@ def _follow_objective(game, caption, objective):
     waiting_since = None
     bypassing = False
     pivoted = False
+    tried_curb = False
     missing_since = None
     changed = False
     while game.clock() < deadline:
@@ -744,6 +836,14 @@ def _follow_objective(game, caption, objective):
                 logger.info("Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
                 raise RuntimeError("Quest patrol blocked")
+            # A resumed trip can start facing a sidewalk head-on.
+            if (not tracker and not tried_curb and not route.strip and distance
+                    and distance > 25 and read.crossing(frame) and _can_exit(frame)):
+                tried_curb = True
+                _return_to_side(game, frame)
+                route = Route()
+                waiting_since = None
+                continue
             # A cluster at the screen edge may be clipped or overlap.
             # Look toward the marker once from a standstill. Only the
             # normal name and second-frame checks can start pursuit.

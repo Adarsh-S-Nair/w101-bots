@@ -176,6 +176,37 @@ class TravelTests(unittest.TestCase):
         self.assertFalse(game.keys)
 
 
+class RetreatTests(unittest.TestCase):
+    def test_head_on_curb_requires_pale_paving_above_gold(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[520:550, 1820:2860] = (45, 149, 200)
+        self.assertIsNone(quest.read.crossing(frame))
+        frame[450:520, 1820:2860] = (145, 185, 218)
+        for sign in (1, -1):
+            aim, depth = quest.read.crossing(frame[:, ::sign])
+            self.assertGreater(aim*sign, 300)
+            self.assertAlmostEqual(depth, 520, delta=8)
+        self.assertFalse(quest.read.paving_at_feet(frame))
+        frame[940:1110, 1450:2000] = (145, 185, 218)
+        self.assertTrue(quest.read.paving_at_feet(frame))
+
+    def test_look_again_when_duel_circle_hides_curb_and_verify_landing(self):
+        game = FakeGame()
+        game.battle = True
+        with patch.object(quest.read, "travel_edge", return_value=None),                 patch.object(quest.read, "crossing", side_effect=[None, (900, 560), (20, 630), (20, 970)]),                 patch.object(quest.read, "paving_at_feet", side_effect=[False, False, True, True]):
+            self.assertTrue(quest._return_to_side(game, game.frame()))
+        self.assertEqual(game.keys, ["d", "d", "w"])
+        self.assertFalse(game.forward)
+
+    def test_retreat_releases_forward_when_another_mob_crosses(self):
+        game = FakeGame()
+        with patch.object(combat, "patrols", side_effect=[(), ((90, 41, 900),)]):
+            quest._toward_curb(game, game.frame(), (250, 560), 2)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        self.assertLess(game.clock(), .2)
+
+
 class TargetTests(unittest.TestCase):
     @staticmethod
     def scene(x, other=None):

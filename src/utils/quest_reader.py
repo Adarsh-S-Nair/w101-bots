@@ -386,6 +386,48 @@ def _boundaries(frame):
     return candidates
 
 
+def crossing(frame):
+    """Locate a curb seen head-on when the wizard is in the street."""
+    view = cv2.resize(frame[420:1180, 120:3320], (800, 190), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (17, 120, 110), (24, 255, 255))
+    stone = cv2.inRange(hsv, (9, 15, 122), (30, 114, 255))
+    # Look along long, shallow gold lines with pale paving above the
+    # top lip. Reject gold medallions, lettering and isolated stripes.
+    lines = cv2.HoughLinesP(cv2.Canny(gold, 40, 90), 1, np.pi/360, 50,
+                            minLineLength=85, maxLineGap=12)
+    if lines is None:
+        return
+    choices = []
+    for x, y, a, b in lines[:, 0]:
+        if a-x < 85 or abs(b-y) > .42*(a-x) or min(y,b) < 9 or max(y,b) >= 184:
+            continue
+        cols = np.arange(x, a)
+        rows = np.rint(y+(cols-x)*(b-y)/(a-x)).astype(int)
+        above = stone[rows[:, None]-np.arange(1, 7), cols[:, None]]
+        below = gold[rows[:, None]+np.arange(1, 5), cols[:, None]]
+        if below.mean() < 150 or above.mean() < 95:
+            continue
+        # Prefer a spot inside the visible span, near its middle.
+        aim = int((x+a)*2-1600)
+        depth = int(420+2*(y+b))
+        choices.append((depth + min(160, a-x) - abs(aim)*.1, aim, depth))
+    if choices:
+        _, aim, depth = max(choices)
+        return aim, depth
+
+
+def paving_at_feet(frame):
+    """Verify both visible flanks of the feet after crossing a gold curb."""
+    for x in (1500, 1810):
+        patch = frame[972:1100, x:x+130]
+        stone = cv2.inRange(cv2.cvtColor(patch, cv2.COLOR_BGR2HSV),
+                            (9, 15, 122), (30, 114, 255))
+        if cv2.countNonZero(stone) < .72*stone.size:
+            return False
+    return True
+
+
 def sidewalk_underfoot(frame, offset):
     """Verify a centered strip continues beneath us, not just across the road."""
     feet = _pavement(frame[960:1090, 80:3360], near=True)

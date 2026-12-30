@@ -345,7 +345,7 @@ class CombatRunTests(unittest.TestCase):
         observed = []
         with patch.object(game, "frame", side_effect=[self.hand, world, world, world, world]), \
                 patch.object(quest, "_combat_turn", side_effect=lambda *_: observed.append("cast")), \
-                patch.object(quest, "_leave_road", side_effect=lambda *_: observed.append("exit") or True), \
+                patch.object(quest, "_return_to_side", side_effect=lambda *_: observed.append("exit") or True), \
                 patch.object(quest.read, "objective", side_effect=lambda *_: observed.append("ocr") or "talktozeke"), \
                 patch.object(reader, "world_health", return_value=415):
             _, new = quest._next_objective(game, None, "talktozeke", "loading")
@@ -361,6 +361,7 @@ class CombatRunTests(unittest.TestCase):
         for old, attempts in (("defeatlostsoulinunicornway0of2", 2), ("talktozeke", 0)):
             with patch.object(game, "frame", side_effect=[self.hand, self.hand, world, world]), \
                     patch.object(quest, "_combat_turn") as cast, \
+                    patch.object(quest, "_return_to_side", return_value=False), \
                     patch.object(quest.read, "objective", return_value="talktoconnelly"):
                 _, new = quest._next_objective(game, np.zeros((37, 1280), np.uint8), old, "loading")
             self.assertEqual(cast.call_count, attempts)
