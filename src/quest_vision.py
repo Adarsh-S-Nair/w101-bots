@@ -110,7 +110,7 @@ def _send(sample):
 def _area(frame, votes, sample, boxes, history, patrols=None):
     from src.navigation.walkable import polygons, walkable
     room = walkable(votes, boxes, banks=sample["banks"], obstacles=sample["obstacles"],
-                    patrols=patrols, heading=sample["goal"], history=history, stamp=sample["at"])
+                    patrols=patrols, heading=sample["goal"], history=history, stamp=sample["at"], preview=True)
     if room.sum() < 1800 and frame.shape[:2] == (1440, 3440):
         # A dark tile seam can erode the whole visible lane. Confirm
         # matching paving on both flanks at a second exposure before
@@ -124,7 +124,7 @@ def _area(frame, votes, sample, boxes, history, patrols=None):
                      & (light[:, :, PATH] > .55))
             adjusted = np.where(patch[:, :, None], light, votes)
             room = walkable(adjusted, boxes, banks=sample["banks"], obstacles=sample["obstacles"],
-                            patrols=patrols, heading=sample["goal"])
+                            patrols=patrols, heading=sample["goal"], preview=True)
     sample["area"] = polygons(room)
 
 

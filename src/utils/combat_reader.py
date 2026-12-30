@@ -115,18 +115,41 @@ def _rank_centers(frame, x, y, label):
     return centers
 
 
+def _label_height(label):
+    """Estimate a single line's height when several rank names touch."""
+    h = label.shape[0]
+    if h < 28:
+        return h
+    stats = cv2.connectedComponentsWithStats(label)[2][1:]
+    heights = stats[:, cv2.CC_STAT_HEIGHT]
+    letters = heights[heights > .35*h]
+    # Two rows can also touch vertically. Only split when both baselines
+    # have several independent, comparably sized glyphs.
+    single = (heights > .35*h) & (heights < .59*h)
+    top = heights[single & (stats[:, cv2.CC_STAT_TOP] < .18*h)]
+    bottom = heights[single & (stats[:, cv2.CC_STAT_TOP] >= .32*h)]
+    if min(len(top), len(bottom)) >= 5 and abs(np.median(top)-np.median(bottom)) <= 3:
+        return int(max(top.max(), bottom.max())) + 3
+    # Dilation adds two pixels to the ungrouped lettering. Keep the
+    # original extent if tall glyphs plausibly belong to a nearer enemy.
+    if len(letters) < 8 or np.percentile(letters, 75) >= .80*h:
+        return h
+    return min(h, int(np.ceil(np.percentile(letters, 80))) + 3)
+
+
 def patrol_labels(frame, *, wide=False):
     """Keep OCR on the original label. Only avoidance uses the separate rank anchors."""
     for x, y, label in _ranked(frame, wide=wide):
         h, w = label.shape
         centers = _rank_centers(frame, x, y, label)
+        height = _label_height(label)
         for center, group in centers:
             # For split names, mark the smaller subtitle instead of guessing
             # the full width of each overlapping name.
             if len(centers) == 1:
-                vision.rank(frame, center, y, w, h, group)
+                vision.rank(frame, center, y+h-height, w, height, group)
             else:
-                vision.rank(frame, center, y+h, (5 if group else 4)*h, h, group)
+                vision.rank(frame, center, y+h, (5 if group else 4)*h, height, group)
             yield center, y, label
 
 

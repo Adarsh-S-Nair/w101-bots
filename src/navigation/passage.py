@@ -443,9 +443,11 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
-def _near_patrol(frame, width=820, depth=720):
+def _near_patrol(frame, width=820, depth=720, *, boxes=None):
     blocked = None
     for x, y, label in combat.patrol_labels(frame, wide=True):
+        if boxes is not None:
+            boxes[x] = (y, label.shape[1], label.shape[0], False)
         if abs(x-1720) < width and y+14*label.shape[0] >= depth:
             if blocked is None or abs(x-1720) < abs(blocked-1720):
                 blocked = x
@@ -469,6 +471,18 @@ def _short_lane(votes, side):
     return True
 
 
+def _inside_verge(votes, side):
+    # The marker points through the wall. Look along the exposed side
+    # when a sustained verge reaches from the feet past one shoulder.
+    view = votes[:, ::side]
+    for y in range(106, 136, 6):
+        band = view[y:y+6]
+        if (band[:, 232:255, BLOCKED].mean() < .62
+                or band[:, 182:199, PATH:GRASS+1].sum(2).mean() < .55):
+            return False
+    return True
+
+
 def around_corner(game, caption, frame, distance, model, deadline):
     """Clear a near wall end on the visible path before facing the marker."""
     angle = read.heading(frame)
@@ -482,6 +496,23 @@ def around_corner(game, caption, frame, distance, model, deadline):
         if not scene.turn:
             return False
         sign = -1 if scene.turn > 0 else 1
+        if (not scene.short_clear and 0 < angle*sign <= 33
+                and _inside_verge(segment(frame), sign) and not _near_patrol(frame)):
+            # The caller allows one look per stretch of progress. Only
+            # rotate here. Movement still needs a new depth and rank check.
+            fresh = _frame(game, caption)
+            if fresh is None:
+                return True
+            heading = read.heading(fresh)
+            if (heading is not None and abs(delta(heading-angle)) <= 4
+                    and _inside_verge(segment(fresh), sign) and not _near_patrol(fresh)):
+                turn = -sign*min(14, abs(scene.turn))
+                vision.report(fresh, "Inspecting verge", heading, turn)
+                logger.info("Passage inspecting inside verge yaw=%.1f", turn)
+                game.hold("d" if turn > 0 else "a", abs(turn)/145)
+                game.wait(.24)
+                return True
+            return False
         if (scene.short_clear and _short_lane(segment(frame), sign)
                 and not _near_patrol(frame)):
             fresh = _frame(game, caption)
@@ -578,7 +609,7 @@ def _bend_clear(frame, model):
     return scene.clearance and not scene.turn and not scene.tight_side
 
 
-def _open_steer(frame, votes, angle, lane, model):
+def _open_steer(frame, votes, angle, lane, model, *, boxes=None):
     """Short, continuously rechecked open-ground alternative to a lane."""
     if angle is None or abs(angle) > 40 or model is None:
         return None
@@ -586,9 +617,15 @@ def _open_steer(frame, votes, angle, lane, model):
         return None
     surface = votes[92:137, 162:268]
     if surface[:, :, STREET].mean() < .10 and surface[:, :, GRASS].mean() < .40:
-        return None
-    boxes = {x: (y, label.shape[1], label.shape[0], False)
-             for x, y, label in combat.patrol_labels(frame, wide=True)}
+        # A tile seam can disrupt the fitted centerline while both
+        # shoulders remain on continuous paving. Require fresh evidence.
+        if lane is not None or abs(angle) > 15 or any(
+                votes[y:y+8, x:x+12, PATH].mean() < .63
+                for y in (94, 102, 110, 118, 126) for x in (186, 232)):
+            return None
+    if boxes is None:
+        boxes = {x: (y, label.shape[1], label.shape[0], False)
+                 for x, y, label in combat.patrol_labels(frame, wide=True)}
     if any(y+14*h > 720 and abs(x-1720) < 1000 for x, (y, _, h, _) in boxes.items()):
         return None
     room = walkable(votes, boxes)
@@ -605,6 +642,18 @@ def _open_steer(frame, votes, angle, lane, model):
     if not scene.clearance or scene.tight_side or scene.turn:
         return None
     return candidate
+
+
+def _correction(steer, pending, previous):
+    """Damp one-frame reversals without carrying a turn into a new direction."""
+    desired = float(np.clip(.55*(steer-pending), -10., 10.))
+    if previous is not None and abs(previous) > 3 and previous*steer < 0 and abs(steer) <= 17:
+        # The camera may be catching up with the last tap. Wait one
+        # observation for a moderate reversal while the lane is clear.
+        return 0.
+    if desired*steer <= 0:
+        return 0.
+    return desired
 
 
 def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
@@ -637,6 +686,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     started = game.clock()
     last = started
     pending = 0.
+    previous = None
     # Reacquire a flickering lane here before switching to a different
     # planner. The budget is per stretch of path, not per missed frame.
     retries = 2
@@ -653,9 +703,13 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             now = game.clock()
             angle = read.heading(frame)
             votes, steer = _path_view(frame)
-            if angle is None or game.clock()-last > .5 or _near_patrol(frame):
+            boxes = {}
+            if angle is None or game.clock()-last > .5 or _near_patrol(frame, boxes=boxes):
                 break
-            direct = _open_steer(frame, votes, angle, steer, model)
+            direct = _open_steer(frame, votes, angle, steer, model, boxes=boxes)
+            if direct is not None and abs(direct) > 17 and steer is not None:
+                # A sharp optional shortcut must not interrupt a good lane.
+                direct = None
             if direct is not None:
                 if game.clock()-last > .5 or abs(direct) > 17:
                     break
@@ -664,6 +718,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 keys.close()
                 walking = False
                 pending = 0.
+                previous = None
                 vision.report(frame, "Checking route", angle)
                 if not retries:
                     break
@@ -689,7 +744,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 walking = True
             # The camera lags keyboard yaw by about one observation.
             # Deduct the pending correction before issuing another.
-            correction = float(np.clip(.55*(steer-pending), -10., 10.))
+            correction = _correction(steer, pending, previous)
+            previous = steer
             pending = 0.
             if abs(correction) > 3:
                 game.hold("d" if correction > 0 else "a", abs(correction)/145)

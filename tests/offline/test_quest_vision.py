@@ -306,6 +306,50 @@ class VisionTests(unittest.TestCase):
             vision.refresh_ground(frame)
             report.assert_called_once_with(frame, "Observing ground", 5)
 
+    def test_weak_tile_holes_close_before_clearance_but_walls_and_patrols_remain(self):
+        from src.navigation import terrain
+        from src.navigation.walkable import walkable
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:150, 20:410, terrain.STREET] = 1
+        votes[110:115, 246:253] = [.71, .29, 0, 0]
+        votes[110:115, 156:163] = [1, 0, 0, 0]
+        votes[100:103, 280:284] = 0
+        for preview in (False, True):
+            surface = walkable(votes, {}, preview=preview)
+            self.assertTrue(surface[112, 249])
+            self.assertFalse(surface[112, 160])
+            self.assertFalse(surface[101, 282])
+            obstacle = walkable(votes, {}, obstacles=[(1968, 880, 56, 40)], preview=preview)
+            self.assertFalse(obstacle[112, 249])
+            patrol = walkable(votes, {1992: (360, 155, 31, False)}, preview=preview)
+            self.assertFalse(patrol[112, 249])
+
+    def test_clipped_robe_can_show_one_shoulder_without_authorizing_forward(self):
+        from src.navigation import terrain
+        from src.navigation.walkable import bearing, walkable
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:150, :199, terrain.BLOCKED] = 1
+        votes[70:150, 231:350, terrain.PATH] = 1
+        self.assertTrue(walkable(votes, {}, preview=True)[117, 221])
+        control = walkable(votes, {})
+        self.assertFalse(control[117, 221])
+        self.assertIsNone(bearing(control, 0))
+
+    def test_overlapping_names_use_one_line_for_display_only(self):
+        from src.utils import combat_reader as combat
+        label = np.zeros((49, 352), np.uint8)
+        for x in range(0, 144, 18):
+            label[2:24, x:x+10] = 255
+            label[23:44, x+150:x+160] = 255
+        self.assertEqual(combat._label_height(label), 25)
+        with patch.object(combat, "_ranked", return_value=[(1205, 266, label)]):
+            frame = np.zeros((1440, 3440, 3), np.uint8)
+            [(x, y, original)] = combat.patrol_labels(frame, wide=True)
+            self.assertIs(original, label)
+            self.assertEqual(vision._view.boxes[x][2], 25)
+        label[2:47, :] = 255
+        self.assertEqual(combat._label_height(label), 49)
+
     def test_area_renderer_preserves_holes_and_ignores_old_strip(self):
         from src.navigation.walkable import polygons
         room = np.zeros((180, 430), bool)

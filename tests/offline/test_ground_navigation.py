@@ -465,6 +465,39 @@ class BendTests(unittest.TestCase):
         self.assertFalse(terrain.path_shoulder(self.votes))
         self.assertFalse(passage._bend(self.votes, -78, -9))
 
+    def test_inside_verge_only_permits_a_look(self):
+        from tests.offline.test_questing import FakeGame
+        votes = np.zeros_like(self.votes)
+        votes[106:136, 232:255, terrain.BLOCKED] = 1
+        votes[106:136, 182:199, terrain.PATH] = 1
+        for side in (1, -1):
+            game = FakeGame()
+            with patch.object(passage, "segment", return_value=votes[:, ::side]), \
+                    patch.object(passage.read, "heading", return_value=side*28), \
+                    patch.object(passage, "_frame", return_value=game.frame()), \
+                    patch.object(passage, "_near_patrol", return_value=False):
+                self.assertTrue(passage.around_corner(game, None, game.frame(), 118,
+                                lambda _: Scene(turn=-side*12), 10))
+                self.assertEqual(game.keys, ["a" if side == 1 else "d"])
+        votes[118:124, 182:199] = 0
+        self.assertFalse(passage._inside_verge(votes, 1))
+
+    def test_paving_fallback_needs_two_shoulders_and_clear_depth(self):
+        votes = np.zeros_like(self.votes)
+        votes[70:150, 160:270, terrain.PATH] = 1
+        def steer(clear):
+            return passage._open_steer(None, votes, 0, None, lambda _: Scene(clearance=clear), boxes={})
+        self.assertEqual(steer(True), 0)
+        self.assertIsNone(steer(False))
+        votes[102:110, 232:244] = 0
+        self.assertIsNone(steer(True))
+
+    def test_turn_damping_never_steers_against_current_observation(self):
+        self.assertEqual(passage._correction(-10, 8, 18), 0)
+        self.assertLess(passage._correction(-10, 0, -10), -3)
+        self.assertEqual(passage._correction(1, 9, 18), 0)
+        self.assertLess(passage._correction(-20, 8, 18), -3)
+
     def test_approach_alongside_wall_needs_unbroken_grass(self):
         votes = np.zeros_like(self.votes)
         votes[94:134, 174:199, terrain.GRASS] = 1

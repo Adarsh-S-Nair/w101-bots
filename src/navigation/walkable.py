@@ -64,17 +64,60 @@ def _patrols(room, boxes, patrols, heading):
         room &= (dx-track.vx*t)**2+(dy-track.vy*t)**2 > radius**2
 
 
+def _surface(votes, evidence):
+    # Normalize over observed neighbours. The blank wizard silhouette is
+    # missing data, not a line of negative floor observations.
+    known = (votes[:, :, BLOCKED] + evidence) > 0
+    support = cv.blur(evidence, (7, 5))
+    samples = cv.blur(known.astype(np.float32), (7, 5))
+    veto = (votes[:, :, BLOCKED] >= .80) | ~known
+    floor = (support >= .46*samples) & ~veto & (evidence > .19)
+    return floor
+
+
+def _repair_seams(floor, votes, preview):
+    # Repair small enclosed misses before body clearance enlarges them.
+    # Never cross an unknown region or a confident obstacle. A couple of
+    # isolated high votes can be ignored by the display only.
+    _, labels, stats, _ = cv.connectedComponentsWithStats((~floor).astype(np.uint8))
+    area = stats[:, cv.CC_STAT_AREA]
+    tiny = ((area <= 52) & (stats[:, cv.CC_STAT_WIDTH] <= 14)
+            & (stats[:, cv.CC_STAT_HEIGHT] <= 10))
+    blocked = votes[:, :, BLOCKED]
+    if preview:
+        strong = np.bincount(labels[blocked >= .80], minlength=len(stats))
+        tiny &= strong <= area*.08
+    veto = (blocked >= (.90 if preview else .80)) | (votes.sum(axis=2) == 0)
+    tiny[0] = False
+    tiny[labels[veto & ~floor]] = False
+    tiny[labels[0]] = tiny[labels[-1]] = False
+    tiny[labels[:, 0]] = tiny[labels[:, -1]] = False
+    floor |= tiny[labels]
+
+
+def _visible_shoulder(mask, votes):
+    """Shade a partial verge behind the robe without authorizing a step."""
+    for side in (1, -1):
+        view = votes[82:144, ::side]
+        flank = view[:, 231:245]
+        support = (flank[:, :, PATH] + flank[:, :, GRASS]).mean(axis=1)
+        sustained = cv.blur(support[:, None], (1, 11)).ravel()
+        # The width tapers toward weak rows. Never infer through the
+        # far shoulder or replace any observed terrain inside the mask.
+        width = np.clip((sustained-.45)*48, 0, 24)
+        hidden = view[:, 207:231].sum(axis=2) == 0
+        connected = mask[82:144, ::side][:, 231:236].sum(1) >= 3
+        mask[82:144, ::side][:, 207:231] |= (hidden & connected[:, None]
+            & (np.arange(24, 0, -1) <= width[:, None]))
+
+
 def walkable(votes, boxes, *, banks=(), obstacles=(), patrols=None, heading=None,
-             history=None, stamp=None):
+             history=None, stamp=None, preview=False):
     """Estimate a connected footprint, without selecting a branch or issuing input."""
     evidence = votes[:, :, PATH]+votes[:, :, GRASS]+votes[:, :, STREET]
     if history is not None:
         evidence = history.stabilize(evidence, heading, stamp)
-    # Exclude the horizon, interface and strong current negative evidence.
-    # Fine tile patterns and shadows can look like isolated wall cells.
-    # Preserve every strong veto before applying the body-width inset.
-    support = cv.blur(evidence, (7, 5))
-    mask = (support >= .46) & (votes[:, :, BLOCKED] < .80) & (evidence > .19)
+    mask = _surface(votes, evidence)
     mask &= (Y >= 536) & (Y < 1192)
     mask[:, :12] = False
     mask[:, -12:] = False
@@ -82,8 +125,16 @@ def walkable(votes, boxes, *, banks=(), obstacles=(), patrols=None, heading=None
         bands = mask[top:bottom]
         across = ((bands[:, left-9:left].sum(1) >= 4) &
                   (bands[:, right:right+9].sum(1) >= 4))
+        # Ignore isolated texture misses along either shoulder only
+        # inside the known avatar hole. Keep all measured vetoes.
+        across = cv.morphologyEx(across.astype(np.uint8), cv.MORPH_CLOSE,
+                                 np.ones((5, 1), np.uint8),
+                                 borderType=cv.BORDER_REPLICATE).ravel() > 0
         unseen = votes[top:bottom, left:right].sum(2) == 0
         bands[:, left:right] |= across[:, None] & unseen
+    if preview:
+        _visible_shoulder(mask, votes)
+    _repair_seams(mask, votes, preview)
     for (x0, y0), (x1, y1) in banks:
         if y1 > y0:
             boundary = x0+(Y-y0)*(x1-x0)/(y1-y0)
@@ -102,7 +153,11 @@ def walkable(votes, boxes, *, banks=(), obstacles=(), patrols=None, heading=None
 
 def polygons(room):
     """Keep holes for obstacles and predicted patrols inside the connected floor."""
-    contours, _ = cv.findContours(room.astype(np.uint8), cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
+    # Round single-cell stair steps inward. Intersection with the current
+    # room retains holes even for small obstacles and new patrols.
+    soft = cv.GaussianBlur(room.astype(np.float32), (9, 7), 1.4)
+    display = room & (soft >= .48)
+    contours, _ = cv.findContours(display.astype(np.uint8), cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
     rings = []
     for contour in contours:
         points = cv.approxPolyDP(contour, 1., True).reshape(-1, 2)

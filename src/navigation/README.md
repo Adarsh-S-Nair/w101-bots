@@ -41,10 +41,21 @@ support beside both shoulders. Losing the lane releases forward before
 up to two fresh checks. A nearby patrol ends the attempt immediately.
 Ordinary Questing retains its depth checks for crossings and sharp turns.
 
+Small uncertain patches surrounded by floor are repaired before applying
+body clearance. Walls, unknown surfaces and explicit hazards retain their
+veto. A missing lane fit on paving can be replaced only by a fresh clear
+bearing, with continuous support on both shoulders and a depth check.
+When the camera is still settling after a turn, a moderate reversal needs
+one more observation. A close wall with an exposed verge can trigger a
+single look along the verge before any further steps.
+
 The blue overlay shows estimated connected ground near the wizard, including
 grass and open street. It can use a recent observation on a similar bearing
 to stabilize weak floor evidence. Current obstacles, banks, body clearance
-and patrol estimates cut holes in the surface. A missing steering decision
+and patrol estimates cut holes in the surface. Only the display can extend
+a partial verge behind the robe or estimate a single name's height when
+ranks overlap. Braking still uses the original patrol detections.
+A missing steering decision
 doesn't clear the ground view. During movement tests validated frames
 can refresh the display between decisions. The desktop reveals new floor
 over 160 ms and removes unsafe areas immediately. Unrefreshed estimates
