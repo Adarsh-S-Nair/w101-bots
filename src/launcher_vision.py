@@ -3,7 +3,7 @@ import json
 import time
 
 from PySide6.QtCore import QPointF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_overlay import game_rect
@@ -19,81 +19,75 @@ def _opacity(age):
     return max(0., min(1., (LIFETIME-age)/.30))
 
 
-def _area_shape(rings):
-    # One odd-even fill preserves holes for hazards. Round corners
-    # by at most one terrain cell, even on long straight boundaries.
-    shape = QPainterPath()
-    shape.setFillRule(Qt.OddEvenFill)
-    for ring in rings:
-        points = [QPointF(x, y) for x, y in ring]
-        if len(points) < 3:
-            continue
-        for i, point in enumerate(points):
-            incoming, outgoing = points[i-1]-point, points[(i+1)%len(points)]-point
-            before = point + incoming*min(.25, 8/max(1, incoming.manhattanLength()))
-            after = point + outgoing*min(.25, 8/max(1, outgoing.manhattanLength()))
-            if i:
-                shape.lineTo(before)
-            else:
-                shape.moveTo(before)
-            shape.quadTo(point, after)
-        shape.closeSubpath()
-    return shape
+_WALK = {"Following edge", "Following path", "Following quest", "Following open ground",
+         "Following verge", "Passing obstacle", "Passing speaker", "Approaching NPC", "Crossing"}
 
 
-def _draw_area(p, rings, previous=None, progress=1.):
-    p.setRenderHint(QPainter.Antialiasing)
-    p.scale(p.device().width()/3440, p.device().height()/1440)
-    shape = _area_shape(rings)
-    fill = QLinearGradient(0, 520, 0, 1200)
-    for stop, alpha in ((0, 12), (.18, 75), (.70, 91), (.94, 62), (1, 0)):
-        fill.setColorAt(stop, QColor(0, 142, 255, alpha))
-    p.setBrush(fill)
-    p.setPen(QPen(QColor(100, 215, 255, 130), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    if previous and progress < 1:
-        # Reveal newly open floor gradually. Clip both passes to the
-        # current geometry so a new hazard always cuts through immediately.
-        old = _area_shape(previous)
-        p.save()
-        p.setClipPath(old)
-        p.drawPath(shape)
-        p.restore()
-        p.setClipPath(shape.subtracted(old))
-        p.setOpacity(p.opacity()*(.32+.68*progress))
-    p.drawPath(shape)
+def _line(sample):
+    """Project only the next steering decision. A survey has no committed path."""
+    action = sample.get("action")
+    if any(box[-1] for box in sample.get("boxes", ())):
+        return []
+    x0, y0 = 1720, 1128
+    if action == "Tracking quest mob" and sample.get("target") is not None:
+        return [(x0, y0), (x0, 962), (sample["target"], 760)]
+    steer = sample.get("steer")
+    if action not in _WALK or steer is None:
+        return []
+    # Follow the steering tangent through the robe, then ease toward
+    # the end of the connected corridor. A single arc suppresses the
+    # side-to-side jitter of individual occluded cross-sections.
+    from math import radians, tan
+    slope = 1192*tan(radians(max(-55, min(55, steer)))) / (1100-370)
+    rows = sample.get("route") or ()
+    if not rows:
+        if action == "Crossing":
+            return []
+        # A short direction cue on a verified step without a floor mesh.
+        return [(x0, y0), (x0+70*slope, y0-104), (x0+200*slope, y0-200)]
+    y1, left, right = rows[-1]
+    depth = y0-y1
+    if depth <= 0:
+        return []
+    end = (left+right)/2
+    control = x0+slope*depth/2
+    # Constrain the fitted arc by the visible middle of the bend.
+    for i in (len(rows)//2, 2*len(rows)//3):
+        y, lo, hi = rows[i]
+        t = (y0-y)/depth
+        if .25 < t < .8 and y < 930:
+            base = x0*(1-t)**2 + end*t*t
+            weight = 2*t*(1-t)
+            control = min((hi-base)/weight, max((lo-base)/weight, control))
+    # An occluded midsection must not reverse the intended turn.
+    if (control-x0)*steer < 0:
+        control = x0+slope*depth/4
+    return [(x0, y0), (control, y0-depth/2), (end, y1)]
 
 
 def _draw(p, sample, previous=None, progress=1.):
-    if "area" in sample:
-        if sample["area"]:
-            _draw_area(p, sample["area"], previous, progress)
-        return
-    rows = sample.get("route")
-    if not rows:
+    points = _line(sample)
+    if not points:
         return
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
-    # One closed path for both displays. Midpoint curves ease the turns
-    # between successive width estimates without overshooting the bends.
-    left = [QPointF(a, y) for y, a, _ in rows]
-    right = [QPointF(b, y) for y, _, b in reversed(rows)]
-    ribbon = QPainterPath(left[0])
-    for side in (left, right):
-        ribbon.lineTo(side[0])
-        for a, b in zip(side, side[1:]):
-            ribbon.quadTo(a, (a+b)*.5)
-        ribbon.lineTo(side[-1])
-    ribbon.closeSubpath()
-
-    near, far = rows[0][0], rows[-1][0]
-    fill = QLinearGradient(0, near, 0, far)
-    rim = QLinearGradient(0, near, 0, far)
-    for stop, opacity in ((0, 0), (.12, 110), (.55, 145), (.82, 104), (1, 0)):
-        fill.setColorAt(stop, QColor(0, 126, 255, opacity))
-        rim.setColorAt(stop, QColor(105, 215, 255, int(opacity*1.5)))
-    p.setBrush(fill)
-    p.setPen(QPen(rim, 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.drawPath(ribbon)
+    # Smooth small changes between nearby decisions. Never extend a shortened
+    # route, or tween a large turn through an intervening obstacle.
+    curve = []
+    for i, (x, y) in enumerate(points):
+        if previous and progress < 1:
+            px, py = previous[i]
+            if abs(px-x) < 90 and abs(py-y) < 80:
+                x += (px-x)*(1-progress)
+                y += max(0, py-y)*(1-progress)
+        curve.append(QPointF(x, y))
+    line = QPainterPath(curve[0])
+    line.quadTo(curve[1], curve[2])
+    p.setBrush(Qt.NoBrush)
+    for width, color in ((25, QColor(0, 41, 92, 150)), (17, QColor(0, 151, 252, 240)),
+                         (7, QColor(172, 248, 255))):
+        p.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawPath(line)
 
 
 def decorate_preview(pixels, frame):
@@ -139,8 +133,12 @@ class QuestVision(QWidget):
                 previous = _current["at"], _current.get("sequence", 0)
                 if (sample["at"], sample.get("sequence", 0)) <= previous:
                     return
-            self.previous = (_current.get("area") if _current and
-                             _current["client"] == sample["client"] and self.isVisible() else None)
+                if (sample.get("action") == "Observing ground"
+                        and sample["at"]-previous[0] < .50 and _line(_current)
+                        and not sample.get("boxes")):
+                    return
+            self.previous = (_line(_current) if _current and self.isVisible()
+                             and _current["client"] == sample["client"] else None)
             self.received = time.monotonic()
             _current = sample
             self.refresh()
@@ -156,7 +154,7 @@ class QuestVision(QWidget):
                 or win32gui.GetForegroundWindow() != _current["client"][0]):
             self.dismiss()
             return
-        if not _current.get("area", _current.get("route")):
+        if not _line(_current):
             # Keep the timestamp so a late worker cannot revive an old route.
             self.hide()
             return

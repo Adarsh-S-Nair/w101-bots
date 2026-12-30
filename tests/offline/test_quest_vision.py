@@ -172,7 +172,7 @@ class VisionTests(unittest.TestCase):
         display.decorate_preview(pixels, self.game)
         self.assertFalse(pixels.any())
         # Even a packet containing all the old diagnostics paints one shape.
-        fresh.update(boxes=stopped["boxes"], obstacles=[[128, 600, 80, 160]],
+        fresh.update(boxes=[[1300, 320, 200, 30, False]], obstacles=[[128, 600, 80, 160]],
                      checks=[89], tracks=[[[100, 150], [200, 300]]], target=470)
         display._current = fresh
         display.decorate_preview(pixels, self.game)
@@ -286,18 +286,16 @@ class VisionTests(unittest.TestCase):
         self.assertTrue(occupied[112, 61])
         self.assertTrue(polygons(occupied))
 
-    def test_new_obstacle_cuts_through_during_reveal(self):
-        from PySide6.QtGui import QImage, QPainter
-        left = [[344, 600], [1720, 600], [1720, 1100], [344, 1100]]
-        right = [[1720, 600], [3100, 600], [3100, 1100], [1720, 1100]]
-        def paint(progress):
-            pixels = np.zeros((360, 860, 3), np.uint8)
-            image = QImage(pixels.data, 860, 360, pixels.strides[0], QImage.Format_BGR888)
-            with QPainter(image) as p:
-                display._draw(p, dict(area=[right]), [left], progress)
-            self.assertFalse(pixels[200, 250].any())
-            return pixels[200, 550, 0]
-        self.assertLess(paint(.1), paint(.9))
+    def test_shortened_route_and_veto_take_effect_during_turn(self):
+        _, sample = self.packet()
+        line = display._line(sample)
+        self.assertTrue(line)
+        sample["route"] = sample["route"][:10]
+        self.assertGreater(display._line(sample)[-1][1], line[-1][1])
+        for action in ("Finding landing", "Checking gap", "Avoiding patrol", "Patrol in crossing"):
+            self.assertFalse(display._line(dict(sample, action=action)))
+        self.assertFalse(display._line(dict(sample, boxes=[[1400, 220, 120, 30, True]])))
+        self.assertFalse(display._line(dict(sample, action="Crossing", route=[])))
         self.assertGreater(display._opacity(.95), display._opacity(1.1))
         self.assertEqual(display._opacity(display.LIFETIME), 0)
 
@@ -355,19 +353,19 @@ class VisionTests(unittest.TestCase):
         label[2:47, :] = 255
         self.assertEqual(combat._label_height(label), 49)
 
-    def test_area_renderer_preserves_holes_and_ignores_old_strip(self):
-        from src.navigation.walkable import polygons
-        room = np.zeros((180, 430), bool)
-        room[78:146, 30:400] = True
-        room[90:128, 190:240] = False
-        display._current = dict(client=[101, 31], at=time.monotonic(), area=polygons(room),
-                                route=[[1100, 1500, 1900], [620, 1500, 1900]])
+    def test_preview_only_draws_steering_line_even_with_full_floor(self):
+        _, sample = self.packet()
+        sample["area"] = [[[100, 610], [3100, 610], [3100, 1190], [100, 1190]]]
+        display._current = sample
         pixels = np.zeros((360, 860, 3), np.uint8)
         display.decorate_preview(pixels, self.game)
-        self.assertTrue(pixels[210, 130].any())
-        self.assertTrue(pixels[210, 725].any())
-        self.assertFalse(pixels[210, 430].any())
-        self.assertFalse(pixels[:140].any())
+        self.assertTrue(pixels[210].any())
+        self.assertLess(pixels[210].any(axis=1).sum(), 12)
+        self.assertFalse(pixels[:, :300].any())
+        self.assertFalse(pixels[:, 550:].any())
+        for steer in (-15, 15):
+            sample.update(route=[], steer=steer)
+            self.assertGreater((display._line(sample)[-1][0]-1720)*steer, 0)
 
     def test_floor_bridges_wizard_but_not_a_wall(self):
         from src.navigation.floor_preview import side_floor
