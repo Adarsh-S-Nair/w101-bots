@@ -1,6 +1,6 @@
 """Short guarded walking trials on an already tracked talk objective."""
 from src.automation import questing_automation as quest
-from src.navigation.quest_route import Route
+from src.navigation.ground import GroundRoute, load_model
 from src.utils import quest_reader as read
 from src.utils.logger import logger
 
@@ -45,7 +45,10 @@ def run_trials(game, runs):
     if not (read.objective(caption) or "").startswith("talkto"):
         raise RuntimeError("Quest navigation needs talk objective")
     trial = Trial(game, caption)
-    route = Route(edge_only=True)
+    model = load_model()
+    if model is None:
+        raise RuntimeError("Quest depth unavailable")
+    route = GroundRoute(model)
     for run in range(1, runs+1):
         frame = trial.frame()
         distance = read.distance(frame)
@@ -59,23 +62,34 @@ def run_trials(game, runs):
             break
         logger.info("Quest movement test")
         trial.commands.clear()
+        route.crossing.reset()
+        route.trace.clear()
         start = trial.clock()
         limit = start + min(1.4, (distance-20)/16)
         try:
             turn = route.steer(frame, start, heading)
-            tangent = read.inside_curb(frame)
-            if tangent is not None:
-                trial.hold("d" if tangent > 0 else "a", min(.49, abs(tangent)/150))
-                route = Route(edge_only=True)
-            elif turn is None or abs(heading) > 85:
-                # A test never leaves pavement to search for an exit or
-                # follows an arrow that points straight across the street.
+            while route.observing and trial.clock()-start < 2.2:
+                trial.wait(.12)
+                frame = trial.frame()
+                heading = read.heading(frame)
+                if heading is None:
+                    raise RuntimeError("Quest navigation test interrupted")
+                turn = route.steer(frame, trial.clock(), heading)
+            if turn is None or abs(heading) > 85:
                 raise RuntimeError("Quest navigation test interrupted")
-            else:
-                quest._walk(trial, caption, distance, limit, route=route)
+            crossing = route.crossing.started is not None
+            if crossing:
+                limit = min(route.crossing.started+1.25, trial.clock()+(distance-20)/16)
+                logger.info("Quest clear crossing")
+            quest._walk(trial, caption, distance, limit, route=route)
             trial.wait(.10)
-            end = read.distance(trial.frame())
+            final = trial.frame()
+            end = read.distance(final)
             logger.info("Navigation trial %d/%d distance=%s -> %s", run, runs, distance, end)
+            if crossing:
+                scene = model(final)
+                if not scene.clearance or not any(e.underfoot for e in scene.edges):
+                    raise RuntimeError("Quest navigation test interrupted")
             if end is None or end > distance+3 or not trial.commands:
                 raise RuntimeError("Quest navigation test interrupted")
             if end <= 23:

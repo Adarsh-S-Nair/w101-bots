@@ -1407,9 +1407,17 @@ With one open 3440 x 1440 client, use these examples individually.
 
 Use `navigate` with a tracked talk objective for 1–10 short movement trials.
 The launcher verifies the active non-owner wizard via the character book.
-Only forward and turn keys are then enabled. Trials require a visible strip
-of paving for forward motion. Facing the road from the edge permits a turn
-in place to inspect the path. Each trial lasts up to 1.4 seconds
+Only forward and turn keys are then enabled. Install the optional vision
+runtime and the checksum-verified model once before using this command.
+
+```powershell
+.\venv\Scripts\python.exe -m pip install -r requirements-navigation.txt
+.\venv\Scripts\python.exe -m tools.quest_depth
+```
+
+Trials follow a nearby ground boundary inferred from depth. A short crossing
+requires a visible far boundary, a clear approach, no detected ranks and
+a stable view over multiple frames. Each trial lasts up to 1.4 seconds
 of travel and logs bearings, observed edges, patrols, movement and distance.
 The test stops short of the marker or on a scene change. It does not talk,
 turn in quests, switch realms or play a battle. A moving enemy can still pull

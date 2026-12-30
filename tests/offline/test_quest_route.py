@@ -177,6 +177,13 @@ class TravelTests(unittest.TestCase):
 
 
 class TrialTests(unittest.TestCase):
+    def setUp(self):
+        from src.navigation.ground import Scene
+        self.scene = Scene((Edge(1, 0, True, False, True, 0),), True)
+        model = patch("src.automation.quest_trials.load_model", return_value=lambda _: self.scene)
+        model.start()
+        self.addCleanup(model.stop)
+
     def test_movement_only_and_stop_short(self):
         game = FakeGame()
         bot = quest.QuestingAutomation(None)
@@ -206,6 +213,8 @@ class TrialTests(unittest.TestCase):
     def test_trial_rejects_the_recorded_exposed_crossing_before_moving(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
+        from src.navigation.ground import Scene
+        self.scene = Scene((), True, True)
         patrols = [(-684, 29, 693), (-299, 26, 663), (706, 30, 774), (-153, 26, 748)]
         with patch.object(quest.read, "objective", return_value="talktoceren"),                 patch.object(quest.read, "distance", return_value=129),                 patch.object(quest.read, "heading", return_value=-24),                 patch.object(quest.read, "crossing", return_value=(72, 520)),                 patch.object(combat, "patrols", return_value=patrols):
             self.assertTrue(quest._exit_hazard(game.frame()))
@@ -228,7 +237,7 @@ class TrialTests(unittest.TestCase):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
         with patch.object(quest.read, "objective", return_value="talktoceren"), \
-                patch.object(quest.read, "road_edges", return_value=[Edge(1, 0, True, True)]), \
+                patch.object(quest.read, "road_edges", side_effect=AssertionError), \
                 patch.object(quest.read, "distance", return_value=32):
             run_trials(game, 3)
         self.assertEqual(game.keys, ["w"]*3)

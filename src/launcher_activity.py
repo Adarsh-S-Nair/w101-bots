@@ -26,6 +26,8 @@ class ProgressEvent(Event):
 STEPS = {
     "Entering the selected level 1 wizard": ("quest.enter", "Entering the selected level 1 wizard"),
     "Skipping the optional tutorial": ("quest.tutorial", "Skipping the tutorial"),
+    "Quest clear crossing": ("quest.crossing", "Crossing after a clear view of the far side"),
+    "Quest depth unavailable": ("quest.depth_missing", "Install the local navigation model before testing"),
     "Quest movement test": ("quest.navigation", "Testing movement only · No quest interactions"),
     "Quest movement test finished": ("quest.navigation_end", "Movement test finished"),
     "Quest step limit reached": ("quest.limit", "Completed the requested quest steps"),

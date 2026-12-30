@@ -1,0 +1,181 @@
+"""Estimate the limits of connected ground from relative inverse depth."""
+from dataclasses import dataclass
+from functools import lru_cache
+import hashlib
+
+import cv2
+import numpy as np
+
+from src.navigation.quest_route import Route
+from src.utils import combat_reader as combat
+from tools.quest_depth import DIGEST, location
+from src.utils.quest_reader import Edge
+
+
+class DepthModel:
+    def __init__(self, path):
+        import onnxruntime as ort
+        if hashlib.sha256(path.read_bytes()).hexdigest() != DIGEST:
+            raise ValueError("Unexpected depth model checksum")
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 5
+        self.session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
+        self.name = self.session.get_inputs()[0].name
+
+    def __call__(self, frame):
+        # Exclude the HUD. Preserve the projection and use 14-pixel patches.
+        crop = cv2.resize(frame[:1200, 208:3232], (448, 182), interpolation=cv2.INTER_AREA)
+        tensor = cv2.dnn.blobFromImage(crop, 1/255, swapRB=True)
+        tensor -= np.array([.485, .456, .406], np.float32)[None, :, None, None]
+        tensor /= np.array([.229, .224, .225], np.float32)[None, :, None, None]
+        depth = self.session.run(None, {self.name: tensor})[0][0]
+        return ground(depth)
+
+
+@lru_cache(maxsize=1)
+def load_model():
+    path = location()
+    if path.is_file():
+        try:
+            return DepthModel(path)
+        except (ValueError, OSError, ImportError, RuntimeError) as exc:
+            raise RuntimeError("Quest depth unavailable") from exc
+
+
+@dataclass(frozen=True)
+class Scene:
+    edges: tuple = ()
+    clearance: bool = False
+    landing: bool = False
+
+
+def ground(depth):
+    """Fit the ground plane and trace its two lateral limits.
+
+    In a perspective camera inverse depth varies linearly with image
+    row on flat ground. Fit the far quantile, then find persistent raised
+    surfaces connected to either side. Mask out the avatar throughout.
+    """
+    if depth.shape != (182, 448) or not np.isfinite(depth).all():
+        return Scene()
+    d = cv2.GaussianBlur(depth, (7, 7), 2)
+    y = np.arange(92, 175)
+    floor = np.percentile(d[y], 18, axis=1)
+    slope, bias = np.polyfit(y, floor, 1)
+    span = slope * 80
+    if span <= .05 or np.median(abs(floor - slope*y - bias)) > .10*span:
+        return Scene()
+    relief = (d - (np.arange(182)*slope+bias)[:, None])/span
+    # Keep obstacles on the flanks of the wizard separate from the
+    # distant boundary. Unknown or steep transitions interrupt travel.
+    def clear_path(patch):
+        return np.mean((patch > -.28) & (patch < .48)) > .87
+
+    clear = all(clear_path(relief[107:151, x:x+29]) for x in (168, 251))
+    edges = []
+    for side in (-1, 1):
+        half = relief[100:164:3, ::-side][:, :198]
+        # Work inward from each side. Require a wide bank of raised
+        # pixels, so an isolated tree or a mob cannot define the route.
+        bank = cv2.morphologyEx((half > .32).astype(np.uint8),
+                                cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
+        extents = np.argmax(bank == 0, axis=1)
+        rows = np.arange(100, 164, 3)
+        keep = (extents > 12) & (extents < 197)
+        if keep.sum() < 10 or np.ptp(rows[keep]) < 33:
+            continue
+        line = np.polyfit(rows[keep], extents[keep], 1)
+        keep &= abs(extents-np.polyval(line, rows)) < 17
+        if keep.sum() < 10 or np.ptp(rows[keep]) < 33:
+            continue
+        line = np.polyfit(rows[keep], extents[keep], 1)
+        if not -2.8 < line[0] < .6:
+            continue
+        near, far = 224 - np.polyval(line, [155, 109])
+        if not (34 <= near <= 192 and 22 <= far <= 175):
+            continue
+        # Stay inside the physical boundary with a perspective-scaled
+        # clearance. All offsets use the original client coordinates.
+        offset = round((near-74)*6.75*side)
+        aim = round((far-34)*6.75*side)
+        edges.append(Edge(side, offset, abs(offset) < 300, False, True, aim))
+    # A broad surface beyond the visible floor provides a destination
+    # for a short crossing. Empty sky or an unbounded plane cannot.
+    ahead = relief[78:99, np.r_[157:199, 249:291]]
+    landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
+               and all(clear_path(relief[101:142, x:x+18]) for x in (183, 247)))
+    return Scene(tuple(edges), bool(clear), bool(landing))
+
+
+class Crossing:
+    """Only arm at rest, on a stable view of an empty short corridor."""
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.since = self.last = self.reference = self.started = None
+        self.count = 0
+
+    def check(self, scene, heading, occupied, now, view):
+        if (occupied or not scene.clearance or not scene.landing or abs(heading) > 15
+                or (self.last is not None and now-self.last > .85)):
+            self.reset()
+            return False
+        self.last = now
+        if self.started is not None:
+            if now-self.started > 1.25:
+                self.reset()
+                return False
+            return True
+        if self.reference is not None:
+            # Motion in the middle ground resets the observation window,
+            # even for an unlabelled figure. Exclude the wizard and HUD.
+            delta = cv2.absdiff(view, self.reference)
+            if cv2.countNonZero(cv2.inRange(delta, 26, 255)) > .012*delta.size:
+                self.reset()
+                return False
+        if self.since is None:
+            self.since, self.reference = now, view.copy()
+        self.count += 1
+        if self.count >= 4 and now-self.since >= 1.1:
+            self.started = now
+            return True
+        return False
+
+
+class GroundRoute(Route):
+    """Use geometry for travel and a separate, time-limited crossing decision."""
+    def __init__(self, model):
+        super().__init__(edge_only=True)
+        self.model = model
+        self.crossing = Crossing()
+        self.observing = False
+
+    def steer(self, frame, now, heading, *, hunt_distance=None):
+        scene = self.model(frame)
+        patrols = combat.patrols(frame)
+        self.observing = self.strip = self.bypass = False
+        self.pivot = 0
+        angle = None
+        local = [edge for edge in scene.edges if edge.underfoot]
+        if scene.clearance and local:
+            self.crossing.reset()
+            angle = self.choose(local, patrols, now, heading)
+            if not self.strip or abs(heading) > 85:
+                angle = None
+        elif scene.clearance and scene.landing and not patrols and abs(heading) <= 15:
+            patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)
+            view = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
+            view[23:, 145:175] = 0
+            if self.crossing.check(scene, heading, combat.any_rank(frame), now, view):
+                self.bypass = True
+                angle = 0
+            else:
+                self.observing = self.crossing.since is not None
+        else:
+            self.crossing.reset()
+        self.trace.append((round(now, 2), round(heading), self.side,
+                           [(e.side, e.offset, e.lookahead) for e in scene.edges],
+                           patrols[:4], scene.clearance, scene.landing,
+                           None if angle is None else round(angle)))
+        return angle

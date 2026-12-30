@@ -49,9 +49,10 @@ def counter(frame, slots):
             return remaining, total
 
 
-def _ranked(frame):
+def _ranked(frame, *, wide=False):
     """Yellow or orange world labels with smaller rank lettering underneath."""
-    scene = frame[:850, 500:2940]
+    start = 0 if wide else 500
+    scene = frame[:850, start:frame.shape[1]-start]
     yellow = cv2.inRange(scene, (0, 195, 210), (75, 255, 255))
     orange = cv2.inRange(scene, (0, 150, 225), (75, 194, 255))
     ink = cv2.bitwise_or(yellow, orange)
@@ -71,7 +72,12 @@ def _ranked(frame):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
-            yield int(x+w//2+500), y, label
+            yield int(x+w//2+start), y, label
+
+
+def any_rank(frame):
+    # Inspect both peripheral regions as well before entering open ground.
+    return next(_ranked(frame, wide=True), None) is not None
 
 
 def _nameplates(frame):

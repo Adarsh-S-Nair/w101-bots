@@ -221,8 +221,6 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
-            if route.edge_only and read.inside_curb(frame) is not None:
-                break
             if not leaving_prompt and (best is None or best > 6 or blocked):
                 if hunting and best is not None and best <= 13:
                     break

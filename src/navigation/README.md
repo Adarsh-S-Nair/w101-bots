@@ -6,6 +6,29 @@ The navigator returns when it sees the destination's arrival indicator. It
 raises `RuntimeError` if it loses the game, cannot verify the map, runs out
 of recovery options or cannot confirm arrival. It never presses X.
 
+## Movement trials
+
+The launcher command `navigate` uses [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
+on the local CPU. See the root README for installation. The installer
+pins the ONNX revision and verifies the weights in the local app cache.
+No gameplay images are sent to the model provider.
+
+At the supported 3440×1440 HUD scale, `ground.py` removes the HUD, fits a
+ground plane in relative inverse depth and looks for persistent banks on
+either side. It tests the ground on both sides of the avatar. The controller
+tracks the near side and aims along its projected course. A distant edge
+alone cannot start forward motion. The trace includes near and projected
+offsets, visible patrols, clearance, far boundary and turn in degrees.
+
+A crossing decision requires a view toward the objective, a broad boundary
+ahead, clear ground, no detected ranked enemies across the view and at
+least four stable frames spanning 1.1 seconds. The controller rechecks
+clearance and ranks during the crossing, limits time underway and checks
+for a nearby side after stopping. A blocked crossing ends the trial.
+This estimates visible geometry only. Flat open maps, steep slopes,
+occluded enemies and off-camera patrols remain limitations. A boundary
+can be scenery inside the map. It does not prove collision or aggro range.
+
 ## Quest Helper travel
 
 Questing uses `quest_route.Route` while walking to a moving objective.
