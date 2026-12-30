@@ -147,6 +147,16 @@ class TravelTests(unittest.TestCase):
             quest._follow_objective(game, quest.read.caption(game.frame()), "defeatpirates")
         self.assertEqual(game.keys, ["d"]*12)
 
+    def test_turn_to_inspect_peripheral_group_near_marker_without_rushing_in(self):
+        game = FakeGame()
+        game.battle = type("Prepared", (), {"enemy": SKELETAL_PIRATE})()
+        with patch.object(quest.read, "distance", return_value=32), \
+                patch.object(quest.read, "heading", return_value=-39), \
+                patch.object(combat, "patrols", return_value=[(-1017, 44, 913)]), \
+                self.assertRaisesRegex(RuntimeError, "patrol blocked"):
+            quest._follow_objective(game, quest.read.caption(game.frame()), "defeatpirates")
+        self.assertEqual(game.keys, ["a"])
+
     def test_ordinary_travel_stops_before_pressing_forward_on_unsafe_route(self):
         game = FakeGame()
         with patch.object(quest.read, "distance", return_value=42), \

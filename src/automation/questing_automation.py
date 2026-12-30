@@ -743,7 +743,17 @@ def _follow_objective(game, caption, objective):
                 logger.info("Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
                 raise RuntimeError("Quest patrol blocked")
-            if route.pivot and not pivoted and distance is not None and distance > 13:
+            # A cluster at the screen edge may be clipped or overlap.
+            # Look toward the marker once from a standstill. Only the
+            # normal name and second-frame checks can start pursuit.
+            if (tracker and not pivoted and distance is not None and 13 < distance <= 45
+                    and 18 < abs(angle) < 90 and not route.strip
+                    and any(abs(x) > 550 and x*angle > 0 for x, *_ in combat.patrols(frame))):
+                pivoted = True
+                logger.info("Quest scanning for patrol")
+                game.hold("d" if angle > 0 else "a", min(.32, .85*abs(angle)/150))
+                route.samples.clear()
+            elif route.pivot and not pivoted and distance is not None and distance > 13:
                 pivoted = True
                 logger.info("Quest turning toward clear edge")
                 game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/150)
