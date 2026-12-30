@@ -468,7 +468,32 @@ small {
   display: none;
 }
 .exitBar .deleteWizard {
-  color: var(--red);
+  height: 36px;
+  margin-left: 12px;
+  padding: 0 14px 0 31px;
+  font:
+    400 14px 'Skranji',
+    Georgia,
+    serif;
+  white-space: nowrap;
+}
+.deleteWizard img {
+  position: absolute;
+  height: 46px;
+  left: -16px;
+  top: 50%;
+  transform: translateY(-52%) rotate(-8deg);
+  filter: drop-shadow(0 2px 2px #28070b80);
+  pointer-events: none;
+  transition: transform 0.2s var(--spring);
+}
+.deleteWizard:enabled:is(:hover, :focus-visible) img {
+  transform: translateY(-57%) rotate(4deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .deleteWizard:enabled:is(:hover, :focus-visible) img {
+    transform: translateY(-52%) rotate(-8deg);
+  }
 }
 .deleteDialog {
   width: min(410px, 92vw);
@@ -524,7 +549,7 @@ small {
 .deleteDialog .exitBar {
   justify-content: flex-end;
 }
-.exitBar button {
+.exitBar button:where(:not(.primary)) {
   --exit-face: var(--soft);
   flex: none;
   border-radius: 22px;
@@ -542,7 +567,7 @@ small {
   gap: 10px;
   font-weight: 600;
 }
-.exitBar button:enabled:is(:hover, :focus-visible) {
+.exitBar button:where(:not(.primary)):enabled:is(:hover, :focus-visible) {
   box-shadow: 0 0 8px #ffbc424d;
 }
 .energy {

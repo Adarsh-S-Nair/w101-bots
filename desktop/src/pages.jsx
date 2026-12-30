@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, LogOut, Trash2, BookOpen, Crown, Clock } from 'lucide-react'
+import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { backend, send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
 import { OverviewRow, TriviaStreak } from './overview'
+import trashCan from './delete-wizard.webp'
 import { Portrait } from './wizard'
 import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
@@ -60,8 +61,9 @@ function DeleteWizardDialog({ wizard, token }) {
       </label>
       <div className="exitBar">
         <button onClick={() => send('cancelWizardDeletion')}>Cancel</button>
-        <button className="deleteWizard" disabled={!ready} onClick={confirm}>
-          Delete permanently <Trash2 size={16} aria-hidden="true" />
+        <button className="primary deleteWizard" disabled={!ready} onClick={confirm}>
+          <img src={trashCan} alt="" draggable={false} />
+          Delete permanently
         </button>
       </div>
     </dialog>
@@ -79,11 +81,12 @@ function HomeActions({ home, data }) {
     <div className="exitBar">
       {wizard && (
         <button
-          className="deleteWizard"
+          className="primary deleteWizard"
           aria-haspopup="dialog"
           onClick={() => send('beginWizardDeletion', wizard.id)}
         >
-          Delete wizard <Trash2 size={16} aria-hidden="true" />
+          <img src={trashCan} alt="" draggable={false} />
+          Delete wizard
         </button>
       )}
       {home.canExit && (
