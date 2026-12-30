@@ -278,6 +278,11 @@ class VisionTests(unittest.TestCase):
         occupied = walkable(votes, {1720: (375, 150, 29, False)})
         self.assertFalse(occupied[112, 215])
         self.assertIsNone(bearing(occupied, 0))
+        # The enlarged buffer now reaches the wizard. Don't display a
+        # disconnected strip as reachable until the rank moves farther away.
+        self.assertFalse(occupied.any())
+        occupied = walkable(votes, {1720: (375, 150, 26, False)})
+        self.assertFalse(occupied[112, 215])
         self.assertTrue(occupied[112, 61])
         self.assertTrue(polygons(occupied))
 
@@ -413,6 +418,27 @@ class VisionTests(unittest.TestCase):
         # Put the same rank onto the lane, then bring it closer.
         for labels in ({1860: (380, 104, 26, False)}, {1720: (420, 104, 30, False)}):
             self.assertGreater(route(labels)[-1][0], 700)
+
+    def test_observed_feet_refine_preview_only_and_expire(self):
+        from src.navigation.local_map import Patrols, Track
+        from src.navigation.walkable import walkable
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:150, 25:405, 1] = 1
+        boxes = {1940: (390, 170, 34, False)}
+        patrols = Patrols()
+        patrols.last = 1.
+        patrols.tracks = [Track(.55, 2., 1., count=4)]
+        patrols.motion.heading = 0
+        def shown(preview=True):
+            return walkable(votes, boxes, patrols=patrols, heading=0, preview=preview)
+        before = shown()
+        patrols.motion.offsets = [(.6, 1940, 390, 34, 5.5)]
+        np.testing.assert_array_equal(shown(), before)
+        patrols.motion.offsets.append((.94, 1940, 390, 34, 5.6))
+        self.assertGreater(shown().sum(), before.sum())
+        np.testing.assert_array_equal(shown(False), before)
+        patrols.last = 2.
+        np.testing.assert_array_equal(shown(), before)
 
     def test_moving_patrol_trims_steering_room(self):
         from src.navigation.floor_preview import _room

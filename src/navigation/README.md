@@ -54,7 +54,10 @@ grass and open street. It can use a recent observation on a similar bearing
 to stabilize weak floor evidence. Current obstacles, banks, body clearance
 and patrol estimates cut holes in the surface. Only the display can extend
 a partial verge behind the robe or estimate a single name's height when
-ranks overlap. Braking still uses the original patrol detections.
+ranks overlap. When two or more recent stationary motion samples agree
+on foot position, the display narrows the name-based uncertainty band.
+Predicted tracks still exclude ground, and display refinements never
+change braking.
 A missing steering decision
 doesn't clear the ground view. During movement tests validated frames
 can refresh the display between decisions. The desktop reveals new floor
@@ -82,14 +85,20 @@ one shoulder and curve toward the goal in three depth bands. The planner
 checks depth clearance before allowing a short detour and checks patrols
 while moving. Another detour needs fresh progress. On clear streets and grass,
 the planner can steer toward the arrow across the connected ground
-if the lane heads away or disappears. It checks fresh terrain, nearby
-ranks, the current heading and depth before taking this shortcut.
+only without a fitted lane, an attached path shoulder or visible ranks.
+The controller checks fresh terrain, the current heading and depth before
+taking this shortcut. It can inspect a connected lateral path while
+stationary, and looks back along a lane when starting with the goal behind.
+Close camera views can mask matching sleeves on both sides as unknown.
 Forest votes can be reused on the same read-only
 trial capture. Each new capture gets its own classification.
 
 The planner associates rank labels over time, estimates ground contact
 from motion, and checks predicted separation at several walking speeds.
-The base exclusion radius is 0.87 camera-to-wizard ground distances,
+World labels include yellow, orange and red lettering. When a name
+touches a rank, the reader checks for separate lines of glyphs and
+keeps a merged group wide if it cannot separate the individual ranks.
+The base exclusion radius is 1.03 camera-to-wizard ground distances,
 plus uncertainty from label width, motion and observation age. It waits
 for a stable gap with an extra 150 ms of travel at the fastest modeled
 speed to allow for camera motion when starting. It checks depth before
@@ -106,9 +115,10 @@ approach along the visible shoulder needs fresh depth clearance, a clear
 lane and no ranked enemies. Floating names are steering hints only.
 It verifies the exact talk prompt twice and exits without interacting.
 Neither a distance reading nor the end of a walk counts as success.
-The default deadline is two minutes for the whole movement test.
+The movement test allows two minutes plus 0.8 seconds for each starting
+distance unit beyond 80, capped at five minutes. Local stall limits still apply.
 
-A live trial records validated game views throughout the two-minute route.
+A live trial records validated game views throughout the route.
 It samples at most every 200 ms plus the source frame for each overlay
 decision and the last valid view. After key release it replaces
 `navigation/arrival.zip` or `navigation/interrupted.zip` in the wizard folder.
@@ -119,7 +129,7 @@ route in 3440×1440 coordinates, patrols, goal and steering. A missing
 on the same monotonic clock. Names may be visible. Keep archives local.
 
 To update the model, review captured views and label polygons manually.
-See `assets/navigation/labels.json` for the seven training views and format.
+See `assets/navigation/labels.json` for the eight training views and format.
 Each key names an image relative to the manifest. Each class lists polygons
 as alternating x and y values in 860×360 coordinates. The original user and
 game captures stay local. To fit new data use

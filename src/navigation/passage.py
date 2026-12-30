@@ -330,9 +330,28 @@ def _shadow_lane(votes, brighter):
     return adjusted, float(.66*np.median(offsets))
 
 
+def _near_lane(votes):
+    """Follow converging paving when the horizon is behind a post or the hat."""
+    side = path_shoulder(votes)
+    if not side:
+        return None
+    view = votes[:, ::side]
+    if min(view[y:y+8, 231:248, PATH].mean() for y in (99, 107, 115, 123, 131)) < .56:
+        return None
+    centers = [_band_center(view, y) for y in (129, 117, 106)]
+    if None in centers:
+        return None
+    near, mid, ahead = centers
+    if not (0 <= near <= 46 and -8 <= ahead <= 38 and abs(near-mid) < 23 and abs(mid-ahead) < 23):
+        return None
+    return side*min(16., .18*mid+.34*ahead)
+
+
 def _path_view(frame):
     votes = segment(frame)
     steer = lane_steering(votes)
+    if steer is None:
+        steer = _near_lane(votes)
     if steer is None and floor_support(votes) >= .20 and _grass(votes) < .75:
         # This second exposure is local to lane following. It must not
         # change the evidence used for walls, crossings or the local map.
@@ -443,12 +462,18 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
-def _near_patrol(frame, width=820, depth=720, *, boxes=None):
+def _near_patrol(frame, width=940, depth=685, *, boxes=None, along=0):
     blocked = None
     for x, y, label in combat.patrol_labels(frame, wide=True):
         if boxes is not None:
             boxes[x] = (y, label.shape[1], label.shape[0], False)
-        if abs(x-1720) < width and y+14*label.shape[0] >= depth:
+        # Only while steering into a continuous lane away from the street,
+        # use the margin to the nearest edge of a lateral nameplate.
+        # A centered, large or approaching patrol still vetoes the step.
+        h, w = label.shape
+        if (along and (1720-x)*along > max(400, 14*h)+w/2 and h < 35 and y+14*h < 850):
+            continue
+        if abs(x-1720) < width and y+14*h >= depth:
             if blocked is None or abs(x-1720) < abs(blocked-1720):
                 blocked = x
     if blocked is not None:
@@ -577,8 +602,29 @@ def around_corner(game, caption, frame, distance, model, deadline):
     return True
 
 
+def _rounding_edge(votes, angle, steer):
+    """An already centered path turning toward a nearly lateral objective."""
+    if not 45 < abs(angle) <= 105 or not 2 < abs(steer) <= 15 or angle*steer <= 0:
+        return False
+    view = votes[:, ::1 if angle < 0 else -1]
+    # Require a road inside the curve, a bank outside, and path touching
+    # BOTH sides of the avatar below the point where the lane curves.
+    if (view[97:120, 90:157, STREET].mean() < .60
+            or view[100:130, 260:305, BLOCKED].mean() < .45
+            or view[80:90, 177:198, PATH].mean() < .48):
+        return False
+    for x in (187, 231):
+        if min(view[y:y+8, x:x+12, PATH].mean() for y in (110, 118, 126)) < .45:
+            return False
+    near, mid, far = (_band_center(view, y) for y in (125, 104, 88))
+    return (None not in (near, mid, far) and abs(near) <= 15 and abs(mid) <= 18
+            and -42 <= far <= -8 and near-far >= 10 and mid-far >= 6)
+
+
 def _bend(votes, angle, steer):
     """A same-side lane curving back toward a marker across the road."""
+    if angle is not None and steer is not None and _rounding_edge(votes, angle, steer):
+        return True
     if (angle is None or steer is None or not 45 < abs(angle) <= 85
             or angle*steer <= 0 or abs(steer) > 15):
         return False
@@ -613,20 +659,23 @@ def _open_steer(frame, votes, angle, lane, model, *, boxes=None):
     """Short, continuously rechecked open-ground alternative to a lane."""
     if angle is None or abs(angle) > 40 or model is None:
         return None
-    if lane is not None and abs(lane-angle) < 13:
+    # An arrow through the street must never overrule an attached edge.
+    if lane is not None or path_shoulder(votes):
         return None
     surface = votes[92:137, 162:268]
     if surface[:, :, STREET].mean() < .10 and surface[:, :, GRASS].mean() < .40:
         # A tile seam can disrupt the fitted centerline while both
         # shoulders remain on continuous paving. Require fresh evidence.
-        if lane is not None or abs(angle) > 15 or any(
+        if abs(angle) > 15 or any(
                 votes[y:y+8, x:x+12, PATH].mean() < .63
                 for y in (94, 102, 110, 118, 126) for x in (186, 232)):
             return None
     if boxes is None:
         boxes = {x: (y, label.shape[1], label.shape[0], False)
                  for x, y, label in combat.patrol_labels(frame, wide=True)}
-    if any(y+14*h > 720 and abs(x-1720) < 1000 for x, (y, _, h, _) in boxes.items()):
+    # Street shortcuts require an empty view. When patrols are present
+    # only a mapped crossing with a landing and motion checks may depart.
+    if boxes:
         return None
     room = walkable(votes, boxes)
     candidate = bearing(room, angle)
@@ -635,8 +684,6 @@ def _open_steer(frame, votes, angle, lane, model, *, boxes=None):
     # A direct open approach has to be clear on the current heading
     # as well. Never start a sweeping turn through a blocked cell.
     if not room[109:138, 213:218].all():
-        return None
-    if lane is not None and abs(candidate-angle)+7 >= abs(lane-angle):
         return None
     scene = model(frame)
     if not scene.clearance or scene.tight_side or scene.turn:
@@ -662,7 +709,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     votes, steer = _path_view(frame)
     model = getattr(game, "ground_model", None)
     direct = _open_steer(frame, votes, angle, steer, model)
-    if direct is not None:
+    open_start = direct is not None
+    if open_start:
         steer = direct
     if lane_only and (steer is None or abs(steer) > 15 or _near_patrol(frame)):
         return False
@@ -704,12 +752,21 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             angle = read.heading(frame)
             votes, steer = _path_view(frame)
             boxes = {}
-            if angle is None or game.clock()-last > .5 or _near_patrol(frame, boxes=boxes):
+            along = 0
+            if steer is not None and votes is not None and not lane_only:
+                side = path_shoulder(votes)
+                if side and 0 <= side*steer <= 16 and _near_lane(votes) is not None:
+                    along = side
+            if angle is None or game.clock()-last > .5 or _near_patrol(frame, boxes=boxes, along=along):
                 break
             direct = _open_steer(frame, votes, angle, steer, model, boxes=boxes)
-            if direct is not None and abs(direct) > 17 and steer is not None:
-                # A sharp optional shortcut must not interrupt a good lane.
+            # A lost lane is not permission to enter a street. Only a
+            # run begun on open ground can continue on it. A confirmed
+            # stretch of paving may still bridge a missing centerline.
+            if direct is not None and not open_start and floor_support(votes) < .6:
                 direct = None
+            if steer is not None:
+                open_start = False
             if direct is not None:
                 if game.clock()-last > .5 or abs(direct) > 17:
                     break
@@ -845,6 +902,30 @@ def _diagonal_flank(view):
     return any(near[i] >= 120 and far[i] >= 200 for i in range(1, min(len(near), len(far))))
 
 
+def _corner_path(view):
+    # Inside of a tight corner: the paving runs from the shoulder to
+    # the far side of the image, with a wall closing the current heading.
+    if (view[98:118, 173:199, BLOCKED].mean() < .50 or
+            view[120:137, 231:256, PATH].mean() < .72):
+        return False
+    band = view[81:138, 231:410, PATH]
+    # Bridge short seams between paving slabs for a stationary look only.
+    path = cv.morphologyEx((band > .5).astype(np.uint8), cv.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    broad = cv.erode(path, np.ones((3, 5), np.uint8))
+    _, labels = cv.connectedComponents(broad, connectivity=4)
+    near = np.bincount(labels[39:, :25].ravel())
+    far = np.bincount(labels[:16, 90:].ravel())
+    return any(near[i] > 110 and far[i] > 140 for i in range(1, min(len(near), len(far))))
+
+
+def _lateral_path(view):
+    # A turn toward the arrow can put the path almost perpendicular to
+    # the camera. Inspect it only if it connects back to the near edge.
+    return (view[75:100, 90:147, STREET].mean() > .50
+            and min(view[132:141, x:x+20, PATH].mean() for x in range(260, 380, 20)) > .65
+            and min(view[y:y+10, 361:395, PATH].mean() for y in range(90, 140, 10)) > .75)
+
+
 def _flank(votes):
     # The camera can zoom up against a wall, moving the path entirely
     # outside lane_steering's near band. Look for a connected flank with
@@ -865,16 +946,18 @@ def _flank(votes):
         if (view[93:109, 68:140, STREET].mean() > .65
                 and min(view[y:y+8, 268:310, PATH].mean() for y in (102, 110, 118, 126)) > .68):
             return sign
-        if _diagonal_flank(view):
+        if _diagonal_flank(view) or _lateral_path(view):
             return sign
     return 0
 
 
 def inspect_flank(game, caption, frame, angle):
-    if abs(angle) > 24:
-        return False
     votes = segment(frame)
-    direction = _flank(votes)
+    side = 1 if angle > 0 else -1
+    corner = 32 <= abs(angle) <= 110 and _corner_path(votes[:, ::side])
+    if not corner and abs(angle) > 24:
+        return False
+    direction = side if corner else _flank(votes)
     if not direction:
         return False
     game.wait(.1)
@@ -882,10 +965,13 @@ def inspect_flank(game, caption, frame, angle):
     if fresh is None:
         return True
     heading = read.heading(fresh)
-    if heading is None or abs(delta(heading-angle)) > 5 or _flank(segment(fresh)) != direction:
+    check = segment(fresh)
+    consistent = _corner_path(check[:, ::direction]) if corner else _flank(check) == direction
+    if heading is None or abs(delta(heading-angle)) > 5 or not consistent:
         return False
     diagonal = _diagonal_flank(votes[:, ::direction]) and _diagonal_flank(segment(fresh)[:, ::direction])
-    turn = (48 if diagonal else 30) * direction
+    lateral = _lateral_path(votes[:, ::direction]) and _lateral_path(segment(fresh)[:, ::direction])
+    turn = (43 if corner else 68 if lateral else 48 if diagonal else 30) * direction
     vision.report(fresh, "Inspecting path", heading, turn)
     logger.info("Passage inspecting flank yaw=%d", turn)
     game.hold("d" if turn > 0 else "a", abs(turn)/145)
@@ -893,7 +979,7 @@ def inspect_flank(game, caption, frame, angle):
     return True
 
 
-def face_start(game, caption, heading):
+def face_start(game, caption, heading, original=None):
     """Orient once before evaluating the terrain in a new route's field of view."""
     if abs(heading) <= 24:
         return False
@@ -904,10 +990,24 @@ def face_start(game, caption, heading):
     angle = read.heading(frame)
     if angle is None or abs(delta(heading-angle)) > 6:
         return True
-    vision.report(frame, "Turning toward quest", angle, angle)
-    logger.info("Passage orienting toward objective heading=%.1f", angle)
-    game.hold("d" if angle > 0 else "a", min(1.05, abs(angle)/145))
+    # When already on a lane with the goal behind, look back down the
+    # same lane instead of pointing diagonally through a patrol square.
+    facing_back = original is not None and abs(angle) > 110 and all(
+        path_shoulder(segment(view)) or lane_steering(segment(view)) is not None
+        for view in (original, frame))
+    turn = 176 if facing_back else min(152, abs(angle))
+    vision.report(frame, "Turning toward quest", angle, math.copysign(turn, angle))
+    logger.info("Passage orienting toward objective heading=%.1f turn=%.1f", angle, turn)
+    game.hold("d" if angle > 0 else "a", min(1.05, turn/145))
     game.wait(.35)
+    if facing_back:
+        fresh = _frame(game, caption)
+        actual = None if fresh is None else read.heading(fresh)
+        if actual is not None:
+            remaining = delta(actual - delta(angle-math.copysign(turn, angle)))
+            if 9 < abs(remaining) < 50:
+                game.hold("d" if remaining > 0 else "a", abs(remaining)/145)
+                game.wait(.26)
     return True
 
 
@@ -958,7 +1058,8 @@ def finish_crossing(game, caption, frame, model, deadline, *, adjacent=False):
 
 
 def _obstructions(votes):
-    return [(x*8, 95*8, 14*8, 23*8) for x in (185, 232)
+    wide = not votes[95:118, 184:246].any()
+    return [(x*8, 95*8, 14*8, 23*8) for x in ((170, 246) if wide else (185, 232))
             if votes[95:118, x:x+14, BLOCKED].mean() > .52]
 
 

@@ -465,6 +465,51 @@ class BendTests(unittest.TestCase):
         self.assertFalse(terrain.path_shoulder(self.votes))
         self.assertFalse(passage._bend(self.votes, -78, -9))
 
+    def test_centered_lane_steers_around_lateral_goal_only_with_both_shoulders(self):
+        v = self.votes
+        v[95:140, 90:157, terrain.STREET] = 1
+        v[100:140, 260:310, terrain.BLOCKED] = 1
+        v[110:140, 187:199, terrain.PATH] = 1
+        for side in (1, -1):
+            b = v[:, ::side]
+            self.assertTrue(passage._bend(b, -96*side, -9*side))
+            self.assertFalse(passage._bend(b, 96*side, -9*side))
+            self.assertFalse(passage._bend(b, -125*side, -9*side))
+        v[118:126, 187:199] = 0
+        self.assertFalse(passage._bend(v, -96, -9))
+
+    def test_turn_back_checks_partial_rotation_before_correcting(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        with patch.object(passage, "segment", return_value=self.votes), \
+                patch.object(passage, "_frame", return_value=game.frame()), \
+                patch.object(passage.read, "heading", side_effect=[131, -21]), \
+                patch.object(game, "hold") as turn:
+            self.assertTrue(passage.face_start(game, None, 131, game.frame()))
+            self.assertEqual([call.args[0] for call in turn.call_args_list], ["d", "d"])
+            self.assertTrue(all(0 < call.args[1] <= 1.05 for call in turn.call_args_list))
+
+    def test_zoom_requires_two_sleeves_and_checks_beyond_them(self):
+        v = self.votes
+        v[95:118, 184:246, terrain.BLOCKED] = 1
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[720:1000, 1520:1920] = (80, 130, 65)
+        self.assertTrue(terrain._wide_shoulders(frame, v))
+        frame[720:1000, 1850:1920] = 0
+        self.assertFalse(terrain._wide_shoulders(frame, v))
+        v[95:118, 184:246] = 0
+        self.assertFalse(passage._obstructed(v))
+        v[95:118, 246:260, terrain.BLOCKED] = 1
+        self.assertTrue(passage._obstructed(v))
+
+    def test_goal_cannot_pull_a_lane_out_into_a_populated_street(self):
+        v = np.zeros_like(self.votes)
+        v[70:150, 25:405, terrain.STREET] = 1
+        clear = lambda _: Scene(clearance=True)
+        self.assertIsNone(passage._open_steer(None, v, 0, 21, clear, boxes={}))
+        self.assertIsNone(passage._open_steer(None, v, 0, None, clear,
+                                               boxes={2083: (396, 199, 29, False)}))
+
     def test_inside_verge_only_permits_a_look(self):
         from tests.offline.test_questing import FakeGame
         votes = np.zeros_like(self.votes)

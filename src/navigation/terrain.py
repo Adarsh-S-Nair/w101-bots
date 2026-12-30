@@ -60,6 +60,21 @@ def path_shoulder(votes):
 _cache = threading.local()
 
 
+def _wide_shoulders(frame, votes):
+    """Check both sleeves against the visible tunic when the camera moves in."""
+    if min(votes[95:118, x:x+14, BLOCKED].mean() for x in (185, 231)) < .30:
+        return False
+    crop = cv.resize(frame[720:1000, 1400:2040], (80, 35), interpolation=cv.INTER_AREA)
+    for half in (crop, crop[:, ::-1]):
+        # Sample inside the existing mask. Require a change to different
+        # surroundings beyond each sleeve, so plain paving doesn't match.
+        robe = np.median(half[20:30, 29:34], axis=(0, 1))
+        distance = np.linalg.norm(half[12:29, :24]-robe, axis=2)
+        if (distance[:, 15:24] < 48).mean() < .46 or (distance[:, 1:11] > 65).mean() < .65:
+            return False
+    return True
+
+
 def segment(frame, *, observe=True):
     # Several planners inspect one immutable game capture. Only reuse
     # its raw forest votes, never a decision or a previous frame.
@@ -81,6 +96,10 @@ def segment(frame, *, observe=True):
     # either side of its tip for far-side confirmation after a turn.
     for top, bottom, left, right in AVATAR_MASK:
         result[top:bottom, left:right] = 0
+    if _wide_shoulders(frame, result):
+        # Unknown, never positive floor evidence. Move the obstacle probes
+        # to visible ground and leave the wider gap in the local map.
+        result[95:118, 184:246] = 0
     if not frame.flags.writeable and observe:
         result.flags.writeable = False
         _cache.entry = weakref.ref(frame), result

@@ -884,6 +884,12 @@ def _inspect_heading(game, route, heading):
 def _follow_objective(game, caption, objective, *, stand_off=0):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
+    if stand_off:
+        # Allow the same time to observe crossings on longer routes.
+        # Keep a hard cap and all local stall limits.
+        initial = read.distance(game.frame())
+        if initial is not None:
+            deadline += min(180, max(0, initial-80)*.8)
     recovered_at = None
     while True:
         try:
@@ -1098,7 +1104,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             if not prompt and distance > 15 and finish_crossing(game, caption, frame, model, deadline):
                 continue
             if (not prompt and distance > 15 and not on_bend(frame, angle, model)
-                    and face_start(game, caption, angle)):
+                    and face_start(game, caption, angle, frame)):
                 continue
         if (hybrid and not prompt and distance > 15
                 and (inspected_at is None or distance < inspected_at-4)

@@ -50,18 +50,49 @@ def counter(frame, slots):
             return remaining, total
 
 
+def _rank_ink(scene):
+    # High-threat ranks use saturated red, including the smaller subtitle.
+    # Keep the subtitle and glyph checks so wisps alone are not a patrol.
+    warm = cv2.inRange(scene, (0, 150, 210), (75, 255, 255))
+    red = cv2.inRange(scene, (0, 0, 170), (98, 90, 255))
+    return cv2.bitwise_or(warm, red)
+
+
+def _joined_rank(label, below):
+    """Find a smaller subtitle joined to the name by overlapping lettering."""
+    h, w = label.shape
+    if h < 36 or w < 4*h:
+        return None
+    rows = np.count_nonzero(label, axis=1)
+    lo, hi = round(.46*h), round(.74*h)
+    cut = lo + int(rows[lo:hi].argmin())
+    if rows[cut] > min(.12*w, .35*np.percentile(rows[:cut], 75),
+                       .35*np.percentile(rows[cut+1:], 75)):
+        return None
+    # Require several independent smaller letters, not a stripe of trim.
+    # The second subtitle may be separate from the grouped pixels.
+    subtitle = np.vstack((label[cut+1:], below[:max(0, 2*cut-h)]))
+    stats = cv2.connectedComponentsWithStats(subtitle)[2][1:]
+    heights = stats[:, cv2.CC_STAT_HEIGHT]
+    if np.count_nonzero((heights >= .36*cut) & (heights <= .85*cut)) >= 3:
+        return cut + 1
+
+
 def _ranked(frame, *, wide=False):
-    """Yellow or orange world labels with smaller rank lettering underneath."""
+    """Red, yellow or orange world labels with smaller rank lettering underneath."""
     start = 0 if wide else 500
     scene = frame[:850, start:frame.shape[1]-start]
-    yellow = cv2.inRange(scene, (0, 195, 210), (75, 255, 255))
-    orange = cv2.inRange(scene, (0, 150, 225), (75, 194, 255))
-    ink = cv2.bitwise_or(yellow, orange)
+    ink = _rank_ink(scene)
     grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
         if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):
             continue
         label = ink[y:y+h, x:x+w]
+        if h >= 36 and cv2.countNonZero(ink[y+h:y+2*h, x:x+w]) < .03*w*h:
+            split = _joined_rank(label, ink[y+h:y+2*h, x:x+w])
+            if split is not None:
+                h = split
+                label = label[:h]
         # Dilation also links scattered gold pixels in flowerbeds. Require
         # the ink density of a line of lettering before flagging a hazard.
         if not .12 <= cv2.countNonZero(label) / label.size <= .75:
@@ -102,7 +133,7 @@ def _rank_centers(frame, x, y, label):
         return [(x, False)]
     left = x-w//2
     patch = frame[y+h:y+2*h, left:left+w]
-    ink = cv2.inRange(patch, (0, 150, 210), (75, 255, 255))
+    ink = _rank_ink(patch)
     bands = cv2.dilate(ink, np.ones((2, max(4, round(h*.36))), np.uint8))
     stats = cv2.connectedComponentsWithStats(bands)[2][1:]
     # Rank text is shifted right by the school icon. A wide connected
@@ -177,7 +208,7 @@ def distant_group(frame):
             continue
         left = x-w//2
         rank = frame[y+h:y+2*h, left:left+w]
-        ink = cv2.inRange(rank, (0, 150, 210), (75, 255, 255))
+        ink = _rank_ink(rank)
         bands = cv2.dilate(ink, np.ones((2, 14), np.uint8))
         stats = cv2.connectedComponentsWithStats(bands)[2][1:]
         # Require separate rank lines below the merged text. One long

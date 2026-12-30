@@ -32,16 +32,24 @@ def _attached(mask):
     return labels == scores.argmax()
 
 
-def _patrols(room, boxes, patrols, heading):
+def _patrols(room, boxes, patrols, heading, preview):
     # Exclude a range of possible foot positions under each rank. The
     # camera can pitch during a turn, particularly at the first step.
-    for x, (y, width, height, _) in boxes.items():
+    for x, (y, width, height, group) in boxes.items():
         if height < 12:
             continue
         # A nearby figure can extend well below the default estimate
         # as its label rises above the horizon. Bound the offset by
         # the motion detector's search range plus animation slack.
         near = min(1190, y+19*height, y+12*height+max(0, HORIZON-y))
+        # At rest the crossing planner can measure the moving figure.
+        # Don't also draw an unrelated, much closer phantom from the name.
+        # Keep the complete predicted tracks and their uncertainty below.
+        if (preview and patrols is not None and patrols.tracks
+                and heading == patrols.motion.heading and not group):
+            limit = patrols.motion.measured_limit(x, y, height, patrols.last)
+            if limit is not None:
+                near = min(near, max(y+6*height, limit))
         far = max(HORIZON+45, y+6*height)
         if near < far:
             continue
@@ -147,7 +155,7 @@ def walkable(votes, boxes, *, banks=(), obstacles=(), patrols=None, heading=None
     stretched = cv.resize(clean, (430, 540), interpolation=cv.INTER_NEAREST)
     clearance = cv.distanceTransform(stretched, cv.DIST_L2, 3)[1::3]
     room = (clearance > 96*SCALE/CELL) & mask
-    _patrols(room, boxes, patrols, heading)
+    _patrols(room, boxes, patrols, heading, preview)
     return _attached(room)
 
 

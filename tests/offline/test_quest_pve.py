@@ -172,6 +172,26 @@ class StreetNavigation(unittest.TestCase):
         cv2.putText(image, "RANK 1", (x+40, 275), 0, .7, (0, 255, 255), 2)
         return image
 
+    def test_touching_rank_still_blocks_crossing(self):
+        image = self.patrol()
+        # Two adjacent labels can connect the name to its subtitle.
+        cv2.line(image, (1660, 247), (1660, 265), (0, 255, 255), 2)
+        cv2.putText(image, "RANK 1", (1800, 275), 0, .7, (0, 255, 255), 2)
+        labels = list(combat_reader.patrol_labels(image, wide=True))
+        self.assertTrue(labels)
+        self.assertLess(labels[0][2].shape[0], 32)
+        image[255:] = 0
+        cv2.rectangle(image, (1640, 256), (1750, 274), (0, 255, 255), -1)
+        self.assertFalse(combat_reader.any_rank(image))
+
+    def test_red_rank_blocks_street_but_a_red_name_alone_is_not_a_patrol(self):
+        image = self.patrol("DARK FAIRY")
+        image[:, :, 1] = 0
+        self.assertTrue(combat_reader.any_rank(image))
+        self.assertTrue(combat_reader.patrols(image))
+        image[256:] = 0
+        self.assertFalse(combat_reader.any_rank(image))
+
     def test_orange_patrol_still_requires_exact_name_and_rank(self):
         image = self.patrol(x=2330)
         image[:, :, 1] = np.minimum(image[:, :, 1], 165)

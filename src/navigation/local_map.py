@@ -15,7 +15,7 @@ import numpy as np
 from src.navigation.terrain import BLOCKED, STREET, PATH, GRASS, segment
 from src.utils import combat_reader as combat
 
-PATROL_RADIUS = .87  # camera-to-avatar ground distances, before motion uncertainty
+PATROL_RADIUS = 1.03  # camera-to-avatar ground distances, before motion uncertainty
 STEP = .10
 CENTER = 40
 SIZE = CENTER*2+1
@@ -95,6 +95,17 @@ class MotionFloor:
         if not y+5*h < measured < y+17*h:
             return None
         return measured + .45*h
+
+    def measured_limit(self, x, y, h, now):
+        """Upper foot row for display after repeated stationary observations."""
+        samples = [(at, offset) for at, px, py, height, offset in self.offsets
+                   if 0 <= now-at <= .75 and abs(x-px) < 3*h
+                   and abs(y-py) < h and abs(h-height) <= 3]
+        if len({at for at, _ in samples}) < 2:
+            return None
+        offsets = [offset for _, offset in samples]
+        if max(offsets)-min(offsets) <= 1.5:
+            return y + h*(max(offsets)+1.)
 
     def ground_row(self, mask, x, y, h, now):
         # Reuse recent offsets while walking, when differencing would
