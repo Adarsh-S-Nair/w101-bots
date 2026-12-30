@@ -577,6 +577,23 @@ class BendTests(unittest.TestCase):
         votes[117:123, 231:251, terrain.STREET] = 1
         self.assertFalse(passage._wall_lane(votes))
 
+    def test_search_beyond_current_bank_needs_separate_clear_landing(self):
+        from src.navigation.local_map import LocalMap, X, Y
+        grid = LocalMap()
+        grid.samples[:] = 1
+        def fill(where, material):
+            grid.votes[where] = np.eye(4)[material]
+        fill(Y <= .5, terrain.PATH)
+        fill(Y > .5, terrain.STREET)
+        self.assertIsNone(grid.crossing(7, onto_grass=True))
+        fill((Y > 1.5) & (Y < 2.6) & (abs(X) < 1), terrain.GRASS)
+        self.assertLess(grid.plan(7, survey=True).exposure, .3)
+        result = grid.crossing(7, onto_grass=True)
+        self.assertTrue(grid.clear_segment(result.end))
+        self.assertGreater(result.end[1], 1.5)
+        fill((Y > .8) & (Y < 1.3), terrain.BLOCKED)
+        self.assertIsNone(grid.crossing(7, onto_grass=True))
+
     def test_pitch_change_preserves_only_recent_matched_contacts(self):
         from src.navigation.local_map import MotionFloor
         motion = MotionFloor()
@@ -609,6 +626,18 @@ class BendTests(unittest.TestCase):
             self.assertGreater(passage._free(patrols, (0., 0.), target, now), 0)
             self.assertEqual(passage._entry_margin(patrols, target, now) > 0, clear)
         self.assertLess(passage._entry_margin(patrols, target, now+1), 0)
+
+    def test_sleeve_overlap_requires_bilateral_colour_and_scene_contrast(self):
+        votes = np.zeros_like(self.votes)
+        votes[100:115, 194:199, terrain.BLOCKED] = .7
+        image = np.full((1440, 3440, 3), 210, np.uint8)
+        self.assertFalse(terrain._sleeve_overlap(image, votes))
+        image[816:912, 1576:1720] = (30, 80, 45)
+        self.assertFalse(terrain._sleeve_overlap(image, votes))
+        image[816:912, 1720:1864] = (30, 80, 45)
+        self.assertTrue(terrain._sleeve_overlap(image, votes))
+        votes[:] = 0
+        self.assertFalse(terrain._sleeve_overlap(image, votes))
 
     def test_only_same_readonly_capture_reuses_classification(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)

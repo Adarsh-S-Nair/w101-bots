@@ -1230,6 +1230,10 @@ def navigate_passage(game, caption, distance, model, deadline):
                     plan = Plan((straight,), plan.exposure)
             if plan is not None and not grid.clear_segment(plan.end):
                 plan = None if from_grass else grid.plan(goal)
+            if not from_grass and (plan is None or plan.exposure < .30):
+                # The cheapest refuge may be the very path we're standing
+                # on. Search for a separate landing before declaring a stall.
+                plan = grid.crossing(goal, onto_grass=True)
         if plan is None or plan.exposure < .30 or math.hypot(*plan.end) > 3.75:
             vision.report(frame, "Finding landing", heading)
             clear_since = None

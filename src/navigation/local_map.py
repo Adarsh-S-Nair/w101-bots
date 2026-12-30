@@ -303,7 +303,7 @@ class LocalMap:
         ys, xs = (np.rint(np.linspace(CENTER, v, count)).astype(int) for v in (y, x))
         return bool(walk[ys, xs].all())
 
-    def crossing(self, goal):
+    def crossing(self, goal, *, onto_grass=False):
         """Rank unobstructed rays ending well inside a separate path.
 
         A path search can prefer a corner of the landing that needs
@@ -311,8 +311,13 @@ class LocalMap:
         together so we can choose the interior of the widest approach.
         """
         walk, width, p = self.layers()
-        ys, xs = np.where((width >= 2) & (p[:, :, PATH] > .58)
-                          & (Y > .35) & (RANGE > .9) & (RANGE < min(goal, 3.75)))
+        material = GRASS if onto_grass else PATH
+        landing = (width >= 2) & (p[:, :, material] > .58)
+        if onto_grass:
+            # Require progress and a broad patch across the road. A thin
+            # strip at a wall or on our own bank is not a refuge.
+            landing &= (width >= 3) & (Y > .9) & (np.hypot(X, goal-Y) < goal-.5)
+        ys, xs = np.where(landing & (Y > .35) & (RANGE > .9) & (RANGE < min(goal, 3.75)))
         if not len(ys):
             return None
         rays = np.linspace(0., 1., 96)
@@ -323,6 +328,8 @@ class LocalMap:
         exposed = ((width[i, j] < 1) | (street > .5)).mean(axis=1)*distance
         valid = (walk[i, j].all(axis=1) & ((street > .5).mean(axis=1) > .08)
                  & (exposed > .30) & (exposed <= 3.45))
+        if onto_grass:
+            valid &= (street > .5).mean(axis=1)*distance > .35
         if not valid.any():
             return None
         x, y = X[ys, xs], Y[ys, xs]

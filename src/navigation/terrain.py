@@ -75,6 +75,22 @@ def _wide_shoulders(frame, votes):
     return True
 
 
+def _sleeve_overlap(frame, votes):
+    """Detect a modest zoom where swaying arms cross the normal silhouette."""
+    if max(votes[100:115, x:x+5, BLOCKED].mean() for x in (194, 231)) < .20:
+        return False
+    arms = cv.resize(frame[816:912, 1480:1960], (60, 12), interpolation=cv.INTER_AREA)
+    arms = arms.astype(np.float32)
+    matches = []
+    for side in (arms, arms[:, ::-1]):
+        core = np.median(side[:, 16:21], axis=1)
+        distance = np.linalg.norm(side[:, :16]-core[:, None], axis=2)
+        if (distance[:, 1:8] > 75).mean() < .65:
+            return False
+        matches.append((distance[:, 12:16] < 68).mean())
+    return min(matches) > .08 and sum(matches) >= .55
+
+
 def segment(frame, *, observe=True):
     # Several planners inspect one immutable game capture. Only reuse
     # its raw forest votes, never a decision or a previous frame.
@@ -100,6 +116,11 @@ def segment(frame, *, observe=True):
         # Unknown, never positive floor evidence. Move the obstacle probes
         # to visible ground and leave the wider gap in the local map.
         result[95:118, 184:246] = 0
+    elif _sleeve_overlap(frame, result):
+        # The brim expands along with the sleeves. Leave these cells
+        # unknown so a previous side view still supplies the evidence.
+        result[79:89, 193:237] = 0
+        result[98:126, 193:237] = 0
     if not frame.flags.writeable and observe:
         result.flags.writeable = False
         _cache.entry = weakref.ref(frame), result
