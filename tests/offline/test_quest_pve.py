@@ -246,6 +246,28 @@ class StreetNavigation(unittest.TestCase):
         road[960:1090] = 0
         self.assertIsNone(quest._patrol_edge(road, False))
 
+    def test_unpaved_edge_keeps_clearance_and_rejects_a_painted_line(self):
+        frame = np.full((1440, 3440, 3), 100, np.uint8)
+        frame[560:1080, 2400:2415] = (170, 110, 55)
+        self.assertIsNone(quest.read.travel_edge(frame))
+        frame[560:1080, 2400:] = (170, 110, 55)
+        offset = quest.read.travel_edge(frame)
+        self.assertTrue(350 < offset < 550)
+        self.assertAlmostEqual(quest.read.travel_edge(frame[:, ::-1]), -offset, delta=12)
+        frame[700:1080] = 100
+        self.assertIsNone(quest.read.travel_edge(frame))
+
+    def test_visible_side_guides_travel_before_any_obstruction(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        with patch.object(quest.ThreadPoolExecutor, "submit", side_effect=self.immediate), \
+                patch.object(quest.read, "travel_edge", return_value=620), \
+                patch.object(quest.read, "heading", return_value=-31), \
+                patch.object(quest.read, "distance", return_value=21):
+            quest._walk(game, quest.read.caption(game.frame()), 21, .6)
+        self.assertIn("d", game.steering)
+        self.assertNotIn("a", game.steering)
+
     def test_green_robe_cannot_be_the_grass_boundary(self):
         road = np.zeros((1440, 3440, 3), np.uint8)
         road[720:1090, 1260:1400] = (45, 149, 200)

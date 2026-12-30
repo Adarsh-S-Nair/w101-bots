@@ -129,7 +129,7 @@ PURSUIT_WIDTH = 850
 
 
 def _patrol_edge(frame, close):
-    edge = read.sidewalk(frame)
+    edge = read.travel_edge(frame)
     if edge is None or abs(edge) >= 160:
         return edge
     # Zero is a valid steering correction on a straight sidewalk. Confirm
@@ -158,6 +158,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     end = min(deadline, approach_limit(start, distance))
     last_steer = start - 1
     best = distance
+    following_edge = False
+    lost_edge = None
     progress = start
     pending = None
     # Key-up must precede waiting for a slow OCR process on every exit path.
@@ -212,14 +214,21 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 pending = pool.submit(read.distance, frame)
             if (not leaving_prompt and best is not None and (best > 10 or blocked)
                     and now-last_steer >= .23 and end-now > .15):
-                offset = _patrol_edge(frame, close) if blocked else read.sidewalk(frame)
+                offset = _patrol_edge(frame, close) if blocked else read.travel_edge(frame)
                 if blocked and offset is None:
                     break
-                if offset is not None and (blocked or abs(angle) <= 25):
-                    # Aim along the visible pavement. Let a bend take over
-                    # again when the arrow points away from this stretch.
-                    edge = max(-26, min(26, offset/29))
-                    angle = edge if blocked else .45*angle + .85*edge
+                if offset is not None:
+                    # The arrow gives the destination. On a long stretch,
+                    # steer along the side even before a patrol is visible.
+                    following_edge = True
+                    lost_edge = None
+                    angle = max(-32, min(32, offset/29))
+                elif following_edge:
+                    if lost_edge is None:
+                        lost_edge = now
+                    if now-lost_edge > .35:
+                        break
+                    angle = 0
             if abs(angle) > 8 and now-last_steer >= .25 and end-now > .15:
                 game.hold("d" if angle > 0 else "a", min(.15, .75*abs(angle)/150))
                 last_steer = game.clock()
@@ -483,7 +492,7 @@ def _exit_edge(frame):
     if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
             or read.prompt_open(frame) or pve_reader.book_open(frame) or pve_reader.deck_open(frame)):
         return None
-    edge = read.sidewalk(frame)
+    edge = read.travel_edge(frame)
     if edge is not None and not read.sidewalk_underfoot(frame, edge):
         return edge
 

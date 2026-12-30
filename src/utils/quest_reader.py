@@ -213,6 +213,59 @@ def sidewalk(frame):
     return _pavement(frame[520:720, 80:3360], near=False)
 
 
+def travel_edge(frame):
+    """Prefer paving. Otherwise follow a long, contrasting ground boundary."""
+    offset = sidewalk(frame)
+    if offset is not None and abs(offset) <= 500:
+        return offset
+    # Don't aim across the street if the foreground still shows our strip.
+    feet = _pavement(frame[960:1090, 80:3360], near=True)
+    if feet is not None and abs(feet) <= 200:
+        return feet
+    if offset is not None:
+        return offset
+    return ground_boundary(frame)
+
+
+def ground_boundary(frame):
+    # The horizon, HUD and avatar can all produce long spurious lines.
+    # Look only beside the wizard, in the lower half of the visible ground.
+    patch = cv2.resize(frame[560:1080, 80:3360], (820, 130), interpolation=cv2.INTER_AREA)
+    smooth = cv2.GaussianBlur(patch, (5, 5), 1)
+    lines = cv2.HoughLinesP(cv2.Canny(smooth, 22, 50), 1, np.pi/180, 30,
+                            minLineLength=47, maxLineGap=14)
+    if lines is None:
+        return None
+    candidates = []
+    for x, y, a, b in lines[:, 0]:
+        if abs(b-y) < 78:
+            continue
+        slope = (a-x)/(b-y)
+        middle = x + (65-y)*slope - 410
+        side = 1 if middle > 0 else -1
+        if not 55 <= abs(middle) <= 355 or not -.15 <= slope*side <= 1.7:
+            continue
+        rows = np.arange(min(y, b), max(y, b))
+        cols = np.rint(x + (rows-y)*slope).astype(int)
+        if np.min((cols-410)*side) < 35 or cols.min() < 26 or cols.max() >= 794:
+            continue
+        # Require two distinct surfaces along most of the line. A narrow
+        # painted stripe or a single object doesn't establish a road edge.
+        inside = smooth[rows, cols-20*side].astype(float)
+        outside = smooth[rows, cols+20*side].astype(float)
+        contrast = np.median(outside-inside, axis=0)
+        if (np.linalg.norm(contrast) < 48 or
+                np.mean(np.linalg.norm(outside-inside-contrast, axis=1) < 48) < .7):
+            continue
+        # Stay inside an unfamiliar boundary, with room for the avatar.
+        # A recognized gold curb with pale paving has its path outside.
+        blue, green, red = np.median(inside, axis=0)
+        paving = red > green > blue and green-blue > 55 and contrast[0] > 45
+        aim = middle + (42 if paving else -55)*side
+        candidates.append(round(4*aim))
+    return min(candidates, key=abs) if candidates else None
+
+
 def sidewalk_underfoot(frame, offset):
     """Verify a centered strip continues beneath us, not just across the road."""
     feet = _pavement(frame[960:1090, 80:3360], near=True)
