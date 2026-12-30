@@ -187,6 +187,23 @@ class CombatRunTests(unittest.TestCase):
                     patch.object(reader, "_text", side_effect=["SKELETAL PIR...", name]):
                 self.assertEqual(bool(reader.opponent(self.hand, SKELETAL_PIRATE)), expected)
 
+    def test_external_cursor_enters_game_at_guarded_neutral_point_before_click(self):
+        game = Mock(area=(0, 0, 3440, 1440), window=7)
+        gui, win = Mock(), Mock()
+        win.GetCursorPos.return_value = (1597, -76)
+        win.WindowFromPoint.return_value = 7
+        with patch.dict("sys.modules", pyautogui=gui, win32gui=win):
+            quest.QuestGame.combat_click(game, (1536, 1136), lambda _: True)
+        self.assertEqual(game.move.call_args_list[0].args, ((1720, 310),))
+        self.assertEqual(game.move.call_args_list[0].kwargs, {"seconds": 0})
+        self.assertEqual(game.move.call_args_list[1].args, ((1536, 1136),))
+        gui.click.assert_called_once_with(_pause=False)
+        gui.reset_mock()
+        win.WindowFromPoint.return_value = 99
+        with patch.dict("sys.modules", pyautogui=gui, win32gui=win), self.assertRaises(RuntimeError):
+            quest.QuestGame.combat_click(game, (1536, 1136), lambda _: True)
+        gui.click.assert_not_called()
+
     def test_single_target_cast_only_once_and_wait_for_hand_to_clear(self):
         game = self.game
         target = selected(self.hand)

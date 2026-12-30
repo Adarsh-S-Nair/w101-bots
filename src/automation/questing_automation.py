@@ -29,6 +29,13 @@ class QuestGame(NavigationGame):
         import pyautogui
         import win32gui
         target = self.area[0]+point[0], self.area[1]+point[1]
+        # On multi-monitor desktops the initial pointer can be outside
+        # the client. Enter at a neutral point in one guarded move so no
+        # intermediate sample lands on another window. Never click there.
+        left, top, width, height = self.area
+        x, y = win32gui.GetCursorPos()
+        if not (left <= x < left+width and top <= y < top+height):
+            self.move((left+width//2, top+310), seconds=0)
         self.move(target, seconds=.055 if deck else .16)
         if not verify(self.frame()) or win32gui.WindowFromPoint(target) != self.window:
             raise RuntimeError("Quest deck changed" if deck else "Quest combat changed")
