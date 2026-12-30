@@ -109,7 +109,11 @@ def ground(depth):
         half = relief[100:164:3, ::-side][:, :198-inset]
         # Work inward from each side. Require a wide bank of raised
         # pixels, so an isolated tree or a mob cannot define the route.
-        bank = cv2.morphologyEx((half > .32).astype(np.uint8),
+        # Low relief on sloping ground can merge into a wall and fill
+        # the whole half-image. Seek a stronger silhouette only when
+        # both shoulders still show open ground.
+        threshold = .40 if clear and np.mean(half[:, -1] > .32) > .35 else .32
+        bank = cv2.morphologyEx((half > threshold).astype(np.uint8),
                                 cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
         # A wall with recesses may touch the image margin only in the
         # distance. Follow its connected silhouette across rows.
