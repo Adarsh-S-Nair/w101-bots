@@ -50,8 +50,11 @@ def counter(frame, slots):
 
 
 def _nameplates(frame):
-    """Yellow world labels with a smaller line of rank lettering underneath."""
-    ink = cv2.inRange(frame[:850, 500:2940], (0, 195, 210), (75, 255, 255))
+    """Yellow or orange world labels with smaller rank lettering underneath."""
+    scene = frame[:850, 500:2940]
+    yellow = cv2.inRange(scene, (0, 195, 210), (75, 255, 255))
+    orange = cv2.inRange(scene, (0, 150, 225), (75, 194, 255))
+    ink = cv2.bitwise_or(yellow, orange)
     grouped = cv2.dilate(ink, np.ones((3, 21), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
         if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):

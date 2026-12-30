@@ -171,6 +171,16 @@ class StreetNavigation(unittest.TestCase):
         cv2.putText(image, "RANK 1", (x+40, 275), 0, .7, (0, 255, 255), 2)
         return image
 
+    def test_orange_patrol_still_requires_exact_name_and_rank(self):
+        image = self.patrol(x=2330)
+        image[:, :, 1] = np.minimum(image[:, :, 1], 165)
+        tracker = combat_reader.StreetTracker(SKELETAL_PIRATE)
+        with patch.object(combat_reader, "_text", return_value="SKELETAL PIRATE") as text:
+            self.assertAlmostEqual(tracker.locate(image), 2465, delta=4)
+            image[256:] = 0
+            self.assertIsNone(tracker.locate(image))
+            text.assert_called_once()
+
     def test_track_verified_pirate_between_reads_and_stop_at_lost_soul(self):
         tracker = combat_reader.StreetTracker(SKELETAL_PIRATE)
         with patch.object(combat_reader, "_text", return_value="SKELETAL PIRATE") as text:
