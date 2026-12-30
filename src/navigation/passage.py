@@ -880,6 +880,12 @@ def rejoin_path(game, caption, frame, model, deadline):
     if fresh is not None and on_bend(fresh, read.heading(fresh), model):
         logger.info("Navigation found a connected bend after inspection")
         return True
+    if fresh is not None:
+        votes, steer = _path_view(fresh)
+        if steer is not None and _wall_lane(votes[:, ::1 if steer > 0 else -1]):
+            # The turn exposed a path alongside the wall. Return to the
+            # normal lane and patrol checks without pressing forward here.
+            return True
     if fresh is not None and not finish_crossing(game, caption, fresh, model, deadline, adjacent=True):
         raise RouteLost("Quest adjacent path unverified")
     return True
@@ -902,9 +908,19 @@ def _diagonal_flank(view):
     return any(near[i] >= 120 and far[i] >= 200 for i in range(1, min(len(near), len(far))))
 
 
+def _wall_lane(view):
+    """A continuous strip immediately alongside, with a wall on the other side."""
+    if view[96:132, 180:199, BLOCKED].mean() < .52:
+        return False
+    # Require attached paving all the way from the feet to the elbow.
+    return min(view[y:y+6, 231:251, PATH].mean() for y in (111, 117, 123, 129)) >= .61
+
+
 def _corner_path(view):
     # Inside of a tight corner: the paving runs from the shoulder to
     # the far side of the image, with a wall closing the current heading.
+    if _wall_lane(view) and view[96:110, 268:304, PATH].mean() > .64:
+        return True
     if (view[98:118, 173:199, BLOCKED].mean() < .50 or
             view[120:137, 231:256, PATH].mean() < .72):
         return False

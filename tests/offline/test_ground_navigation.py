@@ -554,6 +554,17 @@ class BendTests(unittest.TestCase):
         votes[110:118, 174:199, terrain.GRASS] = 0
         self.assertFalse(passage._speaker_verge(votes))
 
+    def test_continuous_path_along_wall_after_a_turn(self):
+        votes = np.zeros_like(self.votes)
+        votes[96:132, 180:199, terrain.BLOCKED] = 1
+        votes[93:140, 231:310, terrain.PATH] = 1
+        self.assertTrue(passage._wall_lane(votes))
+        self.assertTrue(passage._corner_path(votes))
+        votes[117:123, 231:251] = 0
+        self.assertFalse(passage._wall_lane(votes))
+        votes[117:123, 231:251, terrain.STREET] = 1
+        self.assertFalse(passage._wall_lane(votes))
+
     def test_patrol_buffer_applies_to_lanes_and_crossings(self):
         from src.navigation.local_map import Patrols, Track
         patrols = Patrols()
