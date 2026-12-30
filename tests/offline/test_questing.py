@@ -456,6 +456,19 @@ class QuestRunTests(unittest.TestCase):
         self.assertFalse(game.forward)
         self.assertGreaterEqual(game.now, .5)
 
+    def test_spontaneous_dialogue_resumes_same_route_after_two_reads(self):
+        game = self.game
+        world = game.frame()
+        caption = read.caption(world)
+        page = dialogue("Welcome")
+        with patch.object(self.quest, "_conversation"), patch.object(
+                game, "frame", side_effect=[page, page, world, world]):
+            reason = self.quest._follow_objective(game, caption, "talktozeke")
+            self.assertEqual(reason, "interrupted")
+            _, objective = self.quest._next_objective(game, caption, "talktozeke", reason)
+            self.assertEqual(objective, "talktozeke")
+        self.assertEqual(game.keys, [])
+
     def test_resume_open_dialogue_then_continue_past_two_minutes(self):
         game = self.game
         world, page, loading = game.frame(), dialogue("Welcome"), screen()

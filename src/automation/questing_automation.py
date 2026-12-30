@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import cv2
 
 from src.automation.quest_preparation import prepare
+from src.automation.quest_realms import choose_realm
 from src.encounters import encounter
 from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
@@ -45,6 +46,11 @@ class QuestGame(NavigationGame):
             raise RuntimeError("Release the keyboard and retry.")
         self.wait(0)
         pyautogui.hotkey("ctrl", "t", _pause=False)
+        self.wait(.6)
+
+    def realms(self):
+        from src.launcher_exit import _press
+        _press(self, "M", ctrl=True)
         self.wait(.6)
 
     def select(self, card):
@@ -462,7 +468,8 @@ def _next_objective(game, previous, objective, reason):
             continue
         if read.dialogue_open(frame):
             _conversation(game)
-            reason = "talked"
+            if reason != "talked":
+                reason = "interrupted"
             deadline = game.clock() + 60
             candidate = None
             continue
@@ -527,8 +534,10 @@ def _follow_objective(game, caption, objective):
     while game.clock() < deadline:
         frame = game.frame()
         if read.dialogue_open(frame):
+            # A spontaneous tutorial can interrupt movement without
+            # completing the tracked objective. Only X confirms a talk.
             _conversation(game)
-            return "talked"
+            return "interrupted"
         if not _world(frame) or combat.choosing(frame):
             return "loading"
         current = read.caption(frame)
@@ -639,6 +648,24 @@ def _follow_objective(game, caption, objective):
     raise RuntimeError("Quest time limit")
 
 
+def start_questing(game):
+    """Finish an open conversation or close a recognized book before changing realm."""
+    if game.area[2:] not in ((3439, 1440), (3440, 1440)):
+        raise RuntimeError("Quest resolution unsupported")
+    frame = game.frame()
+    if read.dialogue_open(frame):
+        _conversation(game)
+        _next_objective(game, None, None, "talked")
+        frame = game.frame()
+    if read.journal_open(frame) or pve_reader.book_open(frame) or pve_reader.deck_open(frame):
+        game.tap("q" if read.journal_open(frame) else "c" if pve_reader.book_open(frame) else "p")
+        frame = game.frame()
+    if not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame):
+        raise RuntimeError("Quest world unavailable")
+    choose_realm(game, _world)
+    follow_quest(game)
+
+
 def follow_quest(game):
     if game.area[2:] not in ((3439, 1440), (3440, 1440)):
         raise RuntimeError("Quest resolution unsupported")
@@ -665,7 +692,7 @@ def follow_quest(game):
 class QuestingAutomation(AutomationBase):
     def execute(self):
         try:
-            follow_quest(QuestGame())
+            start_questing(QuestGame())
         except OcrUnavailable:
             return ActionResult.failure_result("Quest OCR unavailable")
         except RuntimeError as exc:

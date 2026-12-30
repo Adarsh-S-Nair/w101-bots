@@ -24,6 +24,8 @@ class ProgressEvent(Event):
 # Never pass arbitrary stdout, UI text, answers, file paths or exceptions to
 # the activity feed or the copyable report. The original file logger is separate.
 STEPS = {
+    "Quest checking realms": ("quest.realms", "Looking for a random Perfect realm"),
+    "Quest quiet realm verified": ("quest.quiet", "Verified arrival in the selected realm"),
     "Quest journal check": ("quest.journal", "Checking the quest journal"),
     "Quest helper enable": ("quest.helper", "Turning on Quest Helper"),
     "Quest waiting for patrol": ("quest.patrol", "Waiting for a clear path past another patrol"),
@@ -132,6 +134,11 @@ STEPS = {
 FAILURES = {
     "Quest resolution unsupported": ("quest.size", "Use 3440 × 1440 with the original interface scale"),
     "Quest world unavailable": ("quest.world", "Close open menus and leave the spellbook visible"),
+    "Quest realms unverified": ("quest.realm_page", "Could not read the Realms menu"),
+    "Quest quiet realm unavailable": ("quest.realm_busy", "No available Perfect realm found"),
+    "Quest realm selection unverified": ("quest.realm_row", "Check the selected realm and switch timer"),
+    "Quest realm changed": ("quest.realm_change", "Realm list changed during selection"),
+    "Quest realm switch unverified": ("quest.realm_arrival", "Could not confirm the new realm"),
     "Quest card unverified": ("quest.card", "Open All Worlds quests and check for a starred quest or Quest Finder"),
     "Quest journal changed": ("quest.changed", "The journal changed before selection"),
     "Quest tracking unverified": ("quest.tracker", "Couldn’t verify Quest Helper and the tracked quest"),

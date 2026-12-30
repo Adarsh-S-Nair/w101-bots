@@ -1240,6 +1240,13 @@ per recognized dialogue page, including a standard Accept button. After dialogue
 zone change it waits for Quest Helper, confirms the objective on two frames and keeps going.
 There is no quest count or overall time limit. Press **F8** to stop.
 
+Before following the arrow, Questing checks Realms once per run. It shuffles
+the pages and chooses a random available **Perfect** row on the first page
+with a match. It checks the highlighted row and travel button, waits out
+any switch cooldown before selecting, and verifies the destination twice
+before moving. An unreadable list or failed switch stops the run. Perfect
+is a population category. Other players and active duels can still be present.
+
 If the helper is missing at startup, the bot checks the journal for a unique starred quest or a
 lone Quest Finder card and can enable the helper. A visible objective takes priority, including a
 tracked side quest. Movement stops if the arrow is lost, progress stalls or the game loses focus.
