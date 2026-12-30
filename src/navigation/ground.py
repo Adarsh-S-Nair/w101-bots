@@ -357,6 +357,14 @@ class GroundRoute(Route):
               and scene.turn*heading > 0 and abs(heading) > 5):
             self.crossing.reset()
             self.pivot = scene.turn
+        elif (scene.strip and not scene.clearance and not scene.strip_clear
+              and scene.strip.support >= 16 and abs(scene.strip.offset) <= SIDE_TOLERANCE
+              and self.side in (0, scene.strip.side) and abs(heading) >= 15
+              and heading*scene.strip.aim > 0 and abs(scene.strip.aim) > 150):
+            # The bank wraps across a shoulder. Inspect the bend at
+            # rest when the projected path agrees with the marker.
+            self.crossing.reset()
+            self.pivot = max(-22, min(22, scene.strip.aim/12))
         elif (scene.strip and (scene.clearance or scene.strip_clear) and self.side in (0, scene.strip.side)
               and self.crossing.started is None):
             path = scene.strip

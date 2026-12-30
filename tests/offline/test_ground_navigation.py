@@ -207,6 +207,16 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(scene.clearance)
         self.assertFalse(scene.approach_side)
 
+    def test_wrapping_boundary_allows_only_a_look_when_flank_is_blocked(self):
+        scene = Scene(turn=-12, strip=Strip(1, -66, 169, 26))
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=[(710, 30, 670)]):
+            self.assertIsNone(route.steer(None, 0, 34))
+            self.assertGreater(route.pivot, 0)
+            self.assertFalse(route.crossing.started)
+            self.assertIsNone(route.steer(None, .5, 5))
+            self.assertFalse(route.pivot)
+
     def test_blocking_wall_overrides_material_fit_at_corner(self):
         scene = Scene(turn=12, strip=Strip(-1, -540, -719, 26))
         route = GroundRoute(lambda _: scene)
