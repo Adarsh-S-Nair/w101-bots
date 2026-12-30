@@ -1186,6 +1186,9 @@ To test an image offline without saving it, run
 If a launcher game task fails, the launcher tries to save the focused Wizard101
 client before showing the error. Check the profile's `failures` folder for the
 three latest PNGs per task. Filenames include the UTC time and a short event code.
+When available, the matching JSON file records cursor coordinates immediately
+before and after capture. Each pair is [x, y] in desktop pixels and relative to
+the image's top left, with an indicator for whether the pointer was inside.
 The game view can include names and chat. This local history does not upload
 anything. It skips manual stops, Trivia, the sign-in launcher, and unavailable or
 unfocused clients. The first wizard uses `%LOCALAPPDATA%\W101 Bot Launcher`
