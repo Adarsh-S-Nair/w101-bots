@@ -182,7 +182,7 @@ def _patrol_edge(frame, close):
 
 
 def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None, stand_off=0):
-    """Keep forward held through gentle bends. Check the HUD while OCR runs."""
+    """Keep forward held through cleared bends. Check the HUD while OCR runs."""
     start = game.clock()
     # Close in on foot at roughly ten units per second. Leave a little
     # braking room for the next capture, especially after a slow OCR read.
@@ -207,6 +207,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     last_steer = start - 1
     best = distance
     route = route or Route()
+    arrow = isinstance(route, ArrowRoute)
+    missed_distance = False
     progress = start
     pending = None
     # Key-up must precede waiting for a slow OCR process on every exit path.
@@ -215,7 +217,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
         # spending the first inference interval going straight.
         bend = getattr(route, "bend", 0)
         if abs(bend) > 5 and end-start > .30 and distance and distance > 6:
-            game.hold("d" if bend > 0 else "a", .8*abs(bend)/150)
+            game.hold("d" if bend > 0 else "a", route.pulse(bend) if arrow else .8*abs(bend)/150)
             route.samples.clear()
             last_steer = game.clock()
         while game.clock() < end:
@@ -255,9 +257,18 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 remaining = pending.result()
                 pending = None
                 if stand_off:
-                    if remaining is None or remaining <= stand_off:
+                    # A blurred digit during a turn doesn't renew the walking
+                    # window. Allow one miss far from the destination while
+                    # the arrow, caption and collision checks are still live.
+                    if remaining is None:
+                        if not arrow or missed_distance or best <= stand_off+12:
+                            break
+                        missed_distance = True
+                    elif remaining <= stand_off:
                         break
-                    game.progress(remaining)
+                    else:
+                        missed_distance = False
+                        game.progress(remaining)
                 if remaining is not None:
                     limit = approach_limit(sampled, remaining)
                     if best is None or remaining < best:
@@ -273,20 +284,21 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 sampled = now
                 pending = pool.submit(read.distance, frame)
             if (route.edge_only or not leaving_prompt) and (
-                    best is None or best > 6 or blocked or isinstance(route, ArrowRoute)):
+                    best is None or best > 6 or blocked or arrow):
                 if hunting and best is not None and best <= 13:
                     break
                 # Check the actual corridor on every frame, even while
                 # name OCR is pending or steering is on cooldown.
                 angle = route.steer(frame, now, angle, hunt_distance=best if hunting else None)
-                if angle is None or (isinstance(route, ArrowRoute)
-                                     and (abs(angle) > 32 or game.clock()-now > .4)):
+                if angle is None or (arrow and game.clock()-now > .4):
                     break
                 if getattr(route, "probe", False) or (blocked and not route.bypass):
                     break
-            if abs(angle) > (5 if route.strip else 8) and now-last_steer >= .25 and end-now > .15:
+            cooldown = .08 if arrow and abs(angle) > 28 else .25
+            if abs(angle) > (5 if route.strip else 8) and now-last_steer >= cooldown and end-now > .15:
                 gain = .80 if getattr(route, "bend", 0) else .60 if route.strip else .75
-                game.hold("d" if angle > 0 else "a", min(.15, gain*abs(angle)/150))
+                pulse = route.pulse(angle) if arrow else min(.15, gain*abs(angle)/150)
+                game.hold("d" if angle > 0 else "a", pulse)
                 route.samples.clear()
                 last_steer = game.clock()
 
@@ -1127,7 +1139,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 closest = distance
                 stalled = 0
                 waiting_since = None
-            if abs(angle) > (12 if distance <= 6 else 60):
+            if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
                 game.hold("d" if angle > 0 else "a", min(.9, abs(angle)/150))
@@ -1143,13 +1155,6 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 if now-waiting_since > 26:
                     raise RouteLost("Quest route unverified")
                 game.wait(.06)
-                continue
-            if abs(steer) > 32:
-                if turns >= 4:
-                    raise RuntimeError("Quest stalled")
-                game.hold("d" if steer > 0 else "a", abs(steer)/150)
-                game.wait(.20)
-                turns += 1
                 continue
             if stalled >= game.stall_limit:
                 raise RuntimeError("Quest stalled")

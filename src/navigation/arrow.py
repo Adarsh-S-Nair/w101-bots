@@ -46,8 +46,16 @@ def free_rays(votes, turns, distance):
 
 class ArrowRoute(Route):
     """Prefer the marker. Depart from it only for a predicted intercept or wall."""
-    heading_limit = 75
-    turns = np.arange(-60., 61., 4.)
+    heading_limit = 90
+    resolution = 4.
+    turns = np.arange(-60., 61., resolution)
+    # One steering pulse, then a fresh look before turning any farther.
+    yaw_rate = 150.
+    pulse_limit = .15
+    gain = .8
+
+    def pulse(self, angle):
+        return min(self.pulse_limit, self.gain*abs(angle)/self.yaw_rate)
 
     def __init__(self):
         super().__init__()
@@ -99,13 +107,24 @@ class ArrowRoute(Route):
 
     def choose_turn(self, votes, heading, now):
         turns = self.turns
-        # Always reserve the distance traveled while steering takes effect.
-        c, s = rotation(heading)
-        if (not free_rays(votes, np.array([0.]), .45)[0]
-                or _entry_margin(self.patrols, (-s*.45, c*.45), now) <= 0):
+        # Forward stays down during the turn. Check the whole first stride,
+        # from the old bearing through the maximum yaw of one key pulse.
+        # A clear final bearing alone could cut through the inside corner.
+        stride = .45
+        limit = self.pulse_limit*self.yaw_rate
+        sweep = turns[abs(turns) < limit+self.resolution]
+        clear = free_rays(votes, sweep, stride)
+        for i, angle in enumerate(sweep):
+            c, s = rotation(heading-angle)
+            clear[i] &= _entry_margin(self.patrols, (-s*stride, c*stride), now) > 0
+        if not clear[len(sweep)//2]:
             return None
+        pulses = np.clip(turns*self.gain, -limit, limit)
+        left = max(sweep[~clear & (sweep < 0)], default=-np.inf)
+        right = min(sweep[~clear & (sweep > 0)], default=np.inf)
+        safe = (pulses >= left+self.resolution) & (pulses <= right-self.resolution)
         for reach in (1.45, .95, .65):
-            valid = free_rays(votes, turns, reach)
+            valid = safe & free_rays(votes, turns, reach)
             score = abs(turns-heading)
             if self.course is not None:
                 score += .18*np.abs(turns-heading-self.course)

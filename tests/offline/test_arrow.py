@@ -59,6 +59,33 @@ class ArrowTests(unittest.TestCase):
         self.assertGreater(y, 470)
         self.assertEqual(bottom, 593)
 
+    def test_first_pulse_cannot_cut_across_unsafe_inner_bearing(self):
+        # Only the intermediate 12 degree bearing is blocked. A check
+        # limited to straight ahead and the final 60 degrees would pass.
+        import math
+        def margin(patrols, target, now):
+            bearing = 60 + math.degrees(math.atan2(*target))
+            return -1 if abs(bearing-12) < 1 else 1
+        with patch("src.navigation.arrow._entry_margin", side_effect=margin):
+            turn = self.route.choose_turn(self.votes, 60, 0.)
+        self.assertLessEqual(self.route.pulse(turn)*150, 8)
+
+    def test_wide_turns_recheck_the_view_without_releasing_forward(self):
+        game = FakeGame()
+        game.progress = lambda distance: None
+        route = self.route
+        with patch("src.navigation.arrow.segment", return_value=self.votes), \
+                patch.object(quest.combat, "patrol_labels", return_value=[]), \
+                patch.object(quest.read, "heading", side_effect=lambda _: 80 if game.now < .45 else -54), \
+                patch.object(quest.read, "distance", return_value=130):
+            route.bend = route.steer(game.frame(), 0, 80, moving=False)
+            quest._walk(game, quest.read.caption(game.frame()), 130, 1., route=route, stand_off=3)
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertGreaterEqual(game.steering.count("d"), 2)
+        self.assertIn("a", game.steering)
+        self.assertGreaterEqual(game.now, 1.)
+        self.assertFalse(game.forward)
+
     def test_arrow_keeps_control_until_verified_prompt(self):
         game = FakeGame()
         game.ground_model = object.__new__(quest.DepthModel)
