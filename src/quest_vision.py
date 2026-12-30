@@ -160,13 +160,49 @@ def refresh_ground(frame):
     report(frame, "Observing ground", heading(frame))
 
 
-def _visible_ground(votes, camera, frame):
+def _patrol_ground(mask, camera, zones, sweeps):
+    """Keep only floor connected to a contact within its projected footprint."""
+    import cv2
+    import numpy as np
+    from src.navigation.local_map import STEERING_RESERVE
+
+    visible = np.zeros_like(mask)
+    angles = np.arange(32)*np.pi/16
+    directions = np.array([np.cos(angles), np.sin(angles)])
+    for i, (x, anchor, _, radius) in enumerate(zones):
+        if anchor <= camera.horizon+45:
+            continue
+        center = np.array(camera.ground(x, anchor))[:, None]
+        sweep = np.array(sweeps[i] if i < len(sweeps) else (0., 0.))[:, None]
+        rim = center+(radius+STEERING_RESERVE)*directions
+        pixels = camera.pixel(*np.hstack((rim, rim+sweep)))
+        hull = cv2.convexHull(np.rint(np.array(pixels).T/8).astype(np.int32))
+        region = cv2.fillConvexPoly(np.zeros_like(mask), hull, 1) & mask
+        # A silhouette may cover the exact center. Look just below the
+        # boots for a seed, without jumping across a broad foreground wall.
+        u, v = round(x/8), round(anchor/8)
+        left, top = max(0, u-4), max(0, v-2)
+        ys, xs = np.nonzero(region[top:v+6, left:u+5])
+        if not len(xs):
+            continue
+        xs, ys = xs+left, ys+top
+        best = np.argmin((xs-u)**2+(ys-v)**2)
+        cv2.floodFill(region, None, (int(xs[best]), int(ys[best])), 2, flags=4)
+        visible[region == 2] = 1
+    return visible
+
+
+def _visible_ground(votes, camera, frame, zones=(), sweeps=()):
     """Clip projected paint at foreground objects, including the wizard."""
     import cv2
     import numpy as np
     from src.navigation.terrain import BLOCKED
     mask = ((votes.sum(axis=2) > .2) & (votes[:, :, BLOCKED] < .58)).astype(np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    # Preserve narrow barriers between the foreground and distant ground.
+    # Closing every small hole here used to bridge low walls and signposts.
+    solid = cv2.blur(votes[:, :, BLOCKED], (3, 3)) > .58
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    mask[solid] = 0
     # The forest's fixed crop starts at row 400. During a run the horizon
     # rises above it. Extend only connected ground for the distant rim.
     start = min(50, round((camera.horizon+64)/8))
@@ -194,10 +230,12 @@ def _visible_ground(votes, camera, frame):
             mask[60:148, 190:240] = 1-cutout
         except cv2.error:
             pass
+    if zones:
+        mask = _patrol_ground(mask, camera, zones, sweeps)
     contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-    return [(cv2.approxPolyDP(c, 1.3, True).reshape(-1, 2)*8).tolist()
-            for c in sorted(contours, key=cv2.contourArea, reverse=True)[:16]
-            if cv2.contourArea(c) > 30]
+    return [(cv2.approxPolyDP(c, .8, True).reshape(-1, 2)*8).tolist()
+            for c in sorted(contours, key=cv2.contourArea, reverse=True)[:32]
+            if cv2.contourArea(c) > 12]
 
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
@@ -259,7 +297,7 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                 sample["camera"] = [camera.horizon, camera.feet]
                 sample["running"] = running
             if zones and ground is not None and camera is not None:
-                sample["floor"] = _visible_ground(ground, camera, frame)
+                sample["floor"] = _visible_ground(ground, camera, frame, sample["zones"], sample["sweeps"])
         elif _view.votes is not None:
             _area(frame, _view.votes, sample, _view.boxes, _view.area_history, patrols)
         if getattr(_view, "record", None):

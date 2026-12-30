@@ -488,6 +488,29 @@ class VisionTests(unittest.TestCase):
             near = display._footprint(camera, 100, camera.feet, PATROL_RADIUS)
             self.assertGreater(near[48].y(), 1440)
 
+    def test_patrol_paint_does_not_reappear_across_a_low_wall(self):
+        from src.navigation.camera import FloorCamera
+        from src.navigation.terrain import BLOCKED, STREET
+        ground = np.zeros((180, 430, 4), np.float32)
+        ground[50:150, :, STREET] = 1
+        ground[82:86, :, STREET] = 0
+        ground[82:86, :, BLOCKED] = 1
+        zone = (1240, 600, 650, 1.03)
+        camera = FloorCamera()
+        mask = np.zeros((1440, 3440), np.uint8)
+        contours = vision._visible_ground(ground, camera, mask, [zone], [(0., -.2)])
+        import cv2
+        cv2.fillPoly(mask, [np.array(poly, np.int32) for poly in contours], 1)
+        self.assertTrue(mask[600, 1240])
+        self.assertFalse(mask[656:].any())
+        self.assertTrue(ground[90, 155, STREET])
+
+    def test_occluded_anchor_does_not_paint_an_unrelated_floor_patch(self):
+        from src.navigation.camera import FloorCamera
+        mask = np.zeros((180, 430), np.uint8)
+        mask[86:, :] = 1
+        self.assertFalse(vision._patrol_ground(mask, FloorCamera(), [(1240, 600, 700, 1.03)], ()).any())
+
     def test_preview_only_draws_steering_line_even_with_full_floor(self):
         _, sample = self.packet()
         sample["area"] = [[[100, 610], [3100, 610], [3100, 1190], [100, 1190]]]
