@@ -614,6 +614,18 @@ class BendTests(unittest.TestCase):
         fill((Y > .8) & (Y < 1.3), terrain.BLOCKED)
         self.assertIsNone(grid.crossing(7, onto_grass=True))
 
+    def test_distant_lane_rank_requires_repeated_recent_contacts(self):
+        watch = passage.LaneWatch()
+        boxes = {1720: (343, 160, 26, False)}
+        with patch.object(watch.motion, "update"), patch.object(watch.motion, "feet", return_value=531):
+            self.assertFalse(watch.distant(None, boxes, 0, .1, False))
+            self.assertTrue(watch.distant(None, boxes, 0, .3, False))
+        self.assertTrue(watch.distant(None, boxes, 0, .45, True))
+        self.assertFalse(watch.distant(None, boxes, 0, .79, True))
+        self.assertFalse(watch.distant(None, {1720: (343, 160, 30, False)}, 0, .6, True))
+        boxes[2120] = boxes[1720]
+        self.assertFalse(watch.distant(None, boxes, 0, .6, True))
+
     def test_pitch_change_preserves_only_recent_matched_contacts(self):
         from src.navigation.local_map import MotionFloor
         motion = MotionFloor()

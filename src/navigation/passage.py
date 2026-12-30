@@ -8,7 +8,7 @@ import numpy as np
 
 from src import quest_vision as vision
 from src.navigation.engine import delta
-from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
+from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, MotionFloor, Patrols, Plan, rotation
 from src.navigation.walkable import bearing, walkable
 from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, path_shoulder, segment
 from src.utils import quest_reader as read, combat_reader as combat
@@ -485,6 +485,39 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
+class LaneWatch:
+    """Bound a short lane advance when far ranks overlap the direction of travel."""
+    def __init__(self):
+        self.motion = MotionFloor()
+        self.contacts = deque(maxlen=32)
+
+    def distant(self, frame, boxes, heading, stamp, walking):
+        # Observe only while stationary. Any new, larger or nearer label
+        # cancels the advance. Keep ordinary patrol vetoes for open ground.
+        mask = None
+        if not walking:
+            if self.motion.heading is not None and abs(heading-self.motion.heading) > 2:
+                self.contacts.clear()
+            mask = self.motion.update(frame, heading, stamp)
+        confirmed = bool(boxes)
+        for x, (y, w, h, _) in boxes.items():
+            if abs(x-1720) >= 940 or y+14*h < 685:
+                continue
+            if h > 28 or y > 350 or w > 11*h:
+                return False
+            row = self.motion.feet(mask, x, y, h, above_hat=True)
+            if row is not None:
+                self.contacts.append((stamp, x, y, h, row))
+            nearby = [(at, foot) for at, px, py, height, foot in self.contacts
+                      if 0 <= stamp-at <= .85 and abs(x-px) < 2*h
+                      and abs(y-py) < h and abs(height-h) <= 2]
+            if (len({at for at, _ in nearby}) < 2
+                    or stamp-nearby[-1][0] > (.46 if walking else .18)
+                    or max(foot for _, foot in nearby) > 550):
+                confirmed = False
+        return confirmed
+
+
 def _near_patrol(frame, width=940, depth=685, *, boxes=None, along=0):
     blocked = None
     for x, y, label in combat.patrol_labels(frame, wide=True):
@@ -761,6 +794,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     # Reacquire a flickering lane here before switching to a different
     # planner. The budget is per stretch of path, not per missed frame.
     retries = 2
+    watch = LaneWatch()
+    measured_until = None
     logger.info("Quest following mapped path")
     with ExitStack() as keys:
         walking = False
@@ -780,8 +815,23 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 side = path_shoulder(votes)
                 if side and 0 <= side*steer <= 16 and _near_lane(votes) is not None:
                     along = side
-            if angle is None or game.clock()-last > .5 or _near_patrol(frame, boxes=boxes, along=along):
+            if angle is None or game.clock()-last > .5:
                 break
+            if measured_until is not None and now >= measured_until:
+                break
+            if _near_patrol(frame, boxes=boxes, along=along):
+                if (lane_only or open_start or votes is None or steer is None or abs(steer) > 17
+                        or not (_wall_lane(votes) or _wall_lane(votes[:, ::-1])
+                                or floor_support(votes) > .72 and _grass(votes) < .2)):
+                    break
+                if not watch.distant(frame, boxes, angle, now, walking):
+                    if walking:
+                        break
+                    last = now
+                    game.wait(.04)
+                    continue
+                if measured_until is None:
+                    measured_until = now + .46
             direct = _open_steer(frame, votes, angle, steer, model, boxes=boxes)
             # A lost lane is not permission to enter a street. Only a
             # run begun on open ground can continue on it. A confirmed

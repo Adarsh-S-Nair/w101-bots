@@ -79,8 +79,8 @@ class MotionFloor:
         return mask
 
     @staticmethod
-    def feet(mask, x, y, h):
-        if mask is None or abs(x-1720) < 180:
+    def feet(mask, x, y, h, *, above_hat=False):
+        if mask is None or (abs(x-1720) < 180 and not above_hat):
             return None
         top = (y+2*h)//4
         bottom = min(300, (y+17*h)//4)
@@ -92,6 +92,9 @@ class MotionFloor:
         # Require coherent motion reaching down through the figure.
         last = rows[np.argmax(np.diff(rows) > h*.27)] if np.any(np.diff(rows) > h*.27) else rows[-1]
         measured = (top+last+1)*4
+        # The wizard's own motion must not stand in for a patrol.
+        if above_hat and abs(x-1720) < 180 and measured >= 530:
+            return None
         if not y+5*h < measured < y+17*h:
             return None
         return measured + .45*h
