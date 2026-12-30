@@ -105,6 +105,21 @@ def _stacked_rank(label, below):
     return min(h, int(np.percentile(height[glyphs], 85))+3)
 
 
+def _red_pair(patch):
+    """Recover the two red text bands when glow joins the name and rank."""
+    core = cv2.inRange(patch, (0, 0, 180), (60, 60, 255))
+    lines = cv2.dilate(core, np.ones((1, 16), np.uint8))
+    stats = cv2.connectedComponentsWithStats(lines)[2][1:]
+    for x, y, w, h, area in stats:
+        if not (16 <= h <= 48 and 3.5*h < w < 24*h and area > .5*w*h):
+            continue
+        for u, v, width, height, pixels in stats:
+            if (h < v-y < 1.7*h and .42*h < height < .9*h
+                    and 2*h < width < 7*h and pixels > .45*width*height
+                    and abs(u+width/2-x-w/2) < 1.4*h):
+                return x+w//2, y, core[y:y+h, x:x+w]
+
+
 def _ranked(frame, *, wide=False):
     """Red, yellow or orange world labels with smaller rank lettering underneath."""
     start = 0 if wide else 500
@@ -115,6 +130,15 @@ def _ranked(frame, *, wide=False):
         if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):
             continue
         label = ink[y:y+h, x:x+w]
+        if wide and h >= 36 and w >= 2.7*h:
+            # The broad red mask can merge an elite rank with a wisp
+            # or the name above it. Keep the fallback out of target OCR.
+            pair = _red_pair(scene[y:y+2*h, x:x+w])
+            if pair is not None:
+                center, top, letters = pair
+                yield int(x+center+start), y+top, cv2.copyMakeBorder(
+                    letters, 0, 3, 0, 0, cv2.BORDER_CONSTANT)
+                continue
         if h >= 36 and cv2.countNonZero(ink[y+h:y+2*h, x:x+w]) < .03*w*h:
             split = _joined_rank(label, ink[y+h:y+2*h, x:x+w])
             if split is None and wide:

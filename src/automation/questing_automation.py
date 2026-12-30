@@ -12,6 +12,7 @@ from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
 from src.navigation.arrow import ArrowRoute
+from src.navigation.engine import delta
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
     RouteLost, approach_marked_speaker, around_corner, face_start, finish_crossing,
@@ -248,6 +249,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     scanned_at = now
                     next_scan = now + .15
                     scan = pool.submit(tracker.locate, frame)
+            if arrow:
+                route.update_detour(game.clock())
             angle = read.heading(frame)
             if angle is None or abs(angle) > getattr(route, "heading_limit", MOVING_TURN_LIMIT):
                 break
@@ -276,9 +279,11 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                         # Slow stretches no longer force a stop at the old ETA.
                         end = min(deadline, limit)
                         best, progress = remaining, now
-                    elif remaining > best + 3:
+                    elif remaining > best + (6 if arrow and route.detour else 3):
                         break
-            if now >= end or now-progress >= 1.25:
+            # Lateral clearance can briefly leave the quest distance flat.
+            # Keep all scene, collision and deadline checks active.
+            if now >= end or now-progress >= (2.6 if arrow and route.detour else 1.25):
                 break
             if pending is None and end-now > .24:
                 sampled = now
@@ -1136,6 +1141,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         # stand-off. Changing planners mid-approach can trigger a crossing
         # search even on the last few steps of a clear lawn.
         if arrow is not None and not prompt:
+            arrow.update_detour(game.clock())
+            if distance <= 6:
+                arrow.detour = 0.
             if distance < closest:
                 closest = distance
                 stalled = 0
@@ -1144,7 +1152,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
-                game.hold("d" if angle > 0 else "a", min(.9, abs(angle)/150))
+                aim = delta(angle+arrow.detour)
+                game.hold("d" if aim > 0 else "a", min(.9, abs(aim)/150))
                 game.wait(.20)
                 turns += 1
                 continue
@@ -1162,6 +1171,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                     last_pivot = arrow.pivot
                     logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
                     game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
+                    arrow.start_detour(last_pivot-angle, game.clock())
                     game.wait(.10)
                     continue
                 game.wait(.06)

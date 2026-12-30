@@ -61,7 +61,6 @@ def _free_paths(votes, lateral, ahead, camera):
 
 class ArrowRoute(Route):
     """Prefer the marker. Depart from it only for a predicted intercept or wall."""
-    heading_limit = 90
     resolution = 4.
     turns = np.arange(-60., 61., resolution)
     # One steering pulse, then a fresh look before turning any farther.
@@ -83,6 +82,29 @@ class ArrowRoute(Route):
         self.heading = None
         self.reason = None
         self.contacts = []
+        self.detour = 0.
+        self.detour_until = 0.
+        self.detour_travel = 0.
+
+    @property
+    def heading_limit(self):
+        # Crossing perpendicular to the arrow is normal during a dodge.
+        return 120 if self.detour else 90
+
+    def start_detour(self, bearing, now):
+        """Keep the chosen passing side when a turn takes a patrol offscreen."""
+        if self.detour or abs(bearing) < 25:
+            return
+        self.detour = math.copysign(75., bearing)
+        self.detour_travel = 0.
+        self.detour_until = now+3.5
+
+    def update_detour(self, now, travel=0.):
+        if not self.detour:
+            return
+        self.detour_travel += travel
+        if now >= self.detour_until or self.detour_travel >= 1.35:
+            self.detour = 0.
 
     def observe(self, frame, now, heading, moving):
         patrols = self.patrols
@@ -102,11 +124,16 @@ class ArrowRoute(Route):
                 return None
             change = delta(heading-self.heading)
             step = self.flow.advance(frame)
+            # Count only travel across the original heading, toward the
+            # selected side. Use the slow running estimate during a turn.
+            travel = .72*dt if step is None or abs(change) > 10 else min(step, dt)
+            c, s = rotation(self.heading + change/2)
+            across = -s*math.copysign(1., self.detour)
+            self.update_detour(now, max(0., travel)*max(0., across))
             if step is None or abs(change) > 10 or step > 1.6*dt+.07:
                 # A turn spoils optical flow. Keep the near bound for
                 # prior contacts until fresh observations supersede them.
                 step = 1.4*dt
-            c, s = rotation(self.heading + change/2)
             for track in patrols.tracks:
                 track.x += s*step
                 track.y -= c*step
@@ -165,7 +192,15 @@ class ArrowRoute(Route):
     def _avoid(self, votes, heading, now, moving):
         """Compare the swept running curves, including observation latency."""
         turns = np.arange(-76., 77., self.resolution)
-        turns = turns[(abs(turns-heading) <= 78) & ((abs(turns) > 8) | (turns == 0))]
+        turns = turns[(abs(turns) > 8) | (turns == 0)]
+        if self.detour:
+            # Only accept a freshly checked exit on the committed side.
+            # Reversing into a lost label is not evidence of a clear road.
+            turns = turns[abs(turns-heading-self.detour) <= 32]
+        else:
+            turns = turns[abs(turns-heading) <= 78]
+        if not len(turns):
+            return None
         side, forward, times = steering_arc(turns, (.72, 1., 1.4), running=moving)
         clear = _free_paths(votes, side[..., 2:], forward[..., 2:], self.camera).all(axis=0)
         c, s = rotation(heading)
@@ -182,7 +217,7 @@ class ArrowRoute(Route):
             margin = np.minimum(margin, gap.min(axis=(0, 2)))
         valid = clear & (margin > .025)
         if valid.any():
-            cost = abs(turns-heading) + 40*np.maximum(0., .55-margin)
+            cost = abs(turns-heading-self.detour) + 40*np.maximum(0., .55-margin)
             if self.course is not None:
                 cost += .18*abs(turns-heading-self.course)
             return float(turns[np.argmin(np.where(valid, cost, np.inf))])
@@ -193,18 +228,25 @@ class ArrowRoute(Route):
         sides = turns[abs(turns) >= 28]
         open_side = free_rays(votes, sides, .65, self.camera)
         options = []
+        # When a patrol is already close, bias the look toward a clear
+        # lateral exit rather than a small correction back into its path.
+        urgent = any(math.hypot(*t.predict(now-t.last+.6))-t.radius < .9
+                     for t in self.patrols.tracks)
         for angle in sides[open_side]:
             gap = self._clearance(heading-angle, .45, now)
             if gap > 0:
                 # Prefer a view that could sustain a full stride.
                 reach = self._clearance(heading-angle, 1.3, now)
-                options.append((reach <= 0, abs(angle-heading) - 65*min(.55, gap), float(angle)))
+                target = self.detour or (math.copysign(75., angle-heading) if urgent else 0.)
+                cost = abs(angle-heading-target) - 65*min(.55, gap)
+                options.append((reach <= 0, cost, float(angle)))
         if options:
             self.pivot = min(options)[-1]
 
     def choose_turn(self, votes, heading, now, *, moving=False):
         self.pivot = 0.
-        if self.patrols.tracks:
+        self.update_detour(now)
+        if self.patrols.tracks or self.detour:
             return self._avoid(votes, heading, now, moving)
         turns = self.turns
         # Forward stays down during the turn. Check the whole first stride,
@@ -255,6 +297,9 @@ class ArrowRoute(Route):
             self.reason = "Looking for a gap"
         if turn is not None:
             self.course = delta(turn-heading)
+            if (abs(self.course) >= 42 and abs(turn) > 8 and
+                    any(math.hypot(t.x, t.y)-t.radius < 1.2 for t in self.patrols.tracks)):
+                self.start_detour(self.course, now)
         vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones,
                       camera=self.camera, ground=votes, running=moving)
         return turn

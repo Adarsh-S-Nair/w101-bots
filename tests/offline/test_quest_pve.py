@@ -219,6 +219,25 @@ class StreetNavigation(unittest.TestCase):
         patch[patch[:, :, 0] > 0] = 0
         self.assertTrue(combat_reader.any_rank(image))
 
+    def test_red_name_and_elite_rank_joined_by_glow(self):
+        # The red lettering and the smaller rank below the name merged
+        # in the last approach frame before steering back into a fairy.
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        patch = image[382:442, 1444:1624]
+        for x in range(8, 173, 15):
+            patch[1:27, x:x+12] = (0, 0, 250)
+        for x in range(48, 166, 12):
+            patch[32:51, x:x+9] = (0, 0, 250)
+        patch[26:34, 60:72] = (81, 81, 230)
+        labels = list(combat_reader.patrol_labels(image, wide=True))
+        self.assertEqual(len(labels), 1)
+        x, y, label = labels[0]
+        self.assertAlmostEqual(x, 1534, delta=8)
+        self.assertEqual(y, 383)
+        self.assertLess(label.shape[0], 34)
+        image[412:] = 0
+        self.assertFalse(combat_reader.any_rank(image))
+
     def test_red_rank_blocks_street_but_a_red_name_alone_is_not_a_patrol(self):
         image = self.patrol("DARK FAIRY")
         image[:, :, 1] = 0

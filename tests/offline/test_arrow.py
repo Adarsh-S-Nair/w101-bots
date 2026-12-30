@@ -104,6 +104,40 @@ class ArrowTests(unittest.TestCase):
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
         self.assertFalse(self.route.pivot)
 
+    def test_fairy_detour_survives_turn_out_of_view_but_expires(self):
+        route = self.route
+        route.start_detour(27, 0.)
+        route.patrols.update([], .3)
+        self.assertGreater(route.choose_turn(self.votes, -31, .3), 25)
+        route.patrols.update([], .8)
+        self.assertLessEqual(abs(route.choose_turn(self.votes, -83, .8, moving=True)), 12)
+        self.assertGreater(route.heading_limit, 98)
+        route.update_detour(1., 1.4)
+        self.assertEqual(route.heading_limit, 90)
+        route.start_detour(-38, 1.)
+        route.patrols.update([], 5.)
+        self.assertEqual(route.choose_turn(self.votes, 0, 5.), 0)
+
+    def test_detour_cannot_continue_into_another_patrol(self):
+        self.route.start_detour(27, 0.)
+        self.route.patrols.update([(1.5, .35, PATROL_RADIUS)], .3)
+        self.assertIsNone(self.route.choose_turn(self.votes, -75, .3, moving=True))
+
+    def test_fairy_dodge_keeps_forward_down_past_perpendicular(self):
+        game = FakeGame()
+        game.progress = lambda distance: None
+        route = self.route
+        route.start_detour(27, 0.)
+        with patch("src.navigation.arrow.segment", return_value=self.votes), \
+                patch.object(quest.combat, "patrol_labels", return_value=[]), \
+                patch.object(quest.read, "heading", side_effect=lambda _: -98 if game.now < .5 else -75), \
+                patch.object(quest.read, "distance", return_value=263):
+            route.bend = route.steer(game.frame(), 0, -83, moving=False)
+            quest._walk(game, quest.read.caption(game.frame()), 263, 1.6, route=route, stand_off=3)
+        self.assertEqual(game.keys.count("w"), 1)
+        self.assertGreaterEqual(game.now, 1.6)
+        self.assertFalse(game.forward)
+
     def test_pivot_does_not_repeat_or_walk_on_old_frame(self):
         game = FakeGame()
         game.ground_model = object.__new__(quest.DepthModel)
