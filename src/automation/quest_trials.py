@@ -52,6 +52,7 @@ def run_trials(game, runs):
     if model is None:
         raise RuntimeError("Quest depth unavailable")
     route = GroundRoute(model)
+    closest = float('inf')
     for run in range(1, runs+1):
         frame = trial.frame()
         distance = read.distance(frame)
@@ -63,6 +64,7 @@ def run_trials(game, runs):
         if distance <= 23:
             logger.info("Navigation stand-off distance=%s", distance)
             break
+        closest = min(closest, distance)
         logger.info("Quest movement test")
         trial.commands.clear()
         route.crossing.reset()
@@ -117,7 +119,8 @@ def run_trials(game, runs):
                 scene = model(final)
                 if not scene.at_side:
                     raise RuntimeError("Quest navigation test interrupted")
-            if end is None or end > distance+3 or not trial.commands:
+            ceiling = closest+20 if route.detour else distance+3
+            if end is None or end > ceiling or not trial.commands:
                 raise RuntimeError("Quest navigation test interrupted")
             if end <= 23:
                 break

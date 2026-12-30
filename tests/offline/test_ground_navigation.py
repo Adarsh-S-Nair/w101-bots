@@ -4,6 +4,7 @@ from unittest.mock import patch
 import numpy as np
 
 from src.navigation.ground import Crossing, GroundRoute, Scene, ground
+from src.navigation.surface import Strip, surface
 from src.utils import combat_reader as combat
 from src.utils.quest_reader import Edge
 
@@ -84,6 +85,35 @@ class GroundTests(unittest.TestCase):
             frame[440:452, x:x+7] = (0, 255, 255)
         self.assertEqual(combat.patrols(frame), ())
         self.assertTrue(combat.any_rank(frame))
+
+
+class SurfaceTests(unittest.TestCase):
+    def test_surface_uses_local_samples_and_requires_raised_boundary(self):
+        import cv2
+        f = np.random.default_rng(18).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
+        relief = np.zeros((182, 298))
+        for color in [(213, 143, 130), (92, 150, 87)]:
+            cv2.fillConvexPoly(f, np.array([[1480, 520], [1700, 520], [1680, 1200], [1100, 1200]]), color)
+            self.assertIsNone(surface(f, relief))
+            raised = relief.copy()
+            raised[:, :75] = 1
+            self.assertEqual(surface(f, raised).side, -1)
+            self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
+
+    def test_detour_steers_on_path_and_stops_for_near_rank(self):
+        scene = Scene(clearance=True, strip=Strip(-1, -140, -90, 20))
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertLess(route.steer(None, 0, 118), 0)
+        with patch.object(combat, "patrols", return_value=[(-120, 38, 860)]):
+            self.assertIsNone(route.steer(None, .4, 118))
+
+    def test_look_only_when_path_projects_far_to_the_side(self):
+        scene = Scene(clearance=True, strip=Strip(-1, -494, -672, 26))
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertIsNone(route.steer(None, 0, 61))
+            self.assertLess(route.pivot, 0)
 
 
 class CrossingTests(unittest.TestCase):

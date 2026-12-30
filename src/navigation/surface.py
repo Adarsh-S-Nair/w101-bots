@@ -1,0 +1,74 @@
+"""Infer a walkable strip beside a depth boundary from the current view."""
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+
+@dataclass(frozen=True)
+class Strip:
+    side: int
+    offset: int
+    aim: int
+    support: int
+
+
+def _fit(mask, relief, sign):
+    # Join small holes at changes of lighting and seams across the path.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 6), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((21, 19), np.uint8))
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    for i, (x, y, width, height, area) in enumerate(stats[1:], 1):
+        if height < 65 or width < 23 or area < 1500 or y > 88 or y+height < 135 or x+width < 255:
+            continue
+        span = labels == i
+        rows = np.flatnonzero(span.sum(axis=1) >= 9)
+        if len(rows) < 60:
+            continue
+        outer = (400 - np.argmax(span[rows], axis=1))*4
+        # Trim outliers in a fit of the near boundary projected ahead.
+        line = np.polyfit(rows, outer, 1)
+        valid = abs(np.polyval(line, rows)-outer) < 65
+        if valid.sum() < 55 or np.ptp(rows[valid]) < 60:
+            continue
+        line = np.polyfit(rows[valid], outer[valid], 1)
+        near, far = np.polyval(line, [146, 50])
+        if not (150 < near < 925 and -100 < far < 940 and -1.5 < line[0] < 7):
+            continue
+        # Sample outside the strip at several distances. A texture
+        # change alone cannot define the edge of the playable area.
+        ys = np.arange(80, 156, 3)
+        xs = np.polyval(line, ys)[:, None]+np.arange(70, 305, 30)
+        cols = np.rint(relief.shape[1]/2 + sign*xs/6.75).astype(int)
+        z = relief[np.rint((480+ys*4)*182/1200).astype(int)[:, None],
+                   cols.clip(0, relief.shape[1]-1)]
+        support = int(np.count_nonzero(z.max(axis=1) > .30))
+        if support < 10:
+            continue
+        yield Strip(sign, round(sign*(near-340)), round(sign*(far-162)), support)
+
+
+def surface(frame, relief):
+    """Learn the dominant smooth material either side of the avatar."""
+    small = cv2.resize(frame[480:1200, 120:3320], (800, 180), interpolation=cv2.INTER_AREA)
+    data = cv2.cvtColor(small, cv2.COLOR_BGR2YCrCb)
+    diff = cv2.morphologyEx(data[:, :, 0], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    flat = cv2.blur(diff, (7, 7)) < 10
+    candidates = []
+    for sign in (-1, 1):
+        side = data[:, ::-sign][:, :369]
+        smooth = flat[:, ::-sign][:, :369]
+        sample = side[70:150, 250:365][smooth[70:150, 250:365]]
+        if len(sample) < 850:
+            continue
+        chroma = sample[:, 1:].astype(int)
+        bins = (chroma[:, 0]//5)*52 + chroma[:, 1]//5
+        seed = np.array(divmod(np.bincount(bins).argmax(), 52))*5+2
+        cluster = sample[np.all(abs(chroma-seed) <= 6, axis=1)]
+        if len(cluster) < 750:
+            continue
+        center = np.median(cluster, axis=0)
+        mask = cv2.inRange(side, center-[34, 4, 5], center+[34, 4, 5])
+        mask[~smooth] = 0
+        candidates.extend(_fit(mask, relief, sign))
+    return max(candidates, key=lambda s: s.support, default=None)

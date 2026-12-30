@@ -802,6 +802,7 @@ def _inspect_heading(game, route, heading):
     # coordinates and any observations of a previously clear crossing.
     route.crossing.reset()
     route.side = 0
+    route.detour = False
     route.samples.clear()
     game.hold("d" if heading > 0 else "a", min(.55, .85*abs(heading)/150))
     game.wait(.14)
@@ -819,6 +820,7 @@ def _follow_objective(game, caption, objective):
     pursuit_left = 12.0
     model = getattr(game, "ground_model", None)
     route = GroundRoute(model) if model else Route()
+    closest = float('inf')
     scans = 0
     hunt_scans = 0
     waiting_since = None
@@ -1012,9 +1014,14 @@ def _follow_objective(game, caption, objective):
             game.hold("d" if angle > 0 else "a", min(.55, .85*abs(angle)/150))
         else:
             turns = 0
+            if distance is not None:
+                closest = min(closest, distance)
+            detouring = model and route.detour and route.strip
+            if detouring and distance is not None and distance > closest+20:
+                raise RuntimeError("Quest route unverified")
             if distance is None or (last_distance is not None and distance >= last_distance):
                 stalled += 1
-                if stalled >= (4 if distance is None else 2):
+                if stalled >= (4 if distance is None else 8 if detouring else 2):
                     logger.info("Quest route stalled distance=%s samples=%s", distance, list(route.trace))
                     raise RuntimeError("Quest stalled")
             else:

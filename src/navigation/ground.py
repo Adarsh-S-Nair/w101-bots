@@ -7,6 +7,8 @@ import cv2
 import numpy as np
 
 from src.navigation.quest_route import Route
+from src.navigation.surface import surface, Strip
+from typing import Optional
 from src.utils import combat_reader as combat
 from tools.quest_depth import DIGEST, location
 from src.utils.quest_reader import Edge
@@ -34,7 +36,7 @@ class DepthModel:
         tensor -= np.array([.485, .456, .406], np.float32)[None, :, None, None]
         tensor /= np.array([.229, .224, .225], np.float32)[None, :, None, None]
         depth = self.session.run(None, {self.name: tensor})[0][0]
-        return ground(cv2.resize(depth, (298, 182)))
+        return ground(cv2.resize(depth, (298, 182)), frame)
 
 
 @lru_cache(maxsize=1)
@@ -54,6 +56,7 @@ class Scene:
     landing: bool = False
     turn: int = 0
     tight_side: int = 0
+    strip: Optional[Strip] = None
 
     @property
     def approach_side(self):
@@ -77,7 +80,7 @@ class Scene:
         return self.reached()
 
 
-def ground(depth):
+def ground(depth, frame=None):
     """Fit the ground plane and trace its two lateral limits.
 
     In a perspective camera inverse depth varies linearly with image
@@ -170,7 +173,8 @@ def ground(depth):
     ahead = relief[78:99, np.r_[157:199, 249:291]-inset]
     landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
                and all(clear_path(relief[101:142, x:x+18]) for x in (183-inset, 247-inset)))
-    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side)
+    path = surface(frame, relief) if frame is not None else None
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path)
 
 
 class Crossing:
@@ -217,11 +221,14 @@ class GroundRoute(Route):
     """Use geometry for travel and a separate, time-limited crossing decision."""
     # Detours can briefly put the objective abeam. This applies only
     # while actually following a nearby side, never to a crossing.
-    heading_limit = 100
+    @property
+    def heading_limit(self):
+        return 150 if self.detour else 100
 
     def __init__(self, model):
         super().__init__(edge_only=True)
         self.model = model
+        self.detour = False
         self.crossing = Crossing()
         self.observing = False
         self.scanned = False
@@ -253,6 +260,23 @@ class GroundRoute(Route):
         self.blocked_aim = None
         if self.crossing.started is not None and occupied:
             self.crossing.reset()
+        elif scene.strip and self.side in (0, scene.strip.side) and not self.crossing.started:
+            path = scene.strip
+            self.crossing.reset()
+            # Stay on a verified bend even when the objective points
+            # across the road. The distance budget bounds the detour.
+            self.detour = True
+            self.side, self.last_seen = path.side, now
+            correction = max(-35, min(35, path.aim/16))
+            if abs(correction) > 10:
+                self.pivot = correction
+            elif (scene.clearance and abs(path.offset) <= 350
+                  and abs(heading) <= self.heading_limit):
+                edge = Edge(path.side, path.offset, True, False, True, path.aim)
+                if self.choose([edge], patrols, now, heading) is not None:
+                    angle = correction
+            elif scene.turn:
+                self.pivot = scene.turn
         elif (scene.tight_side and not patrols and not combat.any_rank(frame)
                 and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
             self.crossing.reset()
@@ -308,6 +332,6 @@ class GroundRoute(Route):
             self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],
-                           patrols[:4], scene.clearance, scene.landing,
+                           patrols[:4], scene.clearance, scene.landing, scene.strip,
                            None if angle is None else round(angle)))
         return angle
