@@ -193,7 +193,8 @@ class LearningTests(unittest.TestCase):
         current = "defeatlostsoulinunicornway1of2"
         for readings, expected in (([375, 500], 0), ([375, 375], 1)):
             m.arm(self.turn)
-            with patch.object(quest.read, "objective", return_value=current), \
+            with patch.object(quest, "_return_to_side", return_value=False), \
+                    patch.object(quest.read, "objective", return_value=current), \
                     patch.object(quest.combat, "world_health", side_effect=readings), \
                     patch.object(prep, "data_folder", return_value=self.root):
                 self.assertEqual(quest._next_objective(game, None, previous, "combat")[1], current)

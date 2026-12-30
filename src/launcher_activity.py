@@ -175,6 +175,7 @@ FAILURES = {
     "Quest dialogue unverified": ("quest.dialogue_unknown", "Check the conversation for a choice or a stalled page"),
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
     "Quest patrol missing": ("quest.no_patrol", "No clear approach to the quest enemy after looking around"),
+    "Quest stopped by input": ("quest.input", "Questing stopped after F8 or a mouse click"),
     "Quest battle exit unverified": ("quest.exit_unverified", "Could not verify a clear edge after battle"),
     "Quest patrol blocked": ("quest.blocked", "No clear sidewalk past another patrol for 10 seconds"),
     "QuestingAutomation failed: Mouse moved or game took control of the cursor": (

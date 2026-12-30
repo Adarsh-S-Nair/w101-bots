@@ -150,7 +150,8 @@ class Plans(unittest.TestCase):
         game = FakeGame()
         previous = quest.read.caption(game.frame())
         current = QUEST.replace("0of", "1of")
-        with patch.object(quest.read, "same_caption", return_value=True), \
+        with patch.object(quest, "_return_to_side", return_value=False), \
+                patch.object(quest.read, "same_caption", return_value=True), \
                 patch.object(quest.read, "objective", return_value=current):
             self.assertEqual(quest._next_objective(game, previous, QUEST, "combat")[1], current)
 

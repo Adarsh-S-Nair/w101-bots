@@ -177,6 +177,13 @@ class TravelTests(unittest.TestCase):
 
 
 class RetreatTests(unittest.TestCase):
+    def test_input_stop_identifies_control_and_launcher_event(self):
+        from src.launcher_activity import parse_event
+        with patch.object(quest, "QuestGame", side_effect=quest.InputStop("Left mouse button")):
+            result = quest.QuestingAutomation(None).execute()
+        self.assertIn("Left mouse button", result.message)
+        self.assertEqual(parse_event(result.message).code, "quest.input")
+
     def test_head_on_curb_requires_pale_paving_above_gold(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
         frame[520:550, 1820:2860] = (45, 149, 200)

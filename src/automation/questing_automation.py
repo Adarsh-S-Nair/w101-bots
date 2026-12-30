@@ -14,6 +14,7 @@ from src.quest_combat import ATTACKS
 from src.utils import combat_reader as combat
 from src.utils import pve_reader, quest_reader as read
 from src.utils.garden_reentry import spellbook_scale
+from src.utils.garden_cursor import InputStop
 from src.utils.local_ocr import OcrUnavailable
 from src.utils.logger import logger
 
@@ -976,6 +977,8 @@ class QuestingAutomation(AutomationBase):
                 from src.automation.quest_entry import refresh_book
                 refresh_book(game)
             return ActionResult.success_result("Questing complete")
+        except InputStop as exc:
+            return ActionResult.failure_result(f"Quest stopped by input ({exc.control})")
         except OcrUnavailable:
             return ActionResult.failure_result("Quest OCR unavailable")
         except RuntimeError as exc:
