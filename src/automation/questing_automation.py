@@ -290,6 +290,12 @@ def _talk(game, frame, objective, speaker):
     if (not _world(fresh) or read.objective(read.caption(fresh)) != objective or
             read.talk_target(fresh, objective) != speaker):
         raise RuntimeError("Quest talk unverified")
+    if getattr(game, "recent_battle", None):
+        prepare(game, objective, at_npc=True)
+        fresh = game.frame()
+        if (not _world(fresh) or read.objective(read.caption(fresh)) != objective or
+                read.talk_target(fresh, objective) != speaker):
+            raise RuntimeError("Quest talk unverified")
     logger.info("Quest starting dialogue")
     game.tap("x")
     _conversation(game, speaker)
@@ -333,6 +339,9 @@ def _read_attack(game, frame, battle, pool):
             continue
         if battle:
             counts = counts_read.result() if counts_read else combat.counter(frame, turn.centers)
+            if not counts and battle.require_counter:
+                failure = "Quest combat unverified"
+                continue
             if counts and (counts[1] != battle.size or counts[0] + len(turn.centers) > battle.size):
                 raise RuntimeError("Quest deck changed")
         x = turn.centers[move.card]
@@ -463,17 +472,70 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
         _pursue(game, caption, target, pool, deadline, seen, tracker)
 
 
+def _exit_edge(frame):
+    if (not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame)
+            or read.prompt_open(frame) or pve_reader.book_open(frame) or pve_reader.deck_open(frame)):
+        return None
+    edge = read.sidewalk(frame)
+    if edge is not None and not read.sidewalk_underfoot(frame, edge):
+        return edge
+
+
+def _leave_road(game, frame):
+    """Take one bounded approach to visible paving before doing any book work."""
+    edge = _exit_edge(frame)
+    if edge is None:
+        return False
+    logger.info("Quest leaving battle area")
+    end = game.clock() + 2
+    # Turn first when the curb is far off-axis. Never start walking after
+    # a turn without locating the same side of the street again.
+    if abs(edge) > 420:
+        game.hold("d" if edge > 0 else "a", min(.24, abs(edge)/5100))
+        game.wait(.06)
+        new = _exit_edge(game.frame())
+        if new is None or abs(new) > 520 or (new * edge < 0 and abs(new) > 200):
+            return True
+        edge = new
+    if game.clock() >= end:
+        return True
+    with game.pressed("w"):
+        while game.clock() < end:
+            if abs(edge) > 130:
+                game.hold("d" if edge > 0 else "a", min(.08, abs(edge)/5100))
+            game.wait(.055)
+            new = _exit_edge(game.frame())
+            if new is None or abs(new) > 520 or abs(new-edge) > 420:
+                break
+            edge = new
+    return True
+
+
 def _next_objective(game, previous, objective, reason):
     """Handle supported battles and confirm the next step without toggling Quest Helper."""
     logger.info("Quest waiting for helper")
     deadline = game.clock() + 60
     candidate = None
+    fought = leaving = reason == "combat"
     enemy = getattr(getattr(game, "battle", None), "enemy", None) or encounter(objective)
     while game.clock() < deadline:
         game.wait(.25)
         frame = game.frame()
-        if enemy and combat.choosing(frame):
+        choosing = combat.choosing(frame)
+        recent = getattr(game, "recent_battle", None)
+        if choosing and not enemy and recent:
+            # A patrol can pull us again on the way to the NPC. Never
+            # pursue it. The normal two reads still verify solo identity,
+            # max HP, hand, pips and timer before any cast.
+            if not recent.reusable():
+                raise RuntimeError("Quest combat unverified")
+            logger.info("Quest unexpected battle")
+            game.battle = recent.surprise()
+            enemy = game.battle.enemy
+            game.recent_battle = None
+        if enemy and choosing:
             _combat_turn(game, frame)
+            fought = leaving = True
             reason = "combat"
             candidate = None
             deadline = game.clock() + 60
@@ -488,6 +550,10 @@ def _next_objective(game, previous, objective, reason):
         if not _world(frame):
             candidate = None
             continue
+        if leaving:
+            leaving = False
+            if _leave_road(game, frame):
+                continue
         current = read.caption(frame)
         if cv2.countNonZero(current) <= 150:
             candidate = None
@@ -503,15 +569,19 @@ def _next_objective(game, previous, objective, reason):
             candidate = text
             continue
         battle = getattr(game, "battle", None)
-        if reason == "combat" and battle and battle.model and battle.model.pending:
-            # The last enemy can act before a finishing blow. Confirm the
-            # world HUD twice. No HP change gives no evidence of a pass.
-            health = combat.world_health(frame)
+        if fought and battle:
+            # Only the just-finished duel can supply a reusable setup.
             game.wait(.08)
             check = game.frame()
-            if not _world(check) or not read.same_caption(current, read.caption(check)):
+            if (not _world(check) or combat.choosing(check) or read.dialogue_open(check)
+                    or not read.same_caption(current, read.caption(check))):
                 continue
-            battle.observe(health if health and combat.world_health(check) == health else None)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                hp, confirmed = pool.map(combat.world_health, (frame, check))
+            battle.exit_health = hp if hp and hp == confirmed else None
+            battle.observe(battle.exit_health)
+            game.recent_battle = battle
+            fought = False
         if read.talk_target(frame, text):
             return current, text
         heading = read.heading(frame)

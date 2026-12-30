@@ -479,6 +479,44 @@ class Preparation(unittest.TestCase):
         self.assertEqual(self.game.deck, original)
         self.assertFalse((self.path / "quest_toggles.json").exists())
 
+    def test_repeat_reuses_verified_deck_but_replans_with_remaining_resources(self):
+        battle = prep.prepare(self.game, QUEST)
+        self.game.recent_battle = self.game.battle = battle
+        battle.mana -= 1
+        battle.exit_health = 415
+        self.objective = QUEST.replace("0of", "1of")
+        with patch.object(self.game, "tap", side_effect=AssertionError("opened book")):
+            next_battle = prep.prepare(self.game, self.objective)
+        self.assertIsNot(next_battle.model, battle.model)
+        self.assertIs(next_battle.images, battle.images)
+        report = prep.last_report(self.wizard.key)
+        self.assertEqual((report["hp"], report["mana"], report["size"]), (415, 14, 7))
+        self.assertTrue(report["disabled"])
+        self.assertIsNone(next_battle.exit_health)
+        self.assertIsNone(self.game.recent_battle)
+
+    def test_repeat_rejects_unknown_health_new_level_different_enemy_or_stale_scan(self):
+        battle = prep.prepare(self.game, QUEST)
+        path = self.path / "quest_toggles.json"
+        for changed, enemy in ((battle, LOST_SOUL), (replace(battle, exit_health=531), LOST_SOUL),
+                               (replace(battle, exit_health=480), SKELETAL_PIRATE),
+                               (replace(battle, exit_health=480, verified_at=-200), LOST_SOUL)):
+            self.assertIsNone(prep._repeat(path, changed, enemy))
+
+    def test_defer_restore_until_npc_and_keep_recovery_journal(self):
+        original = self.game.deck
+        self.game.recent_battle = self.game.battle = prep.prepare(self.game, QUEST)
+        self.objective = "talktoexample"
+        with patch.object(self.game, "tap", side_effect=AssertionError("opened book in street")):
+            self.game.battle = prep.prepare(self.game, self.objective)
+        self.assertIsNotNone(self.game.recent_battle)
+        self.assertTrue((self.path / "quest_toggles.json").exists())
+        self.assertNotEqual(self.game.deck, original)
+        prep.prepare(self.game, self.objective, at_npc=True)
+        self.assertIsNone(self.game.recent_battle)
+        self.assertEqual(self.game.deck, original)
+        self.assertFalse((self.path / "quest_toggles.json").exists())
+
     def test_reset_after_third_toggle_resumes_with_a_single_sweep(self):
         self.game.deck = DECK
         path = self.path / "quest_toggles.json"

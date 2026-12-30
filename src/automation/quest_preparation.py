@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 import json
+import os
 import time
 
 from src import quest_pve as pve
@@ -9,7 +10,7 @@ from src.encounters import encounter
 from src.enemy_model import EnemyModel
 from src.utils import pve_reader as reader, quest_reader
 from src.utils.logger import logger
-from src.wizard_profiles import data_folder
+from src.wizard_profiles import EXPECTED_ENV, data_folder
 
 
 @dataclass
@@ -21,6 +22,23 @@ class Battle:
     images: dict = None
     model: EnemyModel = None
     enemy: pve.Enemy = None
+    deck: pve.Deck = None
+    stats: pve.Stats = None
+    disabled: tuple = ()
+    verified_at: float = 0
+    exit_health: int = None
+    require_counter: bool = False
+
+    def surprise(self):
+        # Already in combat. Start a fresh observation history for this
+        # duel, without carrying a pending damage delta over the boundary.
+        model = EnemyModel(data_folder(), self.wizard, self.enemy, self.enemy.zone, self.stats)
+        return replace(self, model=model, exit_health=None, require_counter=True)
+
+    def reusable(self):
+        return (self.deck is not None and self.stats is not None and self.mana > 0
+                and self.wizard == os.getenv(EXPECTED_ENV, self.wizard)
+                and 0 <= time.monotonic() - self.verified_at < 180)
 
     def observe(self, health):
         if self.model and self.model.pending:
@@ -161,8 +179,36 @@ def _recover(game, path, key, current, restore):
     path.unlink()
 
 
-def prepare(game, objective):
-    """Run before movement, including a fresh scan after each duel."""
+def _report(path, key, setup, stats, enemy, model, disabled):
+    details = pve.report(setup, stats, enemy)
+    details["learning"] = model.summary()
+    details["disabled"] = list(disabled)
+    _save(path.with_name("quest_battle.json"), dict(details, wizard=key, seen=int(time.time())))
+    if enemy.unresolved:
+        raise RuntimeError("Quest spells incomplete")
+    if not setup.forecast.safe:
+        raise RuntimeError("Quest high risk")
+    logger.info(f"Quest forecast {details['size']} cards first={details['first']:.4f} "
+                f"second={details['second']:.4f} enemy={enemy.name}")
+
+
+def _repeat(path, battle, enemy):
+    # Reuse only the setup. New HP, spent mana and the last observed outcome
+    # all affect whether the next pull is safe.
+    if (not battle.reusable() or not battle.exit_health or battle.exit_health > battle.stats.health
+            or battle.enemy != replace(enemy, pips=battle.enemy.pips)):
+        return None
+    logger.info("Quest rechecking forecast")
+    stats = replace(battle.stats, health=battle.exit_health, mana=battle.mana)
+    model = EnemyModel(path.parent, battle.wizard, enemy, enemy.zone, stats)
+    enemy = replace(enemy, pips=max(model.openings()))
+    setup = pve.plan(battle.deck, stats, enemy, allow_changes=False, model=model)
+    _report(path, battle.wizard, setup, stats, enemy, model, battle.disabled)
+    return replace(battle, enemy=enemy, model=model, exit_health=None, require_counter=True)
+
+
+def prepare(game, objective, *, at_npc=False):
+    """Verify new encounters in the book. Keep temporary cards until the NPC."""
     path = data_folder() / "quest_toggles.json"
     # Restore a previous temporary deck even when the next objective is unsupported.
     pending_error = None
@@ -173,6 +219,14 @@ def prepare(game, objective):
             raise
         pending_error = exc
         fighting = None
+    recent = getattr(game, "recent_battle", None)
+    if recent and not at_npc and objective.startswith("talkto"):
+        return None
+    game.recent_battle = None
+    if recent and fighting and recent is getattr(game, "battle", None):
+        repeated = _repeat(path, recent, fighting)
+        if repeated:
+            return repeated
     if not fighting and not path.exists():
         return None
     logger.info("Quest checking setup")
@@ -184,7 +238,7 @@ def prepare(game, objective):
     if not result:
         raise RuntimeError("Quest stats unverified")
     wizard, stats = result
-    previous = getattr(game, "battle", None)
+    previous = getattr(game, "battle", None) or recent
     if previous and previous.wizard != wizard.key:
         raise RuntimeError("Quest stats unverified")
     if getattr(game, "report_book", None):
@@ -218,21 +272,14 @@ def prepare(game, objective):
             if len(applied) != len(setup.disabled):
                 actual = pve.plan(scanned.disable(applied), stats, fighting, allow_changes=False, model=model)
                 setup = replace(actual, before=setup.before, disabled=applied)
-        details = pve.report(setup, stats, fighting)
-        details["learning"] = model.summary()
-        details["disabled"] = [deck.items[i] for i in setup.disabled]
-        _save(path.with_name("quest_battle.json"), dict(details, wizard=wizard.key, seen=int(time.time())))
-        if fighting.unresolved:
-            raise RuntimeError("Quest spells incomplete")
-        if not setup.forecast.safe:
-            raise RuntimeError("Quest high risk")
+        disabled = tuple(deck.items[i] for i in setup.disabled)
+        _report(path, wizard.key, setup, stats, fighting, model, disabled)
         final = game.frame()
         if reader.starter(final) != deck.disable(setup.disabled):
             raise RuntimeError("Quest deck changed")
-        logger.info(f"Quest forecast {details['size']} cards first={details['first']:.4f} "
-                    f"second={details['second']:.4f} enemy={fighting.name}")
         battle = Battle(setup.deck.spells(stats), stats.mana, len(setup.deck.names), wizard.key,
-                        reader.thumbnails(final, setup.deck), model, fighting)
+                        reader.thumbnails(final, setup.deck), model, fighting, deck=setup.deck,
+                        stats=stats, disabled=disabled, verified_at=time.monotonic())
     if not reader.deck_open(game.frame()):
         raise RuntimeError("Quest deck changed")
     game.tap("p")

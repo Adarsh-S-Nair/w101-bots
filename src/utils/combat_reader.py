@@ -37,7 +37,12 @@ class Turn:
 def counter(frame, slots):
     x = slots[0] - 125
     ink = cv2.inRange(frame[724:751, x-54:x+54], (0, 190, 190), (60, 255, 255))
-    match = re.fullmatch(r"(\d+)\s*of\s*(\d+)", _text(ink, 2).lower())
+    # At 2x, a narrow 11 can look like "i1". Retry at native resolution
+    # rather than substituting letters for digits.
+    for scale in (2, 1):
+        match = re.fullmatch(r"(\d+)\s*of\s*(\d+)", _text(ink, scale).lower())
+        if match:
+            break
     if match:
         remaining, total = map(int, match.groups())
         if 0 <= remaining <= total <= 100:

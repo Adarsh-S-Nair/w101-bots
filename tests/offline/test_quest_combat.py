@@ -1,7 +1,7 @@
 """Offline combat choices. All example spell and enemy values are synthetic."""
 import unittest
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -267,6 +267,62 @@ class CombatRunTests(unittest.TestCase):
                 self.assertRaisesRegex(RuntimeError, "target unverified"):
             quest._combat_turn(game, self.hand)
         self.assertEqual(game.keys, [(1469, 711)])
+
+    def test_cached_setup_requires_a_readable_matching_card_count(self):
+        game = self.game
+        game.frame = lambda: self.hand
+        game.battle = Mock(spells=quest.ATTACKS, mana=14, size=7, require_counter=True)
+        with patch.object(reader, "read_turn", return_value=self.turn):
+            for counts in (None, (4, 11)):
+                with patch.object(reader, "counter", return_value=counts), \
+                        self.assertRaisesRegex(RuntimeError, "unverified|deck changed"):
+                    quest._combat_turn(game, self.hand)
+        self.assertFalse(game.keys)
+
+    def test_counter_retries_narrow_digits_without_guessing(self):
+        with patch.object(reader, "_text", side_effect=["4of i1", "4of 11"]):
+            self.assertEqual(reader.counter(self.hand, self.turn.centers), (4, 11))
+
+    def test_sidewalk_approach_turns_then_releases_on_battle_or_lost_paving(self):
+        game = self.game
+        world = game.frame()
+        with patch.object(quest.read, "sidewalk", side_effect=[920, 100]), \
+                patch.object(game, "frame", side_effect=[world, self.hand]):
+            self.assertTrue(quest._leave_road(game, world))
+        self.assertEqual(game.keys, ["d", "w"])
+        self.assertFalse(game.forward)
+        game.keys.clear()
+        with patch.object(quest.read, "sidewalk", side_effect=[-880, None]):
+            quest._leave_road(game, world)
+        self.assertEqual(game.keys, ["a"])
+        with patch.object(quest.read, "sidewalk", return_value=0), \
+                patch.object(quest.read, "sidewalk_underfoot", return_value=True):
+            self.assertFalse(quest._leave_road(game, world))
+        self.assertEqual(game.keys, ["a"])
+
+    def test_visible_pavement_never_means_unbounded_forward_motion(self):
+        with patch.object(quest.read, "sidewalk", return_value=0):
+            quest._leave_road(self.game, self.game.frame())
+        self.assertFalse(self.game.forward)
+        self.assertEqual(self.game.keys, ["w"])
+        self.assertLess(self.game.now, 2.1)
+
+    def test_return_to_npc_handles_surprise_duel_and_moves_before_reading_helper(self):
+        game = self.game
+        world = game.frame()
+        game.recent_battle = Mock()
+        game.recent_battle.surprise.return_value = Mock(enemy=LOST_SOUL)
+        observed = []
+        with patch.object(game, "frame", side_effect=[self.hand, world, world, world, world]), \
+                patch.object(quest, "_combat_turn", side_effect=lambda *_: observed.append("cast")), \
+                patch.object(quest, "_leave_road", side_effect=lambda *_: observed.append("exit") or True), \
+                patch.object(quest.read, "objective", side_effect=lambda *_: observed.append("ocr") or "talktozeke"), \
+                patch.object(reader, "world_health", return_value=415):
+            _, new = quest._next_objective(game, None, "talktozeke", "loading")
+        self.assertEqual(new, "talktozeke")
+        self.assertEqual(observed, ["cast", "exit", "ocr", "ocr"])
+        game.battle.observe.assert_called_once_with(415)
+        self.assertEqual(game.recent_battle.exit_health, 415)
 
     def test_quest_continues_after_second_selection_and_ignores_other_objectives(self):
         catalog(self)
