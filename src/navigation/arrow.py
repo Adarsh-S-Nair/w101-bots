@@ -82,15 +82,22 @@ def path_heading(votes, camera):
         centers = [np.median(cols[rows == k]) for k in np.unique(rows)]
         if max(abs(np.diff(centers))) > 13:
             continue
+        # Carry the observed width in ground coordinates into rows where
+        # the avatar hides one edge. Otherwise we steer at the visible
+        # sliver of paving next to the wall instead of the path center.
+        width = min(28, max(np.bincount(rows[rows <= 2])))
         angles = []
         for k in range(2, len(ahead)):
             band = cols[rows == k]
             if len(band) < 4:
                 continue
             mid = (band[0]+band[-1])/2
-            # A sliver disappearing behind the avatar continues inward.
             if covered[k, 60] and (band[-1] < 60 or band[0] > 60):
-                mid += np.sign(60-mid)*max(0., 10-len(band))*.6
+                hidden = np.flatnonzero(covered[k, 40:81])+40
+                edge = band[-1] if mid < 60 else band[0]
+                if min(abs(hidden-edge)) <= 4:
+                    missing = min(len(hidden), max(0, width-len(band)))
+                    mid += np.sign(60-mid)*missing/2
             angles.append(math.degrees(math.atan2((mid-60)*.025, ahead[k, 0])))
         if len(angles) >= 3:
             options.append((area, float(np.median(angles))))
@@ -337,6 +344,10 @@ class ArrowRoute(Route):
         urgent = nearest < .9 and not stay
         if stay:
             valid &= abs(turns-lane) <= 32
+            if not moving and valid.any() and margin[valid].max() < .10:
+                # From rest, wait for a better view instead of squeezing
+                # between the wall and a marginal, possibly stale track.
+                return None
         if valid.any():
             cost = abs(turns-preferred) + 40*np.maximum(0., .55-margin)
             if self.course is not None:
@@ -389,7 +400,10 @@ class ArrowRoute(Route):
                 path = heading+self.path_course
             if path is not None and abs(path-heading) <= 45 and abs(path) <= 48:
                 lane = path
-                preferred = .8*lane+.2*heading
+                # Do not turn a slight bias from an occluded path into
+                # a full steering pulse when the arrow already follows it.
+                if abs(lane-heading) > 10:
+                    preferred = .8*lane+.2*heading
         else:
             self.path_course = None
         if self.patrols.tracks or self.detour:

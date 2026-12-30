@@ -85,6 +85,18 @@ class ArrowTests(unittest.TestCase):
         self.votes[104:120, 170:210] = (0, 0, 1, 0)
         self.assertIsNone(path_heading(self.votes, self.route.camera))
 
+    def test_avatar_hiding_one_edge_does_not_pull_steering_toward_wall(self):
+        camera = self.route.camera
+        for y in range(60, 150):
+            depth = (camera.feet-camera.horizon)/(8*y-camera.horizon)
+            lateral = (np.arange(430)*8-1720)*depth/FOCAL
+            self.votes[y, abs(lateral+.14*(depth-1)) < .32] = (0, 0, 1, 0)
+            self.votes[y, 199:231] = 0
+            if y < 100:
+                self.votes[y, 205:240] = 0
+        self.assertAlmostEqual(path_heading(self.votes, camera), -8, delta=2)
+        self.assertEqual(self.route.choose_turn(self.votes, 0, 0), 0)
+
     def test_blocked_far_stride_does_not_force_turn_into_plaza(self):
         self.votes[:, 166:207] = (0, 0, 1, 0)
         self.votes[:, 207:223] = 0
