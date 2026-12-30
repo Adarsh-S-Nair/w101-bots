@@ -40,8 +40,25 @@ On Unicorn Way talk objectives at 3440×1440, both Questing and Navigate
 use the terrain model to track a continuous path. When shade makes the
 lane uncertain, they check a brighter copy of the same frame and require
 support beside both shoulders. Losing the lane releases forward before
-up to two fresh checks. A nearby patrol ends the attempt immediately.
+up to two fresh checks. Nearby patrols can veto the advance.
 Ordinary Questing retains its depth checks for crossings and sharp turns.
+
+For these talk objectives, both commands also use a rolling local map
+during uninterrupted walks. It tracks ground features between frames,
+shifts terrain and patrol positions with measured travel, and discounts
+old evidence. If travel cannot be measured, the bot drops the map or
+brakes when a nearby patrol could have moved into the route. It starts
+a fresh map after switching maneuvers.
+
+On broad sheltered ground the controller compares 25 bearings up to
+48 degrees either side of the camera. It favors progress toward the
+marker, wide connected ground, consistent steering and clearance from
+predicted patrols. Current obstacles and street crossings veto the route.
+Gentle corrections keep forward held. A sharp turn needs a repeated
+direction and a fresh check of terrain, depth and patrols before walking.
+On a narrow path the lane supplies the centerline. The rolling estimate
+can soften small corrections and checks patrols against both the current
+heading and the planned step. A crossing still has its own landing checks.
 
 Small uncertain patches surrounded by floor are repaired before applying
 body clearance. Walls, unknown surfaces and explicit hazards retain their
@@ -82,7 +99,7 @@ A* scores progress, exposure and landing width. When leaving a grass
 island the planner compares direct routes to paths across the street.
 A route needs a straight segment with enough clearance for the wizard.
 Only narrow occlusions under the wizard can be filled from surrounding
-evidence. Moving starts a new map.
+evidence. A committed crossing measures travel from the launch point.
 
 When the arrow points across a bend, a nearby path must continue along
 one shoulder and curve toward the goal in three depth bands. The planner

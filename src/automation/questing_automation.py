@@ -13,8 +13,8 @@ from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
-    RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, navigate_passage,
-    inspect_flank, on_bend, pass_speaker, rejoin_path,
+    RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, follow_shelter,
+    inspect_flank, navigate_passage, on_bend, pass_speaker, rejoin_path,
 )
 from src.navigation.terrain import MODEL as TERRAIN_MODEL
 from src.quest_combat import ATTACKS
@@ -955,7 +955,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     rejoined_at = inspected_at = None
     mapped_at = None
     tried_refuge = False
-    path_at = corner_at = passing_at = None
+    shelter_at = path_at = corner_at = passing_at = None
     prompt_retries = 0
     closest = float('inf')
     suspect_distance = None
@@ -1104,6 +1104,16 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.hold(hunt_direction, .30)
             game.wait(.10)
             hunt_scans += 1
+            continue
+        # First try to continue on the current bank. A sharp turn or a
+        # new survey without progress must not start a loop in place.
+        if (mapped_path and not prompt and distance is not None and distance > 15
+                and (shelter_at is None or distance < shelter_at-1)
+                and follow_shelter(game, caption, frame, distance, model, deadline)):
+            shelter_at = distance
+            orient_start = False
+            last_distance = waiting_since = None
+            route = GroundRoute(model)
             continue
         if (hybrid and not prompt and distance > 15
                 and (rejoined_at is None or distance < rejoined_at-3)

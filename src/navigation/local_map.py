@@ -2,7 +2,7 @@
 
 The positive y axis points toward the current marker. Lengths are in
 camera-to-avatar ground distances, independent of the quest distance OCR.
-Only fuse views taken at the same position. Translation starts a new map.
+Moving observers must recenter the grid before fusing the next view.
 """
 from collections import deque
 from dataclasses import dataclass
@@ -157,10 +157,12 @@ class Patrols:
         self.tracks = []
         self.last = None
 
-    def observe(self, frame, heading, now, position=(0., 0.)):
+    def observe(self, frame, heading, now, position=(0., 0.), *, moving=False):
         observations = []
-        mask = self.motion.update(frame, heading, now) if position == (0., 0.) else None
-        for x, y, label in combat.patrol_labels(frame, wide=True):
+        moving = moving or position != (0., 0.)
+        mask = None if moving else self.motion.update(frame, heading, now)
+        labels = tuple(combat.patrol_labels(frame, wide=True))
+        for x, y, label in labels:
             h, w = label.shape
             # Two rows of overlapping lettering can produce a box twice
             # the glyph height. Use the visible letters for the offset
@@ -173,11 +175,12 @@ class Patrols:
             # Project labels toward their feet. Merged ranks occupy a
             # wider area. Keep a margin for animation and perspective.
             row = min(1190, self.motion.ground_row(mask, x, y, h, now,
-                                                   walking=position != (0., 0.)))
+                                                   walking=moving))
             u, v = project(x, row, heading)
             width = max(0, w-7*h)*(FEET-HORIZON)/max(45, row-HORIZON)/FOCAL
             observations.append((u+position[0], v+position[1], PATROL_RADIUS+width/2))
         self.update(observations, now)
+        return labels
 
     def update(self, observations, now):
         if self.last is not None and (now < self.last or now-self.last > 1.2):
@@ -279,6 +282,7 @@ class LocalMap:
         self.last = now
         self.votes += view
         self.samples += view.sum(axis=2)
+        return view
 
     def layers(self):
         p = self.votes / np.maximum(.01, self.samples[:, :, None])

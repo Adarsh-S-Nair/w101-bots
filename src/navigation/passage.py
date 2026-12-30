@@ -9,6 +9,7 @@ import numpy as np
 from src import quest_vision as vision
 from src.navigation.engine import delta
 from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, MotionFloor, Patrols, Plan, rotation
+from src.navigation.rolling import RollingRoute, Travel, _entry_margin, _free
 from src.navigation.walkable import bearing, walkable
 from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, path_shoulder, segment
 from src.utils import quest_reader as read, combat_reader as combat
@@ -27,48 +28,6 @@ def _frame(game, caption):
             or not read.same_caption(caption, read.caption(frame))):
         raise RuntimeError("Quest navigation test interrupted")
     return frame
-
-
-class Travel:
-    """Measure translation from ground features during a straight approach."""
-    def __init__(self, frame):
-        self.last = self.crop(frame)
-
-    @staticmethod
-    def crop(frame):
-        return cv.cvtColor(cv.resize(frame[600:1152, 520:2920], (600, 138),
-                                     interpolation=cv.INTER_AREA), cv.COLOR_BGR2GRAY)
-
-    def advance(self, frame):
-        old, self.last = self.last, self.crop(frame)
-        mask = np.zeros_like(old)
-        mask[8:112, 70:255] = mask[8:112, 345:530] = 255
-        points = cv.goodFeaturesToTrack(old, 140, .012, 7, mask=mask)
-        if points is None or len(points) < 12:
-            return None
-        new, ok, error = cv.calcOpticalFlowPyrLK(old, self.last, points, None,
-                                                 winSize=(19, 19), maxLevel=3)
-        use = ((ok[:, 0] > 0) & (error[:, 0] < 27) & (new[:, 0, 1] < 135)
-               & (new[:, 0, 1] >= 0))
-        if use.sum() < 10:
-            return None
-        before = 600 + points[use, 0, 1]*4
-        after = 600 + new[use, 0, 1]*4
-        # Camera pitch changes at takeoff. Horizontal expansion around
-        # the vanishing point is less sensitive than ground row shift.
-        x0 = points[use, 0, 0]-300
-        x1 = new[use, 0, 0]-300
-        k = (FEET-HORIZON)/(before-HORIZON)
-        expansion = k*(1-x0/np.where(abs(x1) > 12, x1, 1))
-        left, right = expansion[x0 < -40], expansion[x0 > 40]
-        if min(len(left), len(right)) >= 4:
-            a, b = float(np.median(left)), float(np.median(right))
-            if abs(a-b) < .13 and -.04 <= (a+b)/2 <= .55:
-                return max(0., (a+b)/2)
-        steps = k - (FEET-HORIZON)/(after-HORIZON)
-        step = float(np.median(steps))
-        if np.mean(abs(steps-step) < .09) >= .55 and -.04 <= step <= .55:
-            return max(step, 0.)
 
 
 def floor_support(votes):
@@ -249,20 +208,6 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
         if frame is not None and _grass_detour(segment(frame)) == direction:
             _skirt_obstacle(game, caption, direction, deadline)
     return True
-
-
-def _free(patrols, start, end, now):
-    # Resolve different plausible movement speeds. A missed frame,
-    # disappearing label or uncertain first sighting cannot grant a gap.
-    return min(patrols.margin(start, end, now, speed) for speed in (.72, 1., 1.4))
-
-
-def _entry_margin(patrols, target, now):
-    # Before leaving cover reserve one fast stride between observations.
-    # Camera motion at takeoff can shift the projected feet of a patrol.
-    # Once committed, keep testing actual separation on each moving frame.
-    reserve = 1.4 * .15
-    return _free(patrols, (0., 0.), target, now) - reserve
 
 
 def path_center(votes, row):
@@ -553,9 +498,11 @@ class LaneWatch:
         return confirmed
 
 
-def _near_patrol(frame, width=940, depth=685, *, boxes=None, along=0):
+def _near_patrol(frame, width=940, depth=685, *, boxes=None, along=0, labels=None):
     blocked = None
-    for x, y, label in combat.patrol_labels(frame, wide=True):
+    if labels is None:
+        labels = combat.patrol_labels(frame, wide=True)
+    for x, y, label in labels:
         if boxes is not None:
             boxes[x] = (y, label.shape[1], label.shape[0], False)
         # Only while steering into a continuous lane away from the street,
@@ -794,6 +741,110 @@ def _correction(steer, pending, previous):
     return desired
 
 
+def follow_shelter(game, caption, frame, distance, model, deadline):
+    """Follow connected refuge before trying a separate landing or a flank."""
+    initial = segment(frame)
+    # A fitted narrow lane supplies a better center than the surrounding
+    # grass. Keep its geometry and apply the moving patrol check there.
+    if (floor_support(initial) < .60 or path_shoulder(initial)
+            or lane_steering(initial) is not None or _near_lane(initial) is not None):
+        return False
+    route = RollingRoute()
+    start = game.clock()
+    moving = turned = sampled = False
+    previous = None
+    pending = 0.
+    ready = None
+    launch = None
+    reason = "survey"
+    with ExitStack() as keys:
+        while game.clock() < min(deadline, start+16):
+            stamp = game.clock()
+            if launch is not None and stamp-launch >= min(7., (distance-10)/16):
+                reason = "progress check"
+                break
+            heading = read.heading(frame)
+            if heading is None or abs(heading) > 75:
+                reason = "heading"
+                break
+            votes = segment(frame)
+            if floor_support(votes) < .60:
+                reason = "edge"
+                break
+            if not route.observe(frame, votes, heading, stamp, moving):
+                reason = "motion uncertain"
+                break
+            steer, target = route.choose(distance/12, game.clock())
+            if steer is None and target != "Patrol ahead":
+                reason = target
+                break
+            align = steer is not None and (abs(steer) > 16 or not route.straight)
+            if steer is None or (not align and _near_patrol(frame, labels=route.labels)):
+                reason = "patrol"
+                vision.report(frame, "Waiting for patrol", heading, patrols=route.patrols)
+                if moving:
+                    break
+                # A veto must never grant a different planner permission
+                # to step through the same patrol on this frame.
+                ready = None
+            elif not moving and (ready is None or abs(delta(steer-ready)) > 8):
+                ready = steer
+                vision.report(frame, "Checking route", heading, steer, patrols=route.patrols, end=target)
+            elif align:
+                if moving or turned or abs(steer) < 4 or game.clock()-stamp > .4:
+                    reason = "realign"
+                    break
+                # Look once along a stable opening. Retain quest-relative
+                # geometry, then require two new observations before W.
+                logger.info("Quest shelter look=%.1f heading=%.1f", steer, heading)
+                vision.report(frame, "Checking turn", heading, steer, patrols=route.patrols, end=target)
+                route.course = delta(steer-heading)
+                game.hold("d" if steer > 0 else "a", abs(steer)/145)
+                game.wait(.31)
+                turned = True
+                ready = None
+            else:
+                if _obstructed(votes):
+                    reason = "obstruction"
+                    break
+                if not moving:
+                    scene = model(frame)
+                    if not scene.clearance or scene.tight_side or scene.turn:
+                        reason = "depth"
+                        break
+                vision.report(frame, "Following shelter", heading, steer, patrols=route.patrols, end=target)
+                now = game.clock()
+                if (now-stamp > .45 or now >= deadline or not route.patrol_clear(steer, now)
+                        or _entry_margin(route.patrols, target, now) <= 0):
+                    reason = "clearance"
+                    break
+                if not moving:
+                    launch = now
+                    keys.enter_context(game.pressed("w"))
+                    moving = True
+                route.course = delta(steer-heading)
+                correction = _correction(steer, pending, previous)
+                pending = 0.
+                previous = steer
+                if abs(correction) > 3:
+                    game.hold("d" if correction > 0 else "a", abs(correction)/145)
+                    pending = correction
+                logger.info("Quest shelter heading=%.1f steer=%.1f lookahead=%.2f tracks=%d",
+                            heading, steer, math.hypot(*target), len(route.patrols.tracks))
+            game.wait(.02 if moving else .07)
+            sampled = True
+            frame = _frame(game, caption)
+            if frame is None:
+                return True
+        else:
+            if not moving:
+                raise RouteLost("Quest shelter blocked")
+    logger.info("Quest shelter stop=%s moving=%s turned=%s", reason, moving, turned)
+    if moving:
+        game.wait(.18)
+    return sampled
+
+
 def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     """Follow a contiguous path without releasing forward at gentle bends."""
     angle = read.heading(frame)
@@ -830,6 +881,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     # planner. The budget is per stretch of path, not per missed frame.
     retries = 2
     watch = LaneWatch()
+    route = RollingRoute()
     measured_until = None
     logger.info("Quest following mapped path")
     with ExitStack() as keys:
@@ -852,9 +904,11 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                     along = side
             if angle is None or game.clock()-last > .5:
                 break
+            if votes is not None and not route.observe(frame, votes, angle, now, walking):
+                break
             if measured_until is not None and now >= measured_until:
                 break
-            if _near_patrol(frame, boxes=boxes, along=along):
+            if _near_patrol(frame, boxes=boxes, along=along, labels=route.labels):
                 if lane_only or open_start or not _supported_lane(votes, steer):
                     break
                 if not watch.distant(frame, boxes, angle, now, walking):
@@ -893,8 +947,20 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 break
             if lane_only and abs(steer) > 15:
                 break
+            if votes is not None:
+                # A lane fit can be more precise than the grid on narrow
+                # paths. Blend only nearby, supported corrections. Never
+                # let the map pull a valid path across a road or a wall.
+                guide, _ = route.choose(distance/12, game.clock())
+                if (guide is not None and route.straight and direct is None
+                        and abs(guide-steer) <= 8 and abs(guide) <= abs(steer)):
+                    steer = .75*steer + .25*guide
+                route.course = delta(steer-angle)
+                if not route.patrol_clear(steer, game.clock()):
+                    vision.report(frame, "Patrol ahead", angle, patrols=route.patrols)
+                    break
             vision.report(frame, "Following open ground" if direct is not None else "Following path",
-                          angle, steer)
+                          angle, steer, patrols=route.patrols if route.patrols.tracks else None)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
             # Time between accepted observations includes the key press
             # and the next inference. Counting the previous inference
@@ -1356,15 +1422,8 @@ def navigate_passage(game, caption, distance, model, deadline):
             observations = 0
             history.clear()
             if from_grass and not turned and stamp-first > 1.1:
-                # Face the visible break once. Never rotate alternately
-                # looking for a curb while already on a grass island.
-                a, b = (votes[72:108, x:x+106, STREET].mean() for x in (65, 259))
-                if (abs(heading) < 40 and votes[54:78, :, PATH].mean() < .1
-                        and max(a, b) > .26 and abs(a-b) > .18):
-                    game.hold("a" if a > b else "d", .41)
-                    game.wait(.35)
-                    turned = True
-                    continue
+                # Street coverage by itself is never a reason to turn.
+                # Connected refuge was evaluated before this survey.
                 break
             if not turned and stamp-first > 6:
                 return False
