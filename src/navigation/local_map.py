@@ -117,7 +117,7 @@ class Patrols:
     def observe(self, frame, heading, now, position=(0., 0.)):
         observations = []
         mask = self.motion.update(frame, heading, now) if position == (0., 0.) else None
-        for x, y, label in combat._ranked(frame, wide=True):
+        for x, y, label in combat.patrol_labels(frame, wide=True):
             h, w = label.shape
             # Two rows of overlapping lettering can produce a box twice
             # the glyph height. Use the visible letters for the offset

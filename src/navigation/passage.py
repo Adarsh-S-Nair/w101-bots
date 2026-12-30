@@ -325,11 +325,15 @@ def pass_speaker(game, frame, objective, distance, deadline):
 
 
 def _near_patrol(frame, width=620, depth=775):
-    for x, y, label in combat._ranked(frame, wide=True):
+    blocked = None
+    for x, y, label in combat.patrol_labels(frame, wide=True):
         if abs(x-1720) < width and y+12*label.shape[0] > depth:
-            vision.blocked_by(x)
-            vision.report(frame, "Avoiding patrol")
-            return True
+            if blocked is None or abs(x-1720) < abs(blocked-1720):
+                blocked = x
+    if blocked is not None:
+        vision.blocked_by(blocked)
+        vision.report(frame, "Avoiding patrol", read.heading(frame))
+        return True
     return False
 
 
@@ -603,8 +607,13 @@ def finish_crossing(game, caption, frame, model, deadline, *, adjacent=False):
     return True
 
 
+def _obstructions(votes):
+    return [(x*8, 95*8, 14*8, 23*8) for x in (185, 232)
+            if votes[95:118, x:x+14, BLOCKED].mean() > .52]
+
+
 def _obstructed(votes):
-    return max(votes[95:118, x:x+14, BLOCKED].mean() for x in (185, 232)) > .52
+    return bool(_obstructions(votes))
 
 
 def _move(game, caption, frame, heading, target, patrols, deadline, *, model_clear=False):
@@ -758,7 +767,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             continue
         angle = delta(heading+plan.bearing)
         if aligned is None:
-            vision.report(frame, "Checking crossing", heading, angle)
+            vision.report(frame, "Checking crossing", heading, angle, patrols=patrols, end=plan.end)
             history.append(plan)
             if len(history) < 3 or max(math.dist(p.end, plan.end) for p in history) > .45:
                 continue
@@ -787,6 +796,7 @@ def navigate_passage(game, caption, distance, model, deadline):
                         heading, angle, target is not None, len(patrols.tracks), margin)
             report = stamp
         if abs(angle) > 12 or target is None:
+            vision.report(frame, "Rechecking landing", heading, angle, patrols=patrols, end=target)
             if lost_since is None:
                 lost_since = stamp
             elif not turned and stamp-lost_since > .8:
@@ -810,15 +820,23 @@ def navigate_passage(game, caption, distance, model, deadline):
         previous = view
         # Apply the same obstruction veto while standing on the edge
         # that we will use on the first moving frame.
-        if motion or _obstructed(votes) or margin <= .06 or game.clock()-stamp > .42:
-            vision.report(frame, "Patrol in crossing" if margin <= .06 else "Waiting for gap", heading)
+        obstacles = _obstructions(votes)
+        stale = game.clock()-stamp > .42
+        if motion or obstacles or margin <= .06 or stale:
+            if stale:
+                reason = "Refreshing view"
+            elif margin <= .06:
+                reason = "Patrol in crossing"
+            else:
+                reason = "Terrain blocked" if obstacles else "Motion ahead"
+            vision.report(frame, reason, heading, patrols=patrols, end=target, obstacles=obstacles)
             if not warned:
                 logger.info("Quest waiting for gap")
                 warned = True
             clear_since = None
             observations = 0
             continue
-        vision.report(frame, "Checking gap", heading, angle)
+        vision.report(frame, "Checking gap", heading, angle, patrols=patrols, end=target)
         if clear_since is None or math.dist(anchor, target) > .35:
             clear_since, anchor, observations = stamp, target, 0
         observations += 1
@@ -828,6 +846,7 @@ def navigate_passage(game, caption, distance, model, deadline):
         # observations after inference so a stale estimate cannot launch.
         scene = model(frame)
         if not scene.clearance or scene.tight_side or scene.turn:
+            vision.report(frame, "Depth blocked", heading, patrols=patrols, end=target)
             clear_since = None
             continue
         frame = _frame(game, caption)

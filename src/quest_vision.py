@@ -29,9 +29,9 @@ def _seen(frame):
     return True
 
 
-def rank(frame, x, y, w, h):
+def rank(frame, x, y, w, h, group=False):
     if _seen(frame):
-        _view.boxes[int(x)] = (int(y), int(w), int(h))
+        _view.boxes[int(x)] = (int(y), int(w), int(h), group)
 
 
 def terrain(frame, votes):
@@ -57,14 +57,44 @@ def _contours(votes):
     import cv2
     import numpy as np
     from src.navigation.terrain import GRASS, PATH
-    mask = (np.maximum(votes[:, :, PATH], votes[:, :, GRASS]) >= .68).astype(np.uint8)
-    shapes, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    return [(cv2.approxPolyDP(shape, 1.8, True)[:64, 0] * 8).tolist()
-            for shape in sorted(shapes, key=cv2.contourArea, reverse=True)[:5]
-            if cv2.contourArea(shape) >= 150]
+    # Use the same seven-row average and threshold as path_center. A
+    # confident grass vote behind a wall is not evidence of a usable lane.
+    path = cv2.blur(votes[:, :, PATH], (1, 7)) > .53
+    grass = votes[:, :, GRASS] >= .68
+    mask = (path | grass).astype(np.uint8)
+    _, labels = cv2.connectedComponents(mask)
+    adjacent = np.unique(labels[94:144, 173:257])
+    mask[~np.isin(labels, adjacent[adjacent != 0])] = 0
+    # Keep holes (including the avatar) in the shaded regions.
+    shapes, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    return [(cv2.approxPolyDP(shape, 1.1, True)[:, 0] * 8).tolist()
+            for shape in sorted(shapes, key=cv2.contourArea, reverse=True)[:12]
+            if cv2.contourArea(shape) >= 25]
 
 
-def report(frame, action, heading=None, steer=None, *, lane=None, target=None):
+def _predictions(patrols, heading, end):
+    """Reproject the crossing planner's tracks onto the standing camera."""
+    if patrols is None:
+        return [], None
+    from src.navigation.local_map import FEET, FOCAL, HORIZON, rotation
+    c, s = rotation(heading)
+
+    def pixel(x, y):
+        scale = 1 + y*c - x*s
+        if scale >= .75:
+            return round(1720+FOCAL*(x*c+y*s)/scale), round(HORIZON+(FEET-HORIZON)/scale)
+
+    paths = []
+    for track in patrols.tracks[:16]:
+        if track.count >= 3 and track.last == patrols.last:
+            start, future = pixel(track.x, track.y), pixel(*track.predict(.75))
+            if start and future:
+                paths.append([start, future])
+    return paths, pixel(*end) if end is not None else None
+
+
+def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
+           patrols=None, end=None, obstacles=()):
     if not _seen(frame):
         return
     now = time.monotonic()
@@ -72,11 +102,14 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None):
         return
     _view.last = action, now
     try:
-        sample = dict(client=_view.client, at=now, action=action,
+        tracks, landing = _predictions(patrols, heading, end)
+        sample = dict(tracks=tracks, landing=landing, obstacles=obstacles,
+                      client=_view.client, at=now, action=action,
                       goal=None if heading is None else round(heading),
                       steer=None if steer is None else round(steer),
                       target=None if target is None else round(target),
-                      boxes=[(x, *box, x == _view.risk) for x, box in _view.boxes.items()][:16],
+                      groups=[x for x, box in _view.boxes.items() if box[3]][:16],
+                      boxes=[(x, *box[:3], x == _view.risk) for x, box in _view.boxes.items()][:16],
                       banks=_view.banks, lane=lane, terrain=_contours(_view.votes))
         print(PREFIX + json.dumps(sample, default=int, separators=(",", ":")), flush=True)
     except (OSError, ValueError, TypeError, OverflowError):

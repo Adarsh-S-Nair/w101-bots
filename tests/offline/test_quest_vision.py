@@ -44,6 +44,15 @@ class VisionTests(unittest.TestCase):
         self.assertFalse(fresh["boxes"])
         self.assertEqual((fresh["goal"], fresh["steer"]), (5, -2))
 
+    def test_only_nearby_connected_terrain_is_shaded(self):
+        from src.navigation.terrain import PATH, GRASS
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[100:126, 174:195, PATH] = .8
+        votes[90:144, 285:400, GRASS] = 1
+        outlines = vision._contours(votes)
+        self.assertEqual(len(outlines), 1)
+        self.assertLess(max(x for x, _ in outlines[0]), 200*8)
+
     def test_preview_requires_a_recent_matching_client(self):
         display._current = self.packet()[0]
         pixels = np.zeros((360, 860, 3), np.uint8)

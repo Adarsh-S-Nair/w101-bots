@@ -3,7 +3,7 @@ import json
 import time
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_overlay import game_rect
@@ -20,12 +20,30 @@ def _draw(p, sample):
     p.scale(p.device().width()/3440, p.device().height()/1440)
     p.setPen(QPen(QColor(MINT), 3))
     p.setBrush(QColor(50, 245, 176, 34))
+    surface = QPainterPath()
     for contour in sample["terrain"]:
-        p.drawPolygon(QPolygonF([QPointF(*pt) for pt in contour]))
+        surface.addPolygon(QPolygonF([QPointF(*pt) for pt in contour]))
+        surface.closeSubpath()
+    p.drawPath(surface)
     for a, b in sample["banks"]:
         for color, width in ((DARK, 12), (QColor(MINT), 6)):
             p.setPen(QPen(color, width))
             p.drawLine(QPointF(*a), QPointF(*b))
+    if sample["landing"]:
+        landing = QPointF(*sample["landing"])
+        p.setPen(QPen(QColor(BLUE), 5, Qt.DashLine))
+        p.setBrush(Qt.NoBrush)
+        p.drawLine(QPointF(1720, 1100), landing)
+        p.drawEllipse(landing, 42, 18)
+    for start, future in sample["tracks"]:
+        p.setPen(QPen(QColor("#ffad54"), 5))
+        p.setBrush(DARK)
+        p.drawLine(QPointF(*start), QPointF(*future))
+        p.drawEllipse(QPointF(*future), 10, 10)
+    for region in sample["obstacles"]:
+        p.setPen(QPen(QColor("#ff756e"), 3))
+        p.setBrush(QColor(234, 67, 60, 48))
+        p.drawRoundedRect(QRectF(*region), 8, 8)
     if sample["lane"]:
         near, far = sample["lane"]
         p.setPen(QPen(QColor(BLUE), 7, Qt.DashLine))
@@ -39,14 +57,15 @@ def _draw(p, sample):
     font.setBold(True)
     p.setFont(font)
     for x, y, w, h, blocked in sample["boxes"]:
+        group = x in sample["groups"]
         color = QColor("#ff6066" if blocked else "#ffad54")
         p.setBrush(Qt.NoBrush)
         p.setPen(QPen(color, 4))
         p.drawRoundedRect(QRectF(x-w/2-6, y-6, w+12, h+12), 10, 10)
-        badge = QRectF(x-57, max(0, y-41), 114, 34)
+        badge = QRectF(x-52, max(0, y-71 if w <= 5*h else y-41), 104, 34)
         p.setBrush(DARK)
         p.drawRoundedRect(badge, 9, 9)
-        p.drawText(badge, Qt.AlignCenter, "AVOID" if blocked else "MOB")
+        p.drawText(badge, Qt.AlignCenter, "AVOID" if blocked else "GROUP" if group else "MOB")
 
     p.setPen(QPen(QColor("#a48a51"), 2))
     p.setBrush(DARK)

@@ -73,7 +73,6 @@ def _ranked(frame, *, wide=False):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
-            vision.rank(frame, x+w//2+start, y, w, h)
             yield int(x+w//2+start), y, label
 
 
@@ -96,13 +95,48 @@ def _nameplates(frame):
         yield x, label
 
 
+def _rank_centers(frame, x, y, label):
+    """Separate overlapping names by their smaller, independently spaced rank rows."""
+    h, w = label.shape
+    if w < 12*h:
+        return [(x, False)]
+    left = x-w//2
+    patch = frame[y+h:y+2*h, left:left+w]
+    ink = cv2.inRange(patch, (0, 150, 210), (75, 255, 255))
+    bands = cv2.dilate(ink, np.ones((2, max(4, round(h*.36))), np.uint8))
+    stats = cv2.connectedComponentsWithStats(bands)[2][1:]
+    # Rank text is shifted right by the school icon. A wide connected
+    # subtitle stays a group, never infer a precise count from its width.
+    centers = sorted((int(left+i+width/2-.55*h), bool(width > 4*h))
+                     for i, _, width, height, _ in stats
+                     if width >= 1.8*h and .4*h <= height <= .95*h)
+    if len(centers) < 2 or any(b[0]-a[0] < 2*h for a, b in zip(centers, centers[1:])):
+        return [(x, any(group for _, group in centers))]
+    return centers
+
+
+def patrol_labels(frame, *, wide=False):
+    """Keep OCR on the original label. Only avoidance uses the separate rank anchors."""
+    for x, y, label in _ranked(frame, wide=wide):
+        h, w = label.shape
+        centers = _rank_centers(frame, x, y, label)
+        for center, group in centers:
+            # For split names, mark the smaller subtitle instead of guessing
+            # the full width of each overlapping name.
+            if len(centers) == 1:
+                vision.rank(frame, center, y, w, h, group)
+            else:
+                vision.rank(frame, center, y+h, (5 if group else 4)*h, h, group)
+            yield center, y, label
+
+
 def patrols(frame):
     """Read geometry without waiting for text recognition."""
     center = frame.shape[1] // 2
     # Conservative screen-space extent below a rank label. This is
     # only a near/far cue for a short step on visible paving. It never
     # certifies an open street or changes identification for pursuit.
-    return tuple((x-center, mask.shape[0], y+14*mask.shape[0]) for x, y, mask in _ranked(frame)
+    return tuple((x-center, mask.shape[0], y+14*mask.shape[0]) for x, y, mask in patrol_labels(frame)
                  if mask.shape[0] >= 21)
 
 
