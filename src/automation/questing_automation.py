@@ -200,7 +200,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     next_scan = now + .15
                     scan = pool.submit(tracker.locate, frame)
             angle = read.heading(frame)
-            if angle is None or abs(angle) > (85 if route.edge_only else MOVING_TURN_LIMIT):
+            if angle is None or abs(angle) > getattr(route, "heading_limit", MOVING_TURN_LIMIT):
                 break
 
             now = game.clock()

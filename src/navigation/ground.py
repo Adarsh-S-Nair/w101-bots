@@ -23,13 +23,15 @@ class DepthModel:
         self.name = self.session.get_inputs()[0].name
 
     def __call__(self, frame):
-        # Exclude the HUD. Preserve the projection and use 14-pixel patches.
-        crop = cv2.resize(frame[:1200, 208:3232], (448, 182), interpolation=cv2.INTER_AREA)
+        # Spend the patch budget on nearby ground. Enemy checks still
+        # use the entire original frame, including both peripheries.
+        center = frame.shape[1]//2
+        crop = cv2.resize(frame[:1200, center-1008:center+1008], (406, 238), interpolation=cv2.INTER_AREA)
         tensor = cv2.dnn.blobFromImage(crop, 1/255, swapRB=True)
         tensor -= np.array([.485, .456, .406], np.float32)[None, :, None, None]
         tensor /= np.array([.229, .224, .225], np.float32)[None, :, None, None]
         depth = self.session.run(None, {self.name: tensor})[0][0]
-        return ground(depth)
+        return ground(cv2.resize(depth, (298, 182)))
 
 
 @lru_cache(maxsize=1)
@@ -56,8 +58,11 @@ def ground(depth):
     row on flat ground. Fit the far quantile, then find persistent raised
     surfaces connected to either side. Mask out the avatar throughout.
     """
-    if depth.shape != (182, 448) or not np.isfinite(depth).all():
+    if depth.shape not in ((182, 448), (182, 298)) or not np.isfinite(depth).all():
         return Scene()
+    # Project samples into the same coordinate system for full-width
+    # depth replays and the tighter live field of view.
+    inset = (448-depth.shape[1])//2
     d = cv2.GaussianBlur(depth, (7, 7), 2)
     y = np.arange(92, 175)
     floor = np.percentile(d[y], 18, axis=1)
@@ -71,17 +76,17 @@ def ground(depth):
     def clear_path(patch):
         return np.mean((patch > -.28) & (patch < .48)) > .87
 
-    clear = all(clear_path(relief[107:151, x:x+29]) for x in (168, 251))
+    clear = all(clear_path(relief[107:151, x:x+29]) for x in (168-inset, 251-inset))
     edges = []
     for side in (-1, 1):
-        half = relief[100:164:3, ::-side][:, :198]
+        half = relief[100:164:3, ::-side][:, :198-inset]
         # Work inward from each side. Require a wide bank of raised
         # pixels, so an isolated tree or a mob cannot define the route.
         bank = cv2.morphologyEx((half > .32).astype(np.uint8),
                                 cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
-        extents = np.argmax(bank == 0, axis=1)
+        extents = np.argmax(bank == 0, axis=1)+inset
         rows = np.arange(100, 164, 3)
-        keep = (extents > 12) & (extents < 197)
+        keep = (extents > 12+inset) & (extents < 197)
         if keep.sum() < 10 or np.ptp(rows[keep]) < 33:
             continue
         line = np.polyfit(rows[keep], extents[keep], 1)
@@ -91,19 +96,23 @@ def ground(depth):
         line = np.polyfit(rows[keep], extents[keep], 1)
         if not -2.8 < line[0] < .6:
             continue
-        near, far = 224 - np.polyval(line, [155, 109])
+        # Don't extrapolate a wall deep into the avatar's silhouette.
+        # Shorten the lookahead and scale its clearance in perspective.
+        ahead_row = max(109, rows[keep][0] - 9)
+        near, far = 224 - np.polyval(line, [155, ahead_row])
         if not (34 <= near <= 192 and 22 <= far <= 175):
             continue
         # Stay inside the physical boundary with a perspective-scaled
         # clearance. All offsets use the original client coordinates.
         offset = round((near-74)*6.75*side)
-        aim = round((far-34)*6.75*side)
+        clearance = 34 + (ahead_row-109)*40/46
+        aim = round((far-clearance)*6.75*side)
         edges.append(Edge(side, offset, abs(offset) < 300, False, True, aim))
     # A broad surface beyond the visible floor provides a destination
     # for a short crossing. Empty sky or an unbounded plane cannot.
-    ahead = relief[78:99, np.r_[157:199, 249:291]]
+    ahead = relief[78:99, np.r_[157:199, 249:291]-inset]
     landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
-               and all(clear_path(relief[101:142, x:x+18]) for x in (183, 247)))
+               and all(clear_path(relief[101:142, x:x+18]) for x in (183-inset, 247-inset)))
     return Scene(tuple(edges), bool(clear), bool(landing))
 
 
@@ -145,6 +154,10 @@ class Crossing:
 
 class GroundRoute(Route):
     """Use geometry for travel and a separate, time-limited crossing decision."""
+    # Detours can briefly put the objective abeam. This applies only
+    # while actually following a nearby side, never to a crossing.
+    heading_limit = 100
+
     def __init__(self, model):
         super().__init__(edge_only=True)
         self.model = model
@@ -161,7 +174,7 @@ class GroundRoute(Route):
         if scene.clearance and local:
             self.crossing.reset()
             angle = self.choose(local, patrols, now, heading)
-            if not self.strip or abs(heading) > 85:
+            if not self.strip or abs(heading) > self.heading_limit:
                 angle = None
         elif scene.clearance and scene.landing and not patrols and abs(heading) <= 15:
             patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)

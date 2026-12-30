@@ -75,7 +75,7 @@ def run_trials(game, runs):
                 if heading is None:
                     raise RuntimeError("Quest navigation test interrupted")
                 turn = route.steer(frame, trial.clock(), heading)
-            if turn is None or abs(heading) > 85:
+            if turn is None:
                 raise RuntimeError("Quest navigation test interrupted")
             crossing = route.crossing.started is not None
             if crossing:

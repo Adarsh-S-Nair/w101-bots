@@ -23,6 +23,15 @@ class GroundTests(unittest.TestCase):
             self.assertTrue(edge.underfoot)
             self.assertFalse(edge.paved)
 
+    def test_tighter_view_tracks_same_side_with_marker_across_the_street(self):
+        self.depth[self.x < 180-.8*(self.y-100)] += 1.5
+        scene = ground(self.depth[:, 75:-75])
+        self.assertEqual(scene.edges, ground(self.depth).edges)
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertLess(abs(route.steer(None, 0, 86)), 10)
+            self.assertIsNone(route.steer(None, .2, 115))
+
     def test_no_confidence_from_empty_plane_or_bad_depth(self):
         self.assertEqual(ground(self.depth), Scene((), True, False))
         for bad in (np.zeros_like(self.depth), self.depth[:100], self.depth*np.nan):
