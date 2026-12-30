@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import sys
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -35,7 +36,12 @@ class VisionTests(unittest.TestCase):
             vision.rank(view, 1300, 320, 200, 30)
             vision.blocked_by(1300)
             vision.route(view, -13, None, 0)
-            vision.report(np.empty(1), "Following path", 5, -2)
+            from src.navigation.terrain import PATH
+            votes = np.zeros((180, 430, 4), np.float32)
+            votes[70:145, 150:280, PATH] = .9
+            fresh = np.empty(1)
+            vision.terrain(fresh, votes)
+            vision.report(fresh, "Following path", 5, -2)
         return [json.loads(line[len(vision.PREFIX):]) for line in output.getvalue().splitlines()]
 
     def test_boxes_and_veto_expire_with_the_frame(self):
@@ -50,10 +56,95 @@ class VisionTests(unittest.TestCase):
         votes = np.zeros((180, 430, 4), np.float32)
         votes[100:126, 174:195, PATH] = .8
         votes[90:144, 285:400, GRASS] = 1
+        from src.navigation.floor_preview import side_floor
+        floor = side_floor(votes, [])
+        self.assertTrue(floor.any())
+        self.assertFalse(floor[:, 200:].any())
+
+    def test_route_stays_on_selected_side_even_if_other_side_is_wider(self):
         from src.navigation.floor_preview import preview
-        outlines, _ = preview(votes, [], None, None, {}, [])
-        self.assertEqual(len(outlines), 1)
-        self.assertLess(max(x for x, _ in outlines[0]), 200*8)
+        from src.navigation.terrain import PATH, STREET
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:145, 140:211, PATH] = 1
+        votes[70:145, 211:219, STREET] = 1
+        votes[70:145, 219:365, PATH] = 1
+        for sign in (-1, 1):
+            rows = preview(votes, [], None, 0, {}, [], lane=[sign*200, sign*400])
+            self.assertGreater(len(rows), 40)
+            for y, left, right in rows:
+                self.assertLess(left, right)
+                if sign < 0:
+                    self.assertLessEqual(right, 211*8)
+                else:
+                    self.assertGreaterEqual(left, 219*8)
+
+    def test_no_path_across_gap_without_committed_crossing(self):
+        from src.navigation.floor_preview import preview, crossing_preview
+        from src.navigation.terrain import PATH, STREET
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:145, 155:275, PATH] = 1
+        votes[98:104, :, STREET] = 1
+        rows = preview(votes, [], None, 0, {}, [])
+        self.assertGreaterEqual(rows[-1][0], 104*8)
+        self.assertFalse(crossing_preview(0))
+        self.assertLess(crossing_preview(2)[-1][0], 98*8)
+        votes[104:] = 0
+        self.assertFalse(preview(votes, [], None, 0, {}, []))
+
+    def test_route_follows_steering_on_open_floor(self):
+        from src.navigation.floor_preview import _corridor
+        room = np.ones((180, 430), bool)
+        for sign in (-1, 1):
+            rows = _corridor(room, None, sign*20)
+            _, a, b = rows[-1]
+            self.assertGreater(sign*((a+b)/2-1720), 200)
+            self.assertLess(b-a, rows[0][2]-rows[0][1])
+
+    def test_preview_shows_only_a_single_continuous_route(self):
+        import cv2
+        stopped, fresh = self.packet()
+        pixels = np.zeros((360, 860, 3), np.uint8)
+        display._current = stopped
+        display.decorate_preview(pixels, self.game)
+        self.assertFalse(pixels.any())
+        # Even a packet containing all the old diagnostics paints one shape.
+        fresh.update(boxes=stopped["boxes"], obstacles=[[128, 600, 80, 160]],
+                     checks=[89], tracks=[[[100, 150], [200, 300]]], target=470)
+        display._current = fresh
+        display.decorate_preview(pixels, self.game)
+        mask = pixels.any(axis=2).astype(np.uint8)
+        self.assertEqual(cv2.connectedComponents(mask)[0], 2)
+        self.assertFalse(mask[:130].any())
+        self.assertFalse(mask[:, :300].any())
+        for row in mask[mask.any(axis=1)]:
+            self.assertEqual(np.count_nonzero(np.diff(np.pad(row, 1))), 2)
+
+    def test_empty_route_hides_and_invalidates_pending_preview(self):
+        stopped, fresh = self.packet()
+        widget = display.QuestVision()
+        self.addCleanup(widget.dismiss)
+        gui = SimpleNamespace(GetForegroundWindow=lambda: self.game.window)
+        with patch.dict(sys.modules, win32gui=gui), patch.object(widget, "hide") as hide:
+            stopped["at"] = fresh["at"]
+            stopped["sequence"] = fresh["sequence"]+1
+            widget.receive(json.dumps(stopped))
+            widget.receive(json.dumps(fresh))
+            hide.assert_called_once()
+            self.assertFalse(display._current["route"])
+
+    def test_depth_only_decision_uses_the_same_route(self):
+        from src.navigation import terrain
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[70:145, 150:280, terrain.PATH] = 1
+        output = io.StringIO()
+        with redirect_stdout(output), patch.object(terrain, "MODEL") as model, \
+                patch.object(terrain, "segment", return_value=votes):
+            model.is_file.return_value = True
+            vision.report(np.empty(1), "Following edge", 5, -2, lane=[-60, -150])
+            vision._view.pending.result(timeout=3)
+        packet = json.loads(output.getvalue()[len(vision.PREFIX):])
+        self.assertTrue(packet["route"])
+        self.assertLess(packet["route"][-1][2], 1720)
 
     def test_floor_bridges_wizard_but_not_a_wall(self):
         from src.navigation.floor_preview import side_floor
@@ -103,7 +194,7 @@ class VisionTests(unittest.TestCase):
         self.assertIs(display._current, second)
 
     def test_preview_requires_a_recent_matching_client(self):
-        display._current = self.packet()[0]
+        display._current = self.packet()[1]
         pixels = np.zeros((360, 860, 3), np.uint8)
         self.game.window += 1
         display.decorate_preview(pixels, self.game)

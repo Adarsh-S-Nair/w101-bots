@@ -15,6 +15,7 @@ def bind(game):
     if os.getenv("W101_QUEST_VISION") == "1":
         _view.client = (game.window, game.session.pid)
         _view.last = None
+        _view.sequence = 0
         _view.pending = None
         _view.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="floor-preview")
 
@@ -89,8 +90,9 @@ def _depth_preview(frame, sample, boxes):
     from src.navigation.terrain import MODEL, segment
     try:
         if MODEL.is_file():
-            sample["terrain"], sample["room"] = preview(
-                segment(frame), sample["banks"], None, sample["goal"], boxes, ())
+            sample["route"] = preview(segment(frame), sample["banks"], None,
+                                      sample["goal"], boxes, sample["obstacles"],
+                                      sample["lane"], sample["steer"])
     except (RuntimeError, OSError, cv2.error):
         pass
     if time.monotonic()-sample["at"] < .45:
@@ -98,17 +100,20 @@ def _depth_preview(frame, sample, boxes):
 
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
-           patrols=None, end=None, obstacles=()):
+           patrols=None, end=None, obstacles=(), crossing=None):
     if not _seen(frame):
         return
     now = time.monotonic()
     if _view.last and _view.last[0] == action and now-_view.last[1] < .10:
         return
     _view.last = action, now
+    _view.sequence += 1
     try:
-        from src.navigation.floor_preview import preview
+        from src.navigation.floor_preview import crossing_preview, preview
         tracks, landing = _predictions(patrols, heading, end)
-        floor, room = preview(_view.votes, _view.banks, patrols, heading, _view.boxes, obstacles)
+        ribbon = (crossing_preview(crossing) if crossing is not None else
+                  preview(_view.votes, _view.banks, patrols, heading, _view.boxes,
+                          obstacles, lane, steer))
         checks = []
         if obstacles and _view.votes is not None:
             from src.navigation.terrain import BLOCKED
@@ -116,14 +121,16 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
                 patch = _view.votes[y//8:(y+h)//8, x//8:(x+w)//8, BLOCKED]
                 checks.append(round(float(patch.mean()) * 100))
         sample = dict(tracks=tracks, landing=landing, obstacles=obstacles,
-                      client=_view.client, at=now, action=action,
+                      client=_view.client, at=now, sequence=_view.sequence, action=action,
                       goal=None if heading is None else round(heading),
                       steer=None if steer is None else round(steer),
                       target=None if target is None else round(target),
                       groups=[x for x, box in _view.boxes.items() if box[3]][:16],
                       boxes=[(x, *box[:3], x == _view.risk) for x, box in _view.boxes.items()][:16],
-                      banks=_view.banks, lane=lane, terrain=floor, room=room, checks=checks)
-        if _view.votes is None and (lane or _view.banks) and patrols is None:
+                      banks=_view.banks, lane=lane, route=ribbon, checks=checks,
+                      terrain=[], room=[])  # Older launchers expect both keys.
+        if (crossing is None and _view.votes is None and patrols is None
+                and (lane or _view.banks or steer is not None)):
             if _view.pending is None or _view.pending.done():
                 _view.pending = _view.pool.submit(_depth_preview, frame, sample, _view.boxes.copy())
         else:

@@ -654,7 +654,8 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
             votes = segment(frame)
             support = floor_support(votes)
             clearance = _free(patrols, position, target, game.clock())
-            vision.report(frame, "Crossing" if clearance > 0 else "Patrol in crossing", heading, 0)
+            vision.report(frame, "Crossing" if clearance > 0 else "Patrol in crossing", heading, 0,
+                          crossing=max(0., length-travel) if clearance > 0 else 0.)
             logger.info("Passage motion=%.2f length=%.2f support=%.2f margin=%.2f",
                         travel, length, support, clearance)
             departed |= support < .42
