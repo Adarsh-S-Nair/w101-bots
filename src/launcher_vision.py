@@ -1,6 +1,7 @@
 """Click-through route diagnostics. Game observations never include these pixels."""
 import json
 import time
+from math import radians, tan
 
 from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
@@ -34,35 +35,72 @@ def _line(sample):
     steer = sample.get("steer")
     if action not in _WALK or steer is None:
         return []
-    # Follow the steering tangent through the robe, then ease toward
-    # the end of the connected corridor. A single arc suppresses the
-    # side-to-side jitter of individual occluded cross-sections.
-    from math import radians, tan
+    # Project the steering tangent through the avatar, then follow
+    # the corridor instead of fitting an arc to its last visible row.
     slope = 1192*tan(radians(max(-55, min(55, steer)))) / (1100-370)
     rows = sample.get("route") or ()
-    if not rows:
-        if action == "Crossing":
-            return []
-        # A short direction cue on a verified step without a floor mesh.
-        return [(x0, y0), (x0+70*slope, y0-104), (x0+200*slope, y0-200)]
-    y1, left, right = rows[-1]
-    depth = y0-y1
-    if depth <= 0:
+    if not rows and action == "Crossing":
         return []
-    end = (left+right)/2
-    control = x0+slope*depth/2
-    # Constrain the fitted arc by the visible middle of the bend.
-    for i in (len(rows)//2, 2*len(rows)//3):
-        y, lo, hi = rows[i]
-        t = (y0-y)/depth
-        if .25 < t < .8 and y < 930:
-            base = x0*(1-t)**2 + end*t*t
-            weight = 2*t*(1-t)
-            control = min((hi-base)/weight, max((lo-base)/weight, control))
-    # An occluded midsection must not reverse the intended turn.
-    if (control-x0)*steer < 0:
-        control = x0+slope*depth/4
-    return [(x0, y0), (control, y0-depth/2), (end, y1)]
+    # These maneuvers hold forward only. A curved patch of grass or
+    # paving next to an NPC does not indicate a planned turn.
+    if action in ("Following verge", "Passing obstacle", "Passing speaker", "Crossing"):
+        end = y0-200 if not rows else rows[-1][0]
+        for y, left, right in rows:
+            if y <= y0-200 and not left <= x0 <= right:
+                end = y+8
+                break
+        return [(x0, y0), (x0, end)] if end < y0 else []
+
+    # The first 200 pixels are mostly behind the avatar. Don't bend
+    # toward a detached patch there, particularly on very short routes.
+    bounds, centers = [], []
+    for y, left, right in rows:
+        depth = y0-y
+        if depth < 200:
+            continue
+        aim = x0+slope*depth
+        if not bounds and ((steer > 0 and right < x0-24) or (steer < 0 and left > x0+24)):
+            break
+        # Allow for the perspective of a bend but stop before a sudden
+        # sideways jump inconsistent with the current bearing.
+        if max(left-aim, aim-right) > depth*.4+abs(aim-x0):
+            break
+        bounds.append((y, left, right))
+        centers.append(.6*max(left, min(right, aim))+.2*(left+right))
+    if not bounds:
+        length = min(192, y0-rows[-1][0]) if rows else 200
+        return [(x0, y0), (x0+slope*length, y0-length)] if length > 0 else []
+
+    # Smooth one 64-pixel section at a time. Keep control points
+    # inside the current bounds and always include the last sample.
+    length = y0-bounds[0][0]
+    path = [(x0, y0), (x0+slope*length*.45, y0-length*.45)]
+    for i in (*range(0, len(bounds)-1, 8), len(bounds)-1):
+        y, lo, hi = bounds[i]
+        section = centers[max(0, i-7):i+8]
+        # Leave room for the stroke on both sides when possible.
+        inset = min(12, (hi-lo)/2)
+        x = min(hi-inset, max(lo+inset, sum(section)/len(section)))
+        path.append((x, y))
+    return path
+
+
+def _curve(points, previous=None, progress=1.):
+    # Interpolate at equal depths only. A new stop or shorter path
+    # must take effect immediately, even during a frame transition.
+    old = ({y: x for x, y in previous}
+           if previous and progress < 1 and len(points) > 2 else {})
+    curve = []
+    for x, y in points:
+        dx = old.get(y, x)-x
+        if abs(dx) < 16 and y <= 930:
+            x += dx*(1-progress)
+        curve.append(QPointF(x, y))
+    line = QPainterPath(curve[0])
+    for a, b in zip(curve, curve[1:]):
+        line.quadTo(a, (a+b)*.5)
+    line.lineTo(curve[-1])
+    return line
 
 
 def _draw(p, sample, previous=None, progress=1.):
@@ -71,18 +109,7 @@ def _draw(p, sample, previous=None, progress=1.):
         return
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
-    # Smooth small changes between nearby decisions. Never extend a shortened
-    # route, or tween a large turn through an intervening obstacle.
-    curve = []
-    for i, (x, y) in enumerate(points):
-        if previous and progress < 1:
-            px, py = previous[i]
-            if abs(px-x) < 90 and abs(py-y) < 80:
-                x += (px-x)*(1-progress)
-                y += max(0, py-y)*(1-progress)
-        curve.append(QPointF(x, y))
-    line = QPainterPath(curve[0])
-    line.quadTo(curve[1], curve[2])
+    line = _curve(points, previous, progress)
     p.setBrush(Qt.NoBrush)
     for width, color in ((25, QColor(0, 41, 92, 150)), (17, QColor(0, 151, 252, 240)),
                          (7, QColor(172, 248, 255))):

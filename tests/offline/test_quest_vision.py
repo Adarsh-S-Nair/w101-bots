@@ -299,6 +299,54 @@ class VisionTests(unittest.TestCase):
         self.assertGreater(display._opacity(.95), display._opacity(1.1))
         self.assertEqual(display._opacity(display.LIFETIME), 0)
 
+    def test_short_route_cannot_reverse_a_turn_behind_the_avatar(self):
+        # On an obscured left turn the last detectable slice was to the
+        # right. A previous right turn must not pull it across center.
+        for sign in (-1, 1):
+            x = 1720-sign*50
+            sample = dict(action="Following path", steer=12*sign,
+                          route=[[1128, 1675, 1804], [1040, x-6, x+6]])
+            points = display._line(sample)
+            self.assertGreater(sign*(points[-1][0]-1720), 0)
+            previous = display._line(dict(sample, steer=-12*sign))
+            path = display._curve(points, previous, .1)
+            self.assertGreater(sign*(path.pointAtPercent(.5).x()-1720), 0)
+            self.assertEqual(path.currentPosition().y(), 1040)
+
+    def test_curve_tracks_both_halves_of_a_bend(self):
+        from math import sin, pi
+        # A straight chord to the endpoint would cut out of the middle.
+        for sign in (-1, 1):
+            rows = []
+            for y in range(1128, 519, -8):
+                center = 1720 + sign*125*sin((1128-y)*pi/600)
+                rows.append([y, center-35, center+35])
+            points = display._line(dict(action="Following edge", steer=sign*14, route=rows))
+            self.assertEqual(points[-1][1], rows[-1][0])
+            path = display._curve(points)
+            for fraction in np.linspace(.01, 1., 100):
+                pt = path.pointAtPercent(fraction)
+                if pt.y() <= 920:
+                    center = 1720 + sign*125*sin((1128-pt.y())*pi/600)
+                    self.assertLess(abs(pt.x()-center), 35)
+
+    def test_detached_floor_shortens_guidance_before_the_gap(self):
+        rows = [[y, 1680, 1800] for y in range(1128, 800, -8)]
+        rows.extend([[y, 2150, 2300] for y in range(800, 600, -8)])
+        sample = dict(action="Following path", steer=4, route=rows)
+        points = display._line(sample)
+        self.assertEqual(points[-1][1], 808)
+        earlier = display._line(dict(sample, route=rows[:41]+[[736, 1690, 1780]]))
+        self.assertEqual(display._curve(points, earlier, 0).currentPosition().y(), 808)
+
+    def test_straight_maneuvers_stop_at_the_bend(self):
+        rows = [[1128, 1640, 1780], [928, 1660, 1860], [920, 1760, 1960]]
+        for action in ("Following verge", "Passing obstacle", "Passing speaker", "Crossing"):
+            points = display._line(dict(action=action, steer=0, route=rows))
+            self.assertEqual(points, [(1720, 1128), (1720, 928)])
+            path = display._curve(points, [(1720, 1128), (1732, 928)], .2)
+            self.assertEqual(path.currentPosition().x(), 1720)
+
     def test_ground_refresh_between_decisions(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
         with patch("src.utils.quest_reader.heading", return_value=5), patch.object(vision, "report") as report:
