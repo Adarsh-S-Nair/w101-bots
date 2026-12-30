@@ -553,6 +553,10 @@ def heading(frame):
     if patch.shape[:2] != (170, 320):
         return None
     angle = _outline(_yellow(patch))
+    if angle is None:
+        # Gold scenery can attach to the arrow head. Isolate the
+        # brightest face and still require the complete silhouette.
+        angle = _outline(cv2.inRange(patch, (0, 210, 230), (75, 255, 255)))
     if angle is not None:
         return angle
     # Near the target the arrow becomes translucent. Cut the mask at sharp

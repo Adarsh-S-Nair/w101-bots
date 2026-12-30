@@ -97,6 +97,16 @@ class QuestVisionTests(unittest.TestCase):
         frame[1180:1280, 1680:1760] = GOLD
         self.assertIsNone(read.heading(frame))
 
+    def test_gold_ground_attached_to_arrow_tip(self):
+        frame = screen()
+        area = frame[1140:1310, 1560:1880]
+        cv2.rectangle(area, (10, 76), (100, 96), (15, 180, 213), -1)
+        vertices = [[271, 100], [240, 44], [134, 64], [127, 45],
+                    [79, 89], [150, 129], [145, 104]]
+        cv2.fillPoly(area, [np.array(vertices)], GOLD)
+        self.assertIsNone(read._outline(read._yellow(area)))
+        self.assertAlmostEqual(read.heading(frame), -103, delta=2)
+
     def test_two_digits_cannot_trigger_single_digit_arrival(self):
         with patch.object(read, "recognize", return_value="1"):
             self.assertIsNone(read.distance(hud(screen(), 0, 11)))
