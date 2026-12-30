@@ -1,17 +1,20 @@
 """Quest arrow steering with a local collision check, independent of road type."""
+import math
+
 import cv2 as cv
 import numpy as np
 
 from src import quest_vision as vision
+from src.navigation.camera import FloorCamera, FloorEstimator
 from src.navigation.engine import delta
-from src.navigation.local_map import FEET, FOCAL, HORIZON, PATROL_RADIUS, Patrols, project, rotation
+from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
 from src.navigation.terrain import BLOCKED, segment
 from src.utils import combat_reader as combat
 
 
-def patrol_zone(x, y, h, width, contact=None):
+def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera()):
     """Ground anchor, conservative depth row and radius for one ranked figure."""
     top = y + round(2.65*h)
     feet = y + round(6.6*h + 13*max(0, h-25) + 1.1*max(0, y-450))
@@ -22,15 +25,14 @@ def patrol_zone(x, y, h, width, contact=None):
     anchor = feet
     if contact is None:
         # Peripheral labels stay large even for distant figures. Use the
-        # same fallback while walking and braking to avoid a jump on stop.
-        weight = min(1., max(0., (h-24)/5))
-        anchor = y + round(6.6*h + weight*max(-65, min(210, y-265)))
-    row = max(min(1439, feet), HORIZON+9*h)
-    extra = max(0, width-11*h)*(FEET-HORIZON)/(2*FOCAL*(row-HORIZON))
+        # position relative to the *current* horizon for the height offset.
+        anchor = y + round(6.6*h + max(-65, min(210, .85*(y-camera.horizon))))
+    row = max(min(1439, max(feet, anchor)), camera.horizon+9*h)
+    extra = max(0, width-11*h)*(camera.feet-camera.horizon)/(2*FOCAL*(row-camera.horizon))
     return x, anchor, row, PATROL_RADIUS+extra
 
 
-def free_rays(votes, turns, distance):
+def free_rays(votes, turns, distance, camera=FloorCamera()):
     """Check the footprint against solid objects. Street, path and grass all count."""
     # Keep the avatar mask unknown. Require observed ground alongside
     # the mask, and reject obstacles in the actual direction of travel.
@@ -43,9 +45,10 @@ def free_rays(votes, turns, distance):
     blocked = cv.blur(solid, (7, 5)) > .62
     t = np.radians(turns[:, None])
     step = np.linspace(.1, distance, 16)
-    depth = 1 + np.cos(t)*step
-    row = np.rint((HORIZON+(FEET-HORIZON)/depth)/8).astype(int)
-    col = np.rint((1720+FOCAL*np.sin(t)*step/depth)/8).astype(int)
+    depth = 1 + np.cos(t)*step*camera.cosine
+    x, y = camera.pixel(np.sin(t)*step, np.cos(t)*step)
+    row = np.rint(y/8).astype(int)
+    col = np.rint(x/8).astype(int)
     pad = np.rint(13/depth).astype(int)
     wall = cv.dilate(blocked.astype(np.uint8), np.ones((3, 9), np.uint8))
     return ~np.any(wall[row, col] | wall[row, col-pad] | wall[row, col+pad], axis=1).astype(bool)
@@ -67,6 +70,8 @@ class ArrowRoute(Route):
     def __init__(self):
         super().__init__()
         self.patrols = Patrols()
+        self.estimator = FloorEstimator()
+        self.camera = FloorCamera()
         self.bend = 0.
         self.course = None
         self.flow = None
@@ -95,19 +100,37 @@ class ArrowRoute(Route):
                 track.x += s*step
                 track.y -= c*step
         self.heading = heading
+        self.camera = self.estimator.estimate(frame, now, moving)
         observations, zones = [], []
         for x, y, label in combat.patrol_labels(frame, wide=True):
             h, w = label.shape
             glyph = combat._label_height(label)
             y += h-glyph
             measured = patrols.motion.feet(mask, x, y, glyph)
-            zone = patrol_zone(x, y, glyph, w, measured)
+            zone = patrol_zone(x, y, glyph, w, measured, self.camera)
             zones.append(zone)
             _, _, row, radius = zone
-            u, v = project(x, row, heading)
-            observations.append((u, v, radius))
+            lateral, ahead = self.camera.ground(x, row)
+            c, s = rotation(heading)
+            observations.append((lateral*c-ahead*s, lateral*s+ahead*c, radius))
         patrols.update(observations, now)
         return zones
+
+    def _clearance(self, heading, distance, now):
+        c, s = rotation(heading)
+        margin = _entry_margin(self.patrols, (-s*distance, c*distance), now)
+        # Changes in camera pitch can briefly look like a retreating patrol.
+        # Require a gap even if it stays put. A shorter terrain probe cannot
+        # shorten the patrol lookahead and authorize walking into its path.
+        reach = distance if distance <= .45 else max(1.3, distance)
+        for track in self.patrols.tracks:
+            if track.last != now:
+                continue
+            along = min(reach, max(0., -s*track.x+c*track.y))
+            gap = math.hypot(track.x+s*along, track.y-c*along)
+            # Reserve one capture and steering pulse at running speed.
+            margin = min(margin, gap-track.radius-STEERING_RESERVE)
+        return margin
 
     def choose_turn(self, votes, heading, now):
         turns = self.turns
@@ -117,10 +140,9 @@ class ArrowRoute(Route):
         stride = .45
         limit = self.pulse_limit*self.yaw_rate
         sweep = turns[abs(turns) < limit+self.resolution]
-        clear = free_rays(votes, sweep, stride)
+        clear = free_rays(votes, sweep, stride, self.camera)
         for i, angle in enumerate(sweep):
-            c, s = rotation(heading-angle)
-            clear[i] &= _entry_margin(self.patrols, (-s*stride, c*stride), now) > 0
+            clear[i] &= self._clearance(heading-angle, stride, now) > 0
         if not clear[len(sweep)//2]:
             return None
         pulses = np.clip(turns*self.gain, -limit, limit)
@@ -128,7 +150,7 @@ class ArrowRoute(Route):
         right = min(sweep[~clear & (sweep > 0)], default=np.inf)
         safe = (pulses >= left+self.resolution) & (pulses <= right-self.resolution)
         for reach in (1.45, .95, .65):
-            valid = safe & free_rays(votes, turns, reach)
+            valid = safe & free_rays(votes, turns, reach, self.camera)
             score = abs(turns-heading)
             if self.course is not None:
                 score += .18*np.abs(turns-heading-self.course)
@@ -138,8 +160,7 @@ class ArrowRoute(Route):
                     continue
                 if best is not None and score[i] > best[0]:
                     break
-                c, s = rotation(heading-turns[i])
-                margin = _entry_margin(self.patrols, (-s*reach, c*reach), now)
+                margin = self._clearance(heading-turns[i], reach, now)
                 if margin <= 0:
                     continue
                 cost = score[i] + 32*max(0., .55-margin)
@@ -158,5 +179,6 @@ class ArrowRoute(Route):
         self.reason = "Following quest" if turn is not None else "Checking route"
         if turn is not None:
             self.course = delta(turn-heading)
-        vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones)
+        vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones,
+                      camera=self.camera, ground=votes)
         return turn

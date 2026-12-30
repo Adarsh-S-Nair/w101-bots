@@ -8,7 +8,8 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygon
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_overlay import game_rect
-from src.navigation.local_map import FEET, FOCAL, HORIZON
+from src.navigation.camera import FloorCamera
+from src.navigation.local_map import STEERING_RESERVE
 
 # Published by the Qt thread, read only by the paired phone preview thread.
 _current = None
@@ -38,6 +39,10 @@ def _line(sample):
         return []
     # Project the steering tangent through the avatar, then follow
     # the corridor instead of fitting an arc to its last visible row.
+    if "camera" in sample:
+        camera = FloorCamera(*sample["camera"])
+        angle = radians(steer)
+        return [camera.pixel(sin(angle)*step, cos(angle)*step) for step in (0., .22, .48)]
     slope = 1192*tan(radians(max(-55, min(55, steer)))) / (1100-370)
     rows = sample.get("route") or ()
     if not rows and action == "Crossing":
@@ -104,47 +109,42 @@ def _curve(points, previous=None, progress=1.):
     return line
 
 
-_CIRCLE = tuple((cos(i*tau/64), sin(i*tau/64)) for i in range(64))
+def _footprint(camera, x, anchor, radius):
+    """A horizontal circle in the common camera plane, in ground units."""
+    import numpy as np
+    lateral, ahead = camera.ground(x, anchor)
+    t = np.arange(64)*tau/64
+    px, py = camera.pixel(lateral+radius*np.cos(t), ahead+radius*np.sin(t))
+    return QPolygonF([QPointF(u, v) for u, v in zip(px, py)])
 
 
-def _prism(x, anchor, row, radius):
-    """Project a ground circle and its shallow bounding prism in client pixels."""
-    depth = (FEET-HORIZON)/(row-HORIZON)
-    lateral = (x-1720)*depth/FOCAL
-    # Keep the centre on the observed feet as the camera pitches. Any
-    # vertices behind the near plane fall below the viewport, never invert.
-    horizon = anchor-(row-HORIZON)
-
-    def pixel(u, v, lift=0):
-        scale = max(.24, depth+radius*v)
-        return QPointF(1720+FOCAL*(lateral+radius*u)/scale,
-                       horizon+(FEET-HORIZON-lift)/scale)
-
-    corners = ((-1, 1), (1, 1), (1, -1), (-1, -1))
-    base = QPolygonF([pixel(*point) for point in corners])
-    rim = QPolygonF([pixel(*point, 125) for point in corners])
-    ring = QPolygonF([pixel(*point) for point in _CIRCLE])
-    return base, rim, ring, hypot(lateral, depth-1) - radius
-
-
-def _draw_zone(p, zone):
-    base, rim, ring, margin = _prism(*zone)
-    rgb = (255, 78, 65) if margin < .9 else (255, 184, 47)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(*rgb, 44))
-    p.drawPolygon(ring)
-    p.setBrush(QColor(*rgb, 32))
-    for i in range(4):
-        p.drawPolygon(QPolygonF([base[i-1], base[i], rim[i], rim[i-1]]))
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(*rgb, 200), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    p.drawPolygon(base)
-    p.drawPolygon(rim)
-    for bottom, top in zip(base, rim):
-        p.drawLine(bottom, top)
-    for width, ink in ((10, QColor(40, 10, 0, 150)), (6, QColor(*rgb))):
-        p.setPen(QPen(ink, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.drawPolygon(ring)
+def _draw_ground(p, sample):
+    camera = FloorCamera(*sample.get("camera", ()))
+    p.save()
+    if "floor" in sample:
+        clip = QPainterPath()
+        for contour in sample["floor"]:
+            clip.addPolygon(QPolygonF([QPointF(*point) for point in contour]))
+            clip.closeSubpath()
+        p.setClipPath(clip)
+    for x, anchor, row, radius in sorted(sample["zones"], key=lambda z: z[1]):
+        if anchor <= camera.horizon+45:
+            continue
+        margin = hypot(*camera.ground(x, row))-radius
+        rgb = (255, 70, 52) if margin < .9 else (255, 177, 44)
+        zone = _footprint(camera, x, anchor, radius)
+        # Outer dashes show the steering reserve around the estimated pull.
+        outer = _footprint(camera, x, anchor, radius+STEERING_RESERVE)
+        p.setBrush(QColor(*rgb, 26))
+        p.setPen(QPen(QColor(*rgb, 225), 4, Qt.DashLine, Qt.RoundCap))
+        p.drawPolygon(outer)
+        p.setBrush(QColor(*rgb, 55))
+        p.setPen(QPen(QColor(50, 8, 0, 155), 10))
+        p.drawPolygon(zone)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(*rgb), 6))
+        p.drawPolygon(zone)
+    p.restore()
 
 
 def _draw(p, sample, previous=None, progress=1.):
@@ -154,8 +154,8 @@ def _draw(p, sample, previous=None, progress=1.):
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
     p.setBrush(Qt.NoBrush)
-    for zone in sorted(sample.get("zones", ()), key=lambda z: z[2]):
-        _draw_zone(p, zone)
+    if sample.get("zones"):
+        _draw_ground(p, sample)
     if not points:
         return
     line = _curve(points, previous, progress)

@@ -5,7 +5,8 @@ import numpy as np
 
 from src.automation import questing_automation as quest
 from src.navigation.arrow import ArrowRoute, patrol_zone
-from src.navigation.local_map import PATROL_RADIUS, Track
+from src.navigation.camera import FloorCamera, vanishing_horizon
+from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
 from src.navigation.terrain import STREET, BLOCKED
 from tests.offline.test_questing import FakeGame
 
@@ -42,6 +43,38 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, :, BLOCKED] = 1
         self.votes[:, :, STREET] = 0
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+
+    def test_vertical_edges_recover_running_and_standing_pitch(self):
+        self.assertIsNone(vanishing_horizon(None))
+        for horizon in (210., 380.):
+            vp = 720 + FOCAL**2/(720-horizon)
+            lines = [(x, 100, x+(1720-x)*300/(vp-100), 400)
+                     for x in range(300, 3200, 175)]
+            lines.extend([(140, 100, 270, 115), (2250, 400, 2251, 650)])
+            self.assertAlmostEqual(vanishing_horizon(np.array(lines)), horizon)
+
+    def test_pirate_closing_during_left_turn(self):
+        # Measurements from consecutive views before an unwanted pull.
+        # The left steering command in the original run closed the gap.
+        game = FakeGame()
+        camera = FloorCamera(210, 1020)
+        for i, (goal, x, y, h) in enumerate(((-46, 1292, 294, 28),
+                                             (-36, 1419, 336, 27),
+                                             (-25, 1557, 375, 26))):
+            label = np.ones((h, 250), np.uint8)
+            with patch.object(self.route.estimator, "estimate", return_value=camera), \
+                    patch.object(quest.combat, "patrol_labels", return_value=[(x, y, label)]), \
+                    patch("src.navigation.arrow.segment", return_value=self.votes):
+                turn = self.route.steer(game.frame(), i*.2, goal, moving=i>0)
+            if i == 0:
+                self.assertTrue(turn is None or turn > 0, turn)
+            else:
+                self.assertIsNone(turn)
+
+    def test_short_probe_cannot_assume_pirate_will_keep_retreating(self):
+        self.route.patrols.tracks.append(Track(0., 2.2, 0., vy=1., count=6))
+        self.assertLess(self.route._clearance(0, .65, 0.), 0)
+        self.assertGreater(self.route._clearance(60, .65, 0.), 0)
 
     def test_intercept_deflects_and_close_contact_brakes(self):
         track = Track(.65, 2.35, 0, vx=-.25, count=6)

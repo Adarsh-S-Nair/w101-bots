@@ -16,6 +16,7 @@ from src.navigation.terrain import BLOCKED, STREET, PATH, GRASS, segment
 from src.utils import combat_reader as combat
 
 PATROL_RADIUS = 1.03  # camera-to-avatar ground distances, before motion uncertainty
+STEERING_RESERVE = .40  # travel during a capture and steering pulse
 STEP = .10
 CENTER = 40
 SIZE = CENTER*2+1

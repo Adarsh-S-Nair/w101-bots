@@ -160,8 +160,43 @@ def refresh_ground(frame):
     report(frame, "Observing ground", heading(frame))
 
 
+def _visible_ground(votes, camera, frame):
+    """Clip projected paint at foreground objects, including the wizard."""
+    import cv2
+    import numpy as np
+    from src.navigation.terrain import BLOCKED
+    mask = ((votes.sum(axis=2) > .2) & (votes[:, :, BLOCKED] < .58)).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    # The forest's fixed crop starts at row 400. During a run the horizon
+    # rises above it. Extend only connected ground for the distant rim.
+    start = min(50, round((camera.horizon+64)/8))
+    mask[start:50] = mask[50]
+    # The terrain model deliberately masks the avatar with rectangles.
+    # Where ground continues on both sides, refine just that display cutout
+    # from the current robe and background colours. Never change the votes.
+    if (frame.shape[:2] == (1440, 3440) and mask[95:135, 185:195].mean() > .6
+            and mask[95:135, 235:245].mean() > .6):
+        patch = cv2.resize(frame[480:1184, 1520:1920], (100, 176), interpolation=cv2.INTER_AREA)
+        labels = np.full(patch.shape[:2], cv2.GC_BGD, np.uint8)
+        labels[9:170, 15:85] = cv2.GC_PR_BGD
+        bottom = round((camera.feet-480)/4)
+        labels[33:bottom, 32:68] = cv2.GC_PR_FGD
+        labels[69:bottom-32, 46:54] = cv2.GC_FGD
+        try:
+            cv2.grabCut(patch, labels, None, None, None, 1, cv2.GC_INIT_WITH_MASK)
+            cutout = cv2.resize(labels & 1, (50, 88), interpolation=cv2.INTER_NEAREST)
+            mask[60:148, 190:240] = 1-cutout
+        except cv2.error:
+            pass
+    contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    return [(cv2.approxPolyDP(c, 1.3, True).reshape(-1, 2)*8).tolist()
+            for c in sorted(contours, key=cv2.contourArea, reverse=True)[:16]
+            if cv2.contourArea(c) > 30]
+
+
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
-           patrols=None, end=None, obstacles=(), crossing=None, zones=None):
+           patrols=None, end=None, obstacles=(), crossing=None, zones=None,
+           camera=None, ground=None):
     if not _seen(frame):
         return
     now = time.monotonic()
@@ -212,6 +247,10 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
         sample["area"] = []
         if zones is not None:
             sample["zones"] = zones[:32]
+            if camera is not None:
+                sample["camera"] = [camera.horizon, camera.feet]
+            if zones and ground is not None and camera is not None:
+                sample["floor"] = _visible_ground(ground, camera, frame)
         elif _view.votes is not None:
             _area(frame, _view.votes, sample, _view.boxes, _view.area_history, patrols)
         if getattr(_view, "record", None):
