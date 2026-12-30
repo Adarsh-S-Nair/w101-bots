@@ -81,16 +81,23 @@ class FloorEstimator:
         self.detector = cv.createLineSegmentDetector(cv.LSD_REFINE_NONE)
         self.last = None
         self.at = None
+        self.last_run = -math.inf
 
     def estimate(self, frame, now, moving):
+        if moving:
+            self.last_run = now
         small = cv.resize(frame[:680], (860, 170), interpolation=cv.INTER_AREA)
         lines = self.detector.detect(cv.cvtColor(small, cv.COLOR_BGR2GRAY))[0]
         row = vanishing_horizon(None if lines is None else lines*4)
         fresh = self.at is not None and 0 <= now-self.at < .5
         if row is not None:
-            # Suppress jitter without smoothing over the jump at takeoff.
+            # After W comes up the horizon drops back down the screen over
+            # several frames. Lagging behind it projects distant ranks closer
+            # on each frame, producing a fictitious charge towards the player.
             if fresh and abs(row-self.last) < 85:
-                row = .72*self.last+.28*row
+                settling = not moving and 0 <= now-self.last_run <= 1.5 and row-self.last > 15
+                gain = .85 if settling else .28
+                row = self.last+gain*(row-self.last)
             self.last, self.at = row, now
         elif fresh:
             row = self.last

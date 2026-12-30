@@ -54,6 +54,19 @@ class ArrowTests(unittest.TestCase):
             lines.extend([(140, 100, 270, 115), (2250, 400, 2251, 650)])
             self.assertAlmostEqual(vanishing_horizon(np.array(lines)), horizon)
 
+    def test_horizon_tracks_release_without_turning_a_distant_rank_into_a_charge(self):
+        frame = FakeGame().frame()
+        estimate = self.route.estimator.estimate
+        with patch("src.navigation.camera.vanishing_horizon",
+                   side_effect=[212., 212., 277., 312., 338., 338.]):
+            views = [estimate(frame, i*.3, moving=i == 0) for i in range(6)]
+        self.assertGreater(views[3].horizon, 300)
+        self.assertGreater(views[4].horizon, 325)
+        _, _, row, _ = patrol_zone(1486, 297, 29, 270, camera=views[5])
+        settled = FloorCamera(338, 1084)
+        self.assertAlmostEqual(views[5].ground(1486, row)[1],
+                               settled.ground(1486, row)[1], delta=.1)
+
     def test_follow_connected_path_through_pitch_gap_then_return_to_arrow(self):
         edge = self.votes.copy()
         edge[:, 166:207] = (0, 0, 1, 0)
