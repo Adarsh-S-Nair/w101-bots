@@ -37,6 +37,17 @@ class GroundTests(unittest.TestCase):
         for bad in (np.zeros_like(self.depth), self.depth[:100], self.depth*np.nan):
             self.assertEqual(ground(bad), Scene())
 
+    def test_wall_occluding_a_shoulder_allows_a_look_only(self):
+        self.depth[:, :197] += 1.6
+        scene = ground(self.depth)
+        self.assertFalse(scene.clearance)
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertIsNone(route.steer(None, 0, 106))
+            self.assertGreater(route.pivot, 0)
+            self.assertIsNone(route.steer(None, .4, -106))
+            self.assertEqual(route.pivot, 0)
+
     def test_obstacle_on_one_side_blocks_corridor(self):
         self.depth[78:99] += 1.2
         self.assertEqual(ground(self.depth), Scene((), True, True))

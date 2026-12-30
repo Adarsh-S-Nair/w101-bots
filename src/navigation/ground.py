@@ -49,6 +49,7 @@ class Scene:
     edges: tuple = ()
     clearance: bool = False
     landing: bool = False
+    turn: int = 0
 
 
 def ground(depth):
@@ -76,7 +77,15 @@ def ground(depth):
     def clear_path(patch):
         return np.mean((patch > -.28) & (patch < .48)) > .87
 
-    clear = all(clear_path(relief[107:151, x:x+29]) for x in (168-inset, 251-inset))
+    shoulders = [relief[107:151, x:x+29] for x in (168-inset, 251-inset)]
+    clear = all(map(clear_path, shoulders))
+    # A wall can fill one side of the view when the avatar runs too
+    # close to it. Only suggest a stationary look away from that bank.
+    turn = 0
+    for side, near, opposite in ((-1, *shoulders), (1, *reversed(shoulders))):
+        flank = relief[107:151, ::-side][:, :197-inset]
+        if clear_path(opposite) and np.mean(near > .48) > .2 and np.mean(flank > .32) > .80:
+            turn = -side * 12
     edges = []
     for side in (-1, 1):
         half = relief[100:164:3, ::-side][:, :198-inset]
@@ -113,7 +122,7 @@ def ground(depth):
     ahead = relief[78:99, np.r_[157:199, 249:291]-inset]
     landing = (all(np.mean(part > .22) > .55 for part in np.hsplit(ahead, 2))
                and all(clear_path(relief[101:142, x:x+18]) for x in (183-inset, 247-inset)))
-    return Scene(tuple(edges), bool(clear), bool(landing))
+    return Scene(tuple(edges), bool(clear), bool(landing), turn)
 
 
 class Crossing:
@@ -171,7 +180,11 @@ class GroundRoute(Route):
         self.pivot = 0
         angle = None
         local = [edge for edge in scene.edges if edge.underfoot]
-        if scene.clearance and local:
+        if (not scene.clearance and scene.turn and not patrols
+                and scene.turn*heading > 0 and abs(heading) > 15):
+            self.crossing.reset()
+            self.pivot = scene.turn
+        elif scene.clearance and local:
             self.crossing.reset()
             angle = self.choose(local, patrols, now, heading)
             if not self.strip or abs(heading) > self.heading_limit:
