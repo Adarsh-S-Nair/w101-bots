@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from src.navigation.quest_route import Route
-from src.navigation.surface import surface, Strip
+from src.navigation.surface import oblique_bank, surface, Strip
 from typing import Optional
 from src.utils import combat_reader as combat
 from tools.quest_depth import DIGEST, location
@@ -58,11 +58,14 @@ class Scene:
     tight_side: int = 0
     strip: Optional[Strip] = None
     strip_clear: bool = False
+    join_side: int = 0
 
     @property
     def approach_side(self):
         # A nearby side trending into the forward corridor, distinct
         # from a distant bank across open ground.
+        if self.clearance and self.join_side and not self.landing:
+            return self.join_side
         if self.clearance and not self.landing and len(self.edges) == 1:
             edge = self.edges[0]
             if (not edge.underfoot and SIDE_TOLERANCE <= edge.side*edge.offset <= 410
@@ -72,6 +75,9 @@ class Scene:
         return 0
 
     def reached(self, side=0):
+        if (self.strip and abs(self.strip.offset) <= SIDE_TOLERANCE
+                and (self.clearance or self.strip_clear)):
+            return not side or self.strip.side == side
         if self.tight_side:
             return not side or self.tight_side == side
         return self.clearance and any(e.underfoot and (not side or side == e.side) for e in self.edges)
@@ -191,7 +197,10 @@ def ground(depth, frame=None):
         start, stop = (190, 205) if path.inside else (184, 199)
         strip_clear = (clear_path(view[106:151, start-inset:stop-inset])
                        and clear_path(view[106:151, 251-inset:280-inset]))
-    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear))
+    join = 0
+    if frame is not None and clear and not path and not landing and not any(e.underfoot for e in edges):
+        join = oblique_bank(frame, relief)
+    return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear), join)
 
 
 class Crossing:
@@ -351,7 +360,7 @@ class GroundRoute(Route):
         else:
             self.crossing.reset()
         if (angle is None and not self.pivot and scene.clearance and not scene.edges
-                and not scene.landing and not scene.tight_side):
+                and not scene.landing and not scene.tight_side and not scene.approach_side):
             self.open_views += 1
         else:
             self.open_views = 0

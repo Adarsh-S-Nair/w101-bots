@@ -59,6 +59,31 @@ def _fit(mask, relief, sign):
                 yield Strip(-sign, round(sign*(near-340)), round(sign*(far-162)), 10, True)
 
 
+def oblique_bank(frame, relief):
+    """Look for a path running diagonally underfoot into a nearby bank."""
+    data = cv2.cvtColor(cv2.resize(frame[480:1200, 120:3320], (800, 180),
+                                  interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2YCrCb)
+    mid = relief.shape[1]//2
+    for side in (-1, 1):
+        view = relief[:, ::-side]
+        # Verify raised ground beyond the approach, with a clear floor
+        # directly below. Texture alone never authorizes a join.
+        if (np.mean(view[84:108, mid-89:mid-54] > .30) < .75 or
+                np.mean(abs(view[135:161, mid-87:mid-24]) < .24) < .91):
+            continue
+        patch = data[:, ::-side]
+        seed = np.median(patch[105:140, 307:349], axis=(0, 1))
+        mask = cv2.inRange(patch, seed-[31, 5, 5], seed+[31, 5, 5])
+        # Require matching material by the feet and on the far side
+        # of the avatar, ending on opposite sides of the projected line.
+        if (np.mean(mask[98:144, 308:360] > 0) > .68 and
+                np.mean(mask[40:78, 437:460] > 0) > .58 and
+                np.mean(mask[105:144, 443:475] > 0) < .25 and
+                np.mean(mask[40:67, 309:351] > 0) < .25):
+            return side
+    return 0
+
+
 def surface(frame, relief):
     """Learn the dominant smooth material either side of the avatar."""
     small = cv2.resize(frame[480:1200, 120:3320], (800, 180), interpolation=cv2.INTER_AREA)

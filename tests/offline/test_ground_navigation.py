@@ -100,6 +100,30 @@ class SurfaceTests(unittest.TestCase):
             self.assertEqual(surface(f, raised).side, -1)
             self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
 
+    def test_oblique_join_needs_both_patches_and_a_bank(self):
+        from src.navigation.surface import oblique_bank
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[860:1080, 1340:1580] = (118, 84, 190)
+        z = np.zeros((182, 298))
+        z[80:110, 50:110] = .5
+        self.assertFalse(oblique_bank(frame, z))
+        frame[625:810, 1840:1980] = (118, 84, 190)
+        self.assertFalse(oblique_bank(frame, z*0))
+        for sign in (-1, 1):
+            self.assertEqual(oblique_bank(frame[:, ::sign], z[:, ::sign]), -sign)
+
+    def test_join_waits_for_clear_frames_and_does_not_count_as_arrival(self):
+        scene = Scene(clearance=True, join_side=-1)
+        self.assertFalse(scene.at_side)
+        route = GroundRoute(lambda _: scene)
+        f = np.zeros((1440, 3440, 3), np.uint8)
+        with patch.object(combat, "patrols", return_value=()), patch.object(combat, "any_rank", return_value=False):
+            for now in (0, .4, .8):
+                self.assertIsNone(route.steer(f, now, 32))
+                self.assertFalse(route.inspect_side(32))
+            self.assertEqual(route.steer(f, 1.2, 32), 0)
+            self.assertEqual(route.crossing.approach, -1)
+
     def test_hidden_wall_side_requires_bank_and_clear_opposite_floor(self):
         import cv2
         f = np.random.default_rng(37).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
