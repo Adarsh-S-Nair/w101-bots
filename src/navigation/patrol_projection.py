@@ -3,6 +3,44 @@ import cv2 as cv
 import numpy as np
 
 
+def compact_body(frame, x, y, h):
+    """Find a small, isolated figure below a high rank, independent of ground color."""
+    if not 20 <= h <= 48 or x < 2*h or x+2*h > frame.shape[1]:
+        return None
+    left, top = max(0, x-3*h), y+2*h
+    # Color contrast relative to the surrounding paving separates small
+    # bodies from broad luminance edges such as signposts and retaining walls.
+    patch = frame[top:y+9*h, left:x+3*h]
+    if patch.shape[0] != 7*h:
+        return None
+    small = cv.resize(patch, None, fx=.5, fy=.5, interpolation=cv.INTER_AREA)
+    lab = cv.cvtColor(small, cv.COLOR_BGR2LAB).astype(np.float32)
+    diff = lab-cv.blur(lab, (25, 25))
+    mask = ((np.linalg.norm(diff[:, :, 1:], axis=2) > 18) & (diff[:, :, 0] < -22))
+    mask = cv.morphologyEx(mask.astype(np.uint8), cv.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    _, labels, stats, _ = cv.connectedComponentsWithStats(mask)
+    candidates = []
+    for i, (u, v, w, size, area) in enumerate(stats[1:], 1):
+        offset = left+2*u+w-x
+        if abs(offset) > 1.55*h or area < 16:
+            continue
+        # A taller or lower second component may be the rest of a nearer
+        # body. Refuse to use just its head to infer a long distance.
+        if (u == 0 or u+w == small.shape[1] or size*2 > 1.65*h
+                or (2*(v+size) > 3.4*h and area > 32)):
+            return None
+        if (.4*h <= 2*v <= 1.8*h and .4*h <= 2*w <= 2.2*h
+                and 2*size >= .55*h and area >= .22*w*size):
+            candidates.append((v+size, i, offset))
+    if not candidates:
+        return None
+    bottom, index, offset = max(candidates)
+    mask = cv.dilate((labels == index).astype(np.uint8), np.ones((5, 5), np.uint8))
+    contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    outline = cv.approxPolyDP(max(contours, key=cv.contourArea), 1., True).reshape(-1, 2)
+    return int(x+offset), int(top+2*bottom), (outline*2+[left, top]).tolist()
+
+
 def figure(frame, x, y, height, anchor):
     """Return the estimated ground contact and a display-only foreground contour."""
     # Work below the rank text at a fixed scale of 10 pixels per glyph.

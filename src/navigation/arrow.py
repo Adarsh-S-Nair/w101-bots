@@ -9,14 +9,14 @@ from src.navigation.camera import (FloorCamera, FloorEstimator, PULSE_LIMIT, TUR
                                    YAW_RATE, steering_arc)
 from src.navigation.engine import delta
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
-from src.navigation.patrol_projection import figure
+from src.navigation.patrol_projection import compact_body, figure
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
 from src.navigation.terrain import BLOCKED, segment
 from src.utils import combat_reader as combat
 
 
-def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera()):
+def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bottom=None):
     """Ground anchor, conservative depth row and radius for one ranked figure."""
     top = y + round(2.65*h)
     feet = y + round(6.6*h + 13*max(0, h-25) + 1.1*max(0, y-450))
@@ -36,6 +36,14 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera()):
     distant = 400 <= x <= 3040 and h <= 32 and y+.35*h < camera.horizon
     bound = (6.35 if distant else 9)*h
     row = max(min(1439, max(feet, anchor)), camera.horizon+bound)
+    if body_bottom is not None and y <= camera.horizon+.7*h:
+        # Peripheral billboards enlarge with angle. Only compensate when a
+        # compact body independently supports the range. Leave room below
+        # the colored pixels for legs, a floating pose and a missed shadow.
+        scale = max(25., h*FOCAL/math.hypot(FOCAL, x-1720))
+        anchor = round(max(body_bottom+scale, contact or 0))
+        row = math.ceil(max(anchor, body_bottom+1.8*scale, y+5.75*scale,
+                            camera.horizon+6.35*scale))
     extra = max(0, width-11*h)*(camera.feet-camera.horizon)/(2*FOCAL*(row-camera.horizon))
     return x, anchor, row, PATROL_RADIUS+extra
 
@@ -171,13 +179,20 @@ class ArrowRoute(Route):
             # mask. Never let a smoothed drawing move a hazard farther away.
             nearby = [offset for _, px, py, ph, offset in self.contacts
                       if abs(px-x) < 2*glyph and abs(py-y) < .65*glyph and abs(ph-glyph) <= 3]
-            _, anchor, row, radius = patrol_zone(x, y, glyph, w, measured, self.camera)
+            body = (compact_body(frame, x, y, glyph)
+                    if y <= self.camera.horizon+.7*glyph else None)
+            _, anchor, row, radius = patrol_zone(
+                x, y, glyph, w, measured, self.camera, body_bottom=body[1] if body else None)
             if nearby:
                 prior = round(y+np.median(nearby))
                 if measured is None or abs(prior-anchor) < 2*glyph:
                     anchor = prior if measured is None else round(.6*anchor+.4*prior)
                     row = max(row, anchor)
-            gx, gy, outline = figure(frame, x, y, glyph, anchor)
+            if body:
+                gx, _, outline = body
+                gy = anchor
+            else:
+                gx, gy, outline = figure(frame, x, y, glyph, anchor)
             if outline:
                 self.figures.append(outline)
             # Motion measurements are preferable to partial boot contours.

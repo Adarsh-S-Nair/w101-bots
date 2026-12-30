@@ -7,6 +7,7 @@ from src.automation import questing_automation as quest
 from src.navigation.arrow import ArrowRoute, patrol_zone
 from src.navigation.camera import FloorCamera, vanishing_horizon
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
+from src.navigation.patrol_projection import compact_body
 from src.navigation.terrain import STREET, BLOCKED
 from tests.offline.test_questing import FakeGame
 
@@ -91,6 +92,32 @@ class ArrowTests(unittest.TestCase):
                    side_effect=lambda _, turns, reach, camera: np.full(len(turns), reach < 1.)):
             self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
             self.assertFalse(self.route.pivot)
+
+    def test_small_body_corrects_peripheral_rank_but_near_contacts_win(self):
+        camera = FloorCamera(187, 1020)
+        # A high, stretched rank above a small moving figure at the right edge.
+        frame = np.full((720, 3440, 3), 155, np.uint8)
+        frame[328:366, 3104:3134] = (84, 10, 110)
+        x, bottom, outline = compact_body(frame, 3119, 200, 40)
+        self.assertAlmostEqual(x, 3119, delta=3)
+        self.assertTrue(outline)
+        self.assertAlmostEqual(bottom, 366, delta=3)
+        args = (3119, 200, 40, 364)
+        _, anchor, row, radius = patrol_zone(*args, camera=camera, body_bottom=bottom)
+        self.assertTrue(380 < anchor < 410)
+        self.assertTrue(anchor < row < 440)
+        self.assertEqual(radius, PATROL_RADIUS)
+        self.assertGreaterEqual(patrol_zone(*args, 625, camera, body_bottom=bottom)[2], 625)
+        self.assertEqual(patrol_zone(*args, camera=camera)[2], 659)
+        # The same small colored area could be the top of a much taller mob.
+        frame[395:450, 3104:3134] = (84, 10, 110)
+        self.assertIsNone(compact_body(frame, 3119, 200, 40))
+
+    def test_low_rank_cannot_be_downweighted_by_a_small_color_patch(self):
+        camera = FloorCamera(325, 1078)
+        args = (1764, 382, 26, 200)
+        self.assertEqual(patrol_zone(*args, camera=camera, body_bottom=480),
+                         patrol_zone(*args, camera=camera))
 
     def test_intercept_deflects_and_close_contact_brakes(self):
         track = Track(.65, 2.35, 0, vx=-.25, count=6)
