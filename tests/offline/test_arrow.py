@@ -85,6 +85,28 @@ class ArrowTests(unittest.TestCase):
         self.route.patrols.update([], .9)
         self.assertEqual(self.route.choose_turn(self.votes, 0, .9), 0)
 
+    def test_incoming_patrol_can_reach_the_next_stopping_point(self):
+        track = Track(2.1, 2.8, 0., vx=-.75, count=5)
+        self.route.patrols.tracks = [track]
+        with patch.object(self.route, "forecast", 0.):
+            self.assertEqual(self.route.choose_turn(self.votes, 0, 0), 0)
+        self.assertLess(self.route.choose_turn(self.votes, 0, 0), -8)
+        track.vx = .75
+        self.assertEqual(self.route.choose_turn(self.votes, 0, 0), 0)
+
+    def test_waiting_inside_predicted_sweep_does_not_forbid_escape(self):
+        track = Track(1.7, -.25, 0., vx=-.9, count=5)
+        self.route.patrols.tracks = [track]
+        self.assertLess(self.route.choose_turn(self.votes, 0, 0), 0)
+
+    def test_forecast_remains_matched_when_observation_order_changes(self):
+        p = self.route.patrols
+        first = p.update([(-2, 3, 1.), (2, 3, 1.)], .3)
+        second = p.update([(2, 2.8, 1.), (-2, 3.1, 1.)], .6)
+        self.assertIs(first[1], second[0])
+        self.assertLess(second[0].vy, 0)
+        self.assertGreater(second[1].vy, 0)
+
     def test_turn_with_forward_held_can_clear_a_blocked_straight_stride(self):
         for side in (-1, 1):
             self.route.patrols.tracks = [Track(1.30*side, .99, 0., count=5)]

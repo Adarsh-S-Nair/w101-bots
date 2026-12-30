@@ -444,6 +444,35 @@ class VisionTests(unittest.TestCase):
         self.assertTrue(samples[0].any())
         np.testing.assert_array_equal(*samples)
 
+    def test_shadow_centers_the_ring_below_the_visible_body(self):
+        from src.navigation.patrol_projection import figure
+        frame = np.full((1440, 3440, 3), 165, np.uint8)
+        frame[470:553, 1180:1220] = (35, 15, 55)
+        frame[580:594, 1170:1230] = 18
+        x, y, body = figure(frame, 1200, 365, 27, 680)
+        self.assertAlmostEqual(x, 1200, delta=4)
+        self.assertAlmostEqual(y, 587, delta=4)
+        self.assertTrue(body)
+        self.assertLess(max(p[1] for p in body), y)
+        frame[470:553] = 165
+        self.assertEqual(figure(frame, 1200, 365, 27, 680), (1200, 680, []))
+
+    def test_paint_excludes_patrol_body_and_sweeps_toward_wizard(self):
+        pixels = np.zeros((360, 860, 3), np.uint8)
+        image = display.QImage(pixels.data, 860, 360, pixels.strides[0], display.QImage.Format_BGR888)
+        body = [[1660, 540], [1780, 540], [1780, 685], [1660, 685]]
+        sample = dict(zones=[[1720, 700, 700, 1.03]], figures=[body, body])
+        with display.QPainter(image) as painter:
+            display._draw(painter, sample)
+        self.assertFalse(pixels[140:170, 420:440].any())
+        self.assertTrue(pixels[165, 450].any())
+        from src.navigation.camera import FloorCamera
+        camera = FloorCamera()
+        base = display._footprint(camera, 1720, 600, 1.43).boundingRect()
+        swept = display._footprint(camera, 1720, 600, 1.43, (0., -.4)).boundingRect()
+        self.assertAlmostEqual(base.top(), swept.top())
+        self.assertGreater(swept.bottom(), base.bottom())
+
     def test_floor_projection_foreshortens_and_matches_avoidance_radius(self):
         from src.navigation.camera import FloorCamera
         from src.navigation.local_map import PATROL_RADIUS

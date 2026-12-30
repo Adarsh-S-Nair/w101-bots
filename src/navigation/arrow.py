@@ -9,6 +9,7 @@ from src.navigation.camera import (FloorCamera, FloorEstimator, PULSE_LIMIT, TUR
                                    YAW_RATE, steering_arc)
 from src.navigation.engine import delta
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
+from src.navigation.patrol_projection import figure
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
 from src.navigation.terrain import BLOCKED, segment
@@ -62,6 +63,7 @@ def _free_paths(votes, lateral, ahead, camera):
 class ArrowRoute(Route):
     """Prefer the marker. Depart from it only for a predicted intercept or wall."""
     resolution = 4.
+    forecast = .85
     turns = np.arange(-60., 61., resolution)
     # One steering pulse, then a fresh look before turning any farther.
     yaw_rate = YAW_RATE
@@ -82,6 +84,8 @@ class ArrowRoute(Route):
         self.heading = None
         self.reason = None
         self.contacts = []
+        self.figures = []
+        self.sweeps = []
         self.detour = 0.
         self.detour_until = 0.
         self.detour_travel = 0.
@@ -146,6 +150,8 @@ class ArrowRoute(Route):
         self.heading = heading
         self.camera = camera
         observations, zones = [], []
+        self.figures = []
+        c, s = rotation(heading)
         contacts = []
         for x, y, label in combat.patrol_labels(frame, wide=True):
             h, w = label.shape
@@ -164,13 +170,22 @@ class ArrowRoute(Route):
                 if measured is None or abs(prior-anchor) < 2*glyph:
                     anchor = prior if measured is None else round(.6*anchor+.4*prior)
                     row = max(row, anchor)
-            zone = x, anchor, row, radius
-            zones.append(zone)
+            gx, gy, outline = figure(frame, x, y, glyph, anchor)
+            if outline:
+                self.figures.append(outline)
+            # Motion measurements are preferable to partial boot contours.
+            # Keep the nearest depth for collision checks regardless of paint.
+            if measured is not None and abs(gy-anchor) < 2*glyph:
+                gy = anchor
+            row = max(row, gy)
+            zones.append((gx, gy, row, radius))
             lateral, ahead = self.camera.ground(x, row)
-            c, s = rotation(heading)
             observations.append((lateral*c-ahead*s, lateral*s+ahead*c, radius))
         self.contacts.extend(contacts)
-        patrols.update(observations, now)
+        matched = patrols.update(observations, now)
+        self.sweeps = [((t.vx*c+t.vy*s)*self.forecast, (t.vy*c-t.vx*s)*self.forecast)
+                       if t.count >= 2 and math.hypot(t.vx, t.vy) > .10 else (0., 0.)
+                       for t in matched]
         return zones
 
     def _clearance(self, heading, distance, now):
@@ -206,16 +221,38 @@ class ArrowRoute(Route):
         c, s = rotation(heading)
         x, y = side*c-forward*s, side*s+forward*c
         margin = np.full(len(turns), np.inf)
+        braking = np.full(len(turns), np.inf)
+        landing = np.full(len(turns), np.inf)
+        waiting = math.inf
         for track in self.patrols.tracks:
             age = now-track.last
             tx, ty = track.predict(age+times)
             uncertainty = .20 if track.count < 3 else .08
             gap = np.hypot(tx-x, ty-y)-track.radius-.25*age-uncertainty*times-.21
+            # An otherwise clear landing is unsafe if a patrol can reach it
+            # while we pause for the next view. Check the closest point
+            # along its predicted motion after every possible braking point.
+            speed2 = track.vx**2 + track.vy**2
+            if track.count >= 2 and speed2 > .01:
+                lead = np.clip(((x-tx)*track.vx+(y-ty)*track.vy)/speed2, 0., self.forecast)
+                closest = np.hypot(tx+track.vx*lead-x, ty+track.vy*lead-y)
+                stopped = closest-track.radius-.25*age-uncertainty*(times+lead)-.21
+                waiting = min(waiting, stopped[0, 0, 0])
+                braking = np.minimum(braking, stopped.min(axis=(0, 2)))
+                landing = np.minimum(landing, stopped[:, :, -1].min(axis=0))
             if age == 0:
                 static = np.hypot(track.x-x, track.y-y)-track.radius-STEERING_RESERVE
                 gap = np.minimum(gap, static)
             margin = np.minimum(margin, gap.min(axis=(0, 2)))
         valid = clear & (margin > .025)
+        # All curves start at Adam's feet. If waiting there is the danger,
+        # don't reject a safe escape just because it shares that origin.
+        escape = waiting < STEERING_RESERVE and not np.any(valid & (braking > .025))
+        if escape:
+            valid &= landing > .025
+        else:
+            valid &= braking > .025
+        margin = np.minimum(margin, landing if escape else braking)
         if valid.any():
             cost = abs(turns-heading-self.detour) + 40*np.maximum(0., .55-margin)
             if self.course is not None:
@@ -230,7 +267,7 @@ class ArrowRoute(Route):
         options = []
         # When a patrol is already close, bias the look toward a clear
         # lateral exit rather than a small correction back into its path.
-        urgent = any(math.hypot(*t.predict(now-t.last+.6))-t.radius < .9
+        urgent = any(math.hypot(*t.predict(now-t.last+self.forecast))-t.radius < .9
                      for t in self.patrols.tracks)
         for angle in sides[open_side]:
             gap = self._clearance(heading-angle, .45, now)
@@ -301,5 +338,6 @@ class ArrowRoute(Route):
                     any(math.hypot(t.x, t.y)-t.radius < 1.2 for t in self.patrols.tracks)):
                 self.start_detour(self.course, now)
         vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones,
-                      camera=self.camera, ground=votes, running=moving)
+                      camera=self.camera, ground=votes, running=moving,
+                      figures=self.figures, sweeps=self.sweeps)
         return turn

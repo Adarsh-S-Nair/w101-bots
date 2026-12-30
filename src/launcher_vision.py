@@ -109,12 +109,15 @@ def _curve(points, previous=None, progress=1.):
     return line
 
 
-def _footprint(camera, x, anchor, radius):
-    """A horizontal circle in the common camera plane, in ground units."""
+def _footprint(camera, x, anchor, radius, sweep=(0., 0.)):
+    """Project a ground circle, optionally swept along a patrol's predicted motion."""
     import numpy as np
     lateral, ahead = camera.ground(x, anchor)
     t = np.arange(64)*tau/64
-    px, py = camera.pixel(lateral+radius*np.cos(t), ahead+radius*np.sin(t))
+    dx, dy = sweep
+    u, v = np.cos(t), np.sin(t)
+    leading = u*dx+v*dy > 0
+    px, py = camera.pixel(lateral+radius*u+leading*dx, ahead+radius*v+leading*dy)
     return QPolygonF([QPointF(u, v) for u, v in zip(px, py)])
 
 
@@ -127,19 +130,38 @@ def _draw_ground(p, sample):
             clip.addPolygon(QPolygonF([QPointF(*point) for point in contour]))
             clip.closeSubpath()
         p.setClipPath(clip)
+    if sample.get("figures"):
+        # Subtract the union so overlapping silhouettes never create
+        # an even/odd hole through which the ground can paint a body.
+        visible = QPainterPath()
+        visible.addRect(0., 0., 3440., 1440.)
+        for contour in sample["figures"]:
+            cutout = QPainterPath()
+            cutout.addPolygon(QPolygonF([QPointF(*point) for point in contour]))
+            cutout.closeSubpath()
+            visible = visible.subtracted(cutout)
+        p.setClipPath(visible, Qt.IntersectClip)
     # Merge intersecting ground footprints before painting. The reserve
     # should never draw stripes across another patrol or stack opacity.
     core, buffer, near = QPainterPath(), QPainterPath(), QPainterPath()
-    for x, anchor, row, radius in sample["zones"]:
+    contacts = QPainterPath()
+    sweeps = sample.get("sweeps", ())
+    for i, (x, anchor, row, radius) in enumerate(sample["zones"]):
         if anchor <= camera.horizon+45:
             continue
         zone, outer = QPainterPath(), QPainterPath()
         zone.addPolygon(_footprint(camera, x, anchor, radius))
-        outer.addPolygon(_footprint(camera, x, anchor, radius+STEERING_RESERVE))
+        sweep = sweeps[i] if i < len(sweeps) else (0., 0.)
+        outer.addPolygon(_footprint(camera, x, anchor, radius+STEERING_RESERVE, sweep))
         zone.closeSubpath()
         outer.closeSubpath()
         core, buffer = core.united(zone), buffer.united(outer)
-        if hypot(*camera.ground(x, row))-radius < .9:
+        contact = QPainterPath()
+        contact.addPolygon(_footprint(camera, x, anchor, .14))
+        contact.closeSubpath()
+        contacts = contacts.united(contact)
+        u, v = camera.ground(x, row)
+        if min(hypot(u, v), hypot(u+sweep[0], v+sweep[1]))-radius < .9:
             near = near.united(zone)
     p.fillPath(buffer, QColor(255, 171, 45, 28))
     p.strokePath(buffer, QPen(QColor(255, 199, 95, 210), 3, Qt.DashLine, Qt.RoundCap))
@@ -148,6 +170,10 @@ def _draw_ground(p, sample):
     p.strokePath(core, QPen(QColor(60, 15, 0, 135), 9))
     p.strokePath(core, QPen(QColor(255, 167, 52), 5))
     p.strokePath(near, QPen(QColor(255, 77, 55), 5))
+    # A small contact ring underneath the figure identifies the ground
+    # center. Perspective shifts it away from the ellipse's screen center.
+    p.fillPath(contacts, QColor(57, 18, 0, 68))
+    p.strokePath(contacts, QPen(QColor(255, 224, 148, 205), 2.5))
     p.restore()
 
 

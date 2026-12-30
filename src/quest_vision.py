@@ -180,11 +180,17 @@ def _visible_ground(votes, camera, frame):
         labels = np.full(patch.shape[:2], cv2.GC_BGD, np.uint8)
         labels[9:170, 15:85] = cv2.GC_PR_BGD
         bottom = round((camera.feet-480)/4)
-        labels[33:bottom, 32:68] = cv2.GC_PR_FGD
+        labels[16:bottom, 40:60] = cv2.GC_PR_FGD
+        labels[48:bottom-20, 29:71] = cv2.GC_PR_FGD
+        # Thin hat and separated sleeves otherwise become road when
+        # they differ in colour from the robe or the running pose shifts.
+        labels[35:48, 47:53] = cv2.GC_FGD
         labels[69:bottom-32, 46:54] = cv2.GC_FGD
         try:
             cv2.grabCut(patch, labels, None, None, None, 1, cv2.GC_INIT_WITH_MASK)
-            cutout = cv2.resize(labels & 1, (50, 88), interpolation=cv2.INTER_NEAREST)
+            silhouette = cv2.morphologyEx(labels & 1, cv2.MORPH_CLOSE, np.ones((4, 4), np.uint8))
+            cutout = cv2.resize(cv2.dilate(silhouette, np.ones((3, 3), np.uint8)),
+                                (50, 88), interpolation=cv2.INTER_NEAREST)
             mask[60:148, 190:240] = 1-cutout
         except cv2.error:
             pass
@@ -196,7 +202,7 @@ def _visible_ground(votes, camera, frame):
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
            patrols=None, end=None, obstacles=(), crossing=None, zones=None,
-           camera=None, ground=None, running=False):
+           camera=None, ground=None, running=False, figures=(), sweeps=()):
     if not _seen(frame):
         return
     now = time.monotonic()
@@ -247,6 +253,8 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
         sample["area"] = []
         if zones is not None:
             sample["zones"] = zones[:32]
+            sample["figures"] = figures[:32]
+            sample["sweeps"] = sweeps[:32]
             if camera is not None:
                 sample["camera"] = [camera.horizon, camera.feet]
                 sample["running"] = running

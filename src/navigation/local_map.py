@@ -260,6 +260,7 @@ class Patrols:
         return labels
 
     def update(self, observations, now):
+        """Update associations and return the matching track for each observation."""
         if self.last is not None and (now < self.last or now-self.last > 1.2):
             self.tracks.clear()
         self.last = now
@@ -271,13 +272,13 @@ class Patrols:
                 d = math.dist(track.predict(dt), obs[:2])
                 if .025 <= dt and d < .22 + .85*dt:
                     pairs.append((d, i, j))
-        used, seen = set(), set()
+        used, matched = set(), {}
         for _, i, j in sorted(pairs):
-            if i in used or j in seen:
+            if i in used or j in matched:
                 continue
             used.add(i)
-            seen.add(j)
             t = self.tracks[i]
+            matched[j] = t
             x, y, radius = observations[j]
             dt = now-t.last
             gain = min(.55, dt/(.60+dt))
@@ -286,8 +287,10 @@ class Patrols:
             t.x, t.y, t.last, t.radius = .7*x+.3*t.x, .7*y+.3*t.y, now, radius
             t.count += 1
         for j, (x, y, radius) in enumerate(observations):
-            if j not in seen:
-                self.tracks.append(Track(x, y, now, radius=radius))
+            if j not in matched:
+                matched[j] = Track(x, y, now, radius=radius)
+                self.tracks.append(matched[j])
+        return [matched[j] for j in range(len(observations))]
 
     def margin(self, start, end, now, speed):
         """Closest predicted separation over the entire swept segment."""
