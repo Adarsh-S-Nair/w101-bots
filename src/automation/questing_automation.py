@@ -754,6 +754,14 @@ def _follow_objective(game, caption, objective):
                 logger.info("Quest scanning for patrol")
                 game.hold("d" if angle > 0 else "a", min(.32, .85*abs(angle)/150))
                 route.samples.clear()
+            elif (not pivoted and not route.strip and not route.pivot
+                  and abs(angle) > MOVING_TURN_LIMIT and distance is not None and distance > 13):
+                # The arrow may point across a patrol after a duel. Turn
+                # before judging the route from the new viewpoint.
+                pivoted = True
+                route = Route()
+                logger.info("Quest turning to inspect exit")
+                game.hold("d" if angle > 0 else "a", min(.55, .85*abs(angle)/150))
             elif route.pivot and not pivoted and distance is not None and distance > 13:
                 pivoted = True
                 logger.info("Quest turning toward clear edge")

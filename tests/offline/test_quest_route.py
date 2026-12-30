@@ -157,6 +157,15 @@ class TravelTests(unittest.TestCase):
             quest._follow_objective(game, quest.read.caption(game.frame()), "defeatpirates")
         self.assertEqual(game.keys, ["a"])
 
+    def test_post_duel_turn_rechecks_before_forward_and_does_not_repeat(self):
+        game = FakeGame()
+        with patch.object(quest.read, "distance", return_value=133), \
+                patch.object(quest.read, "heading", return_value=-62), \
+                patch.object(combat, "patrols", return_value=[(-52, 29, 750)]), \
+                self.assertRaisesRegex(RuntimeError, "patrol blocked"):
+            quest._follow_objective(game, quest.read.caption(game.frame()), "talktoceren")
+        self.assertEqual(game.keys, ["a"])
+
     def test_ordinary_travel_stops_before_pressing_forward_on_unsafe_route(self):
         game = FakeGame()
         with patch.object(quest.read, "distance", return_value=42), \
