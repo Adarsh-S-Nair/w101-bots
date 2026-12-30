@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
+import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock, Navigation } from 'lucide-react'
 import { Emblem } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { backend, send } from './bridge'
@@ -543,6 +543,16 @@ function Questing({ data }) {
           </p>
         )}
         <Log data={data} />
+      </div>
+      <div className="questNavigate">
+        <button
+          className="primary"
+          disabled={!!data.navigationBlock || !data.wizardId || !data.action}
+          onClick={() => send('navigate', data.wizardId)}
+        >
+          <Navigation size={17} /> Navigate to Quest Destination
+        </button>
+        <small>{data.navigationBlock || 'Movement only. Stops before talking to the quest NPC.'}</small>
       </div>
       <Launch data={data} hint={data.hint} />
     </>

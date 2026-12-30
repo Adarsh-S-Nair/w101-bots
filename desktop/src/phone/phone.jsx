@@ -15,6 +15,7 @@ import {
   Bell,
   ArrowRight,
   WifiOff,
+  Navigation as CompassArrow,
   Camera,
 } from 'lucide-react'
 import { XPBar, xpForecast } from '../xp-bar'
@@ -46,6 +47,7 @@ const confirmations = {
   gardening: 'Check garden',
   trivia: 'Start trivia',
   questing: 'Start Questing',
+  navigate: 'Navigate',
   gear: 'Scan gear',
 }
 
@@ -66,6 +68,7 @@ function ActionIcon({ name }) {
     return <Emblem name="Pets" />
   if (['gardening', 'auto', 'quit'].includes(name)) return <Emblem name="Gardening" />
   if (name === 'trivia') return <Emblem name="Trivia" />
+  if (name === 'navigate') return <CompassArrow />
   if (name === 'questing') return <Emblem name="Questing" />
   return <Sigil />
 }
@@ -1131,6 +1134,17 @@ function Screen({ page, ...props }) {
           <h2>Follow quest arrow</h2>
         </div>
         <Row label="Wizard101">{gameLabel[d.game]}</Row>
+        <button
+          className="ruby navigate"
+          disabled={locked || !!d.navigationBlock || !d.profiles?.active}
+          onClick={() =>
+            ask('navigate', d.profiles.active, 'Navigate to quest destination?',
+              'Follow the tracked Talk to quest and stop before interacting.')
+          }
+        >
+          <CompassArrow size={19} /> Navigate to Quest Destination
+        </button>
+        <small>{d.navigationBlock || 'Movement only. Stops before talking to the quest NPC.'}</small>
         <Run disabled={locked || !!d.wizardBlock} onClick={() => launchQuest(ask)}>
           Start Questing
         </Run>

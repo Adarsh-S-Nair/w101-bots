@@ -13,6 +13,7 @@ from src.companion_api import Unavailable
 from src.energy import garden_action, TrainingBudget
 from src.garden_auto import desktop_blocker
 from src.garden_status import readings
+from src.launcher_commands import navigation_blocker, start_navigation
 from src.launcher_exit import ExitWorker
 from src.launcher_creation import CreationWorker
 from src.launcher_deletion import DeletionWorker
@@ -143,7 +144,8 @@ class Controls(QObject):
         game = w.observer.kind or detect_game().kind
         from src.play_all import plan as play_plan
         wizard_block = w.wizards.blocker if getattr(w, "wizards", None) else ""
-        return dict(wizardBlock=wizard_block, playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
+        return dict(wizardBlock=wizard_block, navigationBlock=navigation_blocker(w),
+                    playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
                     repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
                     canExit=not wizard_block and not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
@@ -232,6 +234,12 @@ class Controls(QObject):
 
     def start(self, name, arg):
         w = self.w
+        if name == "navigate":
+            try:
+                start_navigation(w, arg)
+            except ValueError as exc:
+                raise Unavailable(str(exc)) from None
+            return
         if name == "playAll":
             w.play_all.start(arg)
             if not w.play_all.active:

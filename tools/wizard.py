@@ -3,7 +3,7 @@ import argparse
 import json
 
 from src.automation.wizard_creation import CreationRequest, SCHOOLS
-from src.launcher_commands import request
+from src.launcher_commands import NAVIGATION_STALL_LIMIT, request
 
 
 def parse(argv=None):
@@ -24,7 +24,7 @@ def parse(argv=None):
     navigate = tasks.add_parser("navigate", allow_abbrev=False,
                                 help="Test movement only on a tracked talk objective")
     navigate.add_argument("profile", help="Exact active non-owner wizard key")
-    navigate.add_argument("--stall-limit", dest="runs", type=int, choices=range(1, 11), default=8,
+    navigate.add_argument("--stall-limit", dest="runs", type=int, choices=range(1, 11), default=NAVIGATION_STALL_LIMIT,
                           help="Maximum consecutive walks without progress on a detour")
     args = parser.parse_args(argv)
     if args.task == "quest" and args.steps is not None and args.steps < 1:

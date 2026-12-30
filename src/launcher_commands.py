@@ -14,6 +14,7 @@ from src.launcher import ROOT
 from src.wizard_profiles import account_folder
 
 MAX_SIZE = 2048
+NAVIGATION_STALL_LIMIT = 8
 
 
 def endpoint():
@@ -72,6 +73,29 @@ def select_new(monitor, session, profile):
     monitor.receive(result, int(time.time()))
     return (monitor.detected == profile and monitor.status == "selection"
             and monitor.profiles.entries[profile].level == 1 and monitor.select(profile))
+
+
+def navigation_blocker(w):
+    """Explain why movement-only navigation is unavailable in either app."""
+    monitor = getattr(w, "wizards", None)
+    if not monitor or not monitor.profiles.active:
+        return "Choose a wizard on Home first."
+    profiles = monitor.profiles
+    if not profiles.owner or profiles.active == profiles.owner:
+        return "Choose a non-owner wizard on Home."
+    if monitor.blocker:
+        return monitor.blocker
+    if w.observer.kind != "client":
+        return "Enter the world in one Wizard101 client."
+    if not monitor.can_switch():
+        return "Finish the current task first."
+    return ""
+
+
+def start_navigation(w, profile):
+    # Bind to the profile displayed when the button was clicked. Dispatch
+    # checks the current selection and client again before starting.
+    return dispatch(w, dict(task="navigate", profile=profile, runs=NAVIGATION_STALL_LIMIT))
 
 
 def dispatch(w, body):

@@ -13,6 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src import enemy_catalog
 from src.launcher import ROOT
+from src.launcher_commands import navigation_blocker, start_navigation
 from src.automation.wizard_creation import CreationRequest
 from src.launcher_deletion import DeletionReview, available as disposable_wizard
 from src.activity_timeline import load_timeline, preview_path
@@ -278,6 +279,7 @@ class Bridge(QObject):
                 from src.automation.quest_preparation import last_report
                 data["battle"] = last_report(data.get("wizardId"))
                 data["creatures"] = enemy_catalog.names()
+                data["navigationBlock"] = navigation_blocker(w)
             elif w.bot == "trivia":
                 r = w.recent
                 if self.history is None:
@@ -441,6 +443,13 @@ class Bridge(QObject):
                 w.gear.save(arg)
             elif w.bot == "gear" and action == "gearDiscard":
                 w.gear.discard()
+            elif action == "navigate" and w.bot == "questing" and isinstance(arg, str):
+                if w.overlay.active:
+                    w.overlay.leave()
+                try:
+                    start_navigation(w, arg)
+                except ValueError as exc:
+                    w.status_text(str(exc), "error")
             elif (action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "questing")
                   and not w.action.isHidden()):
                 self.history = None

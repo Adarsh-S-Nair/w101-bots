@@ -1156,6 +1156,22 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
   padding: 0 15px;
   flex-shrink: 0;
 }
+.questNavigate {
+  display: grid;
+  gap: 5px;
+  text-align: center;
+  padding-top: 8px;
+}
+.questNavigate .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  --button-face: linear-gradient(#387e99, #1c526f 55%, #123756);
+}
+.questNavigate .primary:enabled:is(:hover, :focus-visible) {
+  --button-face: linear-gradient(#469bbb, #236584 55%, #17446b);
+}
 .primary:enabled:is(:hover, :focus-visible) {
   --button-face: linear-gradient(#ce4050, #a41836 55%, #84132a);
   color: #fffbdc;
