@@ -92,6 +92,25 @@ class TravelTests(unittest.TestCase):
         frame[800:] = 0
         self.assertEqual(list(quest.read._curbs(frame)), [])
 
+    def test_joined_corner_can_turn_to_recheck_but_never_walk_through_patrol(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        for gap in [0, 400]:
+            for y in range(580, 1090):
+                border = 1960 + (880-y if y < 880 else (y-880)//3 + gap)
+                frame[y, border-70:border] = (45, 149, 200)
+                frame[y, border:border+670] = (145, 185, 218)
+            if gap:
+                self.assertFalse(list(quest.read._curbs(frame)))
+                continue
+            edges = quest.read.road_edges(frame)
+            self.assertIsNotNone(edges[0].lookahead)
+            route = Route()
+            self.assertIsNone(route.choose(edges, [(405, 33)], 0, 48))
+            self.assertEqual(route.pivot, 24)
+            self.assertIsNone(route.choose(edges, [(405, 33)], 0, -48))
+            self.assertEqual(route.pivot, 0)
+            frame[:] = 0
+
     def test_steering_rejects_one_outlier_and_limits_divergence(self):
         route = Route()
         lane = Edge(1, 10, True, True, True, -315)

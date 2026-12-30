@@ -272,13 +272,38 @@ def _curbs(frame):
         np.maximum.at(support, rows[ok], np.maximum(0, 1-errors/72))
         best = np.argmax(support.sum(axis=0))
         keep = errors[:, best] < 55
-        if len(np.unique(y[keep])) < 10 or y[keep].min() > 730 or y[keep].max() < 950:
+        if len(np.unique(y[keep])) < 10:
             continue
         # A roughly half-width inset grows toward the feet as the path
         # widens in the image. Steer for the lane ahead, not the feet.
-        slope, intercept = np.polyfit(y[keep], x[keep], 1)
-        foot = round(slope*1030 + intercept + side*350)
-        lookahead = round(slope*660 + intercept + side*180)
+        far = near = np.polyfit(y[keep], x[keep], 1)
+        if y[keep].max() < 950 or y[keep].min() > 730:
+            # A corner needs two segments. They must meet within a
+            # curb width and cover the missing end of the visible path.
+            missing_near = y[keep].max() < 950
+            joint = y[keep].max() if missing_near else y[keep].min()
+            beyond = y > joint if missing_near else y < joint
+            anchor = np.polyval(far, joint)
+            distal = beyond & (abs(y-joint) >= 100)
+            branches = (x[distal]-anchor)/(y[distal]-joint)
+            branches = branches[abs(branches) <= 2]
+            if not len(branches):
+                continue
+            residual = np.abs(x[:, None]-anchor - (y[:, None]-joint)*branches)
+            second = np.argmax((residual[beyond] < 55).sum(axis=0))
+            other = beyond & (residual[:, second] < 55)
+            if (len(np.unique(y[other])) < 6 or np.min(abs(y[other]-joint)) > 50
+                    or min(y[keep | other]) > 730 or max(y[keep | other]) < 950):
+                continue
+            segment = np.polyfit(y[other], x[other], 1)
+            if abs(np.polyval(segment, joint)-np.polyval(far, joint)) > 65:
+                continue
+            if missing_near:
+                near = segment
+            else:
+                far = segment
+        foot = round(np.polyval(near, 1030) + side*350)
+        lookahead = round(np.polyval(far, 660) + side*180)
         yield Curb(side, foot, lookahead)
 
 

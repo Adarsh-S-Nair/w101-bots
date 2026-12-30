@@ -95,10 +95,16 @@ class Route:
                 # projects into the forward cone. Check clearance at
                 # the intended bearing before a stationary turn. Check
                 # again from the new viewpoint before any forward step.
-                if (edge and edge.paved and not edge.underfoot and abs(aim) >= 400
-                        and abs(heading) <= 20 and aim*edge.side > 0
-                        and all(h < 32 and (aim-x)*edge.side > 12*h for x, h in patrols)):
-                    self.pivot = max(-24, min(24, aim/29))
+                if edge and edge.paved and not edge.underfoot and aim*edge.side >= 400:
+                    clear_exit = (abs(heading) <= 20 and
+                                  all(h < 32 and (aim-x)*edge.side > 12*h for x, h in patrols))
+                    # When the objective and a fitted lane both wrap
+                    # around the same corner, look through the turn.
+                    # This only permits rotation, never a forward step.
+                    corner = (edge.lookahead is not None and edge.lookahead*edge.side >= 320
+                              and 20 < heading*edge.side <= 90)
+                    if clear_exit or corner:
+                        self.pivot = max(-24, min(24, aim/21))
                 if not edge or not edge.underfoot or height >= 32:
                     return None
                 # Distant street patrols can overlap a sidewalk in projection.
