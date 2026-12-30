@@ -33,7 +33,7 @@ def train(manifests, output):
     data = np.concatenate([row[rng.choice(len(row), size, replace=False)] for row in rows])
     targets = np.repeat(np.arange(len(rows), dtype=np.int32), size)
     forest = cv.ml.RTrees_create()
-    forest.setMaxDepth(12)
+    forest.setMaxDepth(14)
     forest.setMinSampleCount(8)
     forest.setTermCriteria((cv.TERM_CRITERIA_MAX_ITER, 24, 0))
     if not forest.train(data, cv.ml.ROW_SAMPLE, targets):

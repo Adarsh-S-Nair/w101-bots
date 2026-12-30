@@ -908,6 +908,17 @@ def _diagonal_flank(view):
     return any(near[i] >= 120 and far[i] >= 200 for i in range(1, min(len(near), len(far))))
 
 
+def _side_landing(votes, angle):
+    """A path across the feet turns out of sight at a wall after a short crossing."""
+    if angle is None or not 48 <= abs(angle) <= 106:
+        return False
+    view = votes[:, ::1 if angle > 0 else -1]
+    return (view[97:116, 175:253, BLOCKED].mean() > .35
+            and view[116:129, 284:350, PATH].mean() > .70
+            and view[132:141, 231:247, PATH].mean() > .45
+            and min(view[131:141, x:x+16, PATH].mean() for x in range(247, 343, 16)) > .72)
+
+
 def _wall_lane(view):
     """A continuous strip immediately alongside, with a wall on the other side."""
     if view[96:132, 180:199, BLOCKED].mean() < .52:
@@ -1152,6 +1163,11 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
     if not departed or support < .55:
         if reason == "patrol":
             raise RuntimeError("Quest crossing interrupted by patrol")
+        if reason == "landed" and departed and _side_landing(segment(frame), read.heading(frame)):
+            # Only return to the caller's stationary turn. A new motion
+            # still needs a fresh view of the path and patrol checks.
+            logger.info("Quest reached side path at wall")
+            return True
         if reason in ("landed", "obstruction"):
             # At a wall the forward strip can already be beyond the path
             # after stopping. Re-survey from rest without repeating W.

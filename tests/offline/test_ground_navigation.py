@@ -554,6 +554,18 @@ class BendTests(unittest.TestCase):
         votes[110:118, 174:199, terrain.GRASS] = 0
         self.assertFalse(passage._speaker_verge(votes))
 
+    def test_lateral_landing_needs_connected_path_towards_arrow_and_wall(self):
+        votes = np.zeros_like(self.votes)
+        votes[97:116, 175:253, terrain.BLOCKED] = 1
+        votes[130:144, 231:350, terrain.PATH] = 1
+        votes[116:129, 284:350, terrain.PATH] = 1
+        self.assertTrue(passage._side_landing(votes, 80))
+        self.assertTrue(passage._side_landing(votes[:, ::-1], -80))
+        self.assertFalse(passage._side_landing(votes, -80))
+        self.assertFalse(passage._side_landing(votes, 0))
+        votes[130:144, 265:285] = 0
+        self.assertFalse(passage._side_landing(votes, 80))
+
     def test_continuous_path_along_wall_after_a_turn(self):
         votes = np.zeros_like(self.votes)
         votes[96:132, 180:199, terrain.BLOCKED] = 1

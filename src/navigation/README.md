@@ -68,7 +68,9 @@ fade and expire at 1.25 seconds. The display never authorizes movement.
 
 With the depth model installed, run `python -m tools.wizard navigate <profile>`
 for the selected test wizard. The launcher verifies identity first. The
-movement worker only permits W, A and D. For Unicorn Way talk objectives
+movement worker only permits W, A and D. After a terminal quest
+failure, the worker may request idle with Ctrl+D after releasing its keys
+and verifying the world view twice. Input stops and lost focus skip this. For Unicorn Way talk objectives
 only Navigate uses the experimental crossing planner in `passage.py`.
 
 The local random forest in `terrain.py` classifies texture, colour and
@@ -129,7 +131,7 @@ route in 3440×1440 coordinates, patrols, goal and steering. A missing
 on the same monotonic clock. Names may be visible. Keep archives local.
 
 To update the model, review captured views and label polygons manually.
-See `assets/navigation/labels.json` for the eight training views and format.
+See `assets/navigation/labels.json` for the nine training views and format.
 Each key names an image relative to the manifest. Each class lists polygons
 as alternating x and y values in 860×360 coordinates. The original user and
 game captures stay local. To fit new data use
