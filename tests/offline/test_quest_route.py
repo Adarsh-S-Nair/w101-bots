@@ -63,6 +63,16 @@ class TargetTests(unittest.TestCase):
             cv2.putText(frame, "RANK 1", (left+40, y+25), 0, .7, (0, 165, 255), 2)
         return frame
 
+    def test_gold_roof_trim_and_open_intersections(self):
+        frame = self.scene(None)
+        frame[100:132, 1550:1790:4] = (45, 180, 255)
+        frame[109:112, 1550:1790] = (45, 180, 255)
+        frame[146:160, 1570:1750] = (45, 180, 255)
+        self.assertEqual(combat.patrols(frame), ())
+        route = Route(side=-1, last_seen=0)
+        self.assertEqual(route.choose([], [], .5, -8), -8)
+        self.assertIsNone(route.choose([], [(50, 30)], .5, -8))
+
     def test_sparse_gold_scenery_does_not_create_a_patrol(self):
         frame = self.scene(None)
         frame[248:290:2, 1620:1810:14] = (0, 180, 255)

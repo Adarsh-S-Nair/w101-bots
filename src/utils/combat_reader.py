@@ -64,6 +64,11 @@ def _nameplates(frame):
         # the ink density of a line of lettering before flagging a hazard.
         if not .12 <= cv2.countNonZero(label) / label.size <= .75:
             continue
+        # Roof trim can fill a label-sized box but has no separate
+        # letter-height components. Count glyphs before trusting the rank.
+        components = cv2.connectedComponentsWithStats(label)[2][1:]
+        if np.count_nonzero(components[:, cv2.CC_STAT_HEIGHT] > h*.55) < 2:
+            continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
             yield int(x+w//2+500), label

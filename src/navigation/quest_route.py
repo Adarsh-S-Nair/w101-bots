@@ -16,8 +16,8 @@ class Route:
         """Return a turn in degrees or None when forward motion is unsafe."""
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
-        ahead = any(abs(offset) <= min(500, 12*height) + abs(heading)*29
-                    for offset, height in patrols)
+        ahead = any(min(0, heading*29)-min(500, 12*h) <= x <= max(0, heading*29)+min(500, 12*h)
+                    for x, h in patrols)
         if self.side and now - self.last_seen > 1.6 and not ahead:
             self.side = 0
         options = [edge for edge in edges if not self.side or edge.side == self.side]
@@ -29,7 +29,7 @@ class Route:
         elif self.side and now-self.last_seen < .32 and not patrols:
             # Bridge a brief occlusion without replaying a steering tap.
             return 0
-        elif self.side:
+        elif self.side and (edges or ahead):
             return None
         else:
             aim = round(heading*29)
