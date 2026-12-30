@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from src.navigation.quest_route import Route
-from src.navigation.surface import oblique_bank, peripheral_side, surface, Strip
+from src.navigation.surface import oblique_bank, inspection_angle, surface, Strip
 from typing import Optional
 from src.utils import combat_reader as combat, quest_reader as read
 from tools.quest_depth import DIGEST, location
@@ -362,12 +362,11 @@ class GroundRoute(Route):
         self.open_views = 0
         self.samples.clear()
         self.crossing.reset()
-        if self.peripheral and self.side in (0, self.peripheral):
-            # The camera may already be partway through the look.
-            # Aim across the route once, without turning all the way back.
-            if self.peripheral*heading < -40:
-                return self.peripheral*max(0, 94-abs(heading))*1.2
-            return 95*self.peripheral
+        if self.peripheral:
+            side = 1 if self.peripheral > 0 else -1
+            if self.side in (0, side):
+                limit = max(0, 94-abs(heading))*1.2 if side*heading < -40 else 95
+                return side*min(abs(self.peripheral), limit)
         # A full quarter turn from a bend can point straight out into
         # traffic. Inspect the objective first, preserving the bank we
         # followed. Only a fresh search lacks a known side.
@@ -473,7 +472,7 @@ class GroundRoute(Route):
         if (angle is None and not self.pivot and scene.clearance and not scene.edges
                 and not scene.landing and not scene.tight_side and not scene.approach_side):
             self.open_views += 1
-            self.peripheral = peripheral_side(frame) if frame is not None else 0
+            self.peripheral = inspection_angle(frame) if frame is not None else 0
         else:
             self.open_views = 0
             self.peripheral = 0

@@ -68,15 +68,35 @@ def _fit(mask, relief, sign):
                 yield Strip(-sign, round(sign*(near-340)), round(sign*(far-162)), 10, True)
 
 
-def peripheral_side(frame):
+def nearby_bearing(smooth):
+    # A long patch near the avatar can extend past the depth crop.
+    # Point the camera at it so the bank beyond it comes into view.
+    choices = []
+    for sign in (-1, 1):
+        patch = smooth[48:156, ::sign][:, 438:660].astype(np.uint8)
+        mask = cv2.morphologyEx(patch, cv2.MORPH_CLOSE, np.ones((16, 7), np.uint8))
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+        for i, (x, y, width, height, area) in enumerate(stats[1:], 1):
+            if height < 90 or area < 4600 or x > 95:
+                continue
+            _, cols = np.nonzero(labels[:48] == i)
+            if len(cols) >= 1000:
+                choices.append(sign*int(4*(38+np.median(cols))))
+    return choices[0] if len(choices) == 1 else 0
+
+
+def inspection_angle(frame):
     """Find a candidate for a stationary look. Never clear movement here."""
     small = cv2.resize(frame[480:1200, 120:3320], (800, 180), interpolation=cv2.INTER_AREA)
     light = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     texture = cv2.morphologyEx(light, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
     smooth = cv2.blur(texture, (7, 7)) < 10
+    offset = nearby_bearing(smooth)
+    if offset:
+        return round(np.degrees(np.arctan(offset/1200))*1.4)
     scores = [smooth[55:160, ::-s][:, :105].mean() for s in (-1, 1)]
     if max(scores) >= .30 and abs(scores[0]-scores[1]) >= .15:
-        return -1 if scores[0] > scores[1] else 1
+        return -95 if scores[0] > scores[1] else 95
     return 0
 
 

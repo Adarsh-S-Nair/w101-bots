@@ -280,6 +280,18 @@ class SurfaceTests(unittest.TestCase):
                 route.open_views = 2
                 self.assertAlmostEqual(route.inspect_side(-77*sign), 20.4*sign)
 
+    def test_nearby_band_gets_a_smaller_look_than_distant_periphery(self):
+        frame = np.random.default_rng(2).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
+        frame[:, 2030:2490] = 117
+        for sign in (1, -1):
+            route = GroundRoute(lambda _: Scene(clearance=True))
+            with patch.object(combat, "patrols", return_value=[(50, 30, 710)]):
+                for t in (0, .4):
+                    self.assertIsNone(route.steer(frame[:, ::sign], t, -19*sign))
+                self.assertTrue(20 < sign*route.inspect_side(-19*sign) < 40)
+                self.assertFalse(route.inspect_side(-19*sign))
+                self.assertIsNone(route.crossing.started)
+
     def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):
         route = GroundRoute(lambda _: Scene(clearance=True))
         route.open_views = 2
