@@ -214,6 +214,13 @@ def ground(depth, frame=None):
         start, stop = (190, 205) if path.inside else (184, 199)
         strip_clear = (clear_path(view[106:151, start-inset:stop-inset])
                        and clear_path(view[106:151, 251-inset:280-inset]))
+    elif not path and len(edges) == 1 and edges[0].underfoot and abs(edges[0].lookahead) <= 105:
+        # A round bank can fill the wide shoulder even with enough
+        # room directly ahead. Follow only a fitted, nearly parallel
+        # bank with a clear inner corridor from near to far.
+        view = relief[:, ::-edges[0].side]
+        strip_clear = (np.mean(abs(view[101:152, 190-inset:203-inset]) < .32) > .96
+                       and clear_path(view[101:152, 251-inset:280-inset]))
     join = 0
     if frame is not None and clear and not path and not landing and not any(e.underfoot for e in edges):
         join = oblique_bank(frame, relief)
@@ -393,7 +400,7 @@ class GroundRoute(Route):
             self.side, self.last_seen = scene.tight_side, now
             self.strip = self.bypass = True
             angle = 0
-        elif scene.clearance and local:
+        elif local and (scene.clearance or (not scene.strip and scene.strip_clear)):
             self.crossing.reset()
             angle = self.choose(local, patrols, now, heading)
             if not self.strip or abs(heading) > self.heading_limit:

@@ -207,6 +207,16 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(scene.clearance)
         self.assertFalse(scene.approach_side)
 
+    def test_depth_only_narrow_lane_stops_for_close_patrol(self):
+        edge = Edge(1, -129, True, False, True, 17)
+        scene = Scene((edge,), False, turn=-12, strip_clear=True)
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", side_effect=[(), [(246, 42, 890)]]):
+            self.assertIsNotNone(route.steer(None, 0, 24))
+            self.assertIsNone(route.steer(None, .3, 24))
+        self.assertFalse(scene.at_side)
+        self.assertFalse(scene.approach_side)
+
     def test_wrapping_boundary_allows_only_a_look_when_flank_is_blocked(self):
         scene = Scene(turn=-12, strip=Strip(1, -66, 169, 26))
         route = GroundRoute(lambda _: scene)
