@@ -108,6 +108,13 @@ class SurfaceTests(unittest.TestCase):
         with patch.object(combat, "patrols", return_value=[(-120, 38, 860)]):
             self.assertIsNone(route.steer(None, .4, 118))
 
+    def test_blocking_wall_overrides_material_fit_at_corner(self):
+        scene = Scene(turn=12, strip=Strip(-1, -540, -719, 26))
+        route = GroundRoute(lambda _: scene)
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertIsNone(route.steer(None, 0, 77))
+            self.assertEqual(route.pivot, 12)
+
     def test_look_only_when_path_projects_far_to_the_side(self):
         scene = Scene(clearance=True, strip=Strip(-1, -494, -672, 26))
         route = GroundRoute(lambda _: scene)

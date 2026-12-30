@@ -127,6 +127,12 @@ def ground(depth, frame=None):
                 residual = abs(boundary[good]-np.polyval(line, rows[good]))
                 if 0 <= line[0] <= .55 and np.percentile(residual, 90) < 4:
                     tight_side = side
+    # At a corner the wall can run across the field of view and
+    # stop touching the image margin. Inspect the open shoulder first.
+    if not clear and not turn:
+        for side, near, opposite in ((-1, *shoulders), (1, *reversed(shoulders))):
+            if clear_path(opposite) and not clear_path(near) and np.mean(near > .32) > .20:
+                turn = -side * 19
     edges = []
     for side in (-1, 1):
         half = relief[100:164:3, ::-side][:, :198-inset]
@@ -260,7 +266,12 @@ class GroundRoute(Route):
         self.blocked_aim = None
         if self.crossing.started is not None and occupied:
             self.crossing.reset()
-        elif scene.strip and self.side in (0, scene.strip.side) and not self.crossing.started:
+        elif (not scene.clearance and not scene.tight_side and scene.turn
+              and scene.turn*heading > 0 and abs(heading) > 15):
+            self.crossing.reset()
+            self.pivot = scene.turn
+        elif (scene.strip and scene.clearance and self.side in (0, scene.strip.side)
+              and self.crossing.started is None):
             path = scene.strip
             self.crossing.reset()
             # Stay on a verified bend even when the objective points
@@ -270,23 +281,16 @@ class GroundRoute(Route):
             correction = max(-35, min(35, path.aim/16))
             if abs(correction) > 10:
                 self.pivot = correction
-            elif (scene.clearance and abs(path.offset) <= 350
-                  and abs(heading) <= self.heading_limit):
+            elif abs(path.offset) <= 350 and abs(heading) <= self.heading_limit:
                 edge = Edge(path.side, path.offset, True, False, True, path.aim)
                 if self.choose([edge], patrols, now, heading) is not None:
                     angle = correction
-            elif scene.turn:
-                self.pivot = scene.turn
         elif (scene.tight_side and not patrols and not combat.any_rank(frame)
                 and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
             self.crossing.reset()
             self.side, self.last_seen = scene.tight_side, now
             self.strip = self.bypass = True
             angle = 0
-        elif (not scene.clearance and scene.turn and not patrols
-                and scene.turn*heading > 0 and abs(heading) > 15):
-            self.crossing.reset()
-            self.pivot = scene.turn
         elif scene.clearance and local:
             self.crossing.reset()
             angle = self.choose(local, patrols, now, heading)
