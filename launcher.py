@@ -19,6 +19,7 @@ from src.launcher import (ROOT, bot_command, load_settings, save_settings,
 from src.launcher_control import CAPTCHA_PROMPT, LOGIN_PROMPT, REWARD_PROMPT, SAVE_EXIT_PROMPT
 from src.launcher_activity import Event, parse_event
 from src.activity_timeline import record_task
+from src.run_diagnostics import capture_failure
 from src.launcher_feed import ActivityPanel
 from src.launcher_dashboard import Dashboard, RunList
 from src.launcher_garden import GardenPanel
@@ -555,6 +556,8 @@ class Launcher(QWidget):
         worker, self.process = self.process, None
         if self.wizards and worker.saved and self.energy.last_exit:
             self.wizards.update_crowns(self.energy.last_exit.crowns)
+        if worker.error and self.schedule.folder and not worker.isInterruptionRequested():
+            capture_failure(self.schedule.folder.parent, "exit")
         if self.repairs and worker.error and self.exit_source == "home" and not worker.isInterruptionRequested():
             self.repairs.finished("exit", "error", "Save & Exit did not finish.")
         if self.companion:
@@ -677,6 +680,9 @@ class Launcher(QWidget):
         else:
             result = (library.search_result if library.searching else
                       library.train_result if library.training else library.result)
+            if result["level"] == "error" and not library.canceling:
+                capture_failure(library.path.parent, "pets",
+                                "train" if library.training else "kiosk" if library.searching else "scan")
             if self.repairs:
                 from src.launcher_repair import pet_issue, SENSITIVE
                 task = "train" if library.training else "kiosk" if library.searching else "scan"
@@ -1475,6 +1481,12 @@ class Launcher(QWidget):
             self.send("STOP")
 
     def finish(self, status, color="success", *, detail=""):
+        if (color == "error" and status != "Stopped" and not self.stopping and self.schedule.folder
+                and self.bot in ("questing", "gardening", "home")):
+            path = capture_failure(self.schedule.folder.parent, self.bot,
+                                   self.run_problem.code if self.run_problem else "failed")
+            if path:
+                self.log.add(Event("info", "Saved local game screenshot", "run.capture", detail=path.name))
         if self.bot == "questing" and self.schedule.folder:
             outcome = "Stopped" if status == "Stopped" else "Failed" if color == "error" else "Done"
             summary = "Quest destination reached" if outcome == "Done" else "Follow quest arrow"

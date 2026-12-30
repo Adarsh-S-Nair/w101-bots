@@ -1152,6 +1152,16 @@ in the selected profile's `garden.json`. The first wizard uses
 To test an image offline without saving it, run
 `python -m tools.scan_garden --image "path-to-screenshot.png"`.
 
+### Local failure screenshots
+
+If a launcher game task fails, the launcher tries to save the focused Wizard101
+client before showing the error. Check the profile's `failures` folder for the
+three latest PNGs per task. Filenames include the UTC time and a short event code.
+The game view can include names and chat. This local history does not upload
+anything. It skips manual stops, Trivia, the sign-in launcher, and unavailable or
+unfocused clients. The first wizard uses `%LOCALAPPDATA%\W101 Bot Launcher`
+and other profiles use the corresponding subfolder under `wizards`.
+
 ### Questing
 
 Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs or the Overview row.

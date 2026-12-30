@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QLabel
 
 from src.activity_timeline import record_task
+from src.run_diagnostics import capture_failure
 
 
 def _item_name(text):
@@ -89,6 +90,7 @@ class GearPanel(QLabel):
         self.cleared.emit()
         self.changed.emit()
         if error:
+            capture_failure(self.path.parent, "gear")
             self.scan_failed.emit()
             record_task(self.path.parent, "Gear", "Gear scan", "Failed", error)
             self.notice.emit("Gear scan stopped", error, "warning", 5000)
