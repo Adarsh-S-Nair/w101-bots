@@ -1389,6 +1389,28 @@ For game workflows, check the launcher path in `config/config.yaml` or set
 `WIZARD101_LAUNCHER_PATH`. Save your account using the gear.
 OCR features also use the Tesseract executable.
 
+Windows command-line starts for Questing, Gardening, Trivia and Start W101 go
+through the desktop launcher. A start returns when the launcher accepts the
+job. The launcher opens if needed and rejects overlapping starts. Reopening
+it during a game run raises the activity widget without taking game focus.
+Use F8 to stop. Farming, core-only and manual-login modes run separately
+and require the launcher to be closed.
+
+With one open 3440 x 1440 client, use these examples individually.
+
+~~~powershell
+.\venv\Scripts\python.exe -m tools.wizard status
+.\venv\Scripts\python.exe -m tools.wizard create Ice Adam Ice Blade --style A
+.\venv\Scripts\python.exe -m tools.wizard quest ice-adamiceblade --steps 4
+~~~
+
+Creation previews by default. Add `--submit` to press Done once after verifying
+the name. For a new level 1 wizard at character selection, add `--enter-new`
+to Questing to select the matching non-owner profile, enter and skip the
+tutorial. Otherwise start with the matching profile selected in the world.
+The step limit counts objective handoffs, including transitions and dialogue.
+The local command channel has no deletion command.
+
 For direct trivia startup, double-click **run_trivia_bot.bat** or run
 `.\venv\Scripts\python.exe main.py --type trivia --custom-only`. Add
 `--manual-login` to skip automatic sign-in. For the offline tests, run

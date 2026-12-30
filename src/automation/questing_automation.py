@@ -708,9 +708,17 @@ def follow_quest(game, *, steps=None):
 
 
 class QuestingAutomation(AutomationBase):
+    entry = None
+
     def execute(self):
         try:
-            start_questing(QuestGame())
+            if self.entry:
+                from src.automation.quest_entry import targeted_game
+                profile, pid, enter, steps = self.entry
+                start_questing(targeted_game(profile, pid, enter), steps=steps)
+            else:
+                start_questing(QuestGame())
+            return ActionResult.success_result("Questing complete")
         except OcrUnavailable:
             return ActionResult.failure_result("Quest OCR unavailable")
         except RuntimeError as exc:

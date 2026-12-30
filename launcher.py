@@ -530,13 +530,13 @@ class Launcher(QWidget):
         else:
             self._start_creation(request, session)
 
-    def _start_creation(self, request, session):
+    def _start_creation(self, request, session, *, stream=False):
         self.process = CreationWorker(request, session)
         self.process.step.connect(self.game_monitor.set_step)
         self.process.finished.connect(self.creation_finished)
         self.lock(True)
         self.observer.wake()
-        self.game_monitor.present("New wizard", self.colors, self.screen())
+        self.game_monitor.present("New wizard", self.colors, self.screen(), stream=stream)
         self.hide()
         self.process.start()
 
@@ -1213,7 +1213,8 @@ class Launcher(QWidget):
             if self.game_monitor.timer.isActive():
                 self.game_monitor.show()
 
-    def toggle_run(self, *, automatic=False, start_game=False, review_request=None, creation_request=None):
+    def toggle_run(self, *, automatic=False, start_game=False, review_request=None, creation_request=None,
+                   quest_options=None, custom_only=False, stream=False):
         if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
             return
         if start_game != (self.bot == "home"):
@@ -1275,7 +1276,7 @@ class Launcher(QWidget):
             self.garden.show_index(0)
         visible = self.game_monitor.present(
             label if start_game else self.bot, self.colors, self.screen(),
-            run_timer=self.run_timer if self.bot == "trivia" else None)
+            run_timer=self.run_timer if self.bot == "trivia" else None, stream=stream or quest_options is not None)
         self.hide()
         if not visible:
             self.log.add(Event("warning", "Status panel hidden to keep screenshots clear", "monitor.hidden"))
@@ -1286,6 +1287,15 @@ class Launcher(QWidget):
         self.eof = False
         try:
             command = bot_command("start" if start_game else self.bot)
+            if quest_options or custom_only:
+                command.append("--custom-only")
+            if quest_options:
+                profile, pid, enter, steps = quest_options
+                command.extend(["--quest-profile", profile, "--quest-pid", str(pid)])
+                if enter:
+                    command.append("--enter-new")
+                if steps:
+                    command.extend(["--steps", str(steps)])
             if self.early_run:
                 command.append("--retry-completed")
             # An unattended retry must never enable manual-only Quick Sell or Elder modes.
@@ -1720,16 +1730,6 @@ def main():
     # On reload the old window may still exist. The lock below serializes
     # the handoff even when the new Python process starts immediately.
     reload_args = sys.argv[2:] if sys.argv[1:2] == ["--reload"] else []
-    if sys.platform == "win32" and not reload_args:
-        from ctypes import wintypes
-        user32 = ctypes.windll.user32
-        user32.FindWindowW.restype = wintypes.HWND
-        existing = user32.FindWindowW(None, TITLE)
-        if existing:
-            if user32.IsIconic(wintypes.HWND(existing)):
-                user32.ShowWindow(wintypes.HWND(existing), 9)
-            user32.SetForegroundWindow(wintypes.HWND(existing))
-            return
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
@@ -1740,6 +1740,12 @@ def main():
     lock = QLockFile(str(folder / "launcher.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(5000 if reload_args else 0):
+        if not reload_args:
+            from src.launcher_commands import request
+            try:
+                request({"task": "show"})
+            except (RuntimeError, OSError, ValueError):
+                pass
         return
     profiles = Profiles()
     profiles.bind()
@@ -1766,6 +1772,12 @@ def main():
             schedule.record("launcher.native", reason="React bundle or Qt WebEngine unavailable")
     if reload_args:
         window.restore_reload(reload_args)
+    if sys.platform == "win32":
+        from src.launcher_commands import Commands
+        try:
+            window.commands = Commands(window)
+        except OSError:
+            schedule.record("launcher.commands_unavailable")
     window.show()
     window.overlay.start()
     schedule.record("launcher.open", pid=os.getpid(), state=schedule.reason, overlay=window.overlay.active,

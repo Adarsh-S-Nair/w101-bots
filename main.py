@@ -75,7 +75,15 @@ def main():
     parser.add_argument("--retry-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manual-login", action="store_true",
                         help="Sign in to trivia in Chrome yourself")
+    parser.add_argument("--quest-profile", help=argparse.SUPPRESS)
+    parser.add_argument("--quest-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--enter-new", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--steps", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if any((args.quest_profile is not None, args.quest_pid is not None, args.enter_new, args.steps is not None)):
+        if not (args.desktop and args.type == "questing" and args.custom_only and not args.core_only
+                and args.quest_profile and args.quest_pid and (args.steps is None or args.steps > 0)):
+            parser.error("Use tools.wizard quest for a targeted start.")
     if args.garden_auto and (not args.desktop or args.type != "gardening"):
         parser.error("--garden-auto requires desktop Gardening")
     if args.garden_quit and (not args.garden_auto or args.custom_only or args.core_only):
@@ -96,6 +104,24 @@ def main():
                 print(f"  - {automation_type}: {info.get('module_count', 0)} modules")
             return 0
         
+        if sys.platform == "win32" and not args.desktop:
+            from src.launcher_commands import request
+            if args.type != "farming" and not args.core_only and not args.manual_login:
+                name = "startGame" if args.type == "start" else args.type
+                reply = request(dict(task="run", name=name, custom=args.custom_only), launch=True)
+                print(reply)
+                return int("error" in reply)
+            # Standalone maintenance modes have no equivalent desktop action.
+            # Share the launcher lock so they cannot drive a second session.
+            from PySide6.QtCore import QLockFile
+            from src.wizard_profiles import account_folder
+            folder = account_folder() / "gardening"
+            folder.mkdir(parents=True, exist_ok=True)
+            standalone = QLockFile(str(folder / "launcher.lock"))
+            standalone.setStaleLockTime(0)
+            if not standalone.tryLock(0):
+                parser.error("Close the launcher before using standalone mode.")
+
         if args.desktop:
             import logging
             from src.launcher_control import DesktopControl, SAVE_EXIT_PROMPT
@@ -121,6 +147,9 @@ def main():
 
         # Create and run the bot
         bot = ModularBot(args.type)
+        if args.quest_profile:
+            bot.framework.custom_modules[0].entry = (args.quest_profile, args.quest_pid,
+                                                     args.enter_new, args.steps)
         if args.garden_quit:
             bot.framework.quit_after_gardening = True
         if (args.type == "gardening" and args.desktop and not args.garden_auto

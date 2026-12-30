@@ -224,7 +224,7 @@ class GameMonitor(GoldFrame):
             f"#elapsed {{ color: {colors['secondary']}; }}"
         )
 
-    def present(self, bot, colors, screen, *, run_timer=None):
+    def present(self, bot, colors, screen, *, run_timer=None, stream=False):
         self.dismiss()
         self.stop_hint.show()
         self._theme(colors)
@@ -244,7 +244,10 @@ class GameMonitor(GoldFrame):
             self.follow_game()
         else:
             self.move(area.right() - self.width() - 11, area.top() + 12)
-        if not exclude_from_capture(self):
+        if stream and sys.platform == "win32" and QGuiApplication.platformName() == "windows":
+            # This HWND may have been excluded on the previous task.
+            ctypes.windll.user32.SetWindowDisplayAffinity(wintypes.HWND(int(self.winId())), 0)
+        elif not stream and not exclude_from_capture(self):
             return False
         self.show()
         self.timer.start()

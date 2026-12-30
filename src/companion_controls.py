@@ -14,6 +14,8 @@ from src.energy import garden_action, TrainingBudget
 from src.garden_auto import desktop_blocker
 from src.garden_status import readings
 from src.launcher_exit import ExitWorker
+from src.launcher_creation import CreationWorker
+from src.launcher_deletion import DeletionWorker
 from src.pet_strategy import HATCH_GOLD
 from src.pet_eggs import EARLY_HATCH_LIMIT
 from src.trivia_history import launcher_recent, DAILY_LIMIT
@@ -25,6 +27,10 @@ def current_job(w):
     lib = w.pets.library
     if lib.worker:
         return "Training" if lib.training else "Kiosk" if lib.searching else "Pet scan"
+    if isinstance(w.process, CreationWorker):
+        return "New wizard"
+    if isinstance(w.process, DeletionWorker):
+        return "Character review"
     if isinstance(w.process, ExitWorker):
         return "Save & Exit"
     if w.process:
