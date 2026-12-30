@@ -246,7 +246,21 @@ def world_health(frame):
 
 
 def opponent_name(frame):
-    return token(_text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3)))
+    label = _text(cv2.inRange(frame[34:69, 215:427], (0,)*3, (70,)*3))
+    short = token(label)
+    if not label.rstrip().endswith(("...", "…")):
+        return short
+    # The solo enemy stands on the first ring, centered above its marker.
+    # Never accept a prefix alone or a bystander's name outside that slot.
+    if len(short) < 7:
+        return ""
+    labels = [mask for x, mask in _nameplates(frame[:420])
+              if abs(x-1215) <= 80 and mask.shape[0] >= 28]
+    if len(labels) == 1:
+        full = token(_text(labels[0], 2))
+        if full.startswith(short) and len(full) > len(short):
+            return full
+    return ""
 
 
 def opponent(frame, expected):

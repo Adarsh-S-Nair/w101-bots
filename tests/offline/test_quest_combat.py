@@ -174,6 +174,19 @@ class CombatRunTests(unittest.TestCase):
             with patch.object(reader, "_text", side_effect=[name, hp]):
                 self.assertIsNone(reader.opponent(self.hand, SKELETAL_PIRATE))
 
+    def test_shortened_badge_needs_one_matching_full_name_over_the_first_ring(self):
+        plate = np.zeros((35, 330), np.uint8)
+        for labels, name, expected in (
+                ([(1212, plate)], "SKELETAL PIRATE", True),
+                ([(1212, plate)], "SKELETAL PIRATE KING", False),
+                ([(1812, plate)], "SKELETAL PIRATE", False),
+                ([(1212, plate), (1250, plate)], "SKELETAL PIRATE", False),
+                ([], "SKELETAL PIRATE", False)):
+            with patch.object(reader, "_nameplates", return_value=labels), \
+                    patch.object(reader, "_hp", return_value=(30, 80)), \
+                    patch.object(reader, "_text", side_effect=["SKELETAL PIR...", name]):
+                self.assertEqual(bool(reader.opponent(self.hand, SKELETAL_PIRATE)), expected)
+
     def test_single_target_cast_only_once_and_wait_for_hand_to_clear(self):
         game = self.game
         target = selected(self.hand)
