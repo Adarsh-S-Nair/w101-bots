@@ -86,6 +86,10 @@ def run_trials(game, runs):
             if turn is None:
                 raise RuntimeError("Quest navigation test interrupted")
             crossing = route.crossing.started is not None
+            if crossing and route.crossing.approach:
+                quest._rejoin_side(trial, route)
+                logger.info("Navigation trial %d/%d returned to boundary", run, runs)
+                continue
             if crossing:
                 limit = min(route.crossing.started+1.25, trial.clock()+(distance-20)/16)
                 logger.info("Quest clear crossing")

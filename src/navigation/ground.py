@@ -12,6 +12,9 @@ from tools.quest_depth import DIGEST, location
 from src.utils.quest_reader import Edge
 
 
+SIDE_TOLERANCE = 230
+
+
 class DepthModel:
     def __init__(self, path):
         import onnxruntime as ort
@@ -53,8 +56,25 @@ class Scene:
     tight_side: int = 0
 
     @property
+    def approach_side(self):
+        # A nearby side trending into the forward corridor, distinct
+        # from a distant bank across open ground.
+        if self.clearance and not self.landing and len(self.edges) == 1:
+            edge = self.edges[0]
+            if (not edge.underfoot and SIDE_TOLERANCE <= edge.side*edge.offset <= 410
+                    and -65 <= edge.side*edge.lookahead <= 180
+                    and abs(edge.lookahead) <= abs(edge.offset)*.52):
+                return edge.side
+        return 0
+
+    def reached(self, side=0):
+        if self.tight_side:
+            return not side or self.tight_side == side
+        return self.clearance and any(e.underfoot and (not side or side == e.side) for e in self.edges)
+
+    @property
     def at_side(self):
-        return bool(self.tight_side or (self.clearance and any(e.underfoot for e in self.edges)))
+        return self.reached()
 
 
 def ground(depth):
@@ -144,7 +164,7 @@ def ground(depth):
         offset = round((near-74)*6.75*side)
         clearance = 34 + (ahead_row-109)*40/46
         aim = round((far-clearance)*6.75*side)
-        edges.append(Edge(side, offset, abs(offset) < 300, False, True, aim))
+        edges.append(Edge(side, offset, abs(offset) < SIDE_TOLERANCE, False, True, aim))
     # A broad surface beyond the visible floor provides a destination
     # for a short crossing. Empty sky or an unbounded plane cannot.
     ahead = relief[78:99, np.r_[157:199, 249:291]-inset]
@@ -161,13 +181,17 @@ class Crossing:
     def reset(self):
         self.since = self.last = self.reference = self.started = None
         self.count = 0
+        self.approach = 0
 
     def check(self, scene, heading, occupied, now, view):
-        if (occupied or not scene.clearance or not scene.landing or abs(heading) > 15
+        if (occupied or not scene.clearance
+                or (not scene.approach_side and (not scene.landing or abs(heading) > 15))
+                or (self.count and self.approach != scene.approach_side)
                 or (self.last is not None and now-self.last > .85)):
             self.reset()
             return False
         self.last = now
+        self.approach = scene.approach_side
         if self.started is not None:
             if now-self.started > 1.25:
                 self.reset()
@@ -227,24 +251,24 @@ class GroundRoute(Route):
             angle = self.choose(local, patrols, now, heading)
             if not self.strip or abs(heading) > self.heading_limit:
                 angle = None
-        elif (scene.clearance and len(scene.edges) == 1 and not patrols
-              and abs(scene.edges[0].offset) < 500 and not scene.landing):
-            # Look toward a nearby lost boundary from rest. A view of
-            # its location never suffices to step into the intervening gap.
-            self.crossing.reset()
-            edge = scene.edges[0]
-            if (not self.side or edge.side == self.side) and edge.side*edge.lookahead > 105:
-                self.pivot = max(-22, min(22, edge.lookahead/21))
-        elif scene.clearance and scene.landing and not patrols and abs(heading) <= 15:
+        elif (not patrols and ((scene.approach_side and self.side in (0, scene.approach_side))
+                              or (scene.clearance and scene.landing and abs(heading) <= 15))):
             patch = cv2.resize(frame[280:820, 150:3290], (320, 56), interpolation=cv2.INTER_AREA)
             view = cv2.cvtColor(patch, cv2.COLOR_BGR2GRAY)
             view[23:, 145:175] = 0
-            if self.crossing.check(scene, heading, self.crossing.started is None and combat.any_rank(frame),
-                                   now, view):
+            ranked = occupied or (self.crossing.started is None and combat.any_rank(frame))
+            if self.crossing.check(scene, heading, ranked, now, view):
                 self.bypass = True
                 angle = 0
             else:
                 self.observing = self.crossing.since is not None
+        elif (scene.clearance and len(scene.edges) == 1 and not patrols
+              and abs(scene.edges[0].offset) < 500 and not scene.landing):
+            # Look toward a nearby lost boundary from rest.
+            self.crossing.reset()
+            edge = scene.edges[0]
+            if (not self.side or edge.side == self.side) and edge.side*edge.lookahead > 105:
+                self.pivot = max(-22, min(22, edge.lookahead/21))
         else:
             self.crossing.reset()
         if angle is not None and self.strip and abs(angle) > 10:

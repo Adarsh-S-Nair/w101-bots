@@ -207,6 +207,20 @@ class VisionTravelTests(unittest.TestCase):
             quest._return_to_side(game, game.frame())
         self.assertNotIn("w", game.keys)
 
+    def test_short_return_rejects_a_different_side_after_releasing_forward(self):
+        from src.navigation.ground import GroundRoute, Scene
+        game = FakeGame()
+        route = GroundRoute(lambda _: Scene((Edge(1, 0, True, False, True, 0),), True))
+        route.crossing.approach = -1
+        route.crossing.started = game.clock()
+        with patch.object(combat, "any_rank", return_value=False), \
+                self.assertRaisesRegex(RuntimeError, "route unverified"):
+            quest._rejoin_side(game, route)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        self.assertIsNone(route.crossing.started)
+        self.assertLess(game.clock(), .5)
+
     def test_exit_checks_landing_and_releases_forward(self):
         from src.navigation.ground import Scene
         game = FakeGame()

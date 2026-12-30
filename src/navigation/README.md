@@ -20,6 +20,11 @@ tracks the near side and aims along its projected course. A distant edge
 alone cannot start forward motion. The trace includes near and projected
 offsets, visible patrols, clearance, far boundary and turn in degrees.
 
+If a nearby side is converging into the corridor but is still outside
+the normal tracking tolerance, a return toward that same side needs
+four stable observations and an empty view. It lasts about 0.32 seconds
+and requires confirmation of the same side after releasing forward.
+
 A crossing decision requires a view toward the objective, a broad boundary
 ahead, clear ground, no detected ranked enemies across the view and at
 least four stable frames spanning 1.1 seconds. The controller rechecks

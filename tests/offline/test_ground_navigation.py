@@ -137,6 +137,19 @@ class CrossingTests(unittest.TestCase):
             self.assertIsNone(route.steer(None, .2, 95))
             self.assertEqual(route.pivot, 0)
 
+    def test_short_recovery_needs_a_consistent_side_and_clear_view(self):
+        left = Scene((Edge(-1, -350, False, False, True, -165),), True)
+        right = Scene((Edge(1, 350, False, False, True, 165),), True)
+        self.assertFalse(self.check(0, heading=131, scene=left))
+        self.assertFalse(self.check(.4, heading=131, scene=right))
+        self.assertEqual(self.gate.count, 0)
+        self.assertFalse(self.check(.8, occupied=True, heading=131, scene=left))
+        self.assertEqual(self.gate.count, 0)
+        for t in (1., 1.4, 1.8):
+            self.assertFalse(self.check(t, heading=131, scene=left))
+        self.assertTrue(self.check(2.2, heading=131, scene=left))
+        self.assertEqual(self.gate.approach, -1)
+
     def test_recheck_periphery_during_crossing(self):
         route = GroundRoute(lambda _: Scene((), True, True))
         frame = np.zeros((1440, 3440, 3), np.uint8)

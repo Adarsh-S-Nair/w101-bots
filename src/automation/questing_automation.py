@@ -557,6 +557,27 @@ def _toward_curb(game, frame, curb, deadline):
     return high > 780
 
 
+def _rejoin_side(game, route):
+    """One short correction on a stable approach. Always stop and remeasure."""
+    gate = route.crossing
+    if not gate.approach or gate.started is None or game.clock()-gate.started > .55:
+        raise RuntimeError("Quest route unverified")
+    logger.info("Quest returning to edge")
+    side = gate.approach
+    gate.reset()
+    stop = game.clock() + .32
+    with game.pressed("w"):
+        while game.clock() < stop:
+            game.wait(.035)
+            frame = game.frame()
+            if not _can_exit(frame) or combat.any_rank(frame):
+                break
+    game.wait(.12)
+    frame = game.frame()
+    if _can_exit(frame) and not route.model(frame).reached(side):
+        raise RuntimeError("Quest route unverified")
+
+
 def _depth_exit(game, frame, model):
     """Scan in place before taking a single verified exit from a duel."""
     route = GroundRoute(model)
@@ -573,6 +594,9 @@ def _depth_exit(game, frame, model):
         # exit direction. The quest arrow cannot authorize a crossing.
         route.steer(frame, now, 0, scene=scene)
         if route.crossing.started is not None:
+            if route.crossing.approach:
+                _rejoin_side(game, route)
+                return True
             if game.clock() >= min(deadline, now+.6):
                 break
             logger.info("Quest leaving battle area")
@@ -954,6 +978,9 @@ def _follow_objective(game, caption, objective):
             game.wait(.15)
             continue
         near = 0
+        if model and route.crossing.started is not None and route.crossing.approach:
+            _rejoin_side(game, route)
+            continue
         on_boundary = model and distance is not None and distance > 6 and route.strip
         if on_boundary and route.pivot:
             turns += 1

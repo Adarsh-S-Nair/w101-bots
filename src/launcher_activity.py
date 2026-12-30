@@ -28,6 +28,7 @@ STEPS = {
     "Skipping the optional tutorial": ("quest.tutorial", "Skipping the tutorial"),
     "Quest reached map edge": ("quest.edge", "Reached a visible boundary after combat"),
     "Quest following map edge": ("quest.edge", "Following a visible boundary past a patrol"),
+    "Quest returning to edge": ("quest.rejoin", "Moving back toward the nearby edge"),
     "Quest checking ground": ("quest.check_ground", "Checking the route and nearby patrols"),
     "Quest route unverified": ("quest.route_unknown", "Could not confirm a clear path to the edge"),
     "Quest clear crossing": ("quest.crossing", "Crossing after a clear view of the far side"),
