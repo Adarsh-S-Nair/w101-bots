@@ -109,6 +109,7 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(oblique_bank(frame, z))
         frame[625:810, 1840:1980] = (118, 84, 190)
         self.assertFalse(oblique_bank(frame, z*0))
+        frame[900:1060, 1890:1960] = (118, 84, 190)
         for sign in (-1, 1):
             self.assertEqual(oblique_bank(frame[:, ::sign], z[:, ::sign]), -sign)
 

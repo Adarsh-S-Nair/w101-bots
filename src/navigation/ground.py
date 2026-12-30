@@ -371,5 +371,6 @@ class GroundRoute(Route):
         self.trace.append((round(now, 2), round(heading), self.side,
                            [(e.side, e.offset, e.lookahead) for e in scene.edges],
                            patrols[:4], scene.clearance, scene.landing, scene.strip,
+                           scene.approach_side, self.crossing.count, self.pivot,
                            None if angle is None else round(angle)))
         return angle

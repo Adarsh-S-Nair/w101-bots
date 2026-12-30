@@ -76,9 +76,12 @@ def oblique_bank(frame, relief):
         mask = cv2.inRange(patch, seed-[31, 5, 5], seed+[31, 5, 5])
         # Require matching material by the feet and on the far side
         # of the avatar, ending on opposite sides of the projected line.
-        if (np.mean(mask[98:144, 308:360] > 0) > .68 and
-                np.mean(mask[40:78, 437:460] > 0) > .58 and
-                np.mean(mask[105:144, 443:475] > 0) < .25 and
+        # The neighboring terrain can share a portion of the same
+        # palette. Require contrast across the diagonal in both rows.
+        near = np.mean(mask[98:144, 308:360] > 0)
+        far = np.mean(mask[40:78, 437:460] > 0)
+        opposite = np.mean(mask[105:144, 443:475] > 0)
+        if (near > .68 and far > .58 and near-opposite > .36 and far-opposite > .20 and
                 np.mean(mask[40:67, 309:351] > 0) < .25):
             return side
     return 0
