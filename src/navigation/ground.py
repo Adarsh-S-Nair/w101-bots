@@ -276,9 +276,11 @@ class GroundRoute(Route):
                 angle = 0
             else:
                 self.observing = self.crossing.since is not None
-        elif (scene.clearance and len(scene.edges) == 1 and not patrols
-              and abs(scene.edges[0].offset) < 500 and not scene.landing):
-            # Look toward a nearby lost boundary from rest.
+        elif (scene.clearance and len(scene.edges) == 1 and not scene.landing
+              and abs(scene.edges[0].offset) < 500
+              and all(h < 36 and y < 780 and abs(x) > 6*h for x, h, y in patrols)):
+            # Distant ranks can overlap a boundary in projection.
+            # Only rotate in place. Recheck before any forward step.
             self.crossing.reset()
             edge = scene.edges[0]
             if (not self.side or edge.side == self.side) and edge.side*edge.lookahead > 105:

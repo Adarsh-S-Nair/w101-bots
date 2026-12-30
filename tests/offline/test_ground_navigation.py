@@ -133,6 +133,9 @@ class CrossingTests(unittest.TestCase):
         with patch.object(combat, "patrols", return_value=()):
             self.assertIsNone(route.steer(None, 0, 95))
             self.assertEqual(route.pivot, -22)
+        with patch.object(combat, "patrols", return_value=[(637, 29, 693), (-726, 29, 664)]):
+            self.assertIsNone(route.steer(None, .1, 95))
+            self.assertEqual(route.pivot, -22)
         with patch.object(combat, "patrols", return_value=[(-120, 25, 620)]):
             self.assertIsNone(route.steer(None, .2, 95))
             self.assertEqual(route.pivot, 0)
