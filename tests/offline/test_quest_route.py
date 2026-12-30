@@ -311,6 +311,70 @@ class VisionTravelTests(unittest.TestCase):
         self.assertGreaterEqual(game.clock(), 1.1)
 
 
+class SpeakerApproachTests(unittest.TestCase):
+    def test_split_name_is_a_steering_hint_only(self):
+        label = np.ones((24, 80), np.uint8)
+        parts = [(-166, 466, label), (-7, 467, label)]
+        objective = "talktocerennightchantinunicornway"
+        with patch.object(quest.read, "_read", side_effect=["cerep", "chant"]):
+            self.assertEqual(quest.read._split_speaker(parts, objective), -47)
+        with patch.object(quest.read, "_read", side_effect=["cerep", "blade"]):
+            self.assertIsNone(quest.read._split_speaker(parts, objective))
+        self.assertIsNone(quest.read._split_speaker([parts[0], (-7, 490, label)], objective))
+        with patch.object(quest.read, "_read", side_effect=["cerep", "chant"]*2):
+            self.assertIsNone(quest.read._split_speaker(parts + [parts[1]], objective))
+
+    def test_faded_raised_distance_ignores_thin_seam_but_not_second_digit(self):
+        frame = np.full((1440, 3440, 3), 190, np.uint8)
+        ink = frame[955:988, 1665:1775]
+        ink[:, 55] = 142
+        ink[6:26, 50:54] = 96
+        ink[6:10, 50:60] = 96
+        with patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "_read", side_effect=["6", "6", "6", "8"]):
+            self.assertEqual(quest.read.raised_distance(frame), 6)
+            self.assertIsNone(quest.read.raised_distance(frame))
+            ink[6:26, 34:39] = 96
+            self.assertIsNone(quest.read.raised_distance(frame))
+
+    def test_close_speaker_waits_for_clearance_and_never_interacts(self):
+        from src.navigation import passage, terrain
+        from src.navigation.ground import Scene
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[102:134, 232:248, terrain.PATH] = 1
+        game = FakeGame()
+        with patch.object(passage, "segment", return_value=votes), \
+                patch.object(quest.read, "speaker_offset", return_value=-59), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "heading", return_value=None), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False) as rank:
+            game.ground_model = lambda _: Scene()
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 6, 10))
+            self.assertEqual(game.keys, [])
+            game.ground_model = lambda _: Scene(clearance=True)
+            rank.return_value = True
+            self.assertFalse(passage.pass_speaker(game, game.frame(), "talktotarget", 6, 10))
+            self.assertEqual(game.keys, [])
+            rank.return_value = False
+            self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", 6, 10))
+            self.assertEqual(game.keys, ["w"])
+            self.assertFalse(game.forward)
+
+    def test_straight_approach_needs_underfoot_path_and_depth_clearance(self):
+        from src.navigation import passage, terrain
+        from src.navigation.ground import Scene
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[86:138, 231:261, terrain.PATH] = 1
+        votes[110:138, 182:199, terrain.PATH] = 1
+        clear = lambda _: Scene((Edge(-1, -81, True, False, True, -71),), True)
+        with patch.object(quest.read, "heading", return_value=-16):
+            self.assertTrue(passage._straight_past_speaker(None, votes, clear))
+            self.assertFalse(passage._straight_past_speaker(None, votes, lambda _: Scene()))
+            votes[102:110, 231:261] = 0
+            self.assertFalse(passage._straight_past_speaker(None, votes, clear))
+
+
 class TrialTests(unittest.TestCase):
     def setUp(self):
         from src.navigation.ground import Scene

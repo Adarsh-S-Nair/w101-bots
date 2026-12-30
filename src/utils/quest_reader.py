@@ -114,14 +114,46 @@ def _black(patch):
     return cv2.inRange(patch, (0,)*3, (70,)*3)
 
 
-def friendly_labels(frame):
-    """Central green nameplates, excluding the HUD. No OCR while running."""
+def _friendly_regions(frame):
+    """Green label regions with client-relative bounds, including fragments."""
     mask = cv2.inRange(frame[:810, 810:2630], (0, 206, 0), (90, 255, 110))
     grouped = cv2.dilate(mask, np.ones((3, 16), np.uint8))
     for x, y, w, h, _ in cv2.connectedComponentsWithStats(grouped)[2][1:]:
         offset = x+w//2-910
-        if 70 < w < 810 and 12 < h < 65 and w > 3*h and abs(offset) < 620:
-            yield offset, mask[y:y+h, x:x+w]
+        if 48 < w < 810 and 12 < h < 65 and w > 2*h and abs(offset) < 620:
+            yield x-910, y, mask[y:y+h, x:x+w]
+
+
+def friendly_labels(frame):
+    """Central green nameplates, excluding the HUD. No OCR while running."""
+    for x, _, label in _friendly_regions(frame):
+        h, w = label.shape
+        if w > 70 and w > 3*h:
+            yield x+w//2, label
+
+
+def _split_speaker(regions, objective):
+    """Recover a centered steering hint behind another NPC, never an arrival."""
+    matches = []
+    for x, y, label in regions:
+        h, w = label.shape
+        if not -320 < x < 0:
+            continue
+        for right, top, tail in regions:
+            height, width = tail.shape
+            gap = right-x-w
+            center = (x+right+width)//2
+            if (not 0 < gap < 6*h or abs(center) > 130
+                    or abs(y-top) > 4 or abs(h-height) > 4):
+                continue
+            # The two glyphs bordering the obstruction can be clipped.
+            # Require at least four intact characters at each outer end.
+            first, last = _read(label), _read(tail)
+            if (min(len(first), len(last)) >= 4
+                    and re.match("talkto" + first[:4] + "[a-z]{1,12}" + last[-4:]
+                                 + r"(?:in|at|on|$)", objective)):
+                matches.append(center)
+    return matches[0] if len(matches) == 1 else None
 
 
 def visible_speaker(frame, objective, *, nearby=False):
@@ -152,6 +184,8 @@ def speaker_offset(frame, objective):
         elif (abs(offset) < 350 and len(name) > 7
               and re.match("talkto[a-z]{1,10}" + name[-7:] + r"(?:in|at|on|$)", objective)):
             offsets.append(offset)
+    if not offsets and prompt_open(frame):
+        return _split_speaker(list(_friendly_regions(frame)), objective)
     return offsets[0] if len(offsets) == 1 else None
 
 
@@ -167,6 +201,12 @@ def raised_distance(frame):
         return None
     ink[:, :45] = ink[:, 61:] = 0
     digits = _digits(ink)
+    if not digits:
+        # A high-contrast robe seam through the translucent arrow can
+        # attach a narrow stroke above or below the single central digit.
+        clean = cv2.inRange(contrast, 55, 255)
+        clean[:, :45] = clean[:, 61:] = 0
+        digits = _digits(cv2.morphologyEx(clean, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8)))
     if digits and digits[1] == 1:
         text = _read(digits[0], 7)
         if len(text) == 1 and text in "123456789" and text == _read(digits[0], 8):

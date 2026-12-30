@@ -329,6 +329,29 @@ def _path_view(frame):
     return votes, steer
 
 
+def _speaker_lane(frame, votes, close):
+    # A name a few pixels left of centre need not imply a left turn.
+    # The visible lane can be on the other shoulder alongside a wall.
+    heading = read.heading(frame)
+    if (heading is None and not close) or (heading is not None and abs(heading) > 24):
+        return False
+    # At close range the foreground speaker can occupy one whole
+    # shoulder. Require depth clearance and an uninterrupted other side.
+    if not close and (floor_support(votes) < .52 or _obstructed(votes)):
+        return False
+    rows = (102, 110, 118, 126) if close else (94, 102, 110, 118)
+    return any(min(votes[y:y+8, x:x+16, PATH].mean() for y in rows) > .5
+               and votes[rows[0]:rows[-1]+8, x:x+16, PATH].mean() > .58 for x in (182, 232))
+
+
+def _straight_past_speaker(frame, votes, model, close=False):
+    if not _speaker_lane(frame, votes, close):
+        return False
+    scene = model(frame)
+    return (scene.clearance and (close or scene.reached())
+            and not scene.turn and not scene.tight_side)
+
+
 def pass_speaker(game, frame, objective, distance, deadline):
     """Walk past a positively identified different NPC without interacting."""
     if combat.any_rank(frame) or not 4 < distance < 32:
@@ -345,7 +368,9 @@ def pass_speaker(game, frame, objective, distance, deadline):
     angle = math.degrees(math.atan2(offset, FOCAL))
     x = 215+int(math.copysign(max(25, round(abs(offset)/8)), offset))
     votes = segment(frame)
-    if votes[94:114, x-8:x+8, PATH].mean() < .52:
+    close = distance <= 9 and abs(offset) <= 100
+    straight = abs(angle) <= 7 and _speaker_lane(frame, votes, close)
+    if not straight and votes[94:114, x-8:x+8, PATH].mean() < .52:
         # A wall can separate the visible nameplate from the grass
         # approach. Continue on the verge until clear of its end.
         if (abs(angle) > 38 or distance > 12 or _grass(votes) < .75
@@ -361,8 +386,19 @@ def pass_speaker(game, frame, objective, distance, deadline):
     if abs(angle) > 7:
         game.hold("d" if angle > 0 else "a", abs(angle)/145)
         game.wait(.25)
-    check = game.frame()
-    if not read.prompt_open(check) or combat.any_rank(check):
+    # Idle NPC animations can briefly cover the approach. Stay at rest
+    # until a fresh frame jointly confirms the lane and depth clearance.
+    until = min(deadline, game.clock()+1.5)
+    while game.clock() < until:
+        check = game.frame()
+        if not read.prompt_open(check) or combat.any_rank(check):
+            return False
+        if not straight or _straight_past_speaker(check, segment(check), game.ground_model, close):
+            break
+        game.wait(.05)
+    else:
+        return False
+    if game.clock() >= deadline:
         return False
     end = min(deadline, game.clock()+min(.55, (distance-2)/16))
     with game.pressed("w"):
@@ -370,6 +406,9 @@ def pass_speaker(game, frame, objective, distance, deadline):
             check = game.frame()
             if not read.prompt_open(check) or combat.any_rank(check):
                 break
+            if straight and not _speaker_lane(check, segment(check), close):
+                break
+            vision.report(check, "Passing speaker", read.heading(check), 0)
             game.wait(.03)
     game.wait(.25)
     return True

@@ -83,7 +83,10 @@ such retry. Ground estimates assume a level view. Zoom, hills, moving
 scenery, overlapping labels and unseen patrols can still cause mistakes.
 
 The controller can walk past another talk prompt if the tracked speaker
-is visible. Floating names are steering hints only.
+is visible. If a nearby NPC obscures the middle of the target name, a
+unique pair of aligned fragments can guide a short approach. A centered
+approach along the visible shoulder needs fresh depth clearance, a clear
+lane and no ranked enemies. Floating names are steering hints only.
 It verifies the exact talk prompt twice and exits without interacting.
 Neither a distance reading nor the end of a walk counts as success.
 The default deadline is two minutes for the whole movement test.
