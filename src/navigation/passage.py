@@ -172,7 +172,7 @@ def follow_refuge(game, caption, frame, deadline, *, detour=True):
             follow_refuge(game, caption, frame, deadline, detour=False)
         return True
     if abs(angle) > 12:
-        game.hold("d" if angle > 0 else "a", min(1.15, abs(angle)/145))
+        game.hold("d" if angle > 0 else "a", min(1.05, abs(angle)/145))
         game.wait(.35)
     logger.info("Quest following refuge")
     start = game.clock()
@@ -505,6 +505,41 @@ def rejoin_path(game, caption, frame, model, deadline):
     return True
 
 
+def _flank(votes):
+    # The camera can zoom up against a wall, moving the path entirely
+    # outside lane_steering's near band. Look for a connected flank with
+    # street on the opposite side. This observation only permits yaw.
+    if lane_steering(votes) is not None:
+        return 0
+    for sign in (1, -1):
+        view = votes[:, ::sign]
+        if (view[93:109, 68:140, STREET].mean() > .65
+                and min(view[y:y+8, 268:310, PATH].mean() for y in (102, 110, 118, 126)) > .68):
+            return sign
+    return 0
+
+
+def inspect_flank(game, caption, frame, angle):
+    if abs(angle) > 24:
+        return False
+    direction = _flank(segment(frame))
+    if not direction:
+        return False
+    game.wait(.1)
+    fresh = _frame(game, caption)
+    if fresh is None:
+        return True
+    heading = read.heading(fresh)
+    if heading is None or abs(delta(heading-angle)) > 5 or _flank(segment(fresh)) != direction:
+        return False
+    turn = 30 * direction
+    vision.report(fresh, "Inspecting path", heading, turn)
+    logger.info("Passage inspecting flank yaw=%d", turn)
+    game.hold("d" if turn > 0 else "a", abs(turn)/145)
+    game.wait(.3)
+    return True
+
+
 def face_start(game, caption, heading):
     """Orient once before evaluating the terrain in a new route's field of view."""
     if abs(heading) <= 24:
@@ -518,7 +553,7 @@ def face_start(game, caption, heading):
         return True
     vision.report(frame, "Turning toward quest", angle, angle)
     logger.info("Passage orienting toward objective heading=%.1f", angle)
-    game.hold("d" if angle > 0 else "a", min(1.2, abs(angle)/145))
+    game.hold("d" if angle > 0 else "a", min(1.05, abs(angle)/145))
     game.wait(.35)
     return True
 

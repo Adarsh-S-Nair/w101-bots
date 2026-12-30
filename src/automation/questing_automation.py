@@ -14,7 +14,7 @@ from src.navigation.quest_route import Pursuit, Route
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
     RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, navigate_passage,
-    pass_speaker, rejoin_path,
+    inspect_flank, pass_speaker, rejoin_path,
 )
 from src.navigation.terrain import MODEL as TERRAIN_MODEL
 from src.quest_combat import ATTACKS
@@ -927,7 +927,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     hybrid = (stand_off and isinstance(model, DepthModel) and TERRAIN_MODEL.is_file()
               and objective.startswith("talkto") and objective.endswith("inunicornway"))
     orient_start = hybrid
-    rejoined_at = None
+    rejoined_at = inspected_at = None
     mapped_at = None
     tried_refuge = False
     path_at = corner_at = passing_at = None
@@ -1082,6 +1082,12 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 continue
             if not prompt and distance > 15 and face_start(game, caption, angle):
                 continue
+        if (hybrid and not prompt and distance > 15
+                and (inspected_at is None or distance < inspected_at-4)
+                and inspect_flank(game, caption, frame, angle)):
+            inspected_at = distance
+            route = GroundRoute(model)
+            continue
         if (hybrid and not prompt and distance is not None and 12 < distance
                 and (corner_at is None or distance < corner_at-2)
                 and around_corner(game, caption, frame, distance, model, deadline)):
@@ -1167,6 +1173,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                         continue
                 if not route.pivot and not nearby:
                     route.pivot = route.inspect_side(angle)
+                if hybrid and abs(angle-route.pivot) > max(65, abs(angle)):
+                    # Do not compound a failed look into a turn away from the quest.
+                    route.pivot = 0
                 if route.pivot and route.survey.allow(
                         angle, route.pivot, open_ground=route.open_ground):
                     pivoted = True
