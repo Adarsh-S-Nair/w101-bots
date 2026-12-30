@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 
 from src.navigation.quest_route import Route
-from src.navigation.surface import oblique_bank, surface, Strip
+from src.navigation.surface import oblique_bank, peripheral_side, surface, Strip
 from typing import Optional
 from src.utils import combat_reader as combat, quest_reader as read
 from tools.quest_depth import DIGEST, location
@@ -284,6 +284,8 @@ class GroundRoute(Route):
         self.observing = False
         self.scanned = False
         self.open_views = 0
+        self.peripheral = 0
+        self.probe = False
         self.blocked_aim = None
 
     def approach(self, game, frame, objective, heading, *, nearby=False):
@@ -335,6 +337,8 @@ class GroundRoute(Route):
         self.open_views = 0
         self.samples.clear()
         self.crossing.reset()
+        if self.peripheral and self.side in (0, self.peripheral):
+            return 95*self.peripheral
         # A full quarter turn from a bend can point straight out into
         # traffic. Inspect the objective first, preserving the bank we
         # followed. Only a fresh search lacks a known side.
@@ -354,6 +358,7 @@ class GroundRoute(Route):
         self.pivot = 0
         angle = None
         self.bend = 0
+        self.probe = False
         local = [edge for edge in scene.edges if edge.underfoot]
         occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
         prior_aim = self.blocked_aim
@@ -403,6 +408,7 @@ class GroundRoute(Route):
         elif local and (scene.clearance or (not scene.strip and scene.strip_clear)):
             self.crossing.reset()
             angle = self.choose(local, patrols, now, heading)
+            self.probe = not scene.clearance and abs(heading) > 15
             if not self.strip or abs(heading) > self.heading_limit:
                 angle = None
         elif (not patrols and ((scene.approach_side and self.side in (0, scene.approach_side))
@@ -437,8 +443,10 @@ class GroundRoute(Route):
         if (angle is None and not self.pivot and scene.clearance and not scene.edges
                 and not scene.landing and not scene.tight_side and not scene.approach_side):
             self.open_views += 1
+            self.peripheral = peripheral_side(frame) if frame is not None else 0
         else:
             self.open_views = 0
+            self.peripheral = 0
         if angle is not None and self.strip:
             self.scanned = False
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:

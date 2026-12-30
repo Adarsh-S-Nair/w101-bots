@@ -68,6 +68,18 @@ def _fit(mask, relief, sign):
                 yield Strip(-sign, round(sign*(near-340)), round(sign*(far-162)), 10, True)
 
 
+def peripheral_side(frame):
+    """Find a candidate for a stationary look. Never clear movement here."""
+    small = cv2.resize(frame[480:1200, 120:3320], (800, 180), interpolation=cv2.INTER_AREA)
+    light = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+    texture = cv2.morphologyEx(light, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    smooth = cv2.blur(texture, (7, 7)) < 10
+    scores = [smooth[55:160, ::-s][:, :105].mean() for s in (-1, 1)]
+    if max(scores) >= .30 and abs(scores[0]-scores[1]) >= .15:
+        return -1 if scores[0] > scores[1] else 1
+    return 0
+
+
 def oblique_bank(frame, relief):
     """Look for a path running diagonally underfoot into a nearby bank."""
     data = cv2.cvtColor(cv2.resize(frame[480:1200, 120:3320], (800, 180),

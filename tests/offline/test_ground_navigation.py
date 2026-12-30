@@ -213,6 +213,7 @@ class SurfaceTests(unittest.TestCase):
         route = GroundRoute(lambda _: scene)
         with patch.object(combat, "patrols", side_effect=[(), [(246, 42, 890)]]):
             self.assertIsNotNone(route.steer(None, 0, 24))
+            self.assertTrue(route.probe)
             self.assertIsNone(route.steer(None, .3, 24))
         self.assertFalse(scene.at_side)
         self.assertFalse(scene.approach_side)
@@ -233,6 +234,17 @@ class SurfaceTests(unittest.TestCase):
         with patch.object(combat, "patrols", return_value=()):
             self.assertIsNone(route.steer(None, 0, 77))
             self.assertEqual(route.pivot, 12)
+
+    def test_nearby_smooth_ground_only_chooses_a_stationary_look(self):
+        frame = np.random.default_rng(2).integers(0, 255, (1440, 3440, 3), dtype=np.uint8)
+        frame[:, 2750:] = 126
+        for sign in (1, -1):
+            route = GroundRoute(lambda _: Scene(clearance=True))
+            with patch.object(combat, "patrols", return_value=[(28, 45, 880)]):
+                for t in (0, .4):
+                    self.assertIsNone(route.steer(frame[:, ::sign], t, -6))
+                self.assertEqual(route.inspect_side(-6), sign*95)
+                self.assertFalse(route.crossing.started)
 
     def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):
         route = GroundRoute(lambda _: Scene(clearance=True))

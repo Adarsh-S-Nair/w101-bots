@@ -247,7 +247,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 angle = route.steer(frame, now, angle, hunt_distance=best if hunting else None)
                 if angle is None:
                     break
-                if blocked and not route.bypass:
+                if getattr(route, "probe", False) or (blocked and not route.bypass):
                     break
             if abs(angle) > (5 if route.strip else 8) and now-last_steer >= .25 and end-now > .15:
                 gain = .80 if getattr(route, "bend", 0) else .60 if route.strip else .75
@@ -1091,7 +1091,11 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                     deadline = game.clock() + 120
                 last_distance = distance
             crossing = model and route.crossing.started is not None
+            # A partial view around a corner permits only one short
+            # advance. Release forward before another inference.
             limit = deadline
+            if model and route.probe:
+                limit = min(limit, game.clock()+.23)
             if crossing:
                 logger.info("Quest clear crossing")
                 limit = min(limit, route.crossing.started+1.25)
