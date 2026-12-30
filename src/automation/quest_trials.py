@@ -14,6 +14,13 @@ class Trial:
         self.wait = game.wait
         self.clock = game.clock
         self.commands = []
+        self.reported = None
+
+    def progress(self, distance):
+        if (self.reported is None or abs(self.reported-distance) >= 5 or
+                (distance <= 10 and distance != self.reported)):
+            self.reported = distance
+            logger.info("Quest movement remaining=%s", distance)
 
     def frame(self):
         frame = self.game.frame()

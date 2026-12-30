@@ -221,8 +221,10 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is not None and pending.done():
                 remaining = pending.result()
                 pending = None
-                if stand_off and (remaining is None or remaining <= stand_off):
-                    break
+                if stand_off:
+                    if remaining is None or remaining <= stand_off:
+                        break
+                    game.progress(remaining)
                 if remaining is not None:
                     limit = approach_limit(sampled, remaining)
                     if best is None or remaining < best:
@@ -908,6 +910,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             distance = read.distance(frame)
             if distance is None:
                 raise RuntimeError("Quest navigation test interrupted")
+            game.progress(distance)
             logger.info("Navigation distance=%s closest=%s samples=%s", distance, closest, list(route.trace)[-2:])
             if distance <= stand_off:
                 near += 1

@@ -30,11 +30,10 @@ STEPS = {
     "Quest following map edge": ("quest.edge", "Following a visible boundary past a patrol"),
     "Quest returning to edge": ("quest.rejoin", "Moving back toward the nearby edge"),
     "Quest checking ground": ("quest.check_ground", "Checking the route and nearby patrols"),
-    "Quest route unverified": ("quest.route_unknown", "Could not confirm a clear path to the edge"),
     "Quest clear crossing": ("quest.crossing", "Crossing after a clear view of the far side"),
-    "Quest depth unavailable": ("quest.depth_missing", "Install the local navigation model before testing"),
-    "Quest movement test": ("quest.navigation", "Testing movement only · No quest interactions"),
     "Quest movement test finished": ("quest.navigation_end", "Verified the tracked talk prompt"),
+    "Quest movement test": ("quest.navigation", "Testing movement only · No quest interactions"),
+    "Quest approaching visible speaker": ("quest.speaker", "Walking toward the quest speaker"),
     "Quest step limit reached": ("quest.limit", "Completed the requested quest steps"),
     "Quest scanning for patrol": ("quest.scan", "Looking around for the quest enemy"),
     "Quest checking realms": ("quest.realms", "Checking the current realm population"),
@@ -185,6 +184,8 @@ FAILURES = {
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
     "Quest patrol missing": ("quest.no_patrol", "No clear approach to the quest enemy after looking around"),
     "Quest stopped by input": ("quest.input", "Questing stopped after F8 or a mouse click"),
+    "Quest route unverified": ("quest.route_unknown", "Could not verify a clear path to the objective"),
+    "Quest depth unavailable": ("quest.depth_missing", "Install the local navigation model before testing"),
     "Quest navigation test interrupted": ("quest.navigation_stop", "Movement stopped at a scene change or obstacle"),
     "Quest navigation needs talk objective": ("quest.navigation_objective", "Track a talk objective before testing"),
     "Quest battle exit unverified": ("quest.exit_unverified", "Could not verify a clear edge after battle"),
@@ -287,6 +288,9 @@ def parse_event(line):
         return Event(kind, title, code, source, detail)
 
     name = r"([a-zA-Z0-9][a-zA-Z0-9 '.,()-]{0,89})"
+    distance = re.fullmatch(r"Quest movement remaining=([0-9]{1,5})", line)
+    if distance:
+        return event("info", "quest.distance", f"Quest marker · {distance[1]} units away")
     approach = re.fullmatch("Quest approaching " + name, line)
     if approach:
         return event("info", "quest.approach", f"Following a visible {approach[1]} into battle")

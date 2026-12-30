@@ -181,6 +181,14 @@ class QuestVisionTests(unittest.TestCase):
                 patch[:80] = 0
                 self.assertIsNone(read.heading(image))
 
+    def test_navigation_reports_arrival_and_surfaces_specific_failure(self):
+        event = parse_event("[W101:ERROR:bot_framework:189] Custom module QuestingAutomation failed: "
+                            "Quest route unverified")
+        self.assertEqual((event.level, event.code), ("error", "quest.route_unknown"))
+        self.assertEqual(parse_event("Quest movement test finished").code, "quest.navigation_end")
+        self.assertEqual(parse_event("Quest movement remaining=62").code, "quest.distance")
+        self.assertIsNone(parse_event("Quest movement remaining=62 samples=private"))
+
     def test_activity_without_raw_ocr(self):
         event = parse_event("[W101:ERROR:bot_framework:186] Custom module QuestingAutomation failed: "
                             "Quest arrow lost")
