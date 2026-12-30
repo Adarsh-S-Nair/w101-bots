@@ -797,6 +797,16 @@ def _next_objective(game, previous, objective, reason):
     raise RuntimeError("Quest handoff stalled")
 
 
+def _inspect_heading(game, route, heading):
+    # A large camera rotation invalidates both the side in screen
+    # coordinates and any observations of a previously clear crossing.
+    route.crossing.reset()
+    route.side = 0
+    route.samples.clear()
+    game.hold("d" if heading > 0 else "a", min(.55, .85*abs(heading)/150))
+    game.wait(.14)
+
+
 def _follow_objective(game, caption, objective):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
@@ -931,7 +941,8 @@ def _follow_objective(game, caption, objective):
                     route.samples.clear()
                 elif not pivoted and not route.observing and abs(angle) > route.heading_limit:
                     pivoted = True
-                    game.hold("d" if angle > 0 else "a", min(.55, .85*abs(angle)/150))
+                    _inspect_heading(game, route, angle)
+                    continue
                 game.wait(.14)
                 continue
             if (not tracker and not tried_curb and not route.strip and distance

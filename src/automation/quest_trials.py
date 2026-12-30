@@ -17,8 +17,11 @@ class Trial:
 
     def frame(self):
         frame = self.game.frame()
-        if (not quest._can_exit(frame)
-                or not read.same_caption(self.caption, read.caption(frame))):
+        if not quest._can_exit(frame):
+            logger.info("Navigation stopped outside unobstructed world view")
+            raise RuntimeError("Quest navigation test interrupted")
+        if not read.same_caption(self.caption, read.caption(frame)):
+            logger.info("Navigation stopped on changed quest caption")
             raise RuntimeError("Quest navigation test interrupted")
         return frame
 
@@ -67,6 +70,14 @@ def run_trials(game, runs):
         start = trial.clock()
         try:
             turn = route.steer(frame, start, heading)
+            if (turn is None and not route.pivot and abs(heading) > route.heading_limit
+                    and not route.observing):
+                # Like ordinary Questing, inspect the destination from
+                # rest. This consumes a trial and never holds forward.
+                quest._inspect_heading(trial, route, heading)
+                trial.frame()
+                logger.info("Navigation trial %d/%d inspected bearing in place", run, runs)
+                continue
             # Wait at rest through transient occlusion or a crossing
             # observation. Never carry a movement decision over a gap.
             while turn is None and not route.pivot and trial.clock()-start < 2.2:

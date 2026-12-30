@@ -302,6 +302,17 @@ class TrialTests(unittest.TestCase):
             run_trials(game, 1)
         self.assertEqual(game.keys, ["a"])
 
+    def test_behind_marker_turns_at_rest_and_rechecks_without_walking(self):
+        from src.automation.quest_trials import run_trials
+        for heading, key in [(119, "d"), (-119, "a")]:
+            game = FakeGame()
+            with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                    patch.object(quest.read, "distance", return_value=132), \
+                    patch.object(quest.read, "heading", return_value=heading):
+                run_trials(game, 1)
+            self.assertEqual(game.keys, [key])
+            self.assertFalse(game.forward)
+
     def test_multiple_bounded_trials_release_forward(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
