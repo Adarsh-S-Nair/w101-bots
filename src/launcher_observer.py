@@ -10,6 +10,7 @@ from src.utils.game_capture import observe_window
 from src.utils.game_session import passive_client
 from src.launcher_backpack import BackpackMonitor
 from src.launcher_exit import ExitWorker
+from src.launcher_creation import CreationWorker
 from src.launcher_deletion import DeletionWorker
 
 
@@ -76,7 +77,7 @@ class GameObserver(QObject):
         self.wizards = getattr(window, "wizards", None)
         if self.wizards:
             # Watch the patcher handoff without changing the user's profile.
-            self.subscribe(self.wizards, lambda: not isinstance(window.process, (ExitWorker, DeletionWorker)))
+            self.subscribe(self.wizards, lambda: not isinstance(window.process, (ExitWorker, DeletionWorker, CreationWorker)))
         self.bind_readers()
         window.debug.worker_changed.connect(self.wake)
 
@@ -98,7 +99,7 @@ class GameObserver(QObject):
             return identified() and not (lib.worker or window.process or window.debug.worker
                                          or window.widget_preview.isVisible())
 
-        self.subscribe(window.energy, lambda: identified() and not isinstance(window.process, (ExitWorker, DeletionWorker)))
+        self.subscribe(window.energy, lambda: identified() and not isinstance(window.process, (ExitWorker, DeletionWorker, CreationWorker)))
         self.subscribe(lib.watch, lambda: idle() and not lib.error)
         self.subscribe(BackpackMonitor(window), idle)
         if hasattr(window, "gear"):

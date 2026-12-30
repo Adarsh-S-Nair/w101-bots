@@ -461,10 +461,10 @@ small {
   flex: none;
   gap: 12px;
 }
-.home:has(.deleteWizard) .overview {
+.home:has(.deleteWizard, .newWizard) .overview {
   grid-template-rows: repeat(4, minmax(54px, 1fr));
 }
-.homeFooter:has(.deleteWizard + button) .activityLink time {
+.homeFooter:has(.deleteWizard + button, .newWizard ~ .deleteWizard) .activityLink time {
   display: none;
 }
 .exitBar .deleteWizard {
@@ -545,6 +545,68 @@ small {
   font-weight: 700;
   letter-spacing: 1px;
   text-transform: uppercase;
+}
+.exitBar .newWizard {
+  font:
+    400 14px 'Skranji',
+    Georgia,
+    serif;
+  white-space: nowrap;
+}
+.newWizard svg,
+.createDialog header svg,
+.createDialog small {
+  color: var(--accent);
+}
+.createDialog {
+  width: min(440px, 92vw);
+}
+.creationFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.creationFields label {
+  font-size: 13px;
+  font-weight: 700;
+}
+.creationFields input,
+.creationFields select {
+  margin: 3px 0 0;
+  width: 100%;
+  background: var(--base);
+  color: var(--ink);
+  border: 1px solid var(--track);
+  border-radius: 10px;
+  padding: 8px;
+  font: inherit;
+  text-transform: none;
+  letter-spacing: normal;
+  height: 38px;
+}
+.createDialog small {
+  display: block;
+  margin-top: 7px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.creationConfirm {
+  display: flex;
+  gap: 10px;
+  margin: 18px 0;
+  align-items: center;
+  font-size: 13px;
+}
+.creationConfirm input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.createDialog .primary {
+  height: 39px;
+  padding: 0 20px;
+  font-size: 15px;
 }
 .deleteDialog .exitBar {
   justify-content: flex-end;

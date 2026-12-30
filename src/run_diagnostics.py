@@ -22,7 +22,7 @@ def _cursor(frame):
 
 def capture_failure(folder, task, code="failed", *, session=None):
     """Never activate a window, capture a browser/patcher, or interrupt cleanup."""
-    if not folder or task not in ("questing", "gardening", "pets", "gear", "exit", "home", "deletion"):
+    if not folder or task not in ("questing", "gardening", "pets", "gear", "exit", "home", "deletion", "creation"):
         return None
     try:
         status, frame = observe_window()

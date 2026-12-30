@@ -24,6 +24,33 @@ waits for the profiles to match before starting in-game tasks. A Character book
 reading updates the wizard it identifies. Shared Crowns stay visible across
 profiles. Finish a running job or save pending edits before switching.
 
+### Preview a new wizard
+
+On desktop **Home**, choose **New wizard** with a free slot on the existing
+account. Start at character selection or with the game closed. This flow is
+calibrated for English at 3440 x 1440. Choose the school, Style A or B, and
+optionally a numbered appearance preset. The default keeps the game's preset.
+
+Pick a first name, prefix and suffix, or leave all three on Random. The lists
+in `assets/wizard-names.json` are an alphabetical snapshot of the installed
+English (en-US) human character name tables. First names depend on style.
+The launcher offers nonempty parts for custom names. Wizard101 still decides
+which combinations it accepts. The bot uses the highlighted row and its
+neighbors to calculate the shorter way around each list, including empty
+surname slots. It rechecks position after at most 15 clicks.
+
+**Preview in game** stops before Done. At the English name picker, previewing
+a specific name again changes only the name. Check the appearance and school
+in game. To submit automatically, explicitly check **Press Done automatically**
+before starting from character selection. The worker checks the highlighted
+parts against the name banner and clicks Done at most once. Verify the outcome
+in game. Creation never deletes a wizard or switches saved profiles.
+
+Keep the mouse still. F8 stops the worker. The most recent stage and result
+are in `%LOCALAPPDATA%\W101 Bot Launcher\wizard-creation-last.json`. When the
+game can be captured safely, failures also save a game image and cursor
+metadata under `failures\creation` there.
+
 ### Review a disposable wizard
 
 The desktop launcher can delete one explicitly designated level 1 or 2 test

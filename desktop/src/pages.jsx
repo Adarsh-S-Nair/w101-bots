@@ -6,6 +6,7 @@ import { backend, send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
 import { OverviewRow, TriviaStreak } from './overview'
+import { NewWizard } from './create-wizard'
 import trashCan from './delete-wizard.webp'
 import { Portrait } from './wizard'
 import { HomeBanner, Wallet } from './home'
@@ -74,11 +75,13 @@ function HomeActions({ home, data }) {
   const wizard = home.profiles?.wizards.find(
     (item) => item.id === home.profiles.active && item.id === data.deletableWizard,
   )
-  if (!wizard && !home.canExit) return null
+  const canCreate = !home.canExit && ['closed', 'launcher', 'client'].includes(home.Questing?.session)
+  if (!wizard && !home.canExit && !canCreate) return null
   const hint =
     'Equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
+      {canCreate && <NewWizard />}
       {wizard && (
         <button
           className="primary deleteWizard"

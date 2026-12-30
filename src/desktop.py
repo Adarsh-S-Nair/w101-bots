@@ -13,6 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src import enemy_catalog
 from src.launcher import ROOT
+from src.automation.wizard_creation import CreationRequest
 from src.launcher_deletion import DeletionReview, available as disposable_wizard
 from src.activity_timeline import load_timeline, preview_path
 from src.snack_balance import snack_balance, snack_inventory
@@ -386,6 +387,10 @@ class Bridge(QObject):
                 w.reload_launcher()
             elif w.bot == "home" and action == "wizard" and isinstance(arg, str) and w.wizards:
                 w.wizards.select(arg)
+            elif w.bot == "home" and action == "createWizard":
+                request = CreationRequest.parse(arg)
+                if request:
+                    w.new_wizard(request)
             elif w.bot == "home" and action == "beginWizardDeletion" and w.wizards:
                 target = disposable_wizard(w.wizards)
                 if target and target.key == arg:

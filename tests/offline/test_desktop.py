@@ -90,6 +90,32 @@ class DesktopTests(unittest.TestCase):
             minimize.assert_called_once()
             reveal.assert_not_called()
 
+    def test_creation_handoff_requires_valid_names_and_success(self):
+        from src.utils.game_session import GameSession
+        from src.automation.wizard_creation import CreationRequest
+        w = self.window
+        client = GameSession("client", 22)
+        payload = dict(school="Ice", style="A", preset=0, parts=["Adam", "Ice", "Blade"], submit=False)
+        self.command("select", "Home")
+        with patch("launcher.start_process") as launch, patch.object(w, "_start_creation") as start, \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True):
+            self.command("createWizard", dict(payload, style="B"))
+            launch.assert_not_called()
+            for code in (1, 0):
+                with patch("launcher.detect_game", return_value=GameSession("closed")):
+                    self.command("createWizard", payload)
+                request = w.creation_after_start
+                self.assertIsInstance(request, CreationRequest)
+                self.assertFalse(request.submit)
+                w.process.poll.return_value = code
+                w.output.put(None)
+                with patch("launcher.detect_game", return_value=client):
+                    w.poll()
+                self.assertIsNone(w.creation_after_start)
+                if code:
+                    start.assert_not_called()
+            start.assert_called_once_with(request, client)
+
     def test_desktop_review_starts_game_then_hands_off_only_on_success(self):
         from src.utils.game_session import GameSession
         from src.wizard_profiles import Wizard
