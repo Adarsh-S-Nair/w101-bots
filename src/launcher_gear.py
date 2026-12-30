@@ -67,7 +67,8 @@ class GearPanel(QLabel):
                     review=bool(self.draft and not self.enabled), prompt=self.prompt)
 
     def start(self):
-        if self.enabled or self.draft:
+        monitor = getattr(self.window(), "wizards", None)
+        if self.enabled or self.draft or (monitor and monitor.blocker):
             return
         self.enabled = True
         self.scan_started.emit()

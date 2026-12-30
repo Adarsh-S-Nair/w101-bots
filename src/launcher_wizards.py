@@ -1,6 +1,7 @@
 """Passive identity and profile switching on the launcher's Qt thread."""
 from PySide6.QtCore import QObject, Signal
 
+from src.launcher_energy import EnergyMonitor
 from src.utils.wizard_reader import sample_wizard
 
 
@@ -11,16 +12,27 @@ class WizardMonitor(QObject):
     def __init__(self, window, profiles):
         super().__init__(window)
         self.window, self.profiles = window, profiles
-        self.session = self.signature = self.pending = None
+        self.session = self.signature = self.detected = None
         self.status = "saved"
 
     @property
     def confirmed(self):
-        return self.status == "playing" or not self.profiles.entries
+        return (not self.profiles.entries or
+                (self.status == "playing" and self.detected == self.profiles.active))
+
+    @property
+    def blocker(self):
+        if self.detected and self.detected != self.profiles.active:
+            other = self.profiles.entries[self.detected]
+            return f"Choose {other.name} ({other.school}) on Home to run tasks with this wizard."
+        if (len(self.profiles.entries) > 1 and not self.detected
+                and (self.status == "unconfirmed" or self.window.observer.kind == "client")):
+            return "Open the Character book (C) to verify the wizard before running tasks."
+        return ""
 
     def snapshot(self):
-        return dict(self.profiles.snapshot(), status=self.status,
-                    canSwitch=self.window.observer.kind in ("closed", "launcher") and self.can_switch())
+        return dict(self.profiles.snapshot(), status=self.status, detected=self.detected,
+                    canSwitch=self.can_switch())
 
     def wallet(self):
         data = self.window.energy.wallet() or {}
@@ -44,35 +56,45 @@ class WizardMonitor(QObject):
                     or not w.account.editor.isHidden())
 
     def select(self, key):
-        # Browsing saved data is local only. Never drive the game's selection UI.
-        if (key in self.profiles.entries and self.snapshot()["canSwitch"]
-                and key != self.profiles.active):
-            self._apply(self.profiles.entries[key], None, "saved")
-
-    def _apply(self, wizard, reading, status):
-        w = self.window
-        switched = bool(self.profiles.active and self.profiles.active != wizard.key)
-        if switched and not self.can_switch():
-            self.status = "pending"
+        """Change the shared launcher profile without touching character selection."""
+        if key not in self.profiles.entries or not self.can_switch():
             return False
-        self.profiles.remember(wizard, reading[0].crowns if reading else None)
-        if switched:
+        if key != self.profiles.active:
+            w = self.window
+            self.profiles.remember(self.profiles.entries[key], select=True)
             w.switch_wizard(self.profiles.bind())
-        if reading:
-            w.energy.record_book(*reading)
-        self.status = status
-        if w.desktop:
-            w.desktop.bridge.publish()
+            w.refresh_overview(reuse=True)
+            if w.desktop:
+                w.desktop.bridge.publish()
         return True
+
+    def _observe(self, wizard, reading):
+        # A book identifies its own balances even when browsing another wizard.
+        profiles = self.profiles
+        before = len(profiles.entries)
+        profiles.remember(wizard, reading[0].crowns if reading else None)
+        if before < 2 and len(profiles.entries) == 2:
+            profiles.bind()  # Require selection checks in newly launched workers.
+        self.detected = wizard.key
+        if reading:
+            if wizard.key == profiles.active:
+                self.window.energy.record_book(*reading)
+            else:
+                folder = profiles.folder(wizard.key)
+                folder.mkdir(parents=True, exist_ok=True)
+                other = EnergyMonitor()
+                other.start(folder)
+                other.record_book(*reading)
+                other.stop()
 
     def reset(self, status="checking"):
         if status in ("closed", "launcher", "multiple", "unknown"):
             self.status = "saved"
-            self.session = self.signature = self.pending = None
+            self.session = self.signature = self.detected = None
 
     def focus(self, session):
         if session != self.session:
-            self.session, self.signature, self.pending = session, None, None
+            self.session, self.signature, self.detected = session, None, None
             self.status = "unconfirmed"
 
     def entering(self, session):
@@ -80,7 +102,7 @@ class WizardMonitor(QObject):
             self.focus(session)
             self.status = "selection"
             self.signature = ("selection",)
-            self.pending = None
+            self.detected = self.profiles.active
 
     def sample(self, frame):
         return sample_wizard(frame, self.signature)
@@ -91,11 +113,6 @@ class WizardMonitor(QObject):
             return 5
         if screen in ("unknown", "loading"):
             return .25
-        if self.pending and (screen == "world" or self.signature == signature):
-            if not self.can_switch():
-                return .5
-            self._apply(*self.pending)
-            self.pending = None
         if screen == "world":
             if self.status == "selection":
                 self.status = "playing"
@@ -103,18 +120,18 @@ class WizardMonitor(QObject):
             return .42
         if signature == self.signature:
             return .2 if screen == "selection" else .5
-        self.pending = None
         if not wizard:
             self.status = "unconfirmed"
-            self.signature = None
+            self.signature = self.detected = None
             return .45
-        status = "selection" if screen == "selection" else "playing"
-        if not self._apply(wizard, reading, status):
-            self.pending = (wizard, reading, status)
+        self._observe(wizard, reading)
+        self.status = "selection" if screen == "selection" else "playing"
         self.signature = signature
+        if self.window.desktop:
+            self.window.desktop.bridge.publish()
         return .2
 
     def failed(self, error):
         self.status = "unconfirmed"
-        self.signature = self.pending = None
+        self.signature = self.detected = None
         return 2

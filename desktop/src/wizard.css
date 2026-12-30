@@ -98,8 +98,7 @@
 .wizardDetails [data-state='playing'] {
   color: var(--green);
 }
-.wizardDetails [data-state='unconfirmed'],
-.wizardDetails [data-state='pending'] {
+.wizardDetails [data-state='unconfirmed'] {
   color: var(--amber);
 }
 .wizardEnergy {
@@ -147,6 +146,31 @@
 }
 .wizardList .wizardPortrait svg {
   width: 17px;
+}
+.wizardWarning {
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 750;
+  padding: 4px 0;
+}
+.wizardSelect {
+  position: relative;
+  min-height: 36px;
+}
+.wizardSelect select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  font-size: 16px;
+}
+.wizardSelect:focus-within {
+  outline: 2px solid var(--accent);
+  border-radius: 6px;
+}
+.wizardName svg {
+  flex: none;
 }
 .phone .wizard {
   gap: 11px;

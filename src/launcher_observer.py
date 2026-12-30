@@ -74,8 +74,7 @@ class GameObserver(QObject):
         self.readers = []
         self.wizards = getattr(window, "wizards", None)
         if self.wizards:
-            # Watch the patcher handoff too. The monitor queues any change
-            # of profile until the running job has released its data.
+            # Watch the patcher handoff without changing the user's profile.
             self.subscribe(self.wizards, lambda: not isinstance(window.process, ExitWorker))
         self.bind_readers()
         window.debug.worker_changed.connect(self.wake)

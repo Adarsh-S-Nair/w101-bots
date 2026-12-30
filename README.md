@@ -12,6 +12,18 @@ Click the gear to manage the shared account and choose **Dark**, **Light**
 or **System**. Theme changes save immediately. In settings, **×** or **Esc**
 returns to the selected bot and clears unsaved credentials.
 
+On **Home** in the desktop launcher or phone companion, choose the wizard name
+above the energy reading to switch saved profiles. The choice is shared by both
+apps and persists after restarts. The first wizard discovered initializes the
+profile. After that, only you change it. To add a wizard or refresh a portrait,
+open the Character book (**C**) while the game is in focus.
+
+You can browse another wizard while the game is open. Selecting a profile never
+clicks a character in the game. The launcher labels the detected character and
+waits for the profiles to match before starting in-game tasks. A Character book
+reading updates the wizard it identifies. Shared Crowns stay visible across
+profiles. Finish a running job or save pending edits before switching.
+
 With one windowed or borderless Wizard101 client focused and the launcher idle,
 press **Shift+Tab** to open the launcher over the dimmed game. Press it again or
 click the dimmed area to return. Drag the launcher title bar to move it within
@@ -1135,8 +1147,8 @@ These local images can show character names and are separate from **Copy details
 
 The reader uses local Tesseract with English data and the garden reference
 images. It saves only the last 12 structured readings for this Windows user
-in `%LOCALAPPDATA%\W101 Bot Launcher\garden.json`. Scans are shared across
-wizards on this PC. The scanner stores no screenshots or raw OCR text.
+in the selected profile's `garden.json`. The first wizard uses
+`%LOCALAPPDATA%\W101 Bot Launcher` and additional wizards use its `wizards` subfolders. The scanner stores no screenshots or raw OCR text.
 To test an image offline without saving it, run
 `python -m tools.scan_garden --image "path-to-screenshot.png"`.
 

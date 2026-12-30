@@ -263,7 +263,7 @@ function launchQuest(ask) {
   ask('questing', null, 'Start Questing?', 'Follow the current Quest Helper arrow.')
 }
 
-function Home({ d, go, ask, locked }) {
+function Home({ d, go, ask, send, locked }) {
   const limit = trainingLimit(d)
   const { garden: g, trivia: q, energy: e, pets: p } = d
   const cooling = useHatchWait(p.hatchTimer)
@@ -325,6 +325,8 @@ function Home({ d, go, ask, locked }) {
     <>
       <HomeBanner
         profiles={d.profiles}
+        mobile
+        choose={!locked && ((id) => send({ ticket: d.ticket, name: 'wizard', value: id }))}
         energy={e}
         gardenRow={{ deadline: g.due, tone: g.urgent ? 'warning' : '', status: g.label }}
         reset={q?.reset}
@@ -332,7 +334,7 @@ function Home({ d, go, ask, locked }) {
         go={go}
         queue={d.playAll}
         startGame={['closed', 'launcher'].includes(d.game) && (() => startGame(ask))}
-        locked={locked}
+        locked={locked || !!d.wizardBlock}
         open={() => go('Energy')}
         run={(order) =>
           ask(
@@ -394,9 +396,9 @@ function Home({ d, go, ask, locked }) {
                   </small>
                 </span>
               )}
-              {(!play || locked) && <ChevronRight size={17} />}
+              {(!play || locked || (d.wizardBlock && bot !== 'Trivia')) && <ChevronRight size={17} />}
             </button>
-            {play && !locked && (
+            {play && !locked && (!d.wizardBlock || bot === 'Trivia') && (
               <button className="play" aria-label={'Run ' + title} onClick={play}>
                 <Play size={14} fill="currentColor" />
               </button>
@@ -1129,7 +1131,7 @@ function Screen({ page, ...props }) {
           <h2>Follow quest arrow</h2>
         </div>
         <Row label="Wizard101">{gameLabel[d.game]}</Row>
-        <Run disabled={locked} onClick={() => launchQuest(ask)}>
+        <Run disabled={locked || !!d.wizardBlock} onClick={() => launchQuest(ask)}>
           Start Questing
         </Run>
       </Sheet>
@@ -1259,6 +1261,12 @@ function Navigation(props) {
           <p className="warning">{d.blocked}</p>
         ) : null}
 
+        {d.wizardBlock &&
+          !offline &&
+          !d.job &&
+          !['Settings', 'Activity', 'Game', 'Trivia'].includes(page) && (
+            <p className="warning">{d.wizardBlock}</p>
+          )}
         <Screen {...props} page={page} go={go} />
       </main>
     </>
@@ -1419,7 +1427,10 @@ function App() {
         </div>
       ) : (
         <>
-          <Navigation {...{ d, offline, refresh, busy, send, locked, ask, alerts, light, theme }} />
+          <Navigation
+            key={d.profiles?.active}
+            {...{ d, offline, refresh, busy, send, locked, ask, alerts, light, theme }}
+          />
           {pending && (
             <ActionSheet
               title={pending.title}

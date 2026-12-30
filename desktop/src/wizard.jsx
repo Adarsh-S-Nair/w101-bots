@@ -13,24 +13,44 @@ function Portrait({ wizard }) {
   )
 }
 
-export function Wizard({ profiles, choose, energy, open }) {
+export function Wizard({ profiles, choose, energy, open, mobile }) {
   const [expanded, expand] = useState(false)
-  const { active, wizards, status, canSwitch } = profiles
+  const { active, wizards, detected, status, canSwitch } = profiles
+  const other = detected && detected !== active
+  const liveLabel = status === 'selection' ? 'Character select' : 'In game'
   const wizard = wizards.find((item) => item.id === active)
   const picker = choose && canSwitch && wizards.length > 1
-  const state = {
-    saved: 'Saved',
-    playing: 'In game',
-    selection: 'Selected',
-    unconfirmed: 'Open C to sync',
-    pending: 'Finish edits to switch',
-  }[status]
+  const state = other
+    ? 'Viewing saved profile'
+    : {
+        saved: 'Saved',
+        playing: 'In game',
+        selection: 'Selected',
+        unconfirmed: 'Open C to sync',
+      }[status]
   const name = wizard?.name || 'Wizard profile'
   return (
     <div className="wizard">
       <Portrait wizard={wizard} />
       <div className="wizardInfo">
-        {picker ? (
+        {picker && mobile ? (
+          <label className="wizardName wizardSelect">
+            <span>{name}</span>
+            <ChevronDown size={16} />
+            <select
+              aria-label="Switch wizard profile"
+              value={active}
+              onChange={(e) => choose(e.target.value)}
+            >
+              {wizards.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} ({item.school}, level {item.level})
+                  {item.id === detected ? ' - ' + liveLabel : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : picker ? (
           <div
             className="wizardPicker"
             onBlur={(e) => {
@@ -67,7 +87,7 @@ export function Wizard({ profiles, choose, energy, open }) {
                     <span>
                       {item.name}
                       <small>
-                        Level {item.level} · {item.school}
+                        {item.id === detected && liveLabel + ' / '}Level {item.level} · {item.school}
                       </small>
                     </span>
                     {item.id === active && <Check size={16} />}
@@ -84,7 +104,8 @@ export function Wizard({ profiles, choose, energy, open }) {
         <div className="wizardDetails">
           {wizard ? (
             <>
-              Level {wizard.level} · {wizard.school} <span data-state={status}>{state}</span>
+              Level {wizard.level} · {wizard.school}{' '}
+              <span data-state={other ? 'saved' : status}>{state}</span>
             </>
           ) : (
             'Open C in Wizard101 to sync'

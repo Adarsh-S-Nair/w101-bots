@@ -519,6 +519,7 @@ class Launcher(QWidget):
     def save_exit(self):
         session = self.observer.world_session
         if (self.bot != "home" or self.process or self.pets.library.worker or self.debug.worker
+                or (self.wizards and self.wizards.blocker)
                 or self.closing or self.reloading or not self.energy.path or not session or detect_game() != session):
             self.refresh_game()
             return
@@ -1130,6 +1131,9 @@ class Launcher(QWidget):
         if self.process:
             if not automatic:
                 self.stop()
+            return
+        if self.bot in ("gardening", "questing") and self.wizards and self.wizards.blocker:
+            self.hint.setText(self.wizards.blocker)
             return
         self.early_run = False
         self.reward_unavailable = False

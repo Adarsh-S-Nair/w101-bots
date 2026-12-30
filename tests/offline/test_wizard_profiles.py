@@ -40,6 +40,7 @@ class WizardTests(unittest.TestCase):
     def test_never_forget_a_portrait_when_selection_only_shows_the_name(self):
         self.profiles.remember(self.fire, 700)
         self.profiles.remember(self.ice)
+        self.assertEqual(Profiles().active, self.fire.key)
         self.profiles.remember(Wizard(self.fire.name, "Fire", 136))
         saved = Profiles()
         self.assertEqual(len(saved.entries), 2)
@@ -106,12 +107,17 @@ class WizardTests(unittest.TestCase):
             old_watch = w.pets.library.watch
             w.gear.draft = {"sets": []}
             monitor.receive(("selection", ("selection", 2), self.ice, None), 1002)
-            self.assertEqual(monitor.status, "pending")
+            self.assertEqual(monitor.status, "selection")
+            self.assertFalse(monitor.select(self.ice.key))
             self.assertEqual(self.profiles.active, self.fire.key)
             w.gear.draft = None
             monitor.receive(("selection", ("selection", 2), None, None), 1002)
             self.assertEqual(monitor.status, "selection")
             self.assertFalse(monitor.confirmed)
+            self.assertEqual(monitor.wallet()["gold"], 8200)
+            self.assertIn(self.ice.name, monitor.blocker)
+            self.assertEqual(data_folder(), account_folder())
+            self.assertTrue(monitor.select(self.ice.key))
             self.assertEqual(monitor.wallet(), {"crowns": 90})
             self.assertNotEqual(data_folder(), account_folder())
             self.assertEqual(data_folder(), w.pets.library.path.parent)
@@ -128,13 +134,22 @@ class WizardTests(unittest.TestCase):
             ice = Balances(40, 40, 2, 300000, 85, 1004)
             monitor.receive(("book", ("book", 3), self.ice, (ice, None)), 1004)
             self.assertEqual(w.energy.gear.maximum, 40)
+            self.assertTrue(monitor.select(self.fire.key))
+            self.assertFalse(monitor.confirmed)
+            self.assertEqual(monitor.wallet()["gold"], 8200)
+            self.assertEqual(monitor.snapshot()["detected"], self.ice.key)
+            monitor.receive(("book", ("book", 4), self.ice, (Balances(40, 40, 3, 300000, 85, 1006), None)), 1006)
+            self.assertEqual(Profiles().active, self.fire.key)
+            self.assertEqual(monitor.wallet()["gold"], 8200)
+            self.assertTrue(monitor.select(self.ice.key))
+            self.assertTrue(monitor.confirmed)
             monitor.focus(GameSession("client", 8))
             self.assertFalse(monitor.confirmed)
             self.assertFalse(any(r.active for r in w.observer.readers if r.monitor is not monitor))
             monitor.entering(GameSession("client", 8))
             monitor.receive(("world", None, None, None), 1005)
             self.assertTrue(monitor.confirmed)
-            self.assertEqual(home_state(w)["lastExit"]["gold"], 2)
+            self.assertEqual(home_state(w)["lastExit"]["gold"], 3)
             monitor.reset("closed")
             w.observer.identity = ("closed",)
             monitor.select(self.fire.key)
@@ -149,3 +164,82 @@ class WizardTests(unittest.TestCase):
             monitor.select(self.ice.key)
             self.assertEqual(self.profiles.active, self.fire.key)
             w.process = None
+
+    def test_shared_manual_choice_closed_and_in_game(self):
+        import json
+        from PySide6.QtWidgets import QApplication, QWidget
+        from launcher import Launcher, GardenAuto
+        from src.companion_api import Unavailable
+        from src.desktop import Bridge
+        from src.garden_auto import local_folder
+
+        app = QApplication.instance() or QApplication([])
+        self.profiles.remember(self.fire)
+        self.profiles.remember(self.ice)
+        self.profiles.bind()
+        closed = GameSession("closed")
+        with patch("launcher.detect_game", return_value=closed), \
+                patch("src.companion_controls.detect_game", return_value=closed), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("launcher.start_process", side_effect=AssertionError("Unexpected worker")):
+            w = Launcher(GardenAuto(local_folder()), self.profiles)
+            self.addCleanup(w.deleteLater)
+            w.energy.start(data_folder())
+            w.observer.identity = ("closed",)
+            view = QWidget(w)
+            view.show()
+            desktop = Bridge(w, view)
+            desktop.ready = True
+            phone = w.companion.controls
+
+            def pick(key):
+                return phone.action(dict(ticket=phone.state()["ticket"], name="wizard", value=key))
+
+            self.assertTrue(phone.state()["profiles"]["canSwitch"])
+            pick(self.ice.key)
+            self.assertEqual(desktop.snapshot()["wizardId"], self.ice.key)
+            self.assertEqual(Profiles().active, self.ice.key)
+            self.assertEqual(data_folder(), phone.folder)
+            with self.assertRaises(Unavailable):
+                pick("fire-unknown")
+            with self.assertRaises(Unavailable):
+                pick([])
+            stale = phone.state()["ticket"]
+            desktop.command("wizard", json.dumps(self.fire.key))
+            self.assertEqual(phone.state()["profiles"]["active"], self.fire.key)
+            with self.assertRaises(Unavailable):
+                phone.action(dict(ticket=stale, name="wizard", value=self.ice.key))
+
+            w.observer.identity = ("focused", 7)
+            monitor = w.wizards
+            monitor.focus(GameSession("client", 7))
+            monitor.receive(("selection", ("selection", 1), self.ice, None), 1)
+            monitor.receive(("world", None, None, None), 2)
+            state = phone.state()
+            self.assertEqual(state["profiles"]["active"], self.fire.key)
+            self.assertEqual(state["profiles"]["detected"], self.ice.key)
+            self.assertTrue(state["profiles"]["canSwitch"])
+            self.assertIn(self.ice.name, state["wizardBlock"])
+            self.assertFalse(monitor.confirmed)
+            with self.assertRaises(Unavailable):
+                phone.action(dict(ticket=state["ticket"], name="questing"))
+            w.gear.start()
+            self.assertFalse(w.gear.enabled)
+            w.pets.library.start()
+            self.assertFalse(w.pets.library.worker)
+            w.select("Questing")
+            w.toggle_run()
+            self.assertFalse(w.process)
+            w.select("Home")
+            pick(self.ice.key)
+            self.assertTrue(monitor.confirmed)
+            self.assertFalse(phone.state()["wizardBlock"])
+            desktop.command("wizard", json.dumps(self.fire.key))
+            self.assertEqual(Profiles().active, self.fire.key)
+            self.assertFalse(monitor.confirmed)
+            w.observer.identity = ("closed",)
+            monitor.reset("closed")
+            self.assertEqual(monitor.snapshot()["active"], self.fire.key)
+            self.assertIsNone(monitor.detected)
+            self.assertFalse(monitor.blocker)
+            app.processEvents()

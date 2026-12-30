@@ -121,6 +121,11 @@ function App() {
     <div className={'app ' + data.theme}>
       <Navigation current={data.page} disabled={data.pets?.scan} />
       <main key={data.page + (data.wizardId || '')} className="enter">
+        {data.wizardBlock && data.page !== 'trivia' && (
+          <div className="wizardWarning" role="status">
+            {data.wizardBlock}
+          </div>
+        )}
         <View data={data} home={data.home} photos={photos} />
       </main>
       <Tooltip key={'tip-' + data.page} />

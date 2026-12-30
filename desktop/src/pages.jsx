@@ -21,7 +21,7 @@ function ExitBar() {
   )
 }
 
-function Home({ home }) {
+function Home({ home, data }) {
   const [energy, showEnergy] = useState(false)
   const [activity, showActivity] = useState(false)
   if (activity) return <Timeline home={home} back={() => showActivity(false)} />
@@ -34,6 +34,7 @@ function Home({ home }) {
       </div>
       <HomeBanner
         profiles={home.profiles}
+        locked={!!data.wizardBlock}
         choose={(id) => send('wizard', id)}
         energy={home.energy}
         gardenRow={home.Gardening}

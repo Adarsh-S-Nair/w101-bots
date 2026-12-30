@@ -101,7 +101,9 @@ class Controls(QObject):
         return (job, id(w.process), id(w.pets.library.worker), w.schedule.run, w.schedule.due,
                 w.schedule.enabled, w.schedule.quit_after_auto,
                 w.pets.original, w.reward_request, w.confirm.isVisible(), w.energy.state.rate,
-                w.energy.state.reserve, w.energy.state.plants, w.observer.world_session)
+                w.energy.state.reserve, w.energy.state.plants, w.observer.world_session,
+                (w.wizards.profiles.active, w.wizards.detected, w.wizards.status)
+                if getattr(w, "wizards", None) and not job else None)
 
     def state(self):
         w = self.w
@@ -134,9 +136,10 @@ class Controls(QObject):
         garden = w.dashboard.rows["Gardening"]
         game = w.observer.kind or detect_game().kind
         from src.play_all import plan as play_plan
-        return dict(playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
+        wizard_block = w.wizards.blocker if getattr(w, "wizards", None) else ""
+        return dict(wizardBlock=wizard_block, playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
                     repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
-                    canExit=not job and game == "client" and w.observer.world_session is not None,
+                    canExit=not wizard_block and not job and game == "client" and w.observer.world_session is not None,
                     step=(w.gear.prompt if w.gear.enabled else w.game_monitor.detail.text()) if job else "",
                     prompt=w.confirm.text() if job == "Trivia" and w.confirm.isVisible() else "",
                     profiles=w.wizards.snapshot() if getattr(w, "wizards", None) else None,
@@ -189,6 +192,11 @@ class Controls(QObject):
         reason = blocked(w)
         if reason:
             raise Unavailable(reason)
+        if name == "wizard":
+            if (not isinstance(arg, str) or not getattr(w, "wizards", None)
+                    or not w.wizards.select(arg)):
+                raise Unavailable("Wizard profile unavailable. Refresh and try again.")
+            return {"message": "Viewing " + w.wizards.profiles.entries[arg].name}
         if name == "repairs" and type(arg) is bool and getattr(w, "repairs", None):
             w.repairs.configure(arg)
         elif name in ("auto", "quit", "watch") and type(arg) is bool:
@@ -233,6 +241,8 @@ class Controls(QObject):
             w.select("Trivia")
             w.toggle_run()
             return
+        if getattr(w, "wizards", None) and w.wizards.blocker and name != "startGame":
+            raise Unavailable(w.wizards.blocker)
         session = detect_game()
         game = session.kind
         if game in ("unknown", "multiple"):

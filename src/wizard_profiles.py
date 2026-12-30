@@ -75,23 +75,31 @@ class Profiles:
         folder.mkdir(parents=True, exist_ok=True)
         return folder
 
-    def remember(self, wizard, crowns=None):
+    def folder(self, key):
+        if key not in self.entries:
+            raise ValueError("Unknown wizard")
+        root = self.path.parent
+        return root if key == self.owner else root / "wizards" / key
+
+    def remember(self, wizard, crowns=None, *, select=False):
+        # Bootstrap the first profile. Only an explicit choice can replace it.
+        active = wizard.key if select or not self.active else self.active
         old = self.entries.get(wizard.key)
         if old and not wizard.portrait:
             wizard = Wizard(old.name, wizard.school, wizard.level, old.portrait, old.badge)
         if crowns is None:
             crowns = self.crowns
-        if old == wizard and self.active == wizard.key and self.crowns == crowns:
+        if old == wizard and self.active == active and self.crowns == crowns:
             return
         entries = {**self.entries, wizard.key: wizard}
         owner = self.owner or wizard.key
-        payload = dict(owner=owner, active=wizard.key, crowns=crowns,
+        payload = dict(owner=owner, active=active, crowns=crowns,
                        wizards=[asdict(item) for item in entries.values()])
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         tmp.replace(self.path)
-        self.entries, self.owner, self.active, self.crowns = entries, owner, wizard.key, crowns
+        self.entries, self.owner, self.active, self.crowns = entries, owner, active, crowns
 
     def snapshot(self):
         return dict(active=self.active, wizards=[dict(id=w.key, **asdict(w)) for w in self.entries.values()])

@@ -786,7 +786,8 @@ class PetLibrary(QWidget):
 
     def start(self, *, training_id=None, partner_id=None, check_id=None, budget=None, skip_once=False, batch=False,
               requested_runs=None, garden_session=None, owned=False, egg_id=None):
-        if self.worker or self.error:
+        monitor = getattr(self.window(), "wizards", None)
+        if self.worker or self.error or (monitor and monitor.blocker):
             return
         train = training_id is not None
         handoff = train and garden_session is not None and garden_session == self.handoff_session

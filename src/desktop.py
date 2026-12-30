@@ -157,6 +157,8 @@ def pets_state(w):
 
 def home_action(w, name, energy):
     """Offer the same manual actions as the bot pages, when applicable."""
+    if name != "Trivia" and getattr(w, "wizards", None) and w.wizards.blocker:
+        return None
     if name == "Trivia":
         if w.recent is not None and not w.recent.full:
             return "Resume" if w.recent.completed else "Run Trivia"
@@ -178,6 +180,8 @@ def home_state(w):
               "lastExit": w.energy.wallet()}
     if getattr(w, "wizards", None):
         result["profiles"] = w.wizards.snapshot()
+        if w.wizards.blocker:
+            result["canExit"] = False
         result["lastExit"] = w.wizards.wallet()
     result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():
@@ -188,7 +192,7 @@ def home_state(w):
                         hatchTimer=w.pets.library.hatch_timer(result["energy"]["rate"]),
                         route=w.energy.route)
             step = result["playAll"]["petStep"]
-            if step:
+            if step and not (getattr(w, "wizards", None) and w.wizards.blocker):
                 data.update(step=step, action=step["label"])
         elif name == "Questing":
             data["session"] = row.session
@@ -230,6 +234,7 @@ class Bridge(QObject):
                     status=w.current_status, revision=self.revision)
         if getattr(w, "wizards", None):
             data["wizardId"] = w.wizards.profiles.active
+            data["wizardBlock"] = w.wizards.blocker
         if w.bot != "home":
             self.timeline = None
         if w.bot == "home":
@@ -271,6 +276,8 @@ class Bridge(QObject):
                                       streak=daily_streak(),
                                       reset=r.next_change if r.full else None, elapsed=w.run_timer.elapsed,
                                       last=r.last_reward_seconds)
+        if data.get("wizardBlock") and w.bot in ("gardening", "questing"):
+            data.update(action=None, hint=data["wizardBlock"])
         return data
 
     @Slot(str, result=str)
