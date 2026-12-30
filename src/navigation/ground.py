@@ -134,6 +134,23 @@ def ground(depth, frame=None):
                 residual = abs(boundary[good]-np.polyval(line, rows[good]))
                 if 0 <= line[0] <= .55 and np.percentile(residual, 90) < 4:
                     tight_side = side
+    # A free-standing bank can be separated from the buildings behind
+    # it by a gap. Require its inner face to persist from foreground to
+    # distance, alongside a visible strip of floor. A single post, an
+    # encroaching wall or an object projecting into the lane fails.
+    if not clear and not tight_side:
+        for side in (-1, 1):
+            view = relief[98:161, ::-side]
+            mid = view.shape[1]//2
+            if (np.mean(view[:, mid-52:mid-40] > .48) > .90 and
+                    np.mean(view[:, mid-81:mid-62] < .30) > .50 and
+                    np.mean(abs(view[:, mid-26:mid-19]) < .30) > .95 and
+                    clear_path(view[:, mid+24:mid+72])):
+                wall = view[:, mid-60:mid-19] > .45
+                offsets = np.max(np.where(wall, np.arange(-60, -19), -60), axis=1)
+                if (np.all((-44 <= offsets) & (offsets <= -27)) and
+                        np.ptp(offsets) <= 12 and offsets[:18].mean() <= offsets[-18:].mean()+6):
+                    tight_side = side
     # At a corner the wall can run across the field of view and
     # stop touching the image margin. Inspect the open shoulder first.
     if not clear and not turn:

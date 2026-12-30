@@ -61,6 +61,17 @@ class GroundTests(unittest.TestCase):
             self.assertIsNone(route.steer(None, .2, 80))
             self.assertIsNone(route.crossing.started)
 
+    def test_follow_separated_parallel_bank_but_never_a_post_or_pinched_lane(self):
+        self.depth[:, 157:193] += 1.6
+        for side in (-1, 1):
+            scene = ground(self.depth[:, ::-side])
+            self.assertEqual(scene.tight_side, side)
+            self.assertFalse(scene.clearance)
+        self.depth[110:127, 190:216] += 1.6
+        self.assertFalse(ground(self.depth).tight_side)
+        self.depth[:120, :] = self.y[:120]*.025
+        self.assertFalse(ground(self.depth).tight_side)
+
     def test_obstacle_on_one_side_blocks_corridor(self):
         self.depth[78:99] += 1.2
         self.assertEqual(ground(self.depth), Scene((), True, True))
