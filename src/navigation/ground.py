@@ -293,6 +293,35 @@ class Crossing:
         return False
 
 
+class StationarySurvey:
+    """Remember rejected bearings until the next forward movement."""
+
+    def __init__(self):
+        self.departures = []
+
+    @staticmethod
+    def separation(a, b):
+        return abs((a-b+180) % 360 - 180)
+
+    def allow(self, heading, turn, *, open_ground=False):
+        # A normal inspection holds a key for abs(turn)/190 seconds.
+        # Measured yaw is about 145 degrees/s. Reject a repeat or
+        # reversal into a previously rejected view, allowing for lag.
+        target = heading - turn*145/190
+        # In an empty view, sweeping back across the same arc adds
+        # no route evidence. A newly seen boundary can still steer.
+        if open_ground and any((heading-old)*turn > 0 and abs(heading-old) < 180
+                               for old in self.departures):
+            return False
+        if len(self.departures) >= 5 or any(
+                self.separation(heading, old) < 5 or
+                self.separation(target, old) <= max(8, .20*abs(turn))
+                for old in self.departures):
+            return False
+        self.departures.append(heading)
+        return True
+
+
 class GroundRoute(Route):
     """Use geometry for travel and a separate, time-limited crossing decision."""
     # Detours can briefly put the objective abeam. This applies only
@@ -317,6 +346,14 @@ class GroundRoute(Route):
         self.probe = False
         self.shelf = 0
         self.blocked_aim = None
+        self.survey = StationarySurvey()
+        self.open_ground = False
+        self.block_reason = "Quest route unverified"
+
+    def moved(self):
+        self.survey = StationarySurvey()
+        self.checked_goal = False
+        self.open_views = self.look_side = self.tangent = 0
 
     def approach(self, game, frame, objective, heading, *, nearby=False):
         """Verify the visible destination across clear ground from rest."""
@@ -404,7 +441,8 @@ class GroundRoute(Route):
             return max(-44, min(44, heading*1.25)) if abs(heading) >= 12 else self.side*25
         if 20 <= abs(heading) <= 60:
             return heading*1.30
-        return 90 if heading >= 0 else -90
+        # No bank, surface or marker offset to investigate.
+        return 0
 
     def steer(self, frame, now, heading, *, hunt_distance=None, scene=None):
         if scene is None:
@@ -420,6 +458,13 @@ class GroundRoute(Route):
         self.shelf = scene.shelf if -105 <= heading*scene.shelf <= -55 else 0
         local = [edge for edge in scene.edges if edge.underfoot]
         occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
+        self.block_reason = "Quest route unverified"
+        self.open_ground = scene.clearance and not (
+            scene.edges or scene.strip or scene.tight_side or scene.approach_side or scene.landing or scene.shelf)
+        if self.open_ground:
+            self.block_reason += " - no landing"
+        elif occupied and (scene.landing or scene.approach_side):
+            self.block_reason += " - patrol"
         prior_aim = self.blocked_aim
         self.blocked_aim = None
         if self.crossing.started is not None and occupied:
@@ -504,7 +549,7 @@ class GroundRoute(Route):
         # goal. Recover a forward view before evaluating a new step.
         if (angle is None and scene.clearance and not self.shelf and not self.observing
                 and abs(heading) >= 80 and self.pivot*heading <= 0
-                and (self.scanned and self.side or abs(heading) > self.heading_limit)):
+                and ((self.scanned and self.side) or abs(heading) > self.heading_limit)):
             self.pivot = np.sign(heading)*min(100, (abs(heading)-40)*1.2)
             self.blocked_aim = None
         if (angle is None and not self.pivot and scene.clearance and not scene.edges

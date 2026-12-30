@@ -881,7 +881,6 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
     hunt_scans = 0
     waiting_since = None
     bypassing = False
-    inspection_count = 0
     stepped_to_bank = False
     inspected_heading = pivoted = False
     tried_curb = False
@@ -1030,23 +1029,24 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                 logger.info("Quest route distance=%s samples=%s", distance, list(route.trace))
                 logger.info("Quest checking ground" if model else "Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
-                raise RuntimeError("Quest route unverified" if model else "Quest patrol blocked")
+                raise RuntimeError(route.block_reason if model else "Quest patrol blocked")
             if model:
                 # Occlusion and busy crossings never fall through to
                 # the colour-based recovery or an arrow-only advance.
                 if route.shelf and not stepped_to_bank and not nearby and not tracker:
                     if _step_to_bank(game, route, caption, route.shelf):
                         stepped_to_bank = True
+                        route.moved()
                         waiting_since = None
                         continue
                 if not route.pivot and not nearby:
                     route.pivot = route.inspect_side(angle)
-                if route.pivot and inspection_count < 5:
-                    inspection_count += 1
+                if route.pivot and route.survey.allow(
+                        angle, route.pivot, open_ground=route.open_ground):
                     pivoted = True
                     game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/190)
                     route.samples.clear()
-                elif (not inspected_heading and not pivoted and not route.observing
+                elif (not route.pivot and not inspected_heading and not pivoted and not route.observing
                       and abs(angle) > route.heading_limit):
                     inspected_heading = True
                     _inspect_heading(game, route, angle)
@@ -1084,7 +1084,6 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                 game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/150)
             game.wait(.14)
             continue
-        inspection_count = 0
         inspected_heading = pivoted = False
         if blocked and not bypassing:
             logger.info("Quest passing patrol on sidewalk" if not model else "Quest following map edge")
@@ -1100,9 +1099,12 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         near = 0
         if model and route.crossing.started is not None and route.crossing.approach:
             _rejoin_side(game, route)
+            route.moved()
             continue
         on_boundary = model and distance is not None and distance > 6 and route.strip
         if on_boundary and route.pivot:
+            if not route.survey.allow(angle, route.pivot):
+                raise RuntimeError("Quest route unverified - repeat")
             turns += 1
             if turns > 4:
                 raise RuntimeError("Quest stalled")
@@ -1147,6 +1149,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             target = _walk(game, caption, distance, limit, leaving_prompt=prompt, tracker=tracker,
                            route=route, stand_off=stand_off)
             if model:
+                route.moved()
                 route.crossing.reset()
                 if crossing and target is None:
                     check = game.frame()

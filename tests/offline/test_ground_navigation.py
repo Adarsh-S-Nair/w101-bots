@@ -377,6 +377,32 @@ class SurfaceTests(unittest.TestCase):
             self.assertLess(route.pivot, 0)
 
 
+class SurveyTests(unittest.TestCase):
+    def test_intersection_replay_rejects_the_return_sweep_until_moving(self):
+        route = GroundRoute(lambda _: Scene(clearance=True))
+        for side in (-1, 1):
+            # Observed turns from the 89-unit intersection.
+            self.assertTrue(route.survey.allow(-4*side, 95*side, open_ground=True))
+            self.assertTrue(route.survey.allow(-77*side, 23*side, open_ground=True))
+            self.assertFalse(route.survey.allow(-100*side, -72*side, open_ground=True))
+            self.assertFalse(route.survey.allow(-77*side, -95*side))
+            route.moved()
+
+    def test_repeated_and_wrapped_bearings(self):
+        from src.navigation.ground import StationarySurvey
+        survey = StationarySurvey()
+        self.assertTrue(survey.allow(-179, -20))
+        self.assertFalse(survey.allow(179, 22))
+        self.assertFalse(survey.allow(-164, 19))
+
+    def test_failure_reasons_reach_launcher(self):
+        from src.launcher_activity import parse_event
+        for suffix, code in [("no landing", "no_landing"), ("patrol", "crossing_blocked"),
+                             ("repeat", "repeat")]:
+            event = parse_event("Custom module QuestingAutomation failed: Quest route unverified - " + suffix)
+            self.assertEqual((event.level, event.code), ("error", "quest." + code))
+
+
 class CrossingTests(unittest.TestCase):
     def setUp(self):
         self.gate = Crossing()

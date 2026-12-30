@@ -320,6 +320,19 @@ class TrialTests(unittest.TestCase):
             run_trials(game, 1)
         self.assertEqual(game.keys, ["a"])
 
+    def test_no_blind_quarter_turn_on_unbounded_occupied_ground(self):
+        from src.automation.quest_trials import run_trials
+        from src.navigation.ground import Scene
+        game = FakeGame()
+        self.scene = Scene(clearance=True)
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "heading", return_value=-4), \
+                patch.object(quest.read, "distance", return_value=89), \
+                patch.object(combat, "patrols", return_value=[(-323, 26, 646), (90, 25, 650)]), \
+                self.assertRaisesRegex(RuntimeError, "no landing"):
+            run_trials(game, 2)
+        self.assertFalse(game.keys)
+
     def test_open_ground_with_patrol_inspects_side_once_without_forward(self):
         from src.automation.quest_trials import run_trials
         from src.navigation.ground import Scene
