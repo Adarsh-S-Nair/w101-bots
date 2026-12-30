@@ -311,6 +311,7 @@ class GroundRoute(Route):
         self.scanned = False
         self.look_side = 0
         self.open_views = 0
+        self.checked_goal = False
         self.peripheral = 0
         self.probe = False
         self.shelf = 0
@@ -363,8 +364,18 @@ class GroundRoute(Route):
         # outside the depth view. Never oscillate or chain broad scans.
         second = (self.scanned and self.look_side*self.peripheral > 0
                   and abs(self.peripheral) < 50 and abs(heading) < 65)
-        if self.shelf or (self.scanned and not second) or self.open_views < 2 or abs(heading) > self.heading_limit:
+        if self.shelf or self.open_views < 2 or abs(heading) > self.heading_limit or self.checked_goal:
             return 0
+        if self.scanned and not second:
+            if abs(heading) < 30 or self.open_views < 3:
+                return 0
+            # Exhausted the local views. Inspect the goal once from
+            # rest. Require entirely fresh evidence before any step.
+            self.checked_goal = True
+            self.look_side = self.open_views = 0
+            self.samples.clear()
+            self.crossing.reset()
+            return max(-112, min(112, 1.32*heading))
         self.scanned = True
         self.look_side = 0 if second or abs(self.peripheral) >= 50 else self.peripheral
         self.open_views = 0
@@ -482,7 +493,7 @@ class GroundRoute(Route):
         # goal. Recover a forward view before evaluating a new step.
         if (angle is None and scene.clearance and not self.shelf and not self.observing
                 and abs(heading) >= 80 and self.pivot*heading <= 0
-                and (self.scanned or abs(heading) > self.heading_limit)):
+                and (self.scanned and self.side or abs(heading) > self.heading_limit)):
             self.pivot = np.sign(heading)*min(100, (abs(heading)-40)*1.2)
             self.blocked_aim = None
         if (angle is None and not self.pivot and scene.clearance and not scene.edges
@@ -493,7 +504,7 @@ class GroundRoute(Route):
             self.open_views = 0
             self.peripheral = 0
         if angle is not None and self.strip:
-            self.scanned = False
+            self.scanned = self.checked_goal = False
             self.look_side = 0
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle

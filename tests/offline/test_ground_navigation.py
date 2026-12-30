@@ -312,6 +312,19 @@ class SurfaceTests(unittest.TestCase):
                 self.assertFalse(route.inspect_side(-55*sign))
                 self.assertIsNone(route.crossing.started)
 
+    def test_exhausted_inspection_checks_goal_once_without_permitting_forward(self):
+        route = GroundRoute(lambda _: Scene(clearance=True))
+        route.scanned = True
+        route.side = 1
+        with patch.object(combat, "patrols", return_value=[(50, 47, 1040)]):
+            for t in (0, .5, 1):
+                self.assertIsNone(route.steer(None, t, -77))
+            self.assertAlmostEqual(route.inspect_side(-77), -77*1.32)
+            self.assertFalse(route.crossing.started)
+            for t in (2, 3, 4):
+                self.assertIsNone(route.steer(None, t, -4))
+            self.assertFalse(route.inspect_side(-4))
+
     def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):
         route = GroundRoute(lambda _: Scene(clearance=True))
         route.open_views = 2
