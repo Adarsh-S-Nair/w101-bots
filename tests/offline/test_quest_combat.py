@@ -3,6 +3,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from src.automation import questing_automation as quest
@@ -101,6 +102,21 @@ class CombatReaderTests(unittest.TestCase):
         changed = frame.copy()
         changed[665:730, 1438:1500] = 0
         self.assertFalse(reader.same_card(frame, changed, 1469))
+
+    def test_hover_covering_pass_requires_the_verified_art_and_both_badges(self):
+        frame = selection()
+        x = 1469
+        enlarged = frame.copy()
+        enlarged[857:915, 1279:1462] = 0
+        self.assertFalse(reader.hovered_card(frame, enlarged, x))
+        art = np.random.default_rng(1).integers(0, 255, (48, 68, 3), dtype=np.uint8)
+        frame[672:720, x-34:x+34] = art
+        self.assertFalse(reader.hovered_card(frame, enlarged, x))
+        enlarged[630:736, x-75:x+75] = cv2.resize(art, (150, 106))
+        self.assertFalse(reader.choosing(enlarged))
+        self.assertTrue(reader.hovered_card(frame, enlarged, x))
+        enlarged[:150, :440] = 0
+        self.assertFalse(reader.hovered_card(frame, enlarged, x))
 
     def test_unknown_enemy_second_enemy_or_inconsistent_health_fail_closed(self):
         frame = selection()

@@ -132,6 +132,20 @@ def same_card(reference, frame, x):
     return cv2.absdiff(reference[card], frame[card]).mean() < 3
 
 
+def hovered_card(reference, frame, x):
+    """An enlarged card can cover Pass and the card counter while choosing."""
+    if (x not in centers(reference) or not _matches(frame, "first_enemy", 145, 52)
+            or not _matches(frame, "first_player", 2624, 1334)):
+        return False
+    # Match the exact art from the twice-verified hand at the pointer.
+    art = reference[672:720, x-34:x+34]
+    if max(cv2.meanStdDev(art)[1].ravel()) < 10:
+        return False
+    enlarged = frame[585:814, x-106:x+106]
+    return any(cv2.matchTemplate(enlarged, cv2.resize(art, (w, round(w*48/68))),
+                                 cv2.TM_CCOEFF_NORMED).max() > .90 for w in range(142, 166, 2))
+
+
 def time_left(frame):
     timer = cv2.inRange(frame[435:549, 1630:1810], (0, 170, 200), (120, 255, 255))
     text = _text(timer, scale=2)

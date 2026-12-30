@@ -339,7 +339,7 @@ def _confirmed_attack(game, frame, battle):
             previous = None
             failure = "Quest combat card moved"
             continue
-        return turn, move, x
+        return turn, move, x, frame
     raise RuntimeError(failure)
 
 
@@ -347,14 +347,15 @@ def _combat_turn(game, frame):
     """Commit one card. Never click again until this selection phase has ended."""
     logger.info("Quest checking hand")
     battle = getattr(game, "battle", None)
-    turn, move, x = _confirmed_attack(game, frame, battle)
+    turn, move, x, reference = _confirmed_attack(game, frame, battle)
     attack = (battle.spells if battle else ATTACKS)[turn.names[move.card]]
     if turn.enemy.threat is not None and turn.health <= turn.enemy.threat:
         logger.info("Quest combat danger")
     if battle:
         battle.observe(turn.health)
     logger.info(f"Quest playing attack {attack.name} hp={turn.enemy.health} pips={turn.enemy.pips} enemy={turn.enemy.name}")
-    game.combat_click((x, 711), combat.choosing)
+    game.combat_click((x, 711), lambda current: combat.choosing(current)
+                      or combat.hovered_card(reference, current, x))
     if battle:
         battle.mana -= attack.cost
     if not attack.area:
