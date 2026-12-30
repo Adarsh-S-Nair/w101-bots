@@ -997,6 +997,7 @@ class Launcher(QWidget):
             "paused": "Paused · Check Activity and run manually",
             "storage": "Couldn’t save schedule", "expired": "Paused until a fresh scan",
             "locked": "Waiting for Windows to unlock", "active": "Waiting for 1 minute idle",
+            "focus": "Waiting for Windows to finish switching windows",
             "busy": "Waiting for launcher", "multiple": "Waiting for one game window",
             "unknown": "Waiting for game detection",
             "wizard": "Open your wizard’s Character book (C) to confirm the garden",

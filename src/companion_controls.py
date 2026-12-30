@@ -45,13 +45,16 @@ def current_job(w):
     return ""
 
 
-def blocked(w):
-    if (w.closing or w.reloading or w.overlay.active or w.debug.worker or w.gear.draft
+def blocked(w, *, from_overlay=False):
+    if (w.closing or w.reloading or (w.overlay.active and not from_overlay) or w.debug.worker or w.gear.draft
             or not w.account.isHidden() or not w.debug.isHidden() or QApplication.activeModalWidget()):
         return "Close the open panel or finish setup on your PC."
     if w.pets.build() != w.pets.original:
         return "Save the edited pet goal on your PC first."
-    if desktop_blocker() == "locked":
+    state = desktop_blocker()
+    if state == "focus":
+        return "Windows is switching windows. Try again in a moment."
+    if state not in ("", "active"):
         return "Unlock Windows on your PC first."
     return ""
 

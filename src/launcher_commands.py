@@ -129,7 +129,9 @@ def dispatch(w, body):
                 monitor.raise_()
             elif not job:
                 w.reveal()
+        queue = getattr(w, "play_all", None)
         return dict(job=job, step=monitor.detail.text() if job else "",
+                    playAll=queue.message if queue and not job else "",
                     widget=bool(job and monitor.isVisible()), profile=w.wizards.profiles.active,
                     vision=bool(job and getattr(w, "vision", None) and w.vision.isVisible()))
     if job:

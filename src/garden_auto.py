@@ -33,8 +33,12 @@ def desktop_blocker():
         name = ctypes.create_unicode_buffer(256)
         if not user.GetUserObjectInformationW(wintypes.HANDLE(desktop), 2, name, ctypes.sizeof(name), None):
             return "locked"
-        if name.value != "Default" or not user.GetForegroundWindow():
+        if name.value != "Default":
             return "locked"
+        # During activation Windows can briefly have no foreground window
+        # even on the unlocked input desktop. Keep blocking until it settles.
+        if not user.GetForegroundWindow():
+            return "focus"
     finally:
         user.CloseDesktop(wintypes.HANDLE(desktop))
     info = LastInput(ctypes.sizeof(LastInput), 0)

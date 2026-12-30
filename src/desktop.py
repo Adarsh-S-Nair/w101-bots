@@ -396,8 +396,9 @@ class Bridge(QObject):
                 w.toggle_run(start_game=True)
             elif w.bot == "home" and action == "playAll":
                 self.history = None
-                w.overlay.leave()
-                w.play_all.start(arg)
+                # Validate while the launcher is still visible. lock(True) leaves
+                # the overlay when the first worker is ready to take over.
+                w.play_all.start(arg, from_overlay=w.overlay.active)
             elif w.bot == "home" and action == "quickPet" and isinstance(arg, str):
                 w.refresh_overview()
                 step = pet_step(w)

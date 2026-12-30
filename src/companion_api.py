@@ -242,7 +242,7 @@ def game_image():
     from src.utils.game_capture import observe_window
     import cv2
     try:
-        if desktop_blocker() == "locked":
+        if desktop_blocker() not in ("", "active"):
             raise Unavailable()
         _, frame = observe_window()
         if frame:
@@ -253,7 +253,7 @@ def game_image():
                 from src.launcher_vision import decorate_preview
                 decorate_preview(reduced, frame)
                 ok, jpeg = cv2.imencode(".jpg", reduced, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                if ok and frame.current() and desktop_blocker() != "locked":
+                if ok and frame.current() and desktop_blocker() in ("", "active"):
                     return jpeg.tobytes()
     except Exception:
         pass

@@ -83,11 +83,28 @@ class PlayAll:
     def active(self):
         return bool(self.stage)
 
-    def start(self, pet_id=None):
+    def start(self, pet_id=None, *, from_overlay=False):
         w = self.w
         if current_job(w):
             return
-        self.message = blocked(w)
+        w.schedule.record("play_all.request", overlay=from_overlay)
+        try:
+            self._start(pet_id, from_overlay)
+        except Exception as exc:
+            # Never retry a launch whose worker may already have started.
+            w.schedule.record("play_all.error", stage=self.stage, error=type(exc).__name__)
+            if w.process or w.pets.library.worker:
+                raise
+            self.abort("Play All couldn’t start. Check the launcher log and try again.")
+        if self.active:
+            w.schedule.record("play_all.started", stage=self.stage, widget=w.game_monitor.isVisible())
+        else:
+            self.message = self.message or "Nothing ready to run."
+            w.schedule.record("play_all.stopped", reason=self.message)
+
+    def _start(self, pet_id, from_overlay):
+        w = self.w
+        self.message = blocked(w, from_overlay=from_overlay)
         if self.message:
             return
         w.select("Home")

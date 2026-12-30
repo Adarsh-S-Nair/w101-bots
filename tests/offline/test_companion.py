@@ -101,11 +101,12 @@ class PairingTests(TempPairing):
         self.assertTrue(api.valid_push(dict(endpoint="https://web.push.apple.com/abcde123456", keys=keys)))
 
     def test_locked_preview_never_touches_game(self):
-        with patch("src.garden_auto.desktop_blocker", return_value="locked"), \
-                patch("src.utils.game_capture.observe_window") as capture:
-            with self.assertRaises(api.Unavailable):
-                api.game_image()
-            capture.assert_not_called()
+        for state in ("locked", "focus"):
+            with patch("src.garden_auto.desktop_blocker", return_value=state), \
+                    patch("src.utils.game_capture.observe_window") as capture:
+                with self.assertRaises(api.Unavailable):
+                    api.game_image()
+                capture.assert_not_called()
 
     def test_alert_is_encrypted_and_redirects_are_disabled(self):
         p = self.pair

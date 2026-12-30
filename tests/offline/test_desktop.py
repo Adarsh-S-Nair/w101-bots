@@ -172,6 +172,51 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(review.call_args.args[0].target, target)
             self.assertEqual(launch.call_count, 2)
 
+    def test_overlay_play_all_checks_before_handback_and_starts_visible_monitor(self):
+        from PySide6.QtCore import QRect
+        from src.utils.game_session import GameSession
+        from src.companion_controls import blocked
+        w = self.window
+        w.overlay.open((42, 33), QRect(0, 0, 1200, 780), minimized=True)
+        self.assertTrue(w.overlay.active)
+        self.assertTrue(blocked(w))  # A phone request may not take over the desktop overlay.
+        session = GameSession("client", 33)
+        steps = dict(garden=True, runs=0, petStep=None, trivia=False)
+        with patch("src.companion_controls.desktop_blocker",
+                   side_effect=lambda: "active" if w.overlay.active else "focus"), \
+                patch("src.play_all.plan", return_value=steps), \
+                patch("src.play_all.detect_game", return_value=session), \
+                patch("launcher.detect_game", return_value=session), \
+                patch("src.launcher_monitor.exclude_from_capture", return_value=True), \
+                patch.object(w.schedule, "record") as record, patch("launcher.start_process") as launch:
+            self.command("playAll")
+            launch.assert_called_once()
+            self.assertFalse(w.overlay.active)
+            self.assertTrue(w.game_monitor.isVisible())
+            self.assertTrue(w.game_monitor.timer.isActive())
+            record.assert_any_call("play_all.started", stage="gardening", widget=True)
+            w.monitor.stop()
+            w.game_monitor.dismiss()
+            w.process = None
+            w.play_all.end()
+            w.lock(False)
+
+    def test_blocked_overlay_play_all_stays_visible_and_explains_why(self):
+        from PySide6.QtCore import QRect
+        w = self.window
+        w.overlay.open((42, 33), QRect(0, 0, 1200, 780), minimized=True)
+        for state, reason in (("locked", "Unlock"), ("focus", "switching windows")):
+            with patch("src.companion_controls.desktop_blocker", return_value=state), \
+                    patch.object(w.schedule, "record") as record, patch("launcher.start_process") as launch:
+                self.command("playAll")
+                launch.assert_not_called()
+                self.assertTrue(w.overlay.active)
+                self.assertFalse(w.isMinimized())
+                self.assertTrue(w.isVisible())
+                message = self.bridge.snapshot()["home"]["playAll"]["message"]
+                self.assertIn(reason, message)
+                record.assert_any_call("play_all.stopped", reason=message)
+
     def test_play_all_rechecks_energy_and_finishes_in_order(self):
         self._play_garden_and_train(owned=True)
 
