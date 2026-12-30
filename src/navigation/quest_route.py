@@ -41,6 +41,12 @@ class Route:
             # Never set out across a patrol to reach a better-looking edge.
             margin = min(500, 12*height)
             if min(0, aim)-margin <= offset <= max(0, aim)+margin:
+                # An offset curb is close enough to merge onto while
+                # steering away from a distant patrol. Keep at least
+                # half the margin at the start and all of it at the aim.
+                if (edge and edge.paved and height < 30 and 160 <= aim*edge.side < 400
+                        and offset*edge.side < -margin/2 and (aim-offset)*edge.side > margin):
+                    continue
                 # The avatar is still in the street. A distant patrol
                 # projects into the forward cone. Check clearance at
                 # the intended bearing before a stationary turn. Check

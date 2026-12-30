@@ -50,6 +50,14 @@ class TravelTests(unittest.TestCase):
             self.assertIsNotNone(route.choose([edge], [(-840*sign, 26)], .4, -24*sign))
             self.assertEqual(route.pivot, 0)
 
+    def test_continue_onto_curb_after_turn_if_patrol_is_receding_to_other_side(self):
+        edge = Edge(1, 384, paved=True)
+        route = Route()
+        self.assertGreater(route.choose([edge], [(-608, 28), (-245, 25)], 0, -7), 0)
+        for crossing in [(-245, 30), (-50, 25), (180, 25)]:
+            self.assertIsNone(route.choose([edge], [(-245, 25), crossing], .1, -7))
+        self.assertIsNone(route.choose([Edge(1, 384)], [(-245, 25)], .2, -7))
+
     def test_no_forward_or_repeated_pivot_if_view_never_clears(self):
         game = FakeGame()
         with patch.object(quest.read, "distance", return_value=154), \
