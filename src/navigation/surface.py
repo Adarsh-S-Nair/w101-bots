@@ -100,12 +100,38 @@ def inspection_angle(frame):
     return 0
 
 
-def oblique_bank(frame, relief):
+def adjacent_band(data, relief, side):
+    """Confirm a low platform passing diagonally just in front of the avatar."""
+    mid = relief.shape[1]//2
+    z = relief[:, ::side]
+    upper = z[108:158, mid+24:mid+63]
+    lower = z[135:160, mid-80:mid-32]
+    rise = np.median(upper) - np.median(lower)
+    if not (.08 < rise < .26 and np.mean(abs(lower) < .10) > .94
+            and np.mean(abs(upper - np.median(upper)) < .085) > .92
+            and np.mean(z[73:91, mid+30:mid+92] > .30) > .72):
+        return False
+    # Match the near material to the segment beyond the avatar. The
+    # two outside corners should be different, even on flat-looking turf.
+    patch = data[:, ::side]
+    seed = np.median(patch[91:114, 441:491], axis=(0, 1))
+    match = cv2.inRange(patch, seed-[31, 5, 5], seed+[31, 5, 5]) > 0
+    return (match[83:116, 438:486].mean() > .74
+            and match[34:62, 335:367].mean() > .60
+            and match[105:144, 304:364].mean() < .20
+            and match[30:56, 438:486].mean() < .20)
+
+
+def oblique_bank(frame, relief, *, adjacent=False):
     """Look for a path running diagonally underfoot into a nearby bank."""
     data = cv2.cvtColor(cv2.resize(frame[480:1200, 120:3320], (800, 180),
                                   interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2YCrCb)
     mid = relief.shape[1]//2
     for side in (-1, 1):
+        if adjacent:
+            if adjacent_band(data, relief, side):
+                return side
+            continue
         view = relief[:, ::-side]
         # Verify raised ground beyond the approach, with a clear floor
         # directly below. Texture alone never authorizes a join.

@@ -97,6 +97,22 @@ class GroundTests(unittest.TestCase):
         z[105:160, 70:120] = .4
         self.assertFalse(shelf_side(z))
 
+    def test_diagonal_return_requires_two_levels_matching_floor_and_far_bank(self):
+        from src.navigation.surface import adjacent_band
+        data = np.zeros((180, 800, 3), dtype=np.uint8)
+        data[83:116, 438:491] = (131, 110, 150)
+        z = np.zeros((182, 298))
+        z[108:158, 173:212] = .15
+        z[73:91, 179:241] = .46
+        self.assertFalse(adjacent_band(data, z, 1))
+        data[34:62, 335:367] = (131, 110, 150)
+        for sign in (-1, 1):
+            self.assertTrue(adjacent_band(data[:, ::sign], z[:, ::sign], sign))
+        z[73:91] = 0
+        self.assertFalse(adjacent_band(data, z, 1))
+        z[:] = 0
+        self.assertFalse(adjacent_band(data, z, 1))
+
     def test_ledge_step_rechecks_patrol_and_releases_forward(self):
         from tests.offline.test_questing import FakeGame
         from src.automation import questing_automation as quest
@@ -290,6 +306,10 @@ class SurfaceTests(unittest.TestCase):
                     self.assertIsNone(route.steer(frame[:, ::sign], t, -19*sign))
                 self.assertTrue(20 < sign*route.inspect_side(-19*sign) < 40)
                 self.assertFalse(route.inspect_side(-19*sign))
+                route.open_views = 2
+                self.assertGreater(sign*route.inspect_side(-44*sign), 0)
+                route.open_views = 2
+                self.assertFalse(route.inspect_side(-55*sign))
                 self.assertIsNone(route.crossing.started)
 
     def test_open_view_does_not_erase_tracked_side_or_overshoot_bearing(self):

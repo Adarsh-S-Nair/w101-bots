@@ -248,6 +248,8 @@ def ground(depth, frame=None):
     if frame is not None and clear and not path and not landing and not any(e.underfoot for e in edges):
         join = oblique_bank(frame, relief)
     shelf = shelf_side(relief) if clear and not (landing or path or join or edges) else 0
+    if frame is not None and clear and not (shelf or landing or path or join or edges):
+        shelf = oblique_bank(frame, relief, adjacent=True)
     return Scene(tuple(edges), bool(clear), bool(landing), turn, tight_side, path, bool(strip_clear), join, shelf)
 
 
@@ -307,6 +309,7 @@ class GroundRoute(Route):
         self.crossing = Crossing()
         self.observing = False
         self.scanned = False
+        self.look_side = 0
         self.open_views = 0
         self.peripheral = 0
         self.probe = False
@@ -356,9 +359,14 @@ class GroundRoute(Route):
     def inspect_side(self, heading):
         # When looking out across an unbounded patch of ground, try
         # the tangent closer to the marker. Never walk on this guess.
-        if self.shelf or self.scanned or self.open_views < 2 or abs(heading) > self.heading_limit:
+        # Permit a second, smaller look when a close band still lies
+        # outside the depth view. Never oscillate or chain broad scans.
+        second = (self.scanned and self.look_side*self.peripheral > 0
+                  and abs(self.peripheral) < 50 and abs(heading) < 65)
+        if self.shelf or (self.scanned and not second) or self.open_views < 2 or abs(heading) > self.heading_limit:
             return 0
         self.scanned = True
+        self.look_side = 0 if second or abs(self.peripheral) >= 50 else self.peripheral
         self.open_views = 0
         self.samples.clear()
         self.crossing.reset()
@@ -478,6 +486,7 @@ class GroundRoute(Route):
             self.peripheral = 0
         if angle is not None and self.strip:
             self.scanned = False
+            self.look_side = 0
         if angle is not None and self.strip and not self.bend and abs(angle) > 10:
             self.pivot = angle
         self.trace.append((round(now, 2), round(heading), self.side,
