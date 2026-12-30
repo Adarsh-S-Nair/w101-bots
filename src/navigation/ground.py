@@ -354,7 +354,7 @@ class GroundRoute(Route):
         if self.crossing.started is not None and occupied:
             self.crossing.reset()
         elif (not scene.clearance and not scene.strip_clear and not scene.tight_side and scene.turn
-              and scene.turn*heading > 0 and abs(heading) > 15):
+              and scene.turn*heading > 0 and abs(heading) > 5):
             self.crossing.reset()
             self.pivot = scene.turn
         elif (scene.strip and (scene.clearance or scene.strip_clear) and self.side in (0, scene.strip.side)

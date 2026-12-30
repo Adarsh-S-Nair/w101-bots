@@ -110,6 +110,16 @@ class SurfaceTests(unittest.TestCase):
             raised[:, :75] = 1
             self.assertEqual(surface(f, raised).side, -1)
             self.assertEqual(surface(f[:, ::-1], raised[:, ::-1]).side, 1)
+            raised[:, :149] = .6
+            self.assertIsNone(surface(f, raised))
+
+    def test_obstructed_bank_allows_small_inspection_toward_goal(self):
+        route = GroundRoute(lambda _: Scene(turn=-12))
+        with patch.object(combat, "patrols", return_value=()):
+            self.assertIsNone(route.steer(None, 0, -9))
+            self.assertEqual(route.pivot, -12)
+            self.assertIsNone(route.steer(None, .6, 2))
+            self.assertEqual(route.pivot, 0)
 
     def test_occluded_label_ending_is_only_a_nearby_steering_hint(self):
         from src.utils import quest_reader as read

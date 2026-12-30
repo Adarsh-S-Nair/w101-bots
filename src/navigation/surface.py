@@ -45,6 +45,15 @@ def _fit(mask, relief, sign):
                    cols.clip(0, relief.shape[1]-1)]
         support = int(np.count_nonzero(z.max(axis=1) > .30))
         if support >= 10:
+            # A wall panel can be as smooth as the path. Check relief
+            # *inside* the proposed strip as well as the bank outside.
+            inner = np.polyval(line, ys)-80
+            usable = inner >= 135
+            if usable.sum() >= 10:
+                rows = np.rint((480+ys[usable]*4)*182/1200).astype(int)
+                ix = np.rint(relief.shape[1]/2 + sign*inner[usable]/6.75).astype(int)
+                if np.median(abs(relief[rows, ix])) > .32:
+                    continue
             yield Strip(sign, round(sign*(near-340)), round(sign*(far-162)), support)
         elif support <= 3 and 300 < near < 580 and 65 < far < 315:
             # Hugging a wall can hide all of the material on that side
