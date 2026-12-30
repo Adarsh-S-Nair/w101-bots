@@ -288,6 +288,17 @@ class ConversationTests(unittest.TestCase):
             self.quest.follow_quest(game)
         self.assertEqual(game.keys, ["x"])
 
+    def test_fast_dialogue_reuses_only_identical_labels(self):
+        first, second = dialogue("First page"), dialogue("Second page")
+        labels = {}
+        with patch.object(read, "recognize", side_effect=["Zeke", "More", "Buy"]) as ocr:
+            self.assertEqual(read.dialogue_action(first, "zeke", labels), "more")
+            self.assertEqual(read.dialogue_action(second, None, labels), "more")
+            self.assertEqual(ocr.call_count, 2)
+            second[1395:1404, 2140:2147] = GOLD
+            self.assertIsNone(read.dialogue_action(second, None, labels))
+            self.assertEqual(ocr.call_count, 3)
+
     def test_recognized_button_and_speaker_required(self):
         frame = dialogue("First page")
         self.assertFalse(read.prompt_open(frame))

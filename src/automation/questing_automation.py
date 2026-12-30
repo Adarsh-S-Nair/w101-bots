@@ -19,8 +19,8 @@ class QuestGame(NavigationGame):
     allowed_keys = ("c", "p", "q", "a", "d", "w", "x", " ")
 
     def tap(self, key):
-        self.hold(key, .065)
-        self.wait(.55)
+        self.hold(key, .045 if key == " " else .065)
+        self.wait(.13 if key == " " else .55)
 
     def combat_click(self, point, verify, *, deck=False):
         import pyautogui
@@ -208,6 +208,7 @@ def _conversation(game, speaker=None):
     previous = None
     returned = 0
     pages = 0
+    labels = {}
     last_page = game.clock()
     # A zone change after Accept can take longer than a normal page turn.
     while game.clock() - last_page < 60:
@@ -223,16 +224,18 @@ def _conversation(game, speaker=None):
                     return
             else:
                 returned = 0
-            game.wait(.2)
+            game.wait(.08 if previous is not None else .2)
             continue
         returned = 0
         ink = read.dialogue_ink(frame)
         if ink is None or _same_page(previous, ink):
+            game.wait(.07)
+            continue
+        if not read.dialogue_action(frame, speaker if previous is None else None, labels):
             game.wait(.2)
             continue
-        if not read.dialogue_action(frame, speaker if previous is None else None):
-            game.wait(.2)
-            continue
+        # Keep two captures distinct even on an OCR cache hit.
+        game.wait(.04)
         # A page transition or delayed game response must not consume another
         # Space. Compare the text and button again after recognition.
         if not _same_page(ink, read.dialogue_ink(game.frame())):

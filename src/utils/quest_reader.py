@@ -147,13 +147,26 @@ def dialogue_ink(frame):
                            body.ravel(), *(b.ravel() for b in buttons)])
 
 
-def dialogue_action(frame, speaker=None):
+def dialogue_action(frame, speaker=None, cache=None):
+    # Repeated More/Back buttons and speaker headings only need OCR once
+    # per conversation. Never reuse the action decision or the page body.
+    def label(mask):
+        if cache is None:
+            return _read(mask)
+        key = mask.shape, mask.tobytes()
+        if key in cache:
+            return cache[key]
+        value = _read(mask)
+        if value and len(cache) < 24:
+            cache[key] = value
+        return value
+
     if not dialogue_open(frame):
         return None
-    name = _read(_black(frame[1117:1175, 1280:2300]))
+    name = label(_black(frame[1117:1175, 1280:2300]))
     if len(name) < 3 or (speaker and name != speaker):
         return None
-    actions = [_read(button) for button in _dialogue_buttons(frame)]
+    actions = [label(button) for button in _dialogue_buttons(frame)]
     forward = [a for a in actions if a not in ("back", "previous")]
     if len(forward) == 1 and forward[0] in ("more", "next", "continue", "done", "finish", "complete", "accept"):
         return forward[0]
