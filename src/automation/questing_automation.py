@@ -1135,7 +1135,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             waiting_since = None
             continue
         if (mapped_path and not prompt and distance is not None and distance > 15
-                and (path_at is None or distance < path_at-1)
+                and (path_at is None or distance < path_at)
                 and follow_path(game, caption, frame, distance, deadline, lane_only=not hybrid)):
             last_distance = None
             path_at = distance

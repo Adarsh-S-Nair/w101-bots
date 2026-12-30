@@ -921,10 +921,20 @@ def _side_path(votes):
     if not (40 < abs(near) < 100 and 16 < mid*side < abs(near)
             and -8 < far*side < mid*side and abs(mid-near) < 56):
         return None
-    # Inspect the street beyond the shadow at the feet.
+    # Patterned paving can lose the street vote. Accept a look toward
+    # an unbroken, wide path beside us instead. This only authorizes
+    # yaw. The new view still has to pass the landing and patrol checks.
     street = 99 if side > 0 else 289
     if votes[94:120, street:street+42, STREET].mean() < .56:
-        return None
+        foot = _band_center(votes, 126)
+        if foot is None or not 0 < side*(foot-near) < 52:
+            return None
+        rows = np.arange(96, 127)
+        centers = np.interp(rows, (96, 104, 114, 126), (far, mid, near, foot))
+        for y, offset in zip(rows, centers):
+            col = 215 + round(offset)
+            if votes[y-1:y+2, col-10:col+10, PATH].mean() < .68:
+                return None
     x = 232 if side > 0 else 176
     if votes[95:112, x:x+22, PATH].mean() < .65:
         return None

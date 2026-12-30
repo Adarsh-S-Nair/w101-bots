@@ -15,6 +15,16 @@ class GroundTests(unittest.TestCase):
         self.y, self.x = np.indices((182, 448))
         self.depth = self.y.astype(np.float32)*.025
 
+    def test_reacquire_continuous_diagonal_lane_on_mottled_ground(self):
+        votes = np.zeros((180, 430, 4), np.float32)
+        y, x = np.indices(votes.shape[:2])
+        votes[:, :, terrain.PATH] = abs(x-(188-2.8*(y-96))) < 43
+        for sign in (1, -1):
+            turn = passage._side_path(votes[:, ::sign])
+            self.assertLess(sign*turn, -15)
+        votes[108:111, :, :] = 0
+        self.assertIsNone(passage._side_path(votes))
+
     def test_side_from_geometry_in_either_direction(self):
         self.depth[self.x < 180-.8*(self.y-100)] += 1.5
         for side in (-1, 1):
