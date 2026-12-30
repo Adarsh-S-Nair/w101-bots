@@ -272,7 +272,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
-            if (route.edge_only or not leaving_prompt) and (best is None or best > 6 or blocked):
+            if (route.edge_only or not leaving_prompt) and (
+                    best is None or best > 6 or blocked or isinstance(route, ArrowRoute)):
                 if hunting and best is not None and best <= 13:
                     break
                 # Check the actual corridor on every frame, even while
@@ -1118,15 +1119,15 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             game.wait(.10)
             hunt_scans += 1
             continue
-        # In Navigate mode the arrow owns steering until the close NPC
-        # approach. Use the original continuous walker, with local patrol
-        # corrections in place of the bank and crossing planners.
-        if arrow is not None and not prompt and distance > 15:
+        # Keep the arrow in control until the verified prompt or final
+        # stand-off. Changing planners mid-approach can trigger a crossing
+        # search even on the last few steps of a clear lawn.
+        if arrow is not None and not prompt:
             if distance < closest:
                 closest = distance
                 stalled = 0
                 waiting_since = None
-            if abs(angle) > 60:
+            if abs(angle) > (12 if distance <= 6 else 60):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
                 game.hold("d" if angle > 0 else "a", min(.9, abs(angle)/150))

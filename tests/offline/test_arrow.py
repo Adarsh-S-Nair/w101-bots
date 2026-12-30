@@ -59,6 +59,27 @@ class ArrowTests(unittest.TestCase):
         self.assertGreater(y, 470)
         self.assertEqual(bottom, 593)
 
+    def test_arrow_keeps_control_until_verified_prompt(self):
+        game = FakeGame()
+        game.ground_model = object.__new__(quest.DepthModel)
+        game.progress = lambda distance: None
+        game.stall_limit = 2
+        caption = quest.read.caption(game.frame())
+        with patch.object(quest, "_walk") as walk, \
+                patch.object(quest, "navigate_passage", side_effect=AssertionError), \
+                patch.object(quest, "_talk", side_effect=AssertionError), \
+                patch.object(quest.read, "caption", return_value=caption), \
+                patch.object(quest.read, "heading", return_value=6), \
+                patch.object(quest.read, "distance", return_value=8), \
+                patch.object(quest.read, "prompt_open", side_effect=lambda _: walk.called), \
+                patch.object(quest.read, "talk_target", return_value="ceren") as speaker, \
+                patch.object(quest.combat, "patrol_labels", return_value=[]), \
+                patch("src.navigation.arrow.segment", return_value=self.votes):
+            result = quest._follow_route(game, caption, "talktocereninunicornway", 3, 10)
+        self.assertEqual(result, "arrived")
+        self.assertIsInstance(walk.call_args.kwargs["route"], ArrowRoute)
+        self.assertEqual(speaker.call_count, 2)
+
     def test_original_walker_holds_forward_through_arrow_changes(self):
         game = FakeGame()
         game.progress = lambda distance: None
