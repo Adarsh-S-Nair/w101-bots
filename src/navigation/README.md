@@ -1,5 +1,7 @@
 # Walking to a destination
 
+For offline steering experiments, see the [seeded 3D simulator](../../tools/nav_sim/README.md).
+
 Use `src.navigation` for travel within a single Wizard101 map. The caller
 starts the worker, owns cancellation and decides what to do after arrival.
 The navigator returns when it sees the destination's arrival indicator. It

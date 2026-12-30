@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Navigation trial</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111b;color:#f1f4fa;font:15px system-ui}
+main{max-width:1060px;margin:auto;padding:3vw}h1{margin:6px 0;font-size:clamp(24px,4vw,38px)}
+header,footer,.stats{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{justify-content:space-between}small,h2{font:600 12px system-ui;letter-spacing:1.6px;text-transform:uppercase;color:#94b9ce}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:20px 0}
+section,.stats,footer{background:#131e2d;border:1px solid #26384b;border-radius:14px;padding:16px}
+h2{margin:0 0 12px}canvas,img{display:block;width:100%;border-radius:6px}
+img{image-rendering:pixelated}#local{width:43%}.detail{display:flex;align-items:center;gap:5%;margin-top:20px}
+button,select{background:#253750;color:white;border:0;padding:10px 16px;font:inherit;border-radius:8px;cursor:pointer}
+button{background:#79ddff;color:#082537;font-weight:650;min-width:88px}
+input{flex:1;min-width:90px;accent-color:#79ddff}output,.stats{font-variant-numeric:tabular-nums}
+.stats{margin-top:12px;justify-content:space-between}.stats strong{color:#79ddff}
+p{color:#adbed0;line-height:1.55;margin:9px 0;font-size:14px}
+@media(max-width:680px){.panels{grid-template-columns:1fr}canvas{max-height:40vh;object-fit:contain}}
+</style>
+<main>
+<header><div><small id="seed"></small><h1>Crossing replay</h1></div><select aria-label="Terrain memory" id="mode"></select></header>
+<div class="stats" id="stats"></div>
+<div class="panels">
+<section><h2>World · ground truth</h2><canvas width="640" height="640" id="map"></canvas>
+<p>Blue marks the route. The dashed line is the current aim. Red circles show the simulated encounter radius. The gold flag is the destination.</p></section>
+<section><h2>3D camera · visible surfaces</h2><img id="camera" alt="Camera segmentation before sensor noise">
+<p>Red marks visible patrols. The wizard in blue can hide terrain and patrols from view.</p>
+<div class="detail"><img id="local" alt="Observed terrain grid"><div><h2>Local map</h2>
+<p>North stays up. The wizard is at the center. Dark cells lack evidence.</p>
+<p>Green grass · gold path · brown street · slate obstacle</p></div></div></section>
+</div>
+<footer><button id="play">Play</button><input aria-label="Time" id="slider" type="range" min="0" value="0"><output id="clock"></output></footer>
+</main>
+<script>
+const data=/*DATA*/, w=data.world, $=id=>document.getElementById(id);
+const mode=$('mode'), slider=$('slider'), ctx=$('map').getContext('2d');
+for(const name of Object.keys(data.modes))
+  mode.add(new Option(name==='reset'?'Reset after each step':'Remember terrain', name));
+mode.value=data.modes.memory?'memory':'reset';
+let timer, frames;
+function draw(){
+  const n=+slider.value, f=frames[n], scale=640/(w.goal[1]+2);
+  $('clock').value=(data.dt*n).toFixed(1)+' / '+(data.dt*slider.max).toFixed(1)+' s';
+  $('camera').src='data:image/png;base64,'+f.camera;
+  $('local').style.visibility=f.local?'visible':'hidden';
+  if(f.local) $('local').src='data:image/png;base64,'+f.local;
+  ctx.setTransform(scale,0,0,-scale,320,640-scale);
+  function rect(a,b,c,d,color){ctx.fillStyle=color;ctx.fillRect(a,b,c-a,d-b)}
+  function dot([x,y],r,color){ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill()}
+  function line(points,color,width){
+    ctx.beginPath();for(const p of points)ctx.lineTo(...p);
+    ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+  }
+  rect(-9,-2,9,14,'#3f8d76');
+  for(const [y,r] of w.roads){
+    rect(-9,y-r-.65,9,y+r+.65,'#eac890');rect(-9,y-r,9,y+r,'#8b7d6d');
+  }
+  for(const b of w.boxes)rect(b.left,b.bottom,b.right,b.top,'#383a4b');
+  for(const [i,p] of f.patrols.entries()){
+    dot(p,w.patrols[i].radius,'#fb35354a');dot(p,.14,'#ff685c');
+  }
+  const [gx,gy]=w.goal;
+  line([[gx,gy],[gx,gy+.62]],'#fff1b1',.065);
+  rect(gx,gy+.32,gx+.42,gy+.62,'#ffd154');
+  const trail=frames.slice(0,n+1).map(a=>a.pos);
+  line(trail,'#103148',.15);line(trail,'#75deff',.085);
+  const [x,y]=f.pos, a=f.yaw*Math.PI/180;
+  if(f.target){
+    ctx.setLineDash([.14,.09]);line([f.pos,[x+f.target[0],y+f.target[1]]],'#fff',.065);ctx.setLineDash([]);
+  }
+  dot(f.pos,.21,'#103148');dot(f.pos,.15,'#75deff');
+  line([f.pos,[x+.4*Math.sin(a),y+.4*Math.cos(a)]],'#fff',.06);
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function reset(){
+  pause();
+  const batch=data.modes[mode.value], r=batch.result;
+  frames=batch.frames;slider.max=frames.length-1;slider.value=0;
+  $('seed').textContent='Navigation lab  /  seed '+r.seed+'  /  noise '+data.noise;
+  $('stats').innerHTML='<strong>'+r.outcome.toUpperCase()+'</strong><span>'+r.seconds+
+    ' s</span><span>'+r.stops+' stops</span><span>'+r.turns+' turns</span><span>'+
+    r.clearance+' min. margin</span>';
+  draw();
+}
+mode.onchange=reset;slider.oninput=()=>{pause();draw()};
+$('play').onclick=()=>{
+  if(timer){pause();return}
+  if(+slider.value===+slider.max){slider.value=0;draw()}
+  $('play').textContent='Pause';
+  timer=setInterval(()=>{slider.stepUp();draw();if(+slider.value===+slider.max)pause()},1000*data.dt);
+};
+reset();
+</script>
+</html>
