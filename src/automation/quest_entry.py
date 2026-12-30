@@ -4,6 +4,7 @@ import os
 import cv2
 
 from src.automation.questing_automation import QuestGame, _world
+from src.automation.quest_realms import realm_open
 from src.utils.game_session import detect_game
 from src.wizard_profiles import EXPECTED_ENV, PROFILE_ENV, Profiles
 from src.automation.wizard_creation import CreationGame, _selection, _ink, _bright
@@ -92,6 +93,11 @@ def start(game, wizard, enter_new):
     if enter_new:
         _enter(game, wizard)
     frame = game.frame()
+    if realm_open(frame):
+        game.realms()
+        frame = game.frame()
+        if realm_open(frame):
+            raise RuntimeError("Quest world unavailable")
     if not pve_reader.book_open(frame):
         if not _world(frame) or quest_reader.dialogue_open(frame):
             raise RuntimeError("Quest world unavailable")

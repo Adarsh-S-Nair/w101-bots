@@ -39,11 +39,21 @@ class Realms(unittest.TestCase):
                 realms.choose_realm(self.game, lambda frame: True)
         self.game.combat_click.assert_not_called()
 
+    def test_empty_arrival_panel_waits_for_two_matching_names_without_reclicking(self):
+        self.game.clock.return_value = 0
+        with patch.object(realms, "_find", return_value=("new", 652)), \
+                patch.object(realms, "_ready", return_value=True), \
+                patch.object(realms, "realm_open", return_value=False), \
+                patch.object(realms, "current", side_effect=["old", None, None, "new", None, "new"]):
+            realms.choose_realm(self.game, lambda frame: True)
+        self.assertEqual(self.game.combat_click.call_count, 2)
+        self.assertEqual(self.game.realms.call_count, 3)
+
     def test_mismatched_arrival_never_restarts_switch(self):
         self.game.clock.return_value = 0
         with patch.object(realms, "_find", return_value=("new", 652)), patch.object(
                 realms, "_ready", return_value=True), patch.object(
-                realms, "current", side_effect=["old", None, "new", "wrong"]):
+                realms, "current", side_effect=["old", "new", "wrong"]):
             with self.assertRaisesRegex(RuntimeError, "switch unverified"):
                 realms.choose_realm(self.game, lambda frame: True)
         self.assertEqual(self.game.combat_click.call_count, 2)

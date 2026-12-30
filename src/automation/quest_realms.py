@@ -13,13 +13,27 @@ def _light(patch):
     return cv2.inRange(patch, (190, 190, 0), (255, 255, 255))
 
 
-def current(frame):
-    if (frame.shape[:2] in ((1440, 3439), (1440, 3440))
+def realm_open(frame):
+    return (frame.shape[:2] in ((1440, 3439), (1440, 3440))
             and _read(_black(frame[164:209, 1580:1820])) == "realms"
-            and _read(_black(frame[374:427, 1250:1510])) == "yourrealm"):
+            and _read(_black(frame[374:427, 1250:1510])) == "yourrealm")
+
+
+def current(frame):
+    if realm_open(frame):
         name = _read(_black(frame[449:498, 1240:1540]))
         if name.isalpha() and len(name) >= 2:
             return name
+
+
+def _loaded_name(game):
+    # The panel and cooldown can precede the server's realm list by
+    # several frames. Only retry blank reads, never a different name.
+    for _ in range(10):
+        name = current(game.frame())
+        if name:
+            return name
+        game.wait(.25)
 
 
 def _page(frame):
@@ -101,7 +115,7 @@ def _ready(frame, original, name, y):
 def choose_realm(game, world):
     logger.info("Quest checking realms")
     game.realms()
-    original = current(game.frame())
+    original = _loaded_name(game)
     if not original:
         raise RuntimeError("Quest realms unverified")
     name, y = _find(game, original)
@@ -121,13 +135,14 @@ def choose_realm(game, world):
     while game.clock() < deadline:
         game.wait(.4)
         frame = game.frame()
-        if world(frame) and not current(frame):
+        if world(frame) and not realm_open(frame):
             game.wait(.6)
             game.realms()
-            if current(game.frame()) != name or current(game.frame()) != name:
+            if _loaded_name(game) != name or _loaded_name(game) != name:
                 raise RuntimeError("Quest realm switch unverified")
             game.realms()
-            if current(game.frame()) or not world(game.frame()):
+            closed = game.frame()
+            if realm_open(closed) or not world(closed):
                 raise RuntimeError("Quest world unavailable")
             logger.info("Quest quiet realm verified")
             return
