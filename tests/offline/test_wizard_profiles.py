@@ -251,8 +251,8 @@ class WizardTests(unittest.TestCase):
             bridge = Bridge(w, view)
             bridge.ready = True
             state = bridge.snapshot()
-            self.assertIn("Character book", state["wizardBlock"])
-            self.assertIsNone(state["action"])
+            self.assertFalse(state["wizardBlock"])
+            self.assertIsNotNone(state["action"])
             self.assertFalse(state["navigationBlock"])
             self.assertNotIn("battle", state)
             self.assertNotIn("creatures", state)
@@ -270,6 +270,37 @@ class WizardTests(unittest.TestCase):
             self.assertIn("--navigation-runs", command)
             w.monitor.stop()
             w.process = None
+
+    def test_manual_play_all_can_switch_but_scheduled_gardening_cannot(self):
+        from PySide6.QtWidgets import QApplication
+        from launcher import Launcher, GardenAuto
+        from src.garden_auto import local_folder
+
+        app = QApplication.instance() or QApplication([])
+        self.profiles.remember(self.fire)
+        self.profiles.remember(self.ice)
+        self.profiles.bind()
+        client = GameSession("client", 7)
+        steps = dict(garden=True, runs=0, petStep=None, trivia=False)
+        with patch("launcher.detect_game", return_value=client), patch("launcher.record_task"), \
+                patch("src.play_all.detect_game", return_value=client), patch("src.play_all.blocked", return_value=""), \
+                patch("src.play_all.plan", return_value=steps), patch("launcher.start_process") as launch:
+            w = Launcher(GardenAuto(local_folder()), self.profiles)
+            self.addCleanup(w.deleteLater)
+            w.wizards.focus(client)
+            w.wizards.detected = self.ice.key
+            w.select("Gardening")
+            w.toggle_run(automatic=True)
+            launch.assert_not_called()
+            with patch.object(w.game_monitor, "present", return_value=False):
+                w.play_all.start()
+            launch.assert_called_once()
+            command = launch.call_args.args[0]
+            self.assertIn("--garden-auto", command)
+            self.assertEqual(command[command.index("--run-wizard")+1], self.fire.key)
+            w.monitor.stop()
+            w.process = None
+            w.play_all.end()
 
     def test_shared_manual_choice_closed_and_in_game(self):
         import json
@@ -325,17 +356,24 @@ class WizardTests(unittest.TestCase):
             self.assertEqual(state["profiles"]["active"], self.fire.key)
             self.assertEqual(state["profiles"]["detected"], self.ice.key)
             self.assertTrue(state["profiles"]["canSwitch"])
-            self.assertIn(self.ice.name, state["wizardBlock"])
+            self.assertFalse(state["wizardBlock"])
+            self.assertIn(self.ice.name, monitor.blocker)
             self.assertFalse(monitor.confirmed)
-            with self.assertRaises(Unavailable):
-                phone.action(dict(ticket=state["ticket"], name="questing"))
+            self.assertFalse(state["canExit"])
             w.gear.start()
             self.assertFalse(w.gear.enabled)
-            w.pets.library.start()
-            self.assertFalse(w.pets.library.worker)
-            w.select("Questing")
-            w.toggle_run()
-            self.assertFalse(w.process)
+            with patch.object(w.pets.library, "_launch_worker") as pet:
+                w.pets.library.start()
+                args = pet.call_args.args[0]
+                self.assertEqual(args[args.index("--run-wizard")+1], self.fire.key)
+            with patch("launcher.start_process") as launch, patch("launcher.record_task"), \
+                    patch.object(w.game_monitor, "present", return_value=False):
+                phone.action(dict(ticket=phone.state()["ticket"], name="questing"))
+                args = launch.call_args.args[0]
+                self.assertEqual(args[args.index("--run-wizard")+1], self.fire.key)
+                w.monitor.stop()
+                w.process = None
+                w.lock(False)
             w.select("Home")
             pick(self.ice.key)
             self.assertTrue(monitor.confirmed)

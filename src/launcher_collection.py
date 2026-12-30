@@ -787,7 +787,7 @@ class PetLibrary(QWidget):
     def start(self, *, training_id=None, partner_id=None, check_id=None, budget=None, skip_once=False, batch=False,
               requested_runs=None, garden_session=None, owned=False, egg_id=None):
         monitor = getattr(self.window(), "wizards", None)
-        if self.worker or self.error or (monitor and monitor.blocker):
+        if self.worker or self.error or (monitor and (monitor.blocker if garden_session else monitor.run_blocker)):
             return
         train = training_id is not None
         handoff = train and garden_session is not None and garden_session == self.handoff_session
@@ -888,6 +888,8 @@ class PetLibrary(QWidget):
         self.pending_feed = pending_feed(self.report, self.trainee) if batch and not garden_session else None
         self.record("start", collection=len(self.pets))
         args = ["--start-game"]
+        if monitor and monitor.run_target and not garden_session:
+            args.extend(("--run-wizard", monitor.run_target))
         if train:
             args.extend(("--train", json.dumps(asdict(self.trainee))))
             if garden_session:

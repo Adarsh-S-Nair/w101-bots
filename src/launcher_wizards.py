@@ -35,6 +35,17 @@ class WizardMonitor(QObject):
             return "Open the Character book (C) to verify the wizard before running tasks."
         return ""
 
+    @property
+    def run_target(self):
+        """Only normal game workers can switch. Passive tools still require a match."""
+        profiles = self.profiles
+        if profiles.requires_identity and profiles.active in profiles.entries:
+            return profiles.active
+
+    @property
+    def run_blocker(self):
+        return "" if self.run_target else self.blocker
+
     def snapshot(self):
         return dict(self.profiles.snapshot(), status=self.status, detected=self.detected,
                     canSwitch=self.can_switch())

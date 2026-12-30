@@ -127,7 +127,7 @@ class DesktopTests(unittest.TestCase):
                 patch("src.desktop.disposable_wizard", return_value=target), \
                 patch("launcher.start_process") as launch, patch.object(w, "_start_review") as review, \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True):
-            w.wizards.blocker = ""
+            w.wizards.blocker = w.wizards.run_blocker = ""
             w.wizards.profiles.active = target.key
             w.wizards.snapshot.return_value = {}
             w.wizards.wallet.return_value = {}

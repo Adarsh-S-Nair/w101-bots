@@ -159,7 +159,7 @@ def pets_state(w):
 
 def home_action(w, name, energy):
     """Offer the same manual actions as the bot pages, when applicable."""
-    if name != "Trivia" and getattr(w, "wizards", None) and w.wizards.blocker:
+    if name != "Trivia" and getattr(w, "wizards", None) and w.wizards.run_blocker:
         return None
     if name == "Trivia":
         if w.recent is not None and not w.recent.full:
@@ -194,7 +194,7 @@ def home_state(w):
                         hatchTimer=w.pets.library.hatch_timer(result["energy"]["rate"]),
                         route=w.energy.route)
             step = result["playAll"]["petStep"]
-            if step and not (getattr(w, "wizards", None) and w.wizards.blocker):
+            if step and not (getattr(w, "wizards", None) and w.wizards.run_blocker):
                 data.update(step=step, action=step["label"])
         elif name == "Questing":
             data["session"] = row.session
@@ -237,7 +237,7 @@ class Bridge(QObject):
                     status=w.current_status, revision=self.revision)
         if getattr(w, "wizards", None):
             data["wizardId"] = w.wizards.profiles.active
-            data["wizardBlock"] = w.wizards.blocker
+            data["wizardBlock"] = w.wizards.blocker if w.bot == "gear" else w.wizards.run_blocker
         if w.bot != "home":
             self.deletion_review = None
             self.timeline = None

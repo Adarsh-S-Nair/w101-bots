@@ -144,7 +144,8 @@ class Controls(QObject):
         game = w.observer.kind or detect_game().kind
         from src.play_all import plan as play_plan
         wizard_block = w.wizards.blocker if getattr(w, "wizards", None) else ""
-        return dict(wizardBlock=wizard_block, navigationBlock=navigation_blocker(w),
+        run_block = w.wizards.run_blocker if getattr(w, "wizards", None) else ""
+        return dict(wizardBlock=run_block, navigationBlock=navigation_blocker(w),
                     objective=w.observer.quest.objective,
                     playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
                     repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
@@ -256,8 +257,10 @@ class Controls(QObject):
             w.select("Trivia")
             w.toggle_run()
             return
-        if getattr(w, "wizards", None) and w.wizards.blocker and name != "startGame":
-            raise Unavailable(w.wizards.blocker)
+        if getattr(w, "wizards", None) and name != "startGame":
+            reason = w.wizards.blocker if name in ("exit", "gear") else w.wizards.run_blocker
+            if reason:
+                raise Unavailable(reason)
         session = detect_game()
         game = session.kind
         if game in ("unknown", "multiple"):

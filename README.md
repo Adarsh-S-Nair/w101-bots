@@ -18,11 +18,17 @@ apps and persists after restarts. The first wizard discovered initializes the
 profile. After that, only you change it. To add a wizard or refresh a portrait,
 open the Character book (**C**) while the game is in focus.
 
-You can browse another wizard while the game is open. Selecting a profile never
-clicks a character in the game. The launcher labels the detected character and
-waits for the profiles to match before starting in-game tasks. A Character book
-reading updates the wizard it identifies. Shared Crowns stay visible across
-profiles. Finish a running job or save pending edits before switching.
+Choosing a profile only changes what you see in the apps. With multiple saved
+wizards, starting **Gardening**, **Questing**, a pet task or **Play All** uses
+that profile for game tasks. If another wizard is in the world, the bot checks
+the Character book, uses **Quit** to return to the classroom, finds the selected
+name and school, clicks **Play**, then verifies the book again. Leave the game
+in the open world outside combat and dialogue, or at character selection
+(3440 × 1440, normal interface scale). An unreadable or missing wizard stops the run.
+
+Trivia is browser-only. Scheduled runs, movement-only tests, gear and Save & Exit
+keep their existing identity checks and do not switch characters. Shared Crowns
+stay visible across profiles. Finish running jobs or save edits before switching.
 
 ### Preview a new wizard
 

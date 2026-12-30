@@ -666,6 +666,39 @@ class GameLoginTests(unittest.TestCase):
         self.detector.is_element_present.return_value = False
         return enter
 
+    def test_fresh_and_open_clients_defer_play_to_the_selected_profile(self):
+        enter = self.fresh_game("play_button")
+        enter.run_wizard = "fire-adamraven"
+        with patch("src.automation.wizard_switch.enter_profile") as switch:
+            self.assertTrue(enter._handle_fresh_startup().success)
+            self.assertEqual(switch.call_args.args[1], enter.run_wizard)
+            self.detector.find_element.side_effect = [Mock()]
+            switch.side_effect = RuntimeError("Unverified")
+            result = enter.resume_game(enter.startup_session)
+            self.assertFalse(result.success)
+            self.assertEqual(switch.call_count, 2)
+        enter.click_element.assert_not_called()
+        enter.wait_for_spellbook.assert_not_called()
+
+    def test_pet_startup_verifies_profile_even_with_an_open_client(self):
+        import os
+        from threading import Event
+        from tools.pet_collection import start_training_game
+        from src.wizard_profiles import EXPECTED_ENV
+        target = "fire-adamraven"
+        framework = self.garden_workflow()
+        framework.bot_type = "training"
+        client = GameSession("client", 42)
+        with patch.dict(os.environ, {EXPECTED_ENV: target}), patch("tools.pet_collection.GameBook") as book, \
+                patch("src.core.bot_framework.BotFramework", return_value=framework), \
+                patch("src.utils.game_session.guard_scheduled_input"), patch("tools.pet_collection.Thread"), \
+                patch("tools.pet_collection.detect_game", return_value=client), \
+                patch("src.core.bot_framework.detect_game", return_value=client):
+            self.assertIsNone(start_training_game(Event(), Mock()))
+            book.assert_not_called()
+            framework._resume_game.assert_called_once_with(client)
+            self.assertEqual(framework.core_modules[-1].run_wizard, target)
+
     def test_manual_start_only_advances_title_and_keeps_selection_for_player(self):
         enter = self.fresh_game(None, "title_screen", "title_screen", "play_button")
         framework = self.framework("start")

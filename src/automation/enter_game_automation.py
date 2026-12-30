@@ -26,6 +26,8 @@ class EnterGameAutomation(AutomationBase):
         self.selection_only = selection_only
         self.startup_session = None
         self.starting_patcher = None
+        self.run_wizard = self.report_book = None
+        self.report_switch = logger.info
     
     def execute(self) -> ActionResult:
         """Execute enter game automation workflow"""
@@ -38,6 +40,8 @@ class EnterGameAutomation(AutomationBase):
 
             # Use the initial state passed from bot framework
             if self.initial_game_state:
+                if self.run_wizard:
+                    return self.resume_game(detect_game())
                 logger.info("Game is already running - checking for crown shop and spellbook")
                 return self._handle_already_running_game()
             else:
@@ -47,6 +51,15 @@ class EnterGameAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Enter game automation failed", error=e)
     
+    def _enter_profile(self, session):
+        from src.automation.wizard_switch import enter_profile
+        try:
+            enter_profile(session, self.run_wizard, self.check_cancel, self.report_switch, self.report_book)
+        except Exception as exc:
+            logger.error("Wizard switch stopped: %s", exc)
+            return ActionResult.failure_result("Wizard switch stopped", error=exc)
+        return ActionResult.success_result("Launcher wizard verified", data={"verified": True})
+
     def resume_game(self, session) -> ActionResult:
         """An open client may be loading, at the title, selecting a wizard, or in game."""
         self.startup_session = session
@@ -69,12 +82,16 @@ class EnterGameAutomation(AutomationBase):
             if self.ui_detector.find_element(book, silent=True):
                 if not session.in_front():
                     return ActionResult.failure_result("Wizard101 window unavailable")
+                if self.run_wizard:
+                    return self._enter_profile(session)
                 return self._handle_already_running_game(book_visible=True)
             if not play_handled:
                 button = self.ui_detector.find_element(play, silent=True)
                 if button:
                     if not session.in_front():
                         return ActionResult.failure_result("Wizard101 window unavailable")
+                    if self.run_wizard:
+                        return self._enter_profile(session)
                     if not selected_wizard_matches(session):
                         return ActionResult.failure_result("Check the selected wizard against your launcher profile.")
                     logger.info("Entering selected wizard")
@@ -117,6 +134,8 @@ class EnterGameAutomation(AutomationBase):
         try:
             result = self.wait_and_click_play_button()
             if not result.success:
+                return result
+            if (result.data or {}).get("verified"):
                 return result
             if not (result.data or {}).get("book_visible"):
                 result = self.wait_for_spellbook()
@@ -212,6 +231,8 @@ class EnterGameAutomation(AutomationBase):
                 return ActionResult.failure_result("Wizard101 window unavailable")
             if current != area:
                 continue  # Resolution changed while loading. Discard the stale frame.
+            if state in ("in_game", "selection") and self.run_wizard and not self.selection_only:
+                return self._enter_profile(session)
             if state == "in_game":
                 if self.selection_only:
                     return ActionResult.failure_result("Wizard101 is already in the world")

@@ -27,7 +27,7 @@ class CommandsTests(unittest.TestCase):
         w.gear = SimpleNamespace(enabled=False)
         w.game_monitor = Mock()
         w.game_monitor.detail.text.return_value = "Following quest"
-        w.wizards = Mock(blocker="", detected=None, status="saved")
+        w.wizards = Mock(blocker="", run_blocker="", detected=None, status="saved")
         wizard = Wizard("Adam IceBlade", "Ice", 1)
         w.wizards.profiles = SimpleNamespace(active=wizard.key, entries={wizard.key: wizard}, owner="main")
         w.select = Mock(side_effect=lambda name: setattr(w, "bot", name.lower()))

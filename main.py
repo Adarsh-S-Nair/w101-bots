@@ -75,12 +75,16 @@ def main():
     parser.add_argument("--retry-completed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--manual-login", action="store_true",
                         help="Sign in to trivia in Chrome yourself")
+    parser.add_argument("--run-wizard", help=argparse.SUPPRESS)
     parser.add_argument("--quest-profile", help=argparse.SUPPRESS)
     parser.add_argument("--quest-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--enter-new", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steps", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--navigation-runs", type=int, choices=range(1, 11), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.run_wizard is not None and (not args.run_wizard or not args.desktop or args.quest_profile
+                                       or args.type not in ("gardening", "questing")):
+        parser.error("Invalid launcher wizard request.")
     if args.navigation_runs is not None and (not args.quest_profile or args.enter_new or args.steps is not None):
         parser.error("Use tools.wizard navigate for movement tests.")
     if any((args.quest_profile is not None, args.quest_pid is not None, args.enter_new, args.steps is not None)):
@@ -153,6 +157,17 @@ def main():
         if args.desktop and args.type == "questing":
             from src.launcher_control import report_book
             bot.framework.custom_modules[0].report_book = report_book
+        if args.run_wizard:
+            from src.launcher_control import report_book
+            enter = bot.framework.core_modules[-1]
+            enter.run_wizard = args.run_wizard
+            enter.report_book = report_book
+            if args.custom_only:
+                from src.utils.game_session import detect_game
+                session = detect_game()
+                if session.kind != "client" or not session.activate() or not enter.resume_game(session).success:
+                    logger.error("Wizard switch stopped before custom tasks")
+                    return 1
         if args.quest_profile:
             bot.framework.custom_modules[0].navigation_runs = args.navigation_runs
             bot.framework.custom_modules[0].entry = (args.quest_profile, args.quest_pid,

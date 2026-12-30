@@ -1236,7 +1236,7 @@ class Launcher(QWidget):
                 self.stop()
             return
         if self.bot in ("gardening", "questing") and self.wizards:
-            reason = self.wizards.blocker
+            reason = self.wizards.blocker if automatic or quest_options else self.wizards.run_blocker
             if self.bot == "questing" and navigation_runs is not None and quest_options:
                 from src.launcher_commands import navigation_identity_blocker
                 reason = navigation_identity_blocker(self.wizards, quest_options[0])
@@ -1301,6 +1301,9 @@ class Launcher(QWidget):
         self.eof = False
         try:
             command = bot_command("start" if start_game else self.bot)
+            if (self.bot in ("gardening", "questing") and not automatic and not quest_options
+                    and self.wizards and self.wizards.run_target):
+                command.extend(["--run-wizard", self.wizards.run_target])
             if quest_options or custom_only:
                 command.append("--custom-only")
             if quest_options:
@@ -1405,7 +1408,7 @@ class Launcher(QWidget):
                     self.vision.receive(line[len(QUEST_VISION):])
                 continue
             if line.startswith(QUEST_BOOK):
-                if self.bot == "questing" and self.wizards:
+                if self.bot in ("questing", "gardening") and self.wizards:
                     self.wizards.quest_book(line[len(QUEST_BOOK):])
                 continue
             if line == "[W101:PRE_ACTION_FAILURE]":

@@ -92,9 +92,9 @@ class PlayAll:
             return
         w.select("Home")
         steps = plan(w, w.energy.snapshot(), w.recent)
-        if (getattr(w, "wizards", None) and w.wizards.blocker
+        if (getattr(w, "wizards", None) and w.wizards.run_blocker
                 and (steps["garden"] or steps["runs"] or steps["petStep"])):
-            self.message = w.wizards.blocker
+            self.message = w.wizards.run_blocker
             return
         self.pending_pet = steps["petStep"]
         if pet_id != (self.pending_pet or {}).get("id"):

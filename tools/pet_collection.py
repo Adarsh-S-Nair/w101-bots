@@ -10,6 +10,7 @@ import sys
 from threading import Event, Thread
 import time
 
+from src.wizard_profiles import EXPECTED_ENV
 from src.pet_builds import builds_path
 from src.pet_collection import learned_talent, load_collection, portrait_path
 from src.utils.game_session import GameSession, detect_game
@@ -26,7 +27,8 @@ def emit(**data):
 def start_training_game(stopped, report):
     """Enter the world for a pet task. Only a newly launched game can be owned."""
     initial = detect_game()
-    if initial.kind == "client":
+    target = os.getenv(EXPECTED_ENV)
+    if initial.kind == "client" and not target:
         # Preserve open books and kiosk screens. A client process alone may
         # still be loading, at the title screen or selecting a wizard.
         from src.utils.character_stats import hud_energy
@@ -60,6 +62,7 @@ def start_training_game(stopped, report):
     Thread(target=watch_f8, daemon=True).start()
     try:
         # Keep stdout exclusively for the launcher's JSON messages.
+        output = sys.stdout
         with redirect_stdout(sys.stderr):
             from config import config
             from src.core.bot_framework import BotFramework
@@ -67,6 +70,14 @@ def start_training_game(stopped, report):
             check_cancel()
             guard_scheduled_input(config.LAUNCHER_PATH, check_cancel=check_cancel)
             startup = BotFramework("training")
+            if target:
+                def progress(message):
+                    with redirect_stdout(output):
+                        report(message)
+
+                enter = startup.core_modules[-1]
+                enter.run_wizard = target
+                enter.report_switch = progress
             for module in startup.core_modules:
                 module.check_cancel = check_cancel
             result = startup.run_core_workflow()
@@ -146,6 +157,7 @@ def main():
     travel.add_argument("--dance", action="store_true", help="Navigate to the Dance Game only")
     travel.add_argument("--check-talents", metavar="PET", help="Read both talent views for one pending pet")
     travel.add_argument("--train", metavar="PET", help="Verify the Guide pet at level selection")
+    parser.add_argument("--run-wizard", help=argparse.SUPPRESS)
     parser.add_argument("--start-game", action="store_true", help="Enter Wizard101 for a live launcher task")
     parser.add_argument("--garden-client", "--handoff-client", type=int,
                         help="Require the same client as the preceding task")
@@ -158,6 +170,9 @@ def main():
     travel.add_argument("--egg", metavar="EGG", help="Hatch or verify one saved egg without visiting the kiosk")
     travel.add_argument("--partner", metavar="SEARCH", help="Search the kiosk with the Guide’s hatch budget")
     args = parser.parse_args()
+    if args.run_wizard is not None and (not args.start_game or not args.run_wizard
+                                        or args.run_wizard != os.getenv(EXPECTED_ENV)):
+        parser.error("Launcher profile changed. Start the task again.")
     if args.dance and not args.live:
         parser.error("--dance requires --live")
     if args.train is not None and not (args.live and args.launcher):

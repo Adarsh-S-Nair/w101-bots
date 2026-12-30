@@ -141,8 +141,8 @@ def dispatch(w, body):
     if task == "run" and set(body) == {"task", "name", "custom"} and type(body["custom"]) is bool:
         name = body["name"]
         if name in ("questing", "gardening"):
-            if w.wizards.blocker:
-                raise ValueError(w.wizards.blocker)
+            if w.wizards.run_blocker:
+                raise ValueError(w.wizards.run_blocker)
             kind = detect_game().kind
             if kind in ("multiple", "unknown") or (body["custom"] and kind != "client"):
                 raise ValueError("Check the open Wizard101 windows first.")
