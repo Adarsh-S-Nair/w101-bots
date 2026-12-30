@@ -477,6 +477,14 @@ class GroundRoute(Route):
                     self.pivot = max(-22, min(22, edge.lookahead/21))
         else:
             self.crossing.reset()
+        # A bank observed from the side after rejoining is a wall to
+        # turn alongside, not a reason to keep rotating away from the
+        # goal. Recover a forward view before evaluating a new step.
+        if (angle is None and scene.clearance and not self.shelf and not self.observing
+                and abs(heading) >= 80 and self.pivot*heading <= 0
+                and (self.scanned or abs(heading) > self.heading_limit)):
+            self.pivot = np.sign(heading)*min(100, (abs(heading)-40)*1.2)
+            self.blocked_aim = None
         if (angle is None and not self.pivot and scene.clearance and not scene.edges
                 and not scene.landing and not scene.tight_side and not scene.approach_side):
             self.open_views += 1

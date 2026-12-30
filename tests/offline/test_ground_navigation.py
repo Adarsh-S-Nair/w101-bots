@@ -323,6 +323,19 @@ class SurfaceTests(unittest.TestCase):
         self.assertLess(route.inspect_side(25), 45)
         self.assertEqual(route.side, -1)
 
+    def test_reorient_alongside_instead_of_toward_bank_after_rejoining(self):
+        for side in (-1, 1):
+            edge = Edge(side, 314*side, False, False, True, 510*side)
+            route = GroundRoute(lambda _: Scene((edge,), True))
+            route.side = side
+            route.scanned = True
+            with patch.object(combat, "patrols", return_value=()):
+                self.assertIsNone(route.steer(None, 0, -96*side))
+                self.assertLess(route.pivot*side, -40)
+                self.assertIsNone(route.crossing.started)
+                self.assertIsNone(route.steer(None, .6, -151*side, scene=Scene(clearance=True)))
+                self.assertLess(route.pivot*side, 0)
+
     def test_recenter_when_bend_projects_straight_but_wizard_is_wide(self):
         route = GroundRoute(lambda _: Scene(clearance=True, strip=Strip(-1, -310, 0, 26)))
         with patch.object(combat, "patrols", return_value=()):
