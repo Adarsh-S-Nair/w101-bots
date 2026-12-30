@@ -12,6 +12,30 @@ from tools.nav_sim.world import Box, Patrol, World, generate
 
 
 class NavigationSimulatorTests(unittest.TestCase):
+    def test_patrol_routes_stay_on_cobbles_and_clear_scenery(self):
+        for seed in range(16):
+            world = generate(seed)
+            self.assertIsNotNone(world.district)
+            for mob in world.patrols:
+                points = np.asarray(mob.route)
+                np.testing.assert_array_equal(world.floor(*points.T), STREET)
+                period = mob.distances[-1]/mob.speed
+                np.testing.assert_allclose(mob.at(0), mob.at(period), atol=1e-9)
+                for a, b in zip(mob.route, mob.route[1:]+mob.route[:1]):
+                    self.assertFalse(any(box.intersects(a, b) for box in world.boxes))
+            first, second = world.patrols[:2]
+            self.assertAlmostEqual(first.distances[-1]/first.speed, second.distances[-1]/second.speed)
+
+    def test_sweep_checks_waypoint_and_loop_seam(self):
+        patrol = Patrol(0, 0, 1, -1e-20, .05, ((0, 0), (1, 0), (1, 1), (0, 1)))
+        self.assertEqual(patrol.at(0), (0., 0.))
+        for time, point in ((.9, (1, 0)), (3.9, (0, 0))):
+            self.assertAlmostEqual(patrol.clearance(point, point, time, .2), -.05)
+
+    def test_original_crossings_available_for_comparison(self):
+        self.assertIsNone(generate(1008, "crossings").district)
+        self.assertEqual(trial.run(1008, layout="crossings").seconds, 18.3)
+
     def test_swept_encounter_between_frames(self):
         p = Patrol(0, 2, 1, 2, .2)
         self.assertAlmostEqual(p.clearance((-.5, 0), (1.5, 0), 0, 1), -.2)
@@ -68,6 +92,8 @@ class NavigationSimulatorTests(unittest.TestCase):
             replay.write(path, 2, ["memory"], .035)
             html = path.read_text(encoding="utf8")
             data, _ = json.JSONDecoder().raw_decode(html.split("const data=", 1)[1])
+            self.assertIn("ground", data)
+            self.assertTrue(data["world"]["patrols"][0]["route"])
             run = data["modes"]["memory"]
             self.assertEqual(run["result"], vars(trial.run(2)))
             self.assertAlmostEqual((len(run["frames"])-1)*trial.DT, run["result"]["seconds"])

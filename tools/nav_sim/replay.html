@@ -24,7 +24,7 @@ p{color:#adbed0;line-height:1.55;margin:9px 0;font-size:14px}
 <div class="stats" id="stats"></div>
 <div class="panels">
 <section><h2>World · ground truth</h2><canvas width="640" height="640" id="map"></canvas>
-<p>Blue marks the route. The dashed line is the current aim. Red circles show the simulated encounter radius. The gold flag is the destination.</p></section>
+<p>Blue marks the route. The dashed line is the current aim. Red circles show encounter ranges and the white ticks show patrol direction. The gold flag is the destination.</p></section>
 <section><h2>3D camera · visible surfaces</h2><img id="camera" alt="Camera segmentation before sensor noise">
 <p>Red marks visible patrols. The wizard in blue can hide terrain and patrols from view.</p>
 <div class="detail"><img id="local" alt="Observed terrain grid"><div><h2>Local map</h2>
@@ -40,6 +40,7 @@ for(const name of Object.keys(data.modes))
   mode.add(new Option(name==='reset'?'Reset after each step':'Remember terrain', name));
 mode.value=data.modes.memory?'memory':'reset';
 let timer, frames;
+const paving=new Image();
 function draw(){
   const n=+slider.value, f=frames[n], scale=640/(w.goal[1]+2);
   $('clock').value=(data.dt*n).toFixed(1)+' / '+(data.dt*slider.max).toFixed(1)+' s';
@@ -53,13 +54,23 @@ function draw(){
     ctx.beginPath();for(const p of points)ctx.lineTo(...p);
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
   }
-  rect(-9,-2,9,14,'#3f8d76');
+  rect(-9,-2,9,17,'#3f8d76');
+  if(w.district && paving.naturalWidth)ctx.drawImage(paving,-10,w.district.middle-10,20,20);
   for(const [y,r] of w.roads){
     rect(-9,y-r-.65,9,y+r+.65,'#eac890');rect(-9,y-r,9,y+r,'#8b7d6d');
   }
-  for(const b of w.boxes)rect(b.left,b.bottom,b.right,b.top,'#383a4b');
+  for(const [i,b] of w.boxes.entries()){
+    if(!w.district || i<4)rect(b.left,b.bottom,b.right,b.top,'#383a4b');
+    else{
+      const x=(b.left+b.right)/2, y=(b.top+b.bottom)/2;
+      if(i===4){dot([x,y],.52,'#b78041');dot([x,y],.32,'#60d7df')}
+      else if(b.height<1)dot([x,y],.09,'#a72d41');
+      else{dot([x,y],.49,'#296740');dot([x-.04,y+.07],.37,'#7cb850')}
+    }
+  }
   for(const [i,p] of f.patrols.entries()){
     dot(p,w.patrols[i].radius,'#fb35354a');dot(p,.14,'#ff685c');
+    line([p,f.ahead[i]],'#fff',.044);
   }
   const [gx,gy]=w.goal;
   line([[gx,gy],[gx,gy+.62]],'#fff1b1',.065);
@@ -92,5 +103,6 @@ $('play').onclick=()=>{
   timer=setInterval(()=>{slider.stepUp();draw();if(+slider.value===+slider.max)pause()},1000*data.dt);
 };
 reset();
+if(data.ground){paving.onload=draw;paving.src='data:image/jpeg;base64,'+data.ground}
 </script>
 </html>

@@ -24,6 +24,7 @@ def report(results):
 def main():
     parser = argparse.ArgumentParser(description="Offline 3D navigation trials. No client or inputs.")
     parser.add_argument("--seed", type=int, default=0, help="first map seed")
+    parser.add_argument("--layout", choices=("district", "crossings"), default="district")
     parser.add_argument("--runs", type=int, default=10, help="consecutive seeds per mode")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--noise", type=float, default=.035, help="sensor dropout and contact jitter")
@@ -38,7 +39,7 @@ def main():
     results = []
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         for mode in modes:
-            trial = partial(run, memory=mode == "memory", noise=args.noise)
+            trial = partial(run, memory=mode == "memory", noise=args.noise, layout=args.layout)
             batch = list(map(trial, seeds) if args.workers == 1 else pool.map(trial, seeds))
             print(mode, flush=True)
             report(batch)
@@ -50,7 +51,7 @@ def main():
             writer.writerows(asdict(r) for r in results)
     if args.replay:
         from .replay import write
-        write(args.replay, args.seed, modes, args.noise)
+        write(args.replay, args.seed, modes, args.noise, layout=args.layout)
 
 
 if __name__ == "__main__":

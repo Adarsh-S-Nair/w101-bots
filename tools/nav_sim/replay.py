@@ -21,8 +21,13 @@ def snapshot(ids):
     return b64encode(cv.imencode(".png", pixels[:, :, ::-1])[1]).decode("ascii")
 
 
-def write(path, seed, modes, noise):
-    data = dict(world=asdict(generate(seed)), modes={}, dt=DT, noise=noise)
+def write(path, seed, modes, noise, *, layout="district"):
+    world = generate(seed, layout)
+    data = dict(world=asdict(world), modes={}, dt=DT, noise=noise)
+    if world.district:
+        from .atlas import paving
+        rgb = paving(world, 1024)
+        data["ground"] = b64encode(cv.imencode(".jpg", rgb[:, :, ::-1])[1]).decode("ascii")
     for mode in modes:
         frames = []
 
@@ -33,9 +38,10 @@ def write(path, seed, modes, noise):
                 local[grid.samples < .65] = 4
             frames.append(dict(pos=pos, yaw=yaw, target=target, camera=snapshot(ids),
                                local=snapshot(local[::-1]) if local is not None else None,
+                               ahead=[p.at(now+.55) for p in world.patrols],
                                patrols=[p.at(now) for p in world.patrols]))
 
-        result = run(seed, memory=mode == "memory", noise=noise, record=append)
+        result = run(seed, memory=mode == "memory", noise=noise, record=append, layout=layout)
         data["modes"][mode] = dict(frames=frames, result=asdict(result))
     template = Path(__file__).with_name("replay.html").read_text(encoding="utf8")
     path.write_text(template.replace("/*DATA*/", json.dumps(data, allow_nan=False)), encoding="utf8")

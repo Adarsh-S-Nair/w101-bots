@@ -112,8 +112,8 @@ class Result:
     turns: int
 
 
-def run(seed, *, memory=True, noise=.035, record=None, ticks=160):
-    world = generate(seed)
+def run(seed, *, memory=True, noise=.035, record=None, ticks=160, layout="district"):
+    world = generate(seed, layout)
     rng = np.random.default_rng(seed)
     pos, yaw = world.start, world.yaw
     grid, patrols = LocalMap(), Patrols()
