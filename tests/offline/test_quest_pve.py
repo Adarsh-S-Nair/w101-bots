@@ -246,6 +246,16 @@ class StreetNavigation(unittest.TestCase):
         road[960:1090] = 0
         self.assertIsNone(quest._patrol_edge(road, False))
 
+    def test_green_robe_cannot_be_the_grass_boundary(self):
+        road = np.zeros((1440, 3440, 3), np.uint8)
+        road[720:1090, 1260:1400] = (45, 149, 200)
+        road[720:1090, 1400:2060] = (145, 185, 218)
+        road[720:960, 1630:1810] = (65, 150, 100)
+        self.assertIsNone(quest._patrol_edge(road, False))
+        road[720:1090, 2060:2130] = (65, 150, 100)
+        self.assertLess(abs(quest._patrol_edge(road, False)), 160)
+        self.assertIsNone(quest._patrol_edge(road, True))
+
     def test_missing_arrow_only_turns_for_one_search_with_prepared_battle(self):
         from tests.offline.test_questing import FakeGame
         game = FakeGame()
@@ -478,6 +488,14 @@ class Preparation(unittest.TestCase):
         self.assertNotIn(6, self.game.clicks)
         self.assertEqual(self.game.deck, original)
         self.assertFalse((self.path / "quest_toggles.json").exists())
+
+    def test_waypoint_before_first_cast_does_not_reopen_book(self):
+        self.game.battle = prep.prepare(self.game, QUEST)
+        with patch.object(self.game, "tap", side_effect=AssertionError("opened book on waypoint")):
+            continued = prep.prepare(self.game, QUEST)
+        self.assertTrue(continued.require_counter)
+        self.assertIs(continued.model, self.game.battle.model)
+        self.assertFalse(continued.matches(SKELETAL_PIRATE))
 
     def test_repeat_reuses_verified_deck_but_replans_with_remaining_resources(self):
         battle = prep.prepare(self.game, QUEST)

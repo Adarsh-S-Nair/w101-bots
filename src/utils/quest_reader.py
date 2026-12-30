@@ -225,6 +225,11 @@ def _pavement(patch, *, near):
     grass = cv2.inRange(hsv, (32, 80, 70), (65, 255, 255))
     stone = cv2.inRange(hsv, (12, 26, 150), (25, 112, 255))
     curb = cv2.inRange(hsv, (13, 120, 90), (26, 255, 255))
+    if near:
+        # The centered wizard can wear green. A robe isn't the lawn beyond
+        # the paving. Exclude only that silhouette from the grass evidence.
+        center = grass.shape[1] // 2
+        grass[:, center-14:center+14] = 0
     candidates = []
     for direction in (1, -1):
         centers = []

@@ -41,6 +41,7 @@ STEPS = {
     "Quest waiting for helper": ("quest.wait", "Waiting for the next quest step"),
     "Quest learned enemy hit": ("quest.learning", "Recorded incoming enemy damage"),
     "Quest leaving battle area": ("quest.exit_road", "Heading for the sidewalk after battle"),
+    "Quest continuing prepared hunt": ("quest.continue_hunt", "Continuing to the enemy with the verified deck"),
     "Quest rechecking forecast": ("quest.repeat", "Checking the next fight with the verified deck"),
     "Quest unexpected battle": ("quest.pulled", "Checking a surprise battle on the way back"),
     "Quest checking setup": ("quest.setup", "Reading character stats and Starter Deck"),

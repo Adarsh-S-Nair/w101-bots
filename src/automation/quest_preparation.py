@@ -29,6 +29,9 @@ class Battle:
     exit_health: int = None
     require_counter: bool = False
 
+    def matches(self, enemy):
+        return self.reusable() and self.enemy == replace(enemy, pips=self.enemy.pips)
+
     def surprise(self):
         # Already in combat. Start a fresh observation history for this
         # duel, without carrying a pending damage delta over the boundary.
@@ -195,8 +198,7 @@ def _report(path, key, setup, stats, enemy, model, disabled):
 def _repeat(path, battle, enemy):
     # Reuse only the setup. New HP, spent mana and the last observed outcome
     # all affect whether the next pull is safe.
-    if (not battle.reusable() or not battle.exit_health or battle.exit_health > battle.stats.health
-            or battle.enemy != replace(enemy, pips=battle.enemy.pips)):
+    if not battle.matches(enemy) or not battle.exit_health or battle.exit_health > battle.stats.health:
         return None
     logger.info("Quest rechecking forecast")
     stats = replace(battle.stats, health=battle.exit_health, mana=battle.mana)
@@ -223,7 +225,14 @@ def prepare(game, objective, *, at_npc=False):
     if recent and not at_npc and objective.startswith("talkto"):
         return None
     game.recent_battle = None
-    if recent and fighting and recent is getattr(game, "battle", None):
+    previous = getattr(game, "battle", None)
+    if (not recent and fighting and previous and previous.matches(fighting)
+            and previous.model and not previous.model.rounds):
+        # The helper can disappear and return while travelling to the
+        # same patrol. No cast or resource change has occurred yet.
+        logger.info("Quest continuing prepared hunt")
+        return replace(previous, require_counter=True)
+    if recent and fighting and recent is previous:
         repeated = _repeat(path, recent, fighting)
         if repeated:
             return repeated
