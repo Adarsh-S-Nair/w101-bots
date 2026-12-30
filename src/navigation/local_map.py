@@ -107,7 +107,24 @@ class MotionFloor:
         if max(offsets)-min(offsets) <= 1.5:
             return y + h*(max(offsets)+1.)
 
-    def ground_row(self, mask, x, y, h, now):
+    def _shifted_row(self, x, y, h, now):
+        # At takeoff the camera can pitch up by several label heights.
+        # Carry a repeatedly measured contact through that jump using
+        # apparent size. Never transfer it to a larger or ambiguous rank.
+        matches = [(at, py, height, py + height*offset)
+                   for at, px, py, height, offset in self.offsets
+                   if 0 <= now-at <= 1.25 and abs(x-px) < 3*h
+                   and 1.5*h <= py-y <= 6*h and abs(height-h) <= 3]
+        if len({m[0] for m in matches}) < 3:
+            return None
+        rows = [row for _, _, _, row in matches]
+        if max(rows)-min(rows) > 2*h:
+            return None
+        # Use the nearer estimate, allowing for growth during the step.
+        return max(max(rows), HORIZON + (np.median(rows)-HORIZON)
+                   * max(1., h/np.median([m[2] for m in matches])) + .5*h)
+
+    def ground_row(self, mask, x, y, h, now, *, walking=False):
         # Reuse recent offsets while walking, when differencing would
         # attribute the whole background to a moving figure.
         measured = self.feet(mask, x, y, h)
@@ -116,6 +133,10 @@ class MotionFloor:
             self.offsets.append((now, x, y, h, (measured-y)/h))
         nearby = [o[-1] for o in self.offsets
                   if abs(x-o[1]) < 5*h and abs(y-o[2]) < 1.5*h and abs(h-o[3]) < 5]
+        if walking and not nearby:
+            shifted = self._shifted_row(x, y, h, now)
+            if shifted is not None:
+                return shifted
         return y + h*(float(np.median(nearby)) if nearby else 11.5)
 
 
@@ -141,7 +162,8 @@ class Patrols:
                     h = int(np.percentile(glyphs, 70))
             # Project labels toward their feet. Merged ranks occupy a
             # wider area. Keep a margin for animation and perspective.
-            row = min(1190, self.motion.ground_row(mask, x, y, h, now))
+            row = min(1190, self.motion.ground_row(mask, x, y, h, now,
+                                                   walking=position != (0., 0.)))
             u, v = project(x, row, heading)
             width = max(0, w-7*h)*(FEET-HORIZON)/max(45, row-HORIZON)/FOCAL
             observations.append((u+position[0], v+position[1], PATROL_RADIUS+width/2))

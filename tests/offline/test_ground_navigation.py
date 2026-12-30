@@ -577,6 +577,18 @@ class BendTests(unittest.TestCase):
         votes[117:123, 231:251, terrain.STREET] = 1
         self.assertFalse(passage._wall_lane(votes))
 
+    def test_pitch_change_preserves_only_recent_matched_contacts(self):
+        from src.navigation.local_map import MotionFloor
+        motion = MotionFloor()
+        motion.offsets = [(at, 1160, 320, 26, 6.3) for at in (.2, .4, .6)]
+        def row(x=1150, h=26, now=.8):
+            return motion.ground_row(None, x, 245, h, now, walking=True)
+        self.assertAlmostEqual(row(), 496.8)
+        self.assertEqual(row(x=1800), 245+11.5*26)
+        self.assertEqual(row(h=34), 245+11.5*34)
+        self.assertEqual(row(now=2.), 245+11.5*26)
+        self.assertEqual(motion.ground_row(None, 1150, 245, 26, .8), 245+11.5*26)
+
     def test_patrol_buffer_applies_to_lanes_and_crossings(self):
         from src.navigation.local_map import Patrols, Track
         patrols = Patrols()

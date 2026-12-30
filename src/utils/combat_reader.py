@@ -55,7 +55,10 @@ def _rank_ink(scene):
     # Keep the subtitle and glyph checks so wisps alone are not a patrol.
     warm = cv2.inRange(scene, (0, 150, 210), (75, 255, 255))
     red = cv2.inRange(scene, (0, 0, 170), (98, 90, 255))
-    return cv2.bitwise_or(warm, red)
+    # Distant yellow lettering fades against the scenery. Include its
+    # darker core before grouping, keeping the same rank and glyph tests.
+    faded = cv2.inRange(scene, (0, 169, 165), (95, 255, 255))
+    return cv2.bitwise_or(cv2.bitwise_or(warm, red), faded)
 
 
 def _joined_rank(label, below):

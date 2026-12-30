@@ -172,6 +172,13 @@ class StreetNavigation(unittest.TestCase):
         cv2.putText(image, "RANK 1", (x+40, 275), 0, .7, (0, 255, 255), 2)
         return image
 
+    def test_faded_yellow_rank_visible_before_takeoff(self):
+        frame = self.patrol("LOST SOUL")
+        frame[frame[:, :, 1] > 0] = (61, 186, 190)
+        self.assertTrue(combat_reader.any_rank(frame))
+        frame[256:] = 0
+        self.assertFalse(combat_reader.any_rank(frame))
+
     def test_touching_rank_still_blocks_crossing(self):
         image = self.patrol()
         # Two adjacent labels can connect the name to its subtitle.
