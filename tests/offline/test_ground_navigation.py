@@ -694,6 +694,18 @@ class BendTests(unittest.TestCase):
         self.assertIsNone(row(.75, x=2120))
         self.assertIsNone(row(1.2))
 
+    def test_wall_lane_steering_uses_only_matching_depth(self):
+        votes = np.zeros_like(self.votes)
+        votes[96:132, 180:199, terrain.BLOCKED] = 1
+        votes[111:135, 231:251, terrain.PATH] = 1
+        def steer(side):
+            edge = Edge(side, 70, underfoot=True, continuous=True, lookahead=56)
+            return passage._edge_steer(None, votes, lambda _: Scene((edge,), True))
+        self.assertIsNone(steer(1))
+        self.assertAlmostEqual(steer(-1), 2.8)
+        votes[117:123, :, terrain.PATH] = 0
+        self.assertIsNone(steer(-1))
+
     def test_depth_lane_needs_live_inner_paving_and_matching_continuous_edge(self):
         votes = np.zeros_like(self.votes)
         votes[106:136, 181:199, terrain.PATH] = .9

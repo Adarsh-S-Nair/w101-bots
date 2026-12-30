@@ -60,6 +60,7 @@ class MotionFloor:
         self.heading = None
         self.offsets = []
         self.contacts = deque(maxlen=64)
+        self.sizes = deque(maxlen=64)
 
     def update(self, frame, heading, now):
         if (self.heading is not None and abs(heading-self.heading) > 2
@@ -67,6 +68,7 @@ class MotionFloor:
             self.views.clear()
             self.offsets.clear()
             self.contacts.clear()
+            self.sizes.clear()
         self.heading = heading
         view = cv.cvtColor(cv.resize(frame[:1200], (860, 300), interpolation=cv.INTER_AREA),
                            cv.COLOR_BGR2GRAY)
@@ -136,6 +138,28 @@ class MotionFloor:
         if max(rows)-min(rows) > 1.5*h:
             return None
         return max(rows)
+
+    def size_limit(self, x, y, label, now):
+        """Estimate a near bound when the avatar or effects hide the feet.
+
+        Use only intact small lines with stable apparent size. Across the
+        stationary captures the ground offset of a distant rank is about
+        5-6 glyph heights. Reserve 6.5 and also enforce the independent
+        inverse-depth bound in Patrols. Large and joined ranks stay unknown.
+        """
+        h, w = label.shape
+        if not (20 <= h <= 27 and 5*h <= w <= 11*h and 200 <= y <= 475):
+            return None
+        stats = cv.connectedComponentsWithStats(label)[2][1:]
+        if np.count_nonzero(stats[:, cv.CC_STAT_HEIGHT] >= .65*h) < 4:
+            return None
+        self.sizes.append((now, x, y, h, w))
+        samples = [(at, py, height) for at, px, py, height, width in self.sizes
+                   if 0 <= now-at <= 1.3 and abs(x-px) <= 4*h and abs(y-py) <= h
+                   and abs(height-h) <= 3 and abs(width-w) <= .05*w]
+        if len({at for at, _, _ in samples}) < 3 or now-samples[0][0] < .25:
+            return None
+        return max(py+6.5*height for _, py, height in samples)
 
     def measured_limit(self, x, y, h, now):
         """Upper foot row for display after repeated stationary observations."""
@@ -211,8 +235,14 @@ class Patrols:
                 # Lane tracking alone can use partial contacts. Crossings
                 # and landings require ordinary ground measurements.
                 bound = self.motion.lane_row(mask, x, y, label.shape[0], w, now, moving)
-                if bound is not None:
-                    row = bound
+                size = self.motion.size_limit(x, y, label, now)
+                if bound is not None or size is not None:
+                    # A closer measured figure always wins. Never mistake
+                    # an unmeasured 11.5-height fallback for a contact.
+                    near = [py+height*offset for at, px, py, height, offset in self.motion.offsets
+                            if 0 <= now-at <= .75 and abs(x-px) < 3*h and abs(y-py) < h
+                            and abs(h-height) <= 3]
+                    row = max(bound if bound is not None else size, max(near, default=0))
                 # A high nameplate after a camera pitch change must not
                 # send a large nearby figure to the far horizon.
                 row = min(1190, max(row, HORIZON + 9*label.shape[0]))

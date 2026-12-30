@@ -581,6 +581,20 @@ def _supported_lane(votes, steer):
     return shoulders.min() > .40 and shoulders.mean(1).max() > .75
 
 
+def _edge_steer(frame, votes, model):
+    """Recover the heading along a wall when the distant band disappears."""
+    if model is None or not (_wall_lane(votes) or _wall_lane(votes[:, ::-1])):
+        return None
+    scene = model(frame)
+    if not scene.clearance or scene.tight_side or scene.turn:
+        return None
+    for e in scene.edges:
+        if (e.underfoot and e.continuous and e.lookahead is not None
+                and abs(e.offset) <= 180 and abs(e.lookahead) <= 150
+                and _wall_lane(votes[:, ::-e.side])):
+            return float(np.clip(e.lookahead*.05, -7., 7.))
+
+
 def _depth_lane(frame, votes, steer, model):
     """Resolve a weak shoulder only when the independent depth edge agrees."""
     if model is None or steer is None or abs(steer) > 12 or floor_support(votes) < .4:
@@ -946,6 +960,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     angle = read.heading(frame)
     votes, steer = _path_view(frame)
     model = getattr(game, "ground_model", None)
+    if not lane_only and steer is None and votes is not None:
+        steer = _edge_steer(frame, votes, model)
     direct = _open_steer(frame, votes, angle, steer, model)
     open_start = direct is not None
     if open_start:
@@ -993,6 +1009,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             votes, steer = _path_view(frame)
             if angle is None or game.clock()-last > .5:
                 break
+            if not lane_only and steer is None and votes is not None:
+                steer = _edge_steer(frame, votes, model)
             supported = _supported_lane(votes, steer)
             if not supported and votes is not None and steer is not None and not lane_only:
                 supported = _depth_lane(frame, votes, steer, model)
@@ -1048,8 +1066,10 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                     if not waiting:
                         logger.info("Passage lane patrol hold moving=%s supported=%s tracks=%d",
                                     walking, supported, len(route.patrols.tracks))
-                    waiting = True
-                    if supported and not walking and not open_start and not lane_only:
+                    # A transient obstruction cannot grant a stride, but
+                    # keep observing the same lane until the view clears.
+                    waiting |= supported
+                    if waiting and not walking and not open_start and not lane_only:
                         last = game.clock()
                         game.wait(.04)
                         continue

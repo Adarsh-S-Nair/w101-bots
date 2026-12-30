@@ -89,6 +89,23 @@ class RollingTests(unittest.TestCase):
                 self.assertEqual(r.patrol_clear(-5, stamp+.1), expected)
                 self.assertFalse(r.patrol_clear(-5, stamp+.6))
 
+    def test_small_occluded_rank_requires_intact_stable_line(self):
+        r = self.route
+        name = np.zeros((24, 232), np.uint8)
+        for x in range(10, 220, 20):
+            name[2:22, x:x+6] = 255
+        passage.combat.patrol_labels.return_value = [(1853, 423, name)]
+        for tick in range(6):
+            stamp = tick*.35
+            r.observe(self.frame, floor(), 7, stamp, False, lane=True)
+            if tick < 3:
+                self.assertFalse(r.patrol_clear(5, stamp))
+        self.assertTrue(r.patrol_clear(5, stamp+.1))
+        r.patrols.motion.offsets.append((stamp, 1853, 423, 24, 11))
+        r.observe(self.frame, floor(), 7, stamp+.2, False, lane=True)
+        self.assertFalse(r.patrol_clear(5, stamp+.2))
+        self.assertIsNone(r.patrols.motion.size_limit(1853, 423, np.zeros_like(name), stamp+.2))
+
     def test_large_high_rank_and_turn_invalidate_distant_estimate(self):
         r = self.route
         motion = r.patrols.motion
