@@ -222,6 +222,15 @@ class RetreatTests(unittest.TestCase):
         self.assertIn("Left mouse button", result.message)
         self.assertEqual(parse_event(result.message).code, "quest.input")
 
+    def test_far_curb_prompts_turn_without_claiming_walkable_path(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[580:1090, 2610:2690] = (45, 149, 200)
+        frame[580:1090, 2690:] = (145, 185, 218)
+        for sign in (1, -1):
+            view = frame[:, ::sign]
+            self.assertGreater(quest.read.flank(view)*sign, 1000)
+            self.assertFalse(any(e.continuous for e in quest.read.road_edges(view)))
+
     def test_head_on_curb_requires_pale_paving_above_gold(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
         frame[520:550, 1820:2860] = (45, 149, 200)

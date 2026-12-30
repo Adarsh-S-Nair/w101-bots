@@ -563,8 +563,13 @@ def _return_to_side(game, frame):
                 or (crossed and read.paving_at_feet(frame))):
             logger.info("Quest reached paving after battle")
             return moved
+        side = read.flank(frame) if edge is None and not turns else None
         curb = read.crossing(frame) if edge is None else None
-        if curb:
+        if side:
+            game.hold("d" if side > 0 else "a", min(.32, abs(side)/3800))
+            turns += 1
+            moved = True
+        elif curb:
             logger.info("Quest leaving battle area")
             crossed = _toward_curb(game, frame, curb, min(game.clock()+2.4, deadline))
             moved = True

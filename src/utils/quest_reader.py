@@ -307,6 +307,14 @@ def _curbs(frame):
         yield Curb(side, foot, lookahead)
 
 
+def flank(frame):
+    """A full curb outside the tracking range is a turn cue only."""
+    candidates = [c for c in _curbs(frame)
+                  if 820 < c.side*c.foot < 1800 and c.side*c.lookahead > 560]
+    if candidates:
+        return min(candidates, key=lambda c: abs(c.foot)).lookahead
+
+
 def road_edges(frame):
     """Examine both sides separately. Keep the physical side through bends."""
     near = _paving(frame[720:960, 80:3360], near=True)

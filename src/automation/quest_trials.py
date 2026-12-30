@@ -63,7 +63,11 @@ def run_trials(game, runs):
         limit = start + min(1.4, (distance-20)/16)
         try:
             turn = route.steer(frame, start, heading)
-            if abs(heading) > quest.MOVING_TURN_LIMIT:
+            side = read.flank(frame) if not route.strip and distance > 45 else None
+            if side and combat.patrols(frame):
+                trial.hold("d" if side > 0 else "a", min(.32, abs(side)/3800))
+                route = Route()
+            elif abs(heading) > quest.MOVING_TURN_LIMIT:
                 trial.hold("d" if heading > 0 else "a", min(.45, .80*abs(heading)/150))
                 route = Route()
             elif turn is None:
