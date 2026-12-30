@@ -12,7 +12,8 @@ from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
-    around_corner, finish_crossing, follow_path, follow_refuge, navigate_passage, pass_speaker,
+    RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, navigate_passage,
+    pass_speaker, rejoin_path,
 )
 from src.navigation.terrain import MODEL as TERRAIN_MODEL
 from src.quest_combat import ATTACKS
@@ -871,6 +872,38 @@ def _inspect_heading(game, route, heading):
 def _follow_objective(game, caption, objective, *, stand_off=0):
     logger.info("Quest following arrow")
     deadline = game.clock() + 120
+    recovered_at = None
+    while True:
+        try:
+            return _follow_route(game, caption, objective, stand_off, deadline)
+        except RouteLost as error:
+            # Never retry an input stop, a combat interrupt or an invalid HUD.
+            # Give a new view one survey per stretch of real progress.
+            if not stand_off or game.clock()+3 >= deadline:
+                raise
+            game.wait(.35)
+            frame = game.frame()
+            if read.prompt_open(frame):
+                return _verify_arrival(game, read.talk_target(frame, objective), objective)
+            remaining = read.distance(frame)
+            if (not _can_exit(frame) or read.objective(read.caption(frame)) != objective
+                    or remaining is None or remaining <= stand_off
+                    or (recovered_at is not None and remaining > recovered_at-5)):
+                raise
+            recovered_at = remaining
+            caption = read.caption(frame)
+            logger.info("Navigation replanning at %s after %s", remaining, error)
+
+
+def _verify_arrival(game, speaker, objective):
+    game.wait(.14)
+    if speaker and read.talk_target(game.frame(), objective) == speaker:
+        logger.info("Navigation verified talk prompt for %s", speaker)
+        return "arrived"
+    raise RuntimeError("Quest talk unverified")
+
+
+def _follow_route(game, caption, objective, stand_off, deadline):
     last_distance = None
     turns = stalled = near = 0
     enemy = getattr(getattr(game, "battle", None), "enemy", None) or encounter(objective)
@@ -882,6 +915,8 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
     route = GroundRoute(model) if model else Route()
     hybrid = (stand_off and isinstance(model, DepthModel) and TERRAIN_MODEL.is_file()
               and objective.startswith("talkto") and objective.endswith("inunicornway"))
+    orient_start = hybrid
+    rejoined_at = None
     mapped_at = None
     tried_refuge = False
     path_at = corner_at = passing_at = None
@@ -923,11 +958,8 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             speaker = read.talk_target(frame, objective)
             if stand_off:
                 if speaker:
-                    game.wait(.14)
-                    if read.talk_target(game.frame(), objective) == speaker:
-                        logger.info("Navigation verified talk prompt for %s", speaker)
-                        return "arrived"
-                elif hybrid and not combat.any_rank(frame):
+                    return _verify_arrival(game, speaker, objective)
+                if hybrid and not combat.any_rank(frame):
                     remaining = read.distance(frame) or read.raised_distance(frame)
                     logger.info("Navigation alternate prompt remaining=%s", remaining)
                     if (remaining and (passing_at is None or remaining < passing_at)
@@ -970,7 +1002,13 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         if stand_off:
             distance = read.distance(frame)
             if distance is None:
-                raise RuntimeError("Quest navigation test interrupted")
+                # The quest arrow can fade before the talk prompt appears.
+                # Stay still and let the next frame verify the actual NPC.
+                if near >= 3:
+                    raise RuntimeError("Quest navigation test interrupted")
+                near += 1
+                game.wait(.18)
+                continue
             game.progress(distance)
             logger.info("Navigation distance=%s closest=%s samples=%s", distance, closest, list(route.trace)[-2:])
             if distance <= stand_off:
@@ -1016,8 +1054,23 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             game.wait(.10)
             hunt_scans += 1
             continue
-        if (hybrid and not prompt and distance is not None and 12 < distance <= 35
-                and (corner_at is None or distance < corner_at-4)
+        if (hybrid and not prompt and distance > 15
+                and (rejoined_at is None or distance < rejoined_at-3)
+                and rejoin_path(game, caption, frame, model, deadline)):
+            orient_start = False
+            rejoined_at = distance
+            route = GroundRoute(model)
+            waiting_since = None
+            continue
+        if orient_start:
+            orient_start = False
+            # A resumed crossing may already be facing a safe landing.
+            if not prompt and distance > 15 and finish_crossing(game, caption, frame, model, deadline):
+                continue
+            if not prompt and distance > 15 and face_start(game, caption, angle):
+                continue
+        if (hybrid and not prompt and distance is not None and 12 < distance
+                and (corner_at is None or distance < corner_at-2)
                 and around_corner(game, caption, frame, distance, model, deadline)):
             corner_at = distance
             route = GroundRoute(model)
@@ -1087,6 +1140,8 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                 logger.info("Quest route distance=%s samples=%s", distance, list(route.trace))
                 logger.info("Quest checking ground" if model else "Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
+                if hybrid and route.block_reason in ("Quest route unverified", "Quest route unverified - no landing"):
+                    raise RouteLost(route.block_reason)
                 raise RuntimeError(route.block_reason if model else "Quest patrol blocked")
             if model:
                 # Occlusion and busy crossings never fall through to

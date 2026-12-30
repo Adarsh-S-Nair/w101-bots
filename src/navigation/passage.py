@@ -13,6 +13,10 @@ from src.utils import quest_reader as read, combat_reader as combat
 from src.utils.logger import logger
 
 
+class RouteLost(RuntimeError):
+    """Terrain uncertainty after releasing movement, eligible for a fresh survey."""
+
+
 def _frame(game, caption):
     frame = game.frame()
     if read.prompt_open(frame):
@@ -75,21 +79,96 @@ def _grass(votes):
     return min(float(votes[120:138, x:x+18, GRASS].mean()) for x in (179, 232))
 
 
-def follow_refuge(game, caption, frame, deadline):
+def _grass_detour(votes):
+    # Require a wide, continuous alternative on the same patch when
+    # a near obstacle hides one side of the forward corridor.
+    for sign in (-1, 1):
+        wall = 232 if sign < 0 else 177
+        start = 141 if sign < 0 else 232
+        if (votes[87:99, wall:wall+21, BLOCKED].mean() > .55
+                and votes[103:128, start:start+57, GRASS].mean() > .9
+                and votes[90:103, start+12:start+42, GRASS].mean() > .85):
+            return sign
+    return 0
+
+
+def _skirt_obstacle(game, caption, direction, deadline):
+    logger.info("Passage following clear flank direction=%s", direction)
+    game.hold("d" if direction > 0 else "a", 86/145)
+    game.wait(.34)
+    start = None
+    wait_until = min(game.clock()+18, deadline)
+    clear_since = None
+    with ExitStack() as keys:
+        while game.clock() < wait_until and (start is None or game.clock()-start < .52):
+            frame = _frame(game, caption)
+            if frame is None:
+                return
+            votes = segment(frame)
+            support = min(votes[104:124, x:x+15, GRASS].mean() for x in (182, 232))
+            # The obstacle can touch the trailing side of the avatar.
+            # Require grass on the escape side and both strips ahead.
+            x = 179 if direction < 0 else 232
+            side = votes[120:138, x:x+18, GRASS].mean()
+            if side < .76 or support < .70:
+                break
+            if _near_patrol(frame):
+                if start is not None:
+                    break
+                clear_since = None
+                game.wait(.14)
+                continue
+            if start is None:
+                if clear_since is None:
+                    clear_since = game.clock()
+                if game.clock()-clear_since < .40:
+                    continue
+                logger.info("Passage flank support=%.2f side=%.2f", support, side)
+                start = game.clock()
+                keys.enter_context(game.pressed("w"))
+            game.wait(.02)
+    game.wait(.22)
+    _face_goal(game, caption)
+
+
+def _mixed_floor(votes):
+    """Ground shared by a path and its grass verge, without a street between."""
+    bands = [votes[101:122, x:x+16] for x in (181, 232)]
+    return (max(b[:, :, GRASS].mean() for b in bands) > .75
+            and max(b[:, :, PATH].mean() for b in bands) > .60
+            and min(b[:, :, [PATH, GRASS]].sum(axis=2).mean() for b in bands) > .67)
+
+
+def follow_refuge(game, caption, frame, deadline, *, detour=True):
     """Use broad protected ground up to its lip before looking across."""
-    if _grass(segment(frame)) < .76:
+    first = segment(frame)
+    mixed = _mixed_floor(first) and not combat.any_rank(frame)
+    if not mixed and _grass(first) < .76:
         return False
     game.wait(.10)
     frame = _frame(game, caption)
-    if frame is None or _grass(segment(frame)) < .76:
+    if frame is None:
+        return True
+    near = segment(frame)
+    if mixed and (not _mixed_floor(near) or combat.any_rank(frame)):
+        return False
+    if not mixed and _grass(near) < .76:
         return False
     angle = read.heading(frame)
     if angle is None:
         raise RuntimeError("Quest arrow lost")
+    if mixed and abs(angle) > 16:
+        return False
     # Preserve a view across a lane when already at the lip.
-    near = segment(frame)
     if (abs(angle) < 80 and near[80:102, 165:264, STREET].mean() > .42
             and near[54:78, :, PATH].mean() > .04):
+        return True
+    direction = _grass_detour(near)
+    if detour and direction and game.clock()+3 < deadline:
+        _skirt_obstacle(game, caption, direction, deadline)
+        frame = _frame(game, caption)
+        if frame is not None:
+            follow_refuge(game, caption, frame, deadline, detour=False)
         return True
     if abs(angle) > 12:
         game.hold("d" if angle > 0 else "a", min(1.15, abs(angle)/145))
@@ -97,8 +176,9 @@ def follow_refuge(game, caption, frame, deadline):
     logger.info("Quest following refuge")
     start = game.clock()
     walking = False
+    direction = 0
     with ExitStack() as keys:
-        while game.clock() < min(start+4, deadline):
+        while game.clock() < min(start+(.65 if mixed else 4), deadline):
             frame = _frame(game, caption)
             if frame is None:
                 return True
@@ -110,7 +190,12 @@ def follow_refuge(game, caption, frame, deadline):
             # the ground ahead inside the same contiguous grass patch.
             support = min(float(votes[y:y+8, x:x+14, GRASS].mean())
                           for y in (94, 102, 110, 118) for x in (184, 232))
-            if _grass(votes) < .6 or support < .57:
+            verge = mixed and _mixed_floor(votes) and not combat.any_rank(frame)
+            # A grass/path seam under one foot is safe when the entire
+            # forward corridor still has grass support.
+            grounded = _grass(votes) >= .6 or (floor_support(votes) >= .66 and not combat.any_rank(frame))
+            if not verge and (not grounded or support < .57):
+                direction = _grass_detour(votes)
                 logger.info("Passage refuge edge support=%.2f", support)
                 break
             if any(abs(x-1720) < 600 and y+12*label.shape[0] > 770
@@ -120,6 +205,11 @@ def follow_refuge(game, caption, frame, deadline):
                 keys.enter_context(game.pressed("w"))
                 walking = True
             game.wait(.02)
+    if detour and direction and game.clock()+3 < deadline:
+        game.wait(.22)
+        frame = _frame(game, caption)
+        if frame is not None and _grass_detour(segment(frame)) == direction:
+            _skirt_obstacle(game, caption, direction, deadline)
     return True
 
 
@@ -153,11 +243,35 @@ def path_center(votes, row):
     return min(candidates)[1] if candidates else None
 
 
-def lane_steering(votes):
-    centers = [path_center(votes, y) for y in (125, 104, 88)]
-    if any(v is None for v in centers):
+def _band_center(votes, y):
+    values = [path_center(votes, y+d) for d in (-4, 0, 4)]
+    seen = [v for v in values if v is not None]
+    if len(seen) < 2:
         return None
+    if max(seen)-min(seen) <= 35:
+        return float(np.median(seen))
+    # The avatar mask can split a single visible ribbon in two.
+    # Interpolate only if path pixels flank the mask on both sides.
+    if min(seen) < 0 < max(seen) and min(
+            votes[y-5:y+6, x:x+18, PATH].mean() for x in (179, 232)) > .48:
+        return (min(seen)+max(seen))/2
+    return None
+
+
+def lane_steering(votes):
+    centers = [_band_center(votes, y) for y in (125, 104, 88)]
     near, mid, far = centers
+    if near is None or mid is None:
+        return None
+    if far is None:
+        # When hugging a wall the distant lane can disappear behind
+        # the avatar. Require a broad strip converging toward the center.
+        far = _band_center(votes, 96)
+        path, wall = (232, 177) if near > 0 else (177, 232)
+        if (far is None or not near or not 0 < mid/near < 1.1 or abs(far) > abs(mid)+4
+                or votes[101:129, path:path+21, PATH].mean() < .75
+                or votes[101:129, wall:wall+21, BLOCKED].mean() < .5):
+            return None
     if abs(near) > 50 or abs(mid-near) > 48 or abs(far-mid) > 48:
         return None
     return float(np.clip(.20*mid+.46*far, -21, 21))
@@ -180,7 +294,12 @@ def pass_speaker(game, frame, objective, distance, deadline):
     x = 215+int(math.copysign(max(25, round(abs(offset)/8)), offset))
     votes = segment(frame)
     if votes[94:114, x-8:x+8, PATH].mean() < .52:
-        return False
+        # A wall can separate the visible nameplate from the grass
+        # approach. Continue on the verge until clear of its end.
+        if (abs(angle) > 38 or distance > 12 or _grass(votes) < .75
+                or min(votes[94:117, k:k+16, GRASS].mean() for k in (169, 242)) < .80):
+            return False
+        angle = 0.
     check = game.frame()
     again = read.speaker_offset(check, objective)
     if (again is None or abs(again-offset) > 45 or read.other_talk_prompt(check, objective) != name
@@ -204,22 +323,45 @@ def pass_speaker(game, frame, objective, distance, deadline):
     return True
 
 
+def _near_patrol(frame):
+    return any(abs(x-1720) < 620 and y+12*label.shape[0] > 775
+               for x, y, label in combat._ranked(frame, wide=True))
+
+
 def around_corner(game, caption, frame, distance, model, deadline):
     """Clear a near wall end on the visible path before facing the marker."""
     angle = read.heading(frame)
-    if (angle is None or not 35 < abs(angle) < 95 or combat.any_rank(frame)
-            or game.clock()+2 > deadline):
+    if angle is None or abs(angle) >= 95 or game.clock()+2 > deadline:
         return False
-    sign = 1 if angle > 0 else -1
+    bend = distance > 35
+    if bend:
+        if abs(angle) > 45 or lane_steering(segment(frame)) is not None:
+            return False
+        scene = model(frame)
+        if not scene.turn:
+            return False
+        sign = -1 if scene.turn > 0 else 1
+    else:
+        if abs(angle) <= 35:
+            return False
+        sign = 1 if angle > 0 else -1
+    blocked = _near_patrol if bend else combat.any_rank
     for i in range(2):
         if i:
             frame = _frame(game, caption)
             if frame is None:
                 return True
-        if combat.any_rank(frame):
+        if blocked(frame):
             return False
         votes = segment(frame)
-        wall, paving = (votes[106:129, x:x+22] for x in
+        if bend:
+            # The outer half must continue beyond the near wall. Don't
+            # project a path around an obstruction into unseen street.
+            middle = path_center(votes, 104)
+            if middle is None or not 0 < -middle*sign < 36 or floor_support(votes) < .52:
+                return False
+        end = 123 if bend else 129
+        wall, paving = (votes[106:end, x:x+22] for x in
                         ((232, 177) if sign > 0 else (177, 232)))
         if wall[:, :, BLOCKED].mean() < .50 or paving[:, :, PATH].mean() < .66:
             return False
@@ -230,9 +372,9 @@ def around_corner(game, caption, frame, distance, model, deadline):
     start = game.clock()
     with game.pressed("w"):
         game.hold("d" if sign < 0 else "a", min(abs(scene.turn), 12)/145)
-        while game.clock()-start < min(.49, (distance-6)/16):
+        while game.clock()-start < min(.35 if bend else .49, (distance-6)/16):
             check = _frame(game, caption)
-            if check is None or combat.any_rank(check):
+            if check is None or blocked(check):
                 return True
             game.wait(.03)
     game.wait(.24)
@@ -254,6 +396,11 @@ def follow_path(game, caption, frame, distance, deadline):
             return True
     if angle is None or steer is None or abs(delta(angle-steer)) > 62:
         return False
+    # Align before starting forward on a sharp bend. Accelerating while
+    # still facing across the path can carry us into the street.
+    if abs(steer) > 15:
+        game.hold("d" if steer > 0 else "a", abs(steer)/145)
+        game.wait(.3)
     started = game.clock()
     last = started
     pending = 0.
@@ -270,8 +417,7 @@ def follow_path(game, caption, frame, distance, deadline):
             if (angle is None or steer is None or abs(delta(angle-steer)) > 70
                     or now-last > .5):
                 break
-            if any(abs(x-1720) < 620 and y+12*label.shape[0] > 775
-                   for x, y, label in combat._ranked(frame, wide=True)):
+            if _near_patrol(frame):
                 break
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
             if not walking:
@@ -310,6 +456,65 @@ def path_ahead(votes):
         return (FEET-HORIZON)/((80+rows[-1])*8-HORIZON)-1
 
 
+def _side_path(votes):
+    """Find an adjacent path that runs from beside us into our field of view."""
+    if floor_support(votes) > .3:
+        return None
+    near, mid, far = (_band_center(votes, y) for y in (114, 104, 96))
+    if None in (near, mid, far):
+        return None
+    side = 1 if near > 0 else -1
+    if not (40 < abs(near) < 100 and 16 < mid*side < abs(near)
+            and -8 < far*side < mid*side and abs(mid-near) < 56):
+        return None
+    # Inspect the street beyond the shadow at the feet.
+    street = 99 if side > 0 else 289
+    if votes[94:120, street:street+42, STREET].mean() < .56:
+        return None
+    x = 232 if side > 0 else 176
+    if votes[95:112, x:x+22, PATH].mean() < .65:
+        return None
+    return side*min(44., math.degrees(math.atan2(abs(mid)*8*(FEET-HORIZON),
+                                                  FOCAL*(FEET-104*8))))
+
+
+def rejoin_path(game, caption, frame, model, deadline):
+    """Look toward a close side path, then require a fresh landing and patrol check."""
+    turn = _side_path(segment(frame))
+    if turn is None or game.clock()+3 > deadline:
+        return False
+    fresh = _frame(game, caption)
+    if fresh is None:
+        return True
+    check = _side_path(segment(fresh))
+    if check is None or abs(check-turn) > 5:
+        return False
+    logger.info("Passage inspecting adjacent path yaw=%.1f", turn)
+    game.hold("d" if turn > 0 else "a", abs(turn)/145)
+    game.wait(.34)
+    fresh = _frame(game, caption)
+    if fresh is not None and not finish_crossing(game, caption, fresh, model, deadline, adjacent=True):
+        raise RouteLost("Quest adjacent path unverified")
+    return True
+
+
+def face_start(game, caption, heading):
+    """Orient once before evaluating the terrain in a new route's field of view."""
+    if abs(heading) <= 24:
+        return False
+    game.wait(.12)
+    frame = _frame(game, caption)
+    if frame is None:
+        return True
+    angle = read.heading(frame)
+    if angle is None or abs(delta(heading-angle)) > 6:
+        return True
+    logger.info("Passage orienting toward objective heading=%.1f", angle)
+    game.hold("d" if angle > 0 else "a", min(1.2, abs(angle)/145))
+    game.wait(.35)
+    return True
+
+
 def _face_goal(game, caption):
     frame = _frame(game, caption)
     if frame is not None:
@@ -319,11 +524,17 @@ def _face_goal(game, caption):
             game.wait(.32)
 
 
-def finish_crossing(game, caption, frame, model, deadline):
+def finish_crossing(game, caption, frame, model, deadline, *, adjacent=False):
     """Resume a visible, close landing after a stop in open ground."""
     votes = segment(frame)
     remaining = path_ahead(votes)
-    if remaining is None or not .3 < remaining < 1.5 or floor_support(votes) > .35:
+    if not adjacent:
+        # Thin path shadows and camera zoom can resemble a gap. Require
+        # visible street under both flanks before resuming a crossing.
+        if min(votes[110:130, x:x+22, STREET].mean() for x in (176, 232)) < .40:
+            return False
+    lower, upper = (.10, .85) if adjacent else (.30, 1.5)
+    if remaining is None or not lower < remaining < upper or floor_support(votes) > .35:
         return False
     scene = model(frame)
     if not scene.clearance or scene.turn or scene.tight_side:
@@ -347,6 +558,10 @@ def finish_crossing(game, caption, frame, model, deadline):
     _move(game, caption, frame, heading, target, patrols, deadline, model_clear=True)
     _face_goal(game, caption)
     return True
+
+
+def _obstructed(votes):
+    return max(votes[95:118, x:x+14, BLOCKED].mean() for x in (185, 232)) > .52
 
 
 def _move(game, caption, frame, heading, target, patrols, deadline, *, model_clear=False):
@@ -390,7 +605,10 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
             logger.info("Passage motion=%.2f length=%.2f support=%.2f margin=%.2f",
                         travel, length, support, clearance)
             departed |= support < .42
-            if departed and support >= .64 and travel > .25:
+            # Zoom can erase optical flow at the far edge. Stop on a
+            # strong floor transition before running across a narrow path.
+            if departed and support >= .64 and (travel > .25 or
+                                                (support >= .90 and stamp-start > .4)):
                 reason = "landed"
                 break
             if clearance <= 0 or game.clock()-stamp > .45:
@@ -400,7 +618,7 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
             if (gaps >= 3 or travel > length+.18) and (nearby is None or nearby >= 1.5):
                 reason = "lost translation"
                 break
-            if (max(votes[95:118, x:x+14, BLOCKED].mean() for x in (185, 232)) > .52
+            if (_obstructed(votes)
                     and (nearby is None or nearby > 1.1 or not model_clear)):
                 reason = "obstruction"
                 break
@@ -411,8 +629,14 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
     support = floor_support(segment(frame))
     logger.info("Passage stop=%s travel=%.2f support=%.2f", reason, travel, support)
     if not departed or support < .55:
-        if reason == "lost translation" and not model_clear:
-            return False
+        if reason in ("landed", "obstruction"):
+            # At a wall the forward strip can already be beyond the path
+            # after stopping. Re-survey from rest without repeating W.
+            raise RouteLost(f"Quest crossing needs a fresh view ({reason})")
+        if reason == "lost translation":
+            if not model_clear:
+                return False
+            raise RouteLost("Quest waypoint unverified")
         raise RuntimeError("Quest waypoint unverified")
     logger.info("Quest reached waypoint")
     return True
@@ -538,7 +762,9 @@ def navigate_passage(game, caption, distance, model, deadline):
         view[16:, 48:82] = 0
         motion = previous is None or np.mean(cv.absdiff(previous, view) > 28) > .024
         previous = view
-        if motion or margin <= .06 or game.clock()-stamp > .42:
+        # Apply the same obstruction veto while standing on the edge
+        # that we will use on the first moving frame.
+        if motion or _obstructed(votes) or margin <= .06 or game.clock()-stamp > .42:
             if not warned:
                 logger.info("Quest waiting for gap")
                 warned = True
@@ -564,7 +790,8 @@ def navigate_passage(game, caption, distance, model, deadline):
         if bearing is None or abs(delta(bearing-heading)) > 4:
             raise RuntimeError("Quest arrow lost")
         patrols.observe(frame, heading, now)
-        if (now-stamp > .75 or _free(patrols, (0., 0.), target, game.clock()) <= .06
+        if (_obstructed(segment(frame)) or now-stamp > .75
+                or _free(patrols, (0., 0.), target, game.clock()) <= .06
                 or game.clock()+4 > deadline):
             clear_since = None
             continue
@@ -572,14 +799,16 @@ def navigate_passage(game, caption, distance, model, deadline):
             # Recover from camera zoom only after a full stop. Require
             # a new close landing, depth reading and patrol check. A
             # hazard stop never enters this branch.
-            check = _frame(game, caption)
-            if check is None:
-                return True
-            if game.clock()+4 < deadline and finish_crossing(game, caption, check, model, deadline):
-                return True
-            raise RuntimeError("Quest waypoint unverified")
+            for _ in range(3):
+                game.wait(.16)
+                check = _frame(game, caption)
+                if check is None:
+                    return True
+                if game.clock()+4 < deadline and finish_crossing(game, caption, check, model, deadline):
+                    return True
+            raise RouteLost("Quest waypoint unverified")
         _face_goal(game, caption)
         return True
     if from_grass or turned or aligned is not None:
-        raise RuntimeError("Quest passage blocked")
+        raise RouteLost("Quest passage blocked")
     return False

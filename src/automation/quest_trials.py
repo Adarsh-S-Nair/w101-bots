@@ -8,6 +8,7 @@ import cv2
 from src.wizard_profiles import data_folder
 from src.automation import questing_automation as quest
 from src.navigation.ground import load_model
+from src.navigation.passage import RouteLost
 from src.utils import quest_reader as read
 from src.utils.logger import logger
 
@@ -20,6 +21,8 @@ class Trial:
         self.caption = caption
         self.wait = game.wait
         self.clock = game.clock
+        self.prompt = None
+        self.check_transition = False
         self.commands = []
         self.reported = None
         self.samples = deque(maxlen=100)
@@ -57,9 +60,21 @@ class Trial:
                 (read.prompt_open(frame) and quest._world(frame) and not quest.combat.choosing(frame))):
             logger.info("Navigation stopped outside unobstructed world view")
             raise RuntimeError("Quest navigation test interrupted")
+        prompt = read.prompt_open(frame)
         if not read.same_caption(self.caption, read.caption(frame)):
-            logger.info("Navigation stopped on changed quest caption")
-            raise RuntimeError("Quest navigation test interrupted")
+            # The helper text moves when a talk prompt changes. Release
+            # movement first. Only accept a settled frame of the same quest.
+            if not self.check_transition and self.prompt is not None and prompt != self.prompt:
+                self.check_transition = True
+                raise RouteLost("Quest prompt changed during movement")
+            expected = read.objective(self.caption) if self.check_transition else None
+            current = read.caption(frame)
+            if not expected or read.objective(current) != expected:
+                logger.info("Navigation stopped on changed quest caption")
+                raise RuntimeError("Quest navigation test interrupted")
+            self.caption = current
+        self.check_transition = False
+        self.prompt = prompt
         # Only validated game frames. Keep review I/O outside the movement loop.
         now = self.clock()
         if now >= self.next_sample and getattr(self.game, "session", None) is not None:
