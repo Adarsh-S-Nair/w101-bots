@@ -1131,9 +1131,11 @@ function Screen({ page, ...props }) {
       <Sheet>
         <div className="pet">
           <Emblem name="Questing" />
-          <h2>Follow quest arrow</h2>
+          <div>
+            <small>Quest Helper</small>
+            <h2>{d.objective || 'Show the Quest Helper in game to see your next objective.'}</h2>
+          </div>
         </div>
-        <Row label="Wizard101">{gameLabel[d.game]}</Row>
         <button
           className="ruby navigate"
           disabled={locked || !!d.navigationBlock || !d.profiles?.active}
@@ -1144,7 +1146,7 @@ function Screen({ page, ...props }) {
         >
           <CompassArrow size={19} /> Navigate to Quest Destination
         </button>
-        <small>{d.navigationBlock || 'Movement only. Stops before talking to the quest NPC.'}</small>
+        <small>{d.navigationBlock || 'Verifies your wizard and stops before talking to the quest NPC.'}</small>
         <Run disabled={locked || !!d.wizardBlock} onClick={() => launchQuest(ask)}>
           Start Questing
         </Run>
@@ -1287,7 +1289,7 @@ function Navigation(props) {
         {d.wizardBlock &&
           !offline &&
           !d.job &&
-          !['Settings', 'Activity', 'Game', 'Trivia'].includes(page) && (
+          !['Settings', 'Activity', 'Game', 'Trivia', 'Questing'].includes(page) && (
             <p className="warning">{d.wizardBlock}</p>
           )}
         <Screen {...props} page={page} go={go} />

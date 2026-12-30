@@ -75,17 +75,31 @@ def select_new(monitor, session, profile):
             and monitor.profiles.entries[profile].level == 1 and monitor.select(profile))
 
 
+def navigation_identity_blocker(monitor, profile):
+    """Only a targeted movement worker may verify an unknown wizard on startup."""
+    profiles = monitor.profiles
+    if not profile or profile != profiles.active or profile not in profiles.entries:
+        return "Choose this wizard on Home first."
+    if not profiles.owner or profile == profiles.owner:
+        return "Choose a non-owner wizard on Home."
+    if monitor.detected and monitor.detected != profile:
+        return monitor.blocker or "Choose the wizard currently in game on Home."
+    if monitor.status == "selection":
+        return "Enter the world before navigating."
+    return ""
+
+
 def navigation_blocker(w):
     """Explain why movement-only navigation is unavailable in either app."""
     monitor = getattr(w, "wizards", None)
     if not monitor or not monitor.profiles.active:
         return "Choose a wizard on Home first."
-    profiles = monitor.profiles
-    if not profiles.owner or profiles.active == profiles.owner:
-        return "Choose a non-owner wizard on Home."
-    if monitor.blocker:
-        return monitor.blocker
-    if w.observer.kind != "client":
+    reason = navigation_identity_blocker(monitor, monitor.profiles.active)
+    if reason:
+        return reason
+    # Shift+Tab pauses the passive observer. Dispatch still checks the
+    # game process again after leaving the overlay.
+    if w.observer.kind != "client" and not w.overlay.active:
         return "Enter the world in one Wizard101 client."
     if not monitor.can_switch():
         return "Finish the current task first."
@@ -166,7 +180,11 @@ def dispatch(w, body):
             raise ValueError("Select the requested level 1 wizard in game.")
         if profile not in profiles.entries:
             raise ValueError("Unknown wizard profile.")
-        if profile != profiles.active or monitor.blocker:
+        if task == "navigate":
+            reason = navigation_identity_blocker(monitor, profile)
+            if reason:
+                raise ValueError(reason)
+        elif profile != profiles.active or monitor.blocker:
             raise ValueError(monitor.blocker or "Choose this wizard on Home first.")
         w.select("Questing")
         options = (profile, session.pid, enter, steps)

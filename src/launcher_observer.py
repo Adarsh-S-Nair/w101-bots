@@ -61,6 +61,61 @@ def _observe(previous):
     return status, frame, world
 
 
+class QuestHelper(QObject):
+    """Transient HUD text only. Never infer the next quest from combat history."""
+    changed = Signal()
+    enabled = True
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.reading = None
+
+    @property
+    def objective(self):
+        if self.reading and time.monotonic()-self.reading[3] < 30:
+            return self.reading[2]
+
+    def sample(self, frame):
+        import cv2
+        from src.utils import quest_reader as read
+        if frame.height != 1440 or frame.width not in (3439, 3440):
+            return None
+        previous = self.reading
+        # The interaction prompt moves the helper up by 251 pixels.
+        for y in (1312, 1061):
+            patch = frame.capture((frame.width//2-640, y, 1280, 37))
+            if patch is None:
+                return None
+            mask = read.caption_mask(patch)
+            if cv2.countNonZero(mask) < 100:
+                continue
+            # A one-digit progress change still counts as a new objective.
+            if previous and previous[0] == frame.session and cv2.norm(previous[1], mask, cv2.NORM_INF) == 0:
+                line = previous[2]
+            else:
+                line = read.display_objective(mask)
+            if line and frame.current():
+                return frame.session, mask, line, time.monotonic()
+        return None
+
+    def receive(self, result, stamp):
+        previous = self.objective
+        self.reading = result
+        if previous != self.objective and self.window.desktop and self.window.bot == "questing":
+            self.window.desktop.bridge.publish()
+        return 1.
+
+    def reset(self, status="checking"):
+        # Allow the user to bring the launcher to the foreground.
+        if status not in ("background", "checking"):
+            self.reading = None
+
+    def failed(self, error):
+        self.reading = None
+        return 3.
+
+
 class GameObserver(QObject):
     finished = Signal(object)
     window_changed = Signal(str)
@@ -99,6 +154,11 @@ class GameObserver(QObject):
             return identified() and not (lib.worker or window.process or window.debug.worker
                                          or window.widget_preview.isVisible())
 
+        self.quest = QuestHelper(window)
+        # The live caption belongs to the visible client, even before
+        # the Character book has identified the wizard. Never save it.
+        if self.wizards:
+            self.subscribe(self.quest, lambda: not (window.process or lib.worker or window.debug.worker))
         self.subscribe(window.energy, lambda: identified() and not isinstance(window.process, (ExitWorker, DeletionWorker, CreationWorker)))
         self.subscribe(lib.watch, lambda: idle() and not lib.error)
         self.subscribe(BackpackMonitor(window), idle)

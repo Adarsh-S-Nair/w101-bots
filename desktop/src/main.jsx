@@ -121,7 +121,7 @@ function App() {
     <div className={'app ' + data.theme}>
       <Navigation current={data.page} disabled={data.pets?.scan} />
       <main key={data.page + (data.wizardId || '')} className="enter">
-        {data.wizardBlock && data.page !== 'trivia' && (
+        {data.wizardBlock && !['trivia', 'questing'].includes(data.page) && (
           <div className="wizardWarning" role="status">
             {data.wizardBlock}
           </div>

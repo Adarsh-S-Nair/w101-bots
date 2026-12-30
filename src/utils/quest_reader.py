@@ -14,12 +14,16 @@ def _yellow(image):
     return cv2.inRange(image, (0, 170, 200), (120, 255, 255))
 
 
-def _read(mask, mode=7):
+def _line(mask, mode=7):
     if cv2.countNonZero(mask) < 50:
         return ""
     ink = cv2.resize(mask, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
     page = cv2.copyMakeBorder(255-ink, 14, 14, 14, 14, cv2.BORDER_CONSTANT, value=255)
-    return re.sub("[^a-z0-9]", "", recognize(page, mode).lower())
+    return " ".join(recognize(page, mode).split())
+
+
+def _read(mask, mode=7):
+    return re.sub("[^a-z0-9]", "", _line(mask, mode).lower())
 
 
 def _star(patch):
@@ -253,7 +257,11 @@ def caption(frame):
     # The carpet and other scenery can also be gold. Keep the centered line
     # of bright lettering and discard disconnected patches outside the words.
     offset = 251 if prompt_open(frame) else 0
-    ink = cv2.inRange(frame[1312-offset:1349-offset, 1080:2360], (0, 225, 225), (50, 255, 255))
+    return caption_mask(frame[1312-offset:1349-offset, 1080:2360])
+
+
+def caption_mask(strip):
+    ink = cv2.inRange(strip, (0, 225, 225), (50, 255, 255))
     grouped = cv2.dilate(ink, np.ones((5, 31), np.uint8))
     _, labels, stats, _ = cv2.connectedComponentsWithStats(grouped)
     for i, (x, y, w, h, _) in enumerate(stats[1:], 1):
@@ -268,6 +276,13 @@ def same_caption(reference, current):
     # is not evidence that the objective text moved or disappeared.
     overlap = cv2.countNonZero(cv2.bitwise_and(reference, current))
     return overlap >= .91 * max(cv2.countNonZero(reference), cv2.countNonZero(current), 1)
+
+
+def display_objective(mask):
+    """Preserve spelling, word breaks and counts from the visible helper."""
+    line = _line(mask)
+    if 4 <= len(line) <= 150 and sum(c.isalpha() for c in line) >= 4:
+        return line
 
 
 def objective(mask):

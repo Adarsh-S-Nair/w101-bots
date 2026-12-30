@@ -334,8 +334,7 @@ step or a stop request ends the queue. Use **F8** on the PC or
 Each gem on Home represents one trivia quiz. The Gardening vine fills with
 estimated progress toward Elder. When the current Mature timer reaches 100%,
 Home and Gardening show the Elder artwork and **Elder (est.)** until a visit
-confirms the stage. Earlier scans keep their recorded artwork. Questing shows the game
-session and follows the Quest Helper arrow.
+confirms the stage. Earlier scans keep their recorded artwork. Questing shows the current Quest Helper objective.
 
 When the Guide recommends training, the pet's saved portrait moves along the
 Home XP bar as its current XP changes. The gold stripes on desktop show the
@@ -1230,7 +1229,16 @@ and other profiles use the corresponding subfolder under `wizards`.
 ### Questing
 
 Open **Questing** directly from the desktop sidebar, the phone’s bottom tabs or the Overview row.
-Choose **Start Questing** to follow the objective shown at the bottom of the screen.
+The page reads the visible Quest Helper line while the game has focus. It keeps
+that text for up to 30 seconds when you switch to the launcher. Return to the
+game with the helper visible to refresh it.
+
+Choose **Navigate to Quest Destination** for a tracked **Talk To** objective on
+the selected non-owner wizard. Navigation checks the Character book twice before
+moving and stops at the matching prompt. It can open the book itself. A different
+detected wizard blocks the run. Choose **Start Questing** for normal quest progress
+including interactions. If the launcher needs to identify the wizard for full
+Questing, open the Character book with **C** first.
 Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.
 
 The bot holds forward and steers with the arrow, pausing for sharp turns. For a matching
@@ -1264,8 +1272,8 @@ HP and mana, school damage, resist and accuracy, then reads the Starter Deck and
 active wand cards. The supported layout has 14 trained slots with Frost Beetle copies
 and the eight starter wand cards. Crossed-out items stay disabled.
 
-The desktop Questing page shows the last check for this wizard. It includes estimated
-opening draw and knockout odds, damage ranges, fizzle chances and possible enemy hits.
+The combat planner checks opening draw and knockout odds, damage ranges,
+fizzle chances and possible enemy hits in the background.
 The model samples 1,500 duels per turn order with shuffled draws, refills, pip and mana
 costs, misses and direct attacks. It also tests strong immediate attacks and,
 when applicable, saving pips for a stronger spell. Every tested win rate must
@@ -1290,8 +1298,8 @@ The launcher and quest bot use the newest valid import by its embedded UTC
 timestamp. The repository wins ties. An absent or invalid local file falls
 back to the bundled snapshot. No personal fight history is included.
 
-The guide shows which entries have enough data to simulate a solo fight. The
-planner reads the listed spells' school, cost, accuracy and damage range. It can
+The planner checks whether the guide has enough data to simulate a solo fight.
+It reads the listed spells' school, cost, accuracy and damage range. It can
 fill missing fields from known starter spells. It estimates evenly spaced damage
 rolls and treats a listed natural hit as an all-pip attack at 100% accuracy.
 The historical wiki can be outdated. Corrections in
@@ -1300,7 +1308,7 @@ a specific wiki page, revision and location. The live HUD must still agree on
 the name and maximum HP before the bot plays a card.
 
 If an entry has some usable attacks and some missing or unsupported effects,
-Questing shows a **partial estimate** with the omissions and stops before
+Questing records a **partial estimate** with the omissions and stops before
 tuning the deck or walking to the enemy. Missing HP, no usable hits, bosses,
 listed minions and special mechanics block automatic engagement. Enemy armor,
 resistances, cheats and unlisted abilities may be absent from the source.

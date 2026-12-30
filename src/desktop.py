@@ -11,7 +11,6 @@ from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
-from src import enemy_catalog
 from src.launcher import ROOT
 from src.launcher_commands import navigation_blocker, start_navigation
 from src.automation.wizard_creation import CreationRequest
@@ -276,9 +275,7 @@ class Bridge(QObject):
             if w.bot == "gardening":
                 data["garden"] = garden_state(w)
             elif w.bot == "questing":
-                from src.automation.quest_preparation import last_report
-                data["battle"] = last_report(data.get("wizardId"))
-                data["creatures"] = enemy_catalog.names()
+                data["objective"] = w.observer.quest.objective
                 data["navigationBlock"] = navigation_blocker(w)
             elif w.bot == "trivia":
                 r = w.recent
@@ -293,16 +290,6 @@ class Bridge(QObject):
         if data.get("wizardBlock") and w.bot in ("gardening", "questing"):
             data.update(action=None, hint=data["wizardBlock"])
         return data
-
-    @Slot(str, result=str)
-    def creature(self, name):
-        if self.w.bot != "questing" or len(name) > 200:
-            return "null"
-        entry = enemy_catalog.lookup(name)
-        if entry:
-            from src.encounters import coverage
-            entry["coverage"] = coverage(entry)
-        return json.dumps(entry)
 
     @Slot(str, result=str)
     def gardenPreview(self, key):

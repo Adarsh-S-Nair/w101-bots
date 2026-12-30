@@ -61,6 +61,23 @@ class CommandsTests(unittest.TestCase):
         self.window.toggle_run.assert_called_once_with(
             quest_options=("ice-adamiceblade", 12, False, None), navigation_runs=4)
 
+    def test_navigation_in_overlay_defers_only_missing_book_to_worker(self):
+        from src.launcher_commands import navigation_blocker
+        w = self.window
+        w.observer = SimpleNamespace(kind=None)
+        w.overlay = SimpleNamespace(active=True)
+        w.wizards.status = "unconfirmed"
+        w.wizards.blocker = "Open the Character book"
+        profile = w.wizards.profiles.active
+        self.assertEqual(navigation_blocker(w), "")
+        with self.assertRaisesRegex(ValueError, "Character book"):
+            dispatch(w, vars(parse(["quest", profile])))
+        w.wizards.status = "selection"
+        self.assertIn("Enter the world", navigation_blocker(w))
+        with self.assertRaisesRegex(ValueError, "Enter the world"):
+            dispatch(w, vars(parse(["navigate", profile])))
+        w.toggle_run.assert_not_called()
+
     def test_reject_owner_wrong_selection_and_arbitrary_commands(self):
         for body in ({"task": "delete"}, {"task": "run", "name": "delete"},
                      vars(parse(["quest", "main"])), vars(parse(["quest", "ice-adamiceblade", "--enter-new"])),

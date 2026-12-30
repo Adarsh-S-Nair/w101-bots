@@ -145,6 +145,7 @@ class Controls(QObject):
         from src.play_all import plan as play_plan
         wizard_block = w.wizards.blocker if getattr(w, "wizards", None) else ""
         return dict(wizardBlock=wizard_block, navigationBlock=navigation_blocker(w),
+                    objective=w.observer.quest.objective,
                     playAll=play_plan(w, energy, recent), ticket=self.ticket[0], job=job, game=game, blocked=blocked(w) if not job else "",
                     repairs=w.repairs.snapshot() if getattr(w, "repairs", None) else None,
                     canExit=not wizard_block and not job and game == "client" and w.observer.world_session is not None,

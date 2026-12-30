@@ -1235,9 +1235,14 @@ class Launcher(QWidget):
             if not automatic:
                 self.stop()
             return
-        if self.bot in ("gardening", "questing") and self.wizards and self.wizards.blocker:
-            self.hint.setText(self.wizards.blocker)
-            return
+        if self.bot in ("gardening", "questing") and self.wizards:
+            reason = self.wizards.blocker
+            if self.bot == "questing" and navigation_runs is not None and quest_options:
+                from src.launcher_commands import navigation_identity_blocker
+                reason = navigation_identity_blocker(self.wizards, quest_options[0])
+            if reason:
+                self.hint.setText(reason)
+                return
         self.early_run = False
         self.reward_unavailable = False
         if self.bot == "trivia":

@@ -185,7 +185,8 @@ class WizardTests(unittest.TestCase):
             self.assertTrue(monitor.confirmed)
             monitor.focus(GameSession("client", 8))
             self.assertFalse(monitor.confirmed)
-            self.assertFalse(any(r.active for r in w.observer.readers if r.monitor is not monitor))
+            self.assertFalse(any(r.active for r in w.observer.readers
+                                 if r.monitor not in (monitor, w.observer.quest)))
             monitor.entering(GameSession("client", 8))
             monitor.receive(("world", None, None, None), 1005)
             self.assertTrue(monitor.confirmed)
@@ -199,10 +200,75 @@ class WizardTests(unittest.TestCase):
             self.assertEqual(monitor.wallet()["gold"], 8200)
             self.assertEqual(monitor.wallet()["crowns"], 85)
             self.assertEqual(data_folder(), account_folder())
-            self.assertEqual(len(w.observer.readers), 5)
+            self.assertEqual(len(w.observer.readers), 6)
             w.process = Mock()
             monitor.select(self.ice.key)
             self.assertEqual(self.profiles.active, self.fire.key)
+            w.process = None
+
+    def test_live_helper_caches_words_but_not_a_changed_count_or_client(self):
+        from src.launcher_observer import QuestHelper
+        monitor = QuestHelper(Mock(desktop=None))
+        frame = Mock(width=3440, height=1440, session=GameSession("client", 7))
+        pixels = np.zeros((37, 1280, 3), np.uint8)
+        pixels[7:30, 550:730] = [0, 255, 255]
+        frame.capture.side_effect = lambda rect: pixels if rect[1] == 1061 else np.zeros_like(pixels)
+        with patch("src.utils.quest_reader.recognize", side_effect=[
+                "Defeat Lost Soul (0 of 2)\n", "Defeat Lost Soul (1 of 2)"]) as ocr:
+            monitor.receive(monitor.sample(frame), 0)
+            monitor.receive(monitor.sample(frame), 1)
+            self.assertEqual(ocr.call_count, 1)
+            self.assertEqual(monitor.objective, "Defeat Lost Soul (0 of 2)")
+            pixels[9:12, 716:719] = 0
+            monitor.receive(monitor.sample(frame), 2)
+            monitor.reset("background")
+            self.assertEqual(monitor.objective, "Defeat Lost Soul (1 of 2)")
+            monitor.reset("closed")
+            self.assertIsNone(monitor.objective)
+
+    def test_navigation_can_verify_in_worker_but_never_run_with_wrong_profile(self):
+        import json
+        from PySide6.QtWidgets import QApplication, QWidget
+        from launcher import Launcher, GardenAuto
+        from src.garden_auto import local_folder
+        from src.desktop import Bridge
+        app = QApplication.instance() or QApplication([])
+        self.profiles.remember(self.fire)
+        self.profiles.remember(self.ice, select=True)
+        self.profiles.bind()
+        session = GameSession("client", 7)
+        with patch("launcher.detect_game", return_value=session), \
+                patch("src.utils.game_session.detect_game", return_value=session), \
+                patch("src.companion_controls.desktop_blocker", return_value=""), \
+                patch("launcher.start_process") as launch, patch("launcher.save_settings"):
+            w = Launcher(GardenAuto(local_folder()), self.profiles)
+            self.addCleanup(w.deleteLater)
+            w.observer.identity = ("focused", 7)
+            w.wizards.focus(session)
+            w.select("Questing")
+            view = QWidget(w)
+            view.show()
+            bridge = Bridge(w, view)
+            bridge.ready = True
+            state = bridge.snapshot()
+            self.assertIn("Character book", state["wizardBlock"])
+            self.assertIsNone(state["action"])
+            self.assertFalse(state["navigationBlock"])
+            self.assertNotIn("battle", state)
+            self.assertNotIn("creatures", state)
+            w.wizards.detected = self.fire.key
+            self.assertTrue(bridge.snapshot()["navigationBlock"])
+            bridge.command("navigate", json.dumps(self.ice.key))
+            launch.assert_not_called()
+            w.wizards.detected = None
+            with patch.object(w.game_monitor, "present", return_value=False):
+                bridge.command("navigate", json.dumps(self.ice.key))
+            launch.assert_called_once()
+            command = launch.call_args.args[0]
+            self.assertEqual(command[command.index("--quest-profile")+1], self.ice.key)
+            self.assertEqual(command[command.index("--quest-pid")+1], "7")
+            self.assertIn("--navigation-runs", command)
+            w.monitor.stop()
             w.process = None
 
     def test_shared_manual_choice_closed_and_in_game(self):
