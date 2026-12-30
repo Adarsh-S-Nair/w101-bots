@@ -200,7 +200,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     next_scan = now + .15
                     scan = pool.submit(tracker.locate, frame)
             angle = read.heading(frame)
-            if angle is None or abs(angle) > MOVING_TURN_LIMIT:
+            if angle is None or abs(angle) > (85 if route.edge_only else MOVING_TURN_LIMIT):
                 break
 
             now = game.clock()
@@ -221,6 +221,8 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
+            if route.edge_only and read.inside_curb(frame) is not None:
+                break
             if not leaving_prompt and (best is None or best > 6 or blocked):
                 if hunting and best is not None and best <= 13:
                     break
@@ -501,6 +503,13 @@ def _can_exit(frame):
             and not pve_reader.deck_open(frame))
 
 
+def _exit_hazard(frame):
+    # Crossing an exposed lane needs more room than staying on paving.
+    # A lateral approach can close several hundred pixels in one step.
+    return any(abs(x) < 600 and (height >= 31 or extent >= 700)
+               for x, height, extent in combat.patrols(frame))
+
+
 def _toward_curb(game, frame, curb, deadline):
     """Face a transverse curb, then close the distance under visual feedback."""
     aim, depth = curb
@@ -519,11 +528,11 @@ def _toward_curb(game, frame, curb, deadline):
     if abs(aim) > 520 or game.clock() >= deadline:
         return
 
-    def obstructed(view):
-        return any(abs(x) < 420 and (height >= 34 or extent >= 780)
-                   for x, height, extent in combat.patrols(view))
-
-    if obstructed(frame):
+    if _exit_hazard(frame) or read.inside_curb(frame) is not None:
+        return
+    game.wait(.08)
+    check = game.frame()
+    if not _can_exit(check) or _exit_hazard(check) or read.inside_curb(check) is not None:
         return
     last_seen = game.clock()
     high = depth
@@ -532,7 +541,7 @@ def _toward_curb(game, frame, curb, deadline):
         while game.clock() < deadline:
             game.wait(.05)
             current = game.frame()
-            if not _can_exit(current) or obstructed(current):
+            if not _can_exit(current) or _exit_hazard(current):
                 return
             if high > 780 and read.paving_at_feet(current):
                 return True
@@ -559,7 +568,8 @@ def _return_to_side(game, frame):
     direction = "a" if (read.heading(frame) or 0) < 0 else "d"
     while game.clock() < deadline and _can_exit(frame):
         edge = read.travel_edge(frame)
-        if ((edge is not None and read.sidewalk_underfoot(frame, edge))
+        if (read.inside_curb(frame) is not None
+                or (edge is not None and read.sidewalk_underfoot(frame, edge))
                 or (crossed and read.paving_at_feet(frame))):
             logger.info("Quest reached paving after battle")
             return moved
@@ -595,8 +605,7 @@ def _return_to_side(game, frame):
 
 
 def _exit_edge(frame):
-    if not _can_exit(frame) or any(abs(x) < 420 and (height >= 34 or extent >= 780)
-                                   for x, height, extent in combat.patrols(frame)):
+    if not _can_exit(frame) or _exit_hazard(frame) or read.inside_curb(frame) is not None:
         return None
     edge = read.travel_edge(frame)
     if edge is not None and not read.sidewalk_underfoot(frame, edge):

@@ -1,7 +1,7 @@
 """Short guarded walking trials on an already tracked talk objective."""
 from src.automation import questing_automation as quest
 from src.navigation.quest_route import Route
-from src.utils import combat_reader as combat, quest_reader as read
+from src.utils import quest_reader as read
 from src.utils.logger import logger
 
 
@@ -17,7 +17,7 @@ class Trial:
 
     def frame(self):
         frame = self.game.frame()
-        if (not quest._can_exit(frame) or combat.choosing(frame)
+        if (not quest._can_exit(frame)
                 or not read.same_caption(self.caption, read.caption(frame))):
             raise RuntimeError("Quest navigation test interrupted")
         return frame
@@ -45,7 +45,7 @@ def run_trials(game, runs):
     if not (read.objective(caption) or "").startswith("talkto"):
         raise RuntimeError("Quest navigation needs talk objective")
     trial = Trial(game, caption)
-    route = Route()
+    route = Route(edge_only=True)
     for run in range(1, runs+1):
         frame = trial.frame()
         distance = read.distance(frame)
@@ -63,21 +63,14 @@ def run_trials(game, runs):
         limit = start + min(1.4, (distance-20)/16)
         try:
             turn = route.steer(frame, start, heading)
-            side = read.flank(frame) if not route.strip and distance > 45 else None
-            if side and combat.patrols(frame):
-                trial.hold("d" if side > 0 else "a", min(.32, abs(side)/3800))
-                route = Route()
-            elif abs(heading) > quest.MOVING_TURN_LIMIT:
-                trial.hold("d" if heading > 0 else "a", min(.45, .80*abs(heading)/150))
-                route = Route()
-            elif turn is None:
-                curb = read.crossing(frame)
-                if route.pivot:
-                    trial.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/150)
-                elif curb and distance >= 45 and not route.strip:
-                    quest._toward_curb(trial, frame, curb, limit)
-                else:
-                    raise RuntimeError("Quest navigation test interrupted")
+            tangent = read.inside_curb(frame)
+            if tangent is not None:
+                trial.hold("d" if tangent > 0 else "a", min(.49, abs(tangent)/150))
+                route = Route(edge_only=True)
+            elif turn is None or abs(heading) > 85:
+                # A test never leaves pavement to search for an exit or
+                # follows an arrow that points straight across the street.
+                raise RuntimeError("Quest navigation test interrupted")
             else:
                 quest._walk(trial, caption, distance, limit, route=route)
             trial.wait(.10)

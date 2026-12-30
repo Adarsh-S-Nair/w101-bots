@@ -394,8 +394,39 @@ def _boundaries(frame):
     return candidates
 
 
+def inside_curb(frame):
+    """Signed turn toward the sidewalk tangent when facing into the road."""
+    view = cv2.resize(frame[650:1210, 120:3320], (800, 140), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (17, 115, 100), (25, 255, 255))
+    stone = cv2.inRange(hsv, (10, 18, 128), (29, 115, 255))
+    lines = cv2.HoughLinesP(cv2.Canny(gold, 40, 90), 1, np.pi/360, 45,
+                            minLineLength=85, maxLineGap=14)
+    if lines is None:
+        return
+    fits = []
+    for x, y, a, b in lines[:, 0]:
+        if a-x < 85 or abs(b-y) > .9*(a-x) or min(y,b) < 7 or max(y,b) > 116:
+            continue
+        slope = (b-y)/(a-x)
+        center = y + (400-x)*slope
+        if not 20 <= center <= 158:
+            continue
+        cols = np.arange(x, a)
+        rows = np.rint(y+(cols-x)*slope).astype(int)
+        above = gold[rows[:, None]-np.arange(1, 7), cols[:, None]]
+        below = stone[rows[:, None]+np.arange(4, 22), cols[:, None]]
+        if above.mean() > 155 and below.mean() > 182:
+            fits.append((a-x, slope))
+    if fits:
+        slope = max(fits)[1]
+        return (-1 if slope > 0 else 1)*round(np.degrees(np.arctan2(.55, abs(slope))))
+
+
 def crossing(frame):
     """Locate a curb seen head-on when the wizard is in the street."""
+    if inside_curb(frame) is not None:
+        return
     view = cv2.resize(frame[420:1180, 120:3320], (800, 190), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(view, cv2.COLOR_BGR2HSV)
     gold = cv2.inRange(hsv, (17, 120, 110), (24, 255, 255))

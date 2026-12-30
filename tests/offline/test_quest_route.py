@@ -203,10 +203,32 @@ class TrialTests(unittest.TestCase):
             trial.hold("x", .1)
         self.assertFalse(game.keys)
 
+    def test_trial_rejects_the_recorded_exposed_crossing_before_moving(self):
+        from src.automation.quest_trials import run_trials
+        game = FakeGame()
+        patrols = [(-684, 29, 693), (-299, 26, 663), (706, 30, 774), (-153, 26, 748)]
+        with patch.object(quest.read, "objective", return_value="talktoceren"),                 patch.object(quest.read, "distance", return_value=129),                 patch.object(quest.read, "heading", return_value=-24),                 patch.object(quest.read, "crossing", return_value=(72, 520)),                 patch.object(combat, "patrols", return_value=patrols):
+            self.assertTrue(quest._exit_hazard(game.frame()))
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                run_trials(game, 2)
+        self.assertFalse(game.keys)
+
+    def test_inside_curb_does_not_authorize_crossing(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        for x in range(250, 3150):
+            y = 900 + (x-1720)//8
+            frame[y-48:y, x] = (45, 149, 200)
+            frame[y:y+130, x] = (145, 185, 218)
+        for sign in (1, -1):
+            view = frame[:, ::sign]
+            self.assertLess(quest.read.inside_curb(view)*sign, 0)
+            self.assertIsNone(quest.read.crossing(view))
+
     def test_multiple_bounded_trials_release_forward(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()
         with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "road_edges", return_value=[Edge(1, 0, True, True)]), \
                 patch.object(quest.read, "distance", return_value=32):
             run_trials(game, 3)
         self.assertEqual(game.keys, ["w"]*3)
@@ -260,7 +282,7 @@ class RetreatTests(unittest.TestCase):
 
     def test_retreat_releases_forward_when_another_mob_crosses(self):
         game = FakeGame()
-        with patch.object(combat, "patrols", side_effect=[(), ((90, 41, 900),)]):
+        with patch.object(combat, "patrols", side_effect=[(), (), ((90, 41, 900),)]):
             quest._toward_curb(game, game.frame(), (250, 560), 2)
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)

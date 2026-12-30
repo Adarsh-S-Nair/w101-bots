@@ -14,6 +14,7 @@ class Route:
 
     samples: deque = field(default_factory=lambda: deque(maxlen=3))
     trace: deque = field(default_factory=lambda: deque(maxlen=10))
+    edge_only: bool = False
     strip: bool = False
     bypass: bool = False
 
@@ -28,6 +29,8 @@ class Route:
                 and combat.distant_group(frame)):
             self.bypass = True
             angle = 0
+        if self.edge_only and not self.strip:
+            angle = None
         if not self.trace or now-self.trace[-1][0] >= .24 or angle is None:
             self.trace.append((round(now, 2), round(heading), self.side,
                                [(e.side, e.offset, e.lookahead, int(e.continuous))
