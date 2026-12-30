@@ -176,6 +176,26 @@ class VisionTests(unittest.TestCase):
         narrow[120:140, 205:225] = True
         self.assertFalse(_room(narrow, None, None, {}, []).any())
 
+    def test_distant_street_rank_does_not_truncate_bend(self):
+        from src.navigation.floor_preview import preview
+        from src.navigation.terrain import PATH, STREET
+        votes = np.zeros((180, 430, 4), np.float32)
+        for row in range(60, 145):
+            bend = max(0, 95-row)*2
+            votes[row, :170+bend, STREET] = 1
+            votes[row, 170+bend:250+bend, PATH] = 1
+
+        def route(labels):
+            return preview(votes, [], None, 0, labels, [], lane=[0, 0])
+
+        distant = route({1560: (380, 104, 26, False)})
+        self.assertEqual(distant, route({}))
+        self.assertLess(distant[-1][0], 550)
+        self.assertGreater(distant[-1][1], 1850)
+        # Put the same rank onto the lane, then bring it closer.
+        for labels in ({1860: (380, 104, 26, False)}, {1720: (420, 104, 30, False)}):
+            self.assertGreater(route(labels)[-1][0], 700)
+
     def test_moving_patrol_trims_steering_room(self):
         from src.navigation.floor_preview import _room
         from src.navigation.local_map import Track

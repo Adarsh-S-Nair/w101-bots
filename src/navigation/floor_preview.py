@@ -78,12 +78,19 @@ def _room(floor, patrols, heading, labels, obstacles):
     for x, y, w, h in obstacles:
         room[y//CELL:(y+h)//CELL, x//CELL:(x+w)//CELL] = False
     if patrols is None:
-        # Without mapped tracks, the same conservative screen-space
-        # margins as Route.choose and combat_reader.patrols bound the
-        # visible approach. Don't imply clearance beyond a nearby rank.
+        # A nameplate is a screen-space cue, not a wall across the
+        # entire approach. For distant ranks check whether the ground
+        # directly beneath the figure overlaps our connected flank.
+        # Retain the full guard for nearby ranks and on-path figures.
         for x, (y, _, h, _) in labels.items():
+            reach = y+14*h
+            if reach < 780:
+                footprint = floor[(y+3*h)//CELL:(y+6*h)//CELL+1,
+                                  max(0, x-h)//CELL:(x+h)//CELL+1]
+                if footprint.size and footprint.mean() < .25:
+                    continue
             limit = min(500, 12*h)
-            room[:(y+14*h)//CELL+1, max(0, x-limit)//CELL:(x+limit)//CELL+1] = False
+            room[:reach//CELL+1, max(0, x-limit)//CELL:(x+limit)//CELL+1] = False
     elif patrols.tracks:
         # Reuse the crossing planner's ground coordinates, velocities and
         # uncertainty. This is a short forecast, not clearance to cross.
@@ -122,8 +129,7 @@ def _corridor(room, lane, steer):
             aim = 1720+near+(far-near)*max(0, (1064-depth)/384)
         else:
             aim = 1720+slope*max(0, 1-scale)
-        # Limit the lateral rate even when a large patch opens up at
-        # a junction. Prefer the branch on the planned bearing.
+        # At a junction prefer the branch on the planned bearing.
         indices = np.flatnonzero((runs == row) & (left < hi) & (right > lo))
         spans = [(left[i], right[i]) for i in indices if right[i]-left[i] >= 40*scale]
         if not spans:
@@ -133,19 +139,30 @@ def _corridor(room, lane, steer):
         a, b = min(spans, key=lambda pair: max(pair[0]-aim, aim-pair[1], 0))
         # Taper the guidance band toward the limit of the visible floor.
         radius = min(160*scale**1.35, (b-a)/2)
-        if rows:
-            aim = min(center+2*CELL, max(center-2*CELL, aim))
+        # The near steering line is a tangent. As it leaves the visible
+        # lane, let the connected floor carry the band around the bend.
+        if lane:
+            weight = min(1., max(0., (1064-depth)/384))
+            # Keep the steering line on broad open ground.
+            weight *= min(1., 600*scale/(b-a))
+            aim += weight*((a+b)/2-aim)
         center = max(a+radius, min(b-radius, aim))
-        if center-radius >= hi or center+radius <= lo:
-            break
-        lo, hi = center-radius, center+radius
-        rows.append((depth, lo, hi, a, b))
+        rows.append((depth, center-radius, center+radius, a, b))
+        lo, hi = a, b
     if len(rows) < 8:
         return []
     # Smooth the two edges together in depth, keeping them within the
     # selected span. Return near-to-far cross sections in client pixels.
     data = np.asarray(rows, np.float32)
-    edges = cv.GaussianBlur(data[:, 1:3], (1, 25), 4, borderType=cv.BORDER_REPLICATE)
+    # Anticipate a tightening turn before smoothing. The wizard's hat
+    # can obscure the inside edge for several rows, leaving the opening
+    # in the following row far to one side of the previous center.
+    for i in range(len(data)-2, -1, -1):
+        a, b, left_limit, right_limit = data[i, 1:]
+        delta = (data[i+1, 1]+data[i+1, 2]-a-b)/2
+        shift = delta-max(-2*CELL, min(2*CELL, delta))
+        data[i, 1:3] += max(left_limit-a, min(right_limit-b, shift))
+    edges = cv.GaussianBlur(data[:, 1:3], (1, 31), 5, borderType=cv.BORDER_REPLICATE)
     # Ease into bottlenecks from both directions instead of showing the
     # stair steps of the 8px grid. Only narrow the band, never expand it.
     inward = np.array([1, -1], np.float32)
