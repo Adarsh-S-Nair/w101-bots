@@ -52,6 +52,10 @@ class Scene:
     turn: int = 0
     tight_side: int = 0
 
+    @property
+    def at_side(self):
+        return bool(self.tight_side or (self.clearance and any(e.underfoot for e in self.edges)))
+
 
 def ground(depth):
     """Fit the ground plane and trace its two lateral limits.
@@ -107,7 +111,13 @@ def ground(depth):
         # pixels, so an isolated tree or a mob cannot define the route.
         bank = cv2.morphologyEx((half > .32).astype(np.uint8),
                                 cv2.MORPH_CLOSE, np.ones((3, 9), np.uint8))
-        extents = np.argmax(bank == 0, axis=1)+inset
+        # A wall with recesses may touch the image margin only in the
+        # distance. Follow its connected silhouette across rows.
+        _, labels = cv2.connectedComponents(bank)
+        touches = np.bincount(labels[:, 0])
+        connected = np.flatnonzero(touches >= 5)
+        mask = np.isin(labels, connected[connected != 0])
+        extents = np.max(np.where(mask, np.arange(mask.shape[1])+1, 0), axis=1)+inset
         rows = np.arange(100, 164, 3)
         keep = (extents > 12+inset) & (extents < 197)
         if keep.sum() < 10 or np.ptp(rows[keep]) < 33:
@@ -187,14 +197,17 @@ class GroundRoute(Route):
         self.crossing = Crossing()
         self.observing = False
 
-    def steer(self, frame, now, heading, *, hunt_distance=None):
-        scene = self.model(frame)
+    def steer(self, frame, now, heading, *, hunt_distance=None, scene=None):
+        if scene is None:
+            scene = self.model(frame)
         patrols = combat.patrols(frame)
         self.observing = self.strip = self.bypass = False
         self.pivot = 0
         angle = None
         local = [edge for edge in scene.edges if edge.underfoot]
-        if (scene.tight_side and not patrols and not combat.any_rank(frame)
+        if self.crossing.started is not None and (patrols or combat.any_rank(frame)):
+            self.crossing.reset()
+        elif (scene.tight_side and not patrols and not combat.any_rank(frame)
                 and self.side in (0, scene.tight_side) and abs(heading) <= self.heading_limit):
             self.crossing.reset()
             self.side, self.last_seen = scene.tight_side, now

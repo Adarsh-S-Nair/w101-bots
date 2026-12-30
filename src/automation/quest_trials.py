@@ -95,7 +95,7 @@ def run_trials(game, runs):
             logger.info("Navigation trial %d/%d distance=%s -> %s", run, runs, distance, end)
             if crossing:
                 scene = model(final)
-                if not scene.clearance or not any(e.underfoot for e in scene.edges):
+                if not scene.at_side:
                     raise RuntimeError("Quest navigation test interrupted")
             if end is None or end > distance+3 or not trial.commands:
                 raise RuntimeError("Quest navigation test interrupted")

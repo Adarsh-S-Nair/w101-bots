@@ -66,6 +66,13 @@ class GroundTests(unittest.TestCase):
         self.depth[110:140, 171:194] += 2
         self.assertFalse(ground(self.depth).clearance)
 
+    def test_connected_boundary_survives_a_recess_near_the_camera(self):
+        self.depth[:, :150] += 1.5
+        self.depth[125:, :120] -= 1.5
+        scene = ground(self.depth)
+        self.assertTrue(scene.at_side)
+        self.assertEqual(scene.edges[0].side, -1)
+
     def test_partial_far_boundary_is_not_a_destination(self):
         self.depth[78:99, :224] += 1.2
         self.assertFalse(ground(self.depth).landing)
