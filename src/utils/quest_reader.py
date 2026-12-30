@@ -313,6 +313,17 @@ def _faded_heading(patch):
     support = np.clip(contrast, 0, 36).mean(axis=2) / 36
     scores = support.mean(axis=1)
     best = scores.argmax()
+    if scores[best] < .74:
+        # On bright tile a translucent arrow can have very little green
+        # contrast. Require an independent yellow edge at the same angle.
+        gold = green - patch[:, :, 0].astype(np.int16)
+        chroma = np.clip(gold[inside] - gold[outside], 0, 30).mean(axis=2) / 30
+        color_best = chroma.mean(axis=1).argmax()
+        if (scores[best] < .55 or abs((color_best-best+90) % 180-90) > 2 or
+                np.count_nonzero(support[best] > .35) < 6):
+            return None
+        support, best = chroma, color_best
+        scores = support.mean(axis=1)
     if scores[best] < .74 or np.count_nonzero(support[best] > .35) < 6:
         return None
     face = patch[inside[0][best], inside[1][best]]

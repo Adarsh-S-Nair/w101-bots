@@ -124,6 +124,19 @@ class QuestVisionTests(unittest.TestCase):
         with patch.object(read, "recognize", return_value="6"):
             self.assertEqual(read.distance(frame), 6)
 
+    def test_faint_arrow_across_bright_floor_tiles(self):
+        image = screen()
+        area = image[1140:1310, 1560:1880]
+        area[:] = (98, 106, 130)
+        cv2.fillPoly(area, [np.array([(70, 169), (240, 0), (319, 0), (319, 169)])], (153, 190, 205))
+        self.assertIsNone(read.heading(image))
+        arrow = [(84, 74), (121, 72), (111, 151), (229, 144),
+                 (191, 68), (228, 66), (151, 39)]
+        tint = np.zeros_like(area)
+        cv2.fillPoly(tint, [np.array(arrow)], (0, 25, 25))
+        area[:] = cv2.add(area, tint)
+        self.assertAlmostEqual(read.heading(image), -5, delta=3)
+
     def test_faded_arrow_across_moving_carpet_stripes(self):
         image = screen()
         patch = image[1140:1310, 1560:1880]
