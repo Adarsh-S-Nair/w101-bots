@@ -225,7 +225,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     break
                 # Check the actual corridor on every frame, even while
                 # name OCR is pending or steering is on cooldown.
-                angle = route.steer(frame, now, angle)
+                angle = route.steer(frame, now, angle, hunt_distance=best if hunting else None)
                 if angle is None:
                     break
                 if blocked and not route.bypass:
@@ -731,7 +731,8 @@ def _follow_objective(game, caption, objective):
         # the middle while waiting on OCR.
         unsafe = False
         if not prompt and (distance is None or distance > 6 or blocked):
-            unsafe = route.steer(frame, game.clock(), angle) is None
+            unsafe = route.steer(frame, game.clock(), angle,
+                                 hunt_distance=distance if tracker else None) is None
             if blocked:
                 unsafe |= (distance is None or distance <= 6 or
                            not route.bypass)

@@ -204,6 +204,22 @@ class TargetTests(unittest.TestCase):
             self.assertIsNone(tracker.confirm(self.scene(None, 2380), x))
             self.assertIsNone(tracker.confirm(self.scene(1690), x))
 
+    def test_merged_distant_ranks_only_permit_a_bounded_viewing_approach(self):
+        frame = self.scene(None)
+        for x in (1630, 1790, 1950):
+            cv2.putText(frame, "SKELETAL PIRATE", (x, 345), 0, 1, (0, 165, 255), 2)
+            cv2.putText(frame, "RANK 1", (x+80, 370), 0, .7, (0, 165, 255), 2)
+        self.assertTrue(combat.distant_group(frame))
+        route = Route()
+        self.assertIsNone(route.steer(frame, 0, 10))
+        self.assertEqual(route.steer(frame, .1, 10, hunt_distance=30), 0)
+        self.assertIsNone(route.steer(frame, .2, 10, hunt_distance=21))
+        self.assertIsNone(route.steer(frame, .3, 25, hunt_distance=30))
+        cv2.putText(frame, "LOST SOUL", (1700, 520), 0, 1.4, (0, 255, 255), 2)
+        cv2.putText(frame, "RANK 1", (1750, 550), 0, .7, (0, 255, 255), 2)
+        self.assertFalse(combat.distant_group(frame))
+        self.assertIsNone(route.steer(frame, .4, 10, hunt_distance=30))
+
     def test_no_movement_on_lost_second_read(self):
         game = FakeGame()
         tracker = combat.StreetTracker(SKELETAL_PIRATE)

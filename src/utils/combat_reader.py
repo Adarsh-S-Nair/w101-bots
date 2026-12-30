@@ -89,6 +89,31 @@ def patrols(frame):
                  if mask.shape[0] >= 21)
 
 
+def distant_group(frame):
+    """Detect merged distant ranks. This is never a target identification."""
+    center = frame.shape[1]//2
+    found = False
+    for x, y, mask in _ranked(frame):
+        h, w = mask.shape
+        if abs(x-center) > w/2 + 470:
+            continue
+        if h > 31 or y+14*h >= 780:
+            return False
+        if w < 13*h:
+            continue
+        left = x-w//2
+        rank = frame[y+h:y+2*h, left:left+w]
+        ink = cv2.inRange(rank, (0, 150, 210), (75, 255, 255))
+        bands = cv2.dilate(ink, np.ones((2, 14), np.uint8))
+        stats = cv2.connectedComponentsWithStats(bands)[2][1:]
+        # Require separate rank lines below the merged text. One long
+        # name, or an unreadable foreground mob, cannot clear this test.
+        if sum(1 for _, _, width, height, _ in stats
+               if 1.6*h <= width <= 4.5*h and .4*h <= height <= .9*h) >= 2:
+            found = True
+    return found
+
+
 def _shape(mask):
     return cv2.resize(mask[1:-1, 10:-10], (120, 24), interpolation=cv2.INTER_AREA)
 
