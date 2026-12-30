@@ -8,12 +8,14 @@ from src.utils import combat_reader as combat, quest_reader as read
 class Route:
     side: int = 0
     last_seen: float = -1
+    pivot: float = 0
 
     def steer(self, frame, now, heading):
         return self.choose(read.road_edges(frame), combat.patrols(frame), now, heading)
 
     def choose(self, edges, patrols, now, heading):
         """Return a turn in degrees or None when forward motion is unsafe."""
+        self.pivot = 0
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
         ahead = any(min(0, heading*29)-min(500, 12*h) <= x <= max(0, heading*29)+min(500, 12*h)
@@ -39,6 +41,13 @@ class Route:
             # Never set out across a patrol to reach a better-looking edge.
             margin = min(500, 12*height)
             if min(0, aim)-margin <= offset <= max(0, aim)+margin:
+                # The avatar is still in the street. A distant patrol
+                # projects into the forward cone but is on the opposite
+                # side of a visible exit. Turn in place, then remeasure.
+                if (edge and edge.paved and not edge.underfoot and abs(aim) >= 400
+                        and abs(heading) <= 20 and aim*edge.side > 0
+                        and all(h < 32 and x*edge.side < -3*h for x, h in patrols)):
+                    self.pivot = max(-24, min(24, aim/29))
                 if not edge or not edge.underfoot or height >= 32:
                     return None
                 # Distant street patrols can overlap a sidewalk in projection.

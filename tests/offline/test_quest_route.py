@@ -33,6 +33,30 @@ class TravelTests(unittest.TestCase):
         self.assertIsNone(route.choose([Edge(1, 50, True, True)], [(0, 33)], .2, 0))
         self.assertIsNotNone(route.choose([Edge(1, 50, True, True)], [(0, 24)], .3, 0))
 
+    def test_pivot_away_from_distant_patrol_only_then_recheck(self):
+        # Unicorn Way entrance, looking past the barricades from the road.
+        for sign in (1, -1):
+            route = Route()
+            edge = Edge(sign, sign*816, paved=True)
+            patrols = [(-430*sign, 27), (-196*sign, 26)]
+            self.assertIsNone(route.choose([edge], patrols, 0, 1))
+            self.assertEqual(route.pivot, 24*sign)
+            for x, h in [(10, 26), (190, 27), (-200, 32)]:
+                self.assertIsNone(route.choose([edge], patrols+[(x*sign, h)], .1, 1))
+                self.assertEqual(route.pivot, 0)
+            self.assertIsNotNone(route.choose([edge], [(-840*sign, 26)], .4, -24*sign))
+            self.assertEqual(route.pivot, 0)
+
+    def test_no_forward_or_repeated_pivot_if_view_never_clears(self):
+        game = FakeGame()
+        with patch.object(quest.read, "distance", return_value=154), \
+                patch.object(quest.read, "heading", return_value=1), \
+                patch.object(quest.read, "road_edges", return_value=[Edge(1, 816, paved=True)]), \
+                patch.object(combat, "patrols", return_value=[(-196, 26)]), \
+                self.assertRaisesRegex(RuntimeError, "patrol blocked"):
+            quest._follow_objective(game, quest.read.caption(game.frame()), "talktoexample")
+        self.assertEqual(game.keys, ["d"])
+
     def test_scan_from_edge_without_entering_spawn_when_target_missing(self):
         game = FakeGame()
         game.battle = type("Prepared", (), {"enemy": SKELETAL_PIRATE})()

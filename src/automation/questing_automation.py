@@ -636,6 +636,7 @@ def _follow_objective(game, caption, objective):
     hunt_scans = 0
     waiting_since = None
     bypassing = False
+    pivoted = False
     missing_since = None
     changed = False
     while game.clock() < deadline:
@@ -741,8 +742,13 @@ def _follow_objective(game, caption, objective):
                 logger.info("Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
                 raise RuntimeError("Quest patrol blocked")
+            if route.pivot and not pivoted and distance is not None and distance > 13:
+                pivoted = True
+                logger.info("Quest turning toward clear edge")
+                game.hold("d" if route.pivot > 0 else "a", abs(route.pivot)/150)
             game.wait(.14)
             continue
+        pivoted = False
         if blocked and not bypassing:
             logger.info("Quest passing patrol on sidewalk")
         waiting_since = None
