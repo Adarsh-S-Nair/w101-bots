@@ -1,6 +1,8 @@
 """Local terrain segmentation. The forest supplies evidence, never key presses."""
 from functools import lru_cache
 from pathlib import Path
+import threading
+import weakref
 
 import cv2 as cv
 import numpy as np
@@ -39,7 +41,32 @@ def forest():
     return tree
 
 
+def path_shoulder(votes):
+    """Which side of the avatar touches a sustained path beside the road?"""
+    for side in (1, -1):
+        view = votes[:, ::side]
+        # The mask ends at column 230. A detached path across visible
+        # street or a solid object must not count as underfoot.
+        band = view[102:138, 231:245]
+        if (view[104:131, 130:165, STREET].mean() > .55
+                and band[:, :, PATH].reshape(6, -1).mean(1).min() >= .46
+                and band[:, :, PATH].mean() >= .65
+                and band[:, :5, STREET].mean() < .18
+                and band[:, :5, BLOCKED].mean() < .28):
+            return side
+    return 0
+
+
+_cache = threading.local()
+
+
 def segment(frame, *, observe=True):
+    # Several planners inspect one immutable game capture. Only reuse
+    # its raw forest votes, never a decision or a previous frame.
+    if not frame.flags.writeable:
+        cached = getattr(_cache, "entry", None)
+        if cached is not None and cached[0]() is frame:
+            return cached[1]
     # Restrict classification to the ground view. Unobserved areas have
     # zero votes, distinct from both visible obstacles and open ground.
     feat = features(frame, ground_only=True)[2:102:2, ::2].copy()
@@ -54,6 +81,9 @@ def segment(frame, *, observe=True):
     # either side of its tip for far-side confirmation after a turn.
     for top, bottom, left, right in AVATAR_MASK:
         result[top:bottom, left:right] = 0
+    if not frame.flags.writeable and observe:
+        result.flags.writeable = False
+        _cache.entry = weakref.ref(frame), result
     if observe:
         from src import quest_vision
         quest_vision.terrain(frame, result)

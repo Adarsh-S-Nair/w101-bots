@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from src.navigation import passage, terrain
 from src.navigation.ground import Crossing, GroundRoute, Scene, ground
 from src.navigation.surface import Strip, surface
 from src.utils import combat_reader as combat
@@ -397,10 +398,53 @@ class SurveyTests(unittest.TestCase):
 
     def test_failure_reasons_reach_launcher(self):
         from src.launcher_activity import parse_event
+        event = parse_event("Custom module QuestingAutomation failed: Quest adjacent path unverified")
+        self.assertEqual((event.level, event.code), ("error", "quest.adjacent_path"))
         for suffix, code in [("no landing", "no_landing"), ("patrol", "crossing_blocked"),
                              ("repeat", "repeat")]:
             event = parse_event("Custom module QuestingAutomation failed: Quest route unverified - " + suffix)
             self.assertEqual((event.level, event.code), ("error", "quest." + code))
+
+
+class BendTests(unittest.TestCase):
+    def setUp(self):
+        self.votes = np.zeros((180, 430, 4), np.float32)
+        self.votes[100:141, 130:165, terrain.STREET] = 1
+        self.votes[101:141, 231:252, terrain.PATH] = 1
+        self.votes[80:103, 175:199, terrain.PATH] = 1
+        self.votes[100:112, 181:199, terrain.PATH] = 1
+
+    def test_only_follow_curves_with_depth_clearance_toward_goal(self):
+        for side in (1, -1):
+            votes = self.votes[:, ::side]
+            self.assertEqual(terrain.path_shoulder(votes), side)
+            with patch.object(passage, "segment", return_value=votes):
+                clear = lambda _: Scene(clearance=True)
+                self.assertTrue(passage.on_bend(None, -78*side, clear))
+                self.assertFalse(passage.on_bend(None, 78*side, clear))
+                self.assertFalse(passage.on_bend(None, -78*side, lambda _: Scene()))
+                self.assertFalse(passage.on_bend(None, -78*side, lambda _: Scene(clearance=True, turn=1)))
+
+    def test_gap_to_distant_lane_does_not_count_as_underfoot(self):
+        self.votes[110:116, 231:252] = 0
+        self.votes[110:116, 231:252, terrain.STREET] = 1
+        self.assertFalse(terrain.path_shoulder(self.votes))
+        self.assertFalse(passage._bend(self.votes, -78, -9))
+
+    def test_only_same_readonly_capture_reuses_classification(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame.flags.writeable = False
+        with patch.object(terrain, "forest") as forest:
+            forest.return_value.getVotes.return_value = np.tile(np.arange(4), (50*215+1, 1))
+            votes = terrain.segment(frame)
+            self.assertFalse(votes.flags.writeable)
+            self.assertIs(votes, terrain.segment(frame))
+            other = frame.copy()
+            terrain.segment(other)
+            terrain.segment(other)
+            other.flags.writeable = False
+            self.assertIsNot(votes, terrain.segment(other))
+            self.assertEqual(forest.call_count, 4)
 
 
 class CrossingTests(unittest.TestCase):

@@ -63,6 +63,14 @@ A route needs a straight segment with enough clearance for the wizard.
 Only narrow occlusions under the wizard can be filled from surrounding
 evidence. Moving starts a new map.
 
+When the arrow points across a bend, a nearby path must continue along
+one shoulder and curve toward the goal in three depth bands. The planner
+checks depth clearance before allowing a short detour and checks patrols
+while moving. Another detour needs fresh progress. The preview can extend
+into the avatar mask from that shoulder, leaving visible streets and
+obstacles excluded. Forest votes can be reused on the same read-only
+trial capture. Each new capture gets its own classification.
+
 The planner associates rank labels over time, estimates ground contact
 from motion, and checks predicted separation at several walking speeds.
 This can allow crossing with distant enemies outside the route. It waits

@@ -14,7 +14,7 @@ from src.navigation.quest_route import Pursuit, Route
 from src.navigation.ground import DepthModel, GroundRoute, load_model
 from src.navigation.passage import (
     RouteLost, around_corner, face_start, finish_crossing, follow_path, follow_refuge, navigate_passage,
-    inspect_flank, pass_speaker, rejoin_path,
+    inspect_flank, on_bend, pass_speaker, rejoin_path,
 )
 from src.navigation.terrain import MODEL as TERRAIN_MODEL
 from src.quest_combat import ATTACKS
@@ -27,6 +27,7 @@ from src.utils.logger import logger
 
 
 class QuestGame(NavigationGame):
+    owns_captures = True
     allowed_keys = ("c", "p", "q", "a", "d", "w", "x", " ")
 
     def frame(self):
@@ -1096,7 +1097,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             # A resumed crossing may already be facing a safe landing.
             if not prompt and distance > 15 and finish_crossing(game, caption, frame, model, deadline):
                 continue
-            if not prompt and distance > 15 and face_start(game, caption, angle):
+            if (not prompt and distance > 15 and not on_bend(frame, angle, model)
+                    and face_start(game, caption, angle)):
                 continue
         if (hybrid and not prompt and distance > 15
                 and (inspected_at is None or distance < inspected_at-4)

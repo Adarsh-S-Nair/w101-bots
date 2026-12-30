@@ -201,6 +201,7 @@ FAILURES = {
     "Quest route unverified - no landing": ("quest.no_landing", "No nearby path or clear place to finish crossing"),
     "Quest route unverified - patrol": ("quest.crossing_blocked", "An enemy is blocking the crossing"),
     "Quest route unverified - repeat": ("quest.repeat", "Stopped before turning back to a blocked path"),
+    "Quest adjacent path unverified": ("quest.adjacent_path", "Could not confirm the path beside the wizard after turning"),
     "Quest route unverified": ("quest.route_unknown", "Could not verify a clear path to the objective"),
     "Quest terrain unavailable": ("quest.terrain", "Could not load the terrain classifier"),
     "Quest passage blocked": ("quest.passage_blocked", "Could not confirm a clear route to the landing"),

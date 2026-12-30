@@ -110,6 +110,10 @@ class Trial:
         self.prompt = prompt
         # Only validated game frames. Keep review I/O outside the movement loop.
         if getattr(self.game, "session", None) is not None:
+            # QuestGame returns an owned copy. Several planners can share
+            # one classification while considering this exact observation.
+            if getattr(self.game, 'owns_captures', False):
+                frame.flags.writeable = False
             self.current, self.stamp, self.command = frame, stamp, len(self.commands)
             self.index = None
             if stamp >= self.next_sample:

@@ -9,7 +9,7 @@ import numpy as np
 from src import quest_vision as vision
 from src.navigation.engine import delta
 from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
-from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, segment
+from src.navigation.terrain import GRASS, PATH, BLOCKED, STREET, path_shoulder, segment
 from src.utils import quest_reader as read, combat_reader as combat
 from src.utils.logger import logger
 
@@ -434,6 +434,38 @@ def around_corner(game, caption, frame, distance, model, deadline):
     return True
 
 
+def _bend(votes, angle, steer):
+    """A same-side lane curving back toward a marker across the road."""
+    if (angle is None or steer is None or not 45 < abs(angle) <= 85
+            or angle*steer <= 0 or abs(steer) > 15):
+        return False
+    side = path_shoulder(votes)
+    if not side or side*angle >= 0:
+        return False
+    view = votes[:, ::side]
+    # Require the lane to reach the opposite shoulder ahead and to
+    # converge continuously across the masked body, not two islands.
+    centers = [_band_center(view, y) for y in (125, 104, 88)]
+    if None in centers:
+        return False
+    near, mid, far = centers
+    return (0 < near <= 46 and -40 <= far < 0 and 0 < near-mid < 42 and 0 < mid-far < 42
+            and view[84:96, 183:199, PATH].mean() > .55
+            and view[96:108, 183:247, STREET].mean() < .16)
+
+
+def on_bend(frame, angle, model):
+    votes = segment(frame)
+    if not _bend(votes, angle, lane_steering(votes)):
+        return False
+    return _bend_clear(frame, model)
+
+
+def _bend_clear(frame, model):
+    scene = model(frame)
+    return scene.clearance and not scene.turn and not scene.tight_side
+
+
 def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     """Follow a contiguous path without releasing forward at gentle bends."""
     angle = read.heading(frame)
@@ -447,7 +479,10 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
         if floor_support(votes) >= .55 or (remaining is not None and remaining < .30):
             _face_goal(game, caption)
             return True
-    if angle is None or steer is None or abs(delta(angle-steer)) > 62:
+    bend = not lane_only and _bend(votes, angle, steer)
+    if bend and not _bend_clear(frame, game.ground_model):
+        return False
+    if angle is None or steer is None or (abs(delta(angle-steer)) > 62 and not bend):
         return False
     # Align before starting forward on a sharp bend. Accelerating while
     # still facing across the path can carry us into the street.
@@ -463,13 +498,16 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     logger.info("Quest following mapped path")
     with ExitStack() as keys:
         walking = False
-        while game.clock() < min(deadline, started+min(7., (distance-10)/16)):
+        # A goal well off to the side merits only a short advance.
+        # The caller must verify progress before repeating this detour.
+        budget = min(1.5 if bend else 7., (distance-10)/16)
+        while game.clock() < min(deadline, started+budget):
             frame = _frame(game, caption)
             if frame is None:
                 return True
             now = game.clock()
             angle = read.heading(frame)
-            _, steer = _path_view(frame)
+            votes, steer = _path_view(frame)
             if angle is None or game.clock()-last > .5 or _near_patrol(frame):
                 break
             if steer is None:
@@ -483,7 +521,9 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 game.wait(.08)
                 last = game.clock()
                 continue
-            if abs(delta(angle-steer)) > 70 or (lane_only and abs(steer) > 15):
+            if abs(delta(angle-steer)) > 70 and not (bend and _bend(votes, angle, steer)):
+                break
+            if lane_only and abs(steer) > 15:
                 break
             vision.report(frame, "Following path", angle, steer)
             logger.info("Passage lane heading=%.1f steer=%.1f", angle, steer)
@@ -563,6 +603,11 @@ def rejoin_path(game, caption, frame, model, deadline):
     game.hold("d" if turn > 0 else "a", abs(turn)/145)
     game.wait(.34)
     fresh = _frame(game, caption)
+    # A yaw can reveal that the path is already beside our feet.
+    # Re-evaluate on the next frame rather than starting a crossing.
+    if fresh is not None and on_bend(fresh, read.heading(fresh), model):
+        logger.info("Navigation found a connected bend after inspection")
+        return True
     if fresh is not None and not finish_crossing(game, caption, fresh, model, deadline, adjacent=True):
         raise RouteLost("Quest adjacent path unverified")
     return True

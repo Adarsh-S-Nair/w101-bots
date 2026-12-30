@@ -6,7 +6,7 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.local_map import FEET, FOCAL, HORIZON, rotation
-from src.navigation.terrain import AVATAR_MASK, BLOCKED, GRASS, PATH, STREET
+from src.navigation.terrain import AVATAR_MASK, BLOCKED, GRASS, PATH, STREET, path_shoulder
 
 CELL = 8
 
@@ -85,6 +85,15 @@ def side_floor(votes, banks, *, history=None, heading=None, stamp=None):
                                np.ones((15, 1), np.uint8)).ravel().astype(bool)
         hidden = ~known[start:stop, left:right] & ~veto[start:stop, left:right]
         view[:, left:right] |= both[:, None] & hidden
+    # At a bend the wizard can straddle the edge. Only restore the
+    # path-facing part of the masked body next to current floor. Keep
+    # the other half out of the street, and never fill a visible gap.
+    side = path_shoulder(votes)
+    if side:
+        flank = mask[82:144, ::side]
+        attached = flank[:, 231:235].sum(1) >= 2
+        hidden = (~known & ~veto)[82:144, ::side][:, 211:231]
+        flank[:, 211:231] |= attached[:, None] & hidden
     # A weak pixel beside the avatar can leave a seam where the two
     # estimates meet. Repair it before applying the body-width inset.
     bridged = cv.morphologyEx(mask.astype(np.uint8), cv.MORPH_CLOSE, kernel)
