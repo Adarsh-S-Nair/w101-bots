@@ -79,7 +79,10 @@ def main():
     parser.add_argument("--quest-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--enter-new", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steps", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--navigation-runs", type=int, choices=range(1, 11), help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.navigation_runs is not None and (not args.quest_profile or args.enter_new or args.steps is not None):
+        parser.error("Use tools.wizard navigate for movement tests.")
     if any((args.quest_profile is not None, args.quest_pid is not None, args.enter_new, args.steps is not None)):
         if not (args.desktop and args.type == "questing" and args.custom_only and not args.core_only
                 and args.quest_profile and args.quest_pid and (args.steps is None or args.steps > 0)):
@@ -151,6 +154,7 @@ def main():
             from src.launcher_control import report_book
             bot.framework.custom_modules[0].report_book = report_book
         if args.quest_profile:
+            bot.framework.custom_modules[0].navigation_runs = args.navigation_runs
             bot.framework.custom_modules[0].entry = (args.quest_profile, args.quest_pid,
                                                      args.enter_new, args.steps)
         if args.garden_quit:

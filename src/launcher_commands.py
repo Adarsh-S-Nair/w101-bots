@@ -122,8 +122,12 @@ def dispatch(w, body):
             raise ValueError("Open one Wizard101 client at character selection.")
         w.select("Home")
         w._start_creation(creation, session, stream=True)
-    elif task == "quest" and set(body) == {"task", "profile", "steps", "enter_new"}:
-        profile, steps, enter = body["profile"], body["steps"], body["enter_new"]
+    elif ((task == "quest" and set(body) == {"task", "profile", "steps", "enter_new"})
+          or (task == "navigate" and set(body) == {"task", "profile", "runs"})):
+        profile, steps, enter = body["profile"], body.get("steps"), body.get("enter_new", False)
+        runs = body.get("runs")
+        if task == "navigate" and (type(runs) is not int or not 1 <= runs <= 10):
+            raise ValueError("Choose between 1 and 10 navigation tests.")
         if type(enter) is not bool or (steps is not None and (type(steps) is not int or steps < 1)):
             raise ValueError("Invalid quest options.")
         session = detect_game()
@@ -140,7 +144,11 @@ def dispatch(w, body):
         if profile != profiles.active or monitor.blocker:
             raise ValueError(monitor.blocker or "Choose this wizard on Home first.")
         w.select("Questing")
-        w.toggle_run(quest_options=(profile, session.pid, enter, steps))
+        options = (profile, session.pid, enter, steps)
+        if task == "navigate":
+            w.toggle_run(quest_options=options, navigation_runs=runs)
+        else:
+            w.toggle_run(quest_options=options)
     else:
         raise ValueError("Unknown command.")
     job = current_job(w)

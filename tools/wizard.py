@@ -21,6 +21,10 @@ def parse(argv=None):
     quest.add_argument("--enter-new", action="store_true",
                        help="Enter a verified level 1 wizard from selection and skip the tutorial")
     quest.add_argument("--steps", type=int, help="Stop after this many confirmed objective handoffs")
+    navigate = tasks.add_parser("navigate", allow_abbrev=False,
+                                help="Test movement only on a tracked talk objective")
+    navigate.add_argument("profile", help="Exact active non-owner wizard key")
+    navigate.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     args = parser.parse_args(argv)
     if args.task == "quest" and args.steps is not None and args.steps < 1:
         parser.error("--steps must be positive")

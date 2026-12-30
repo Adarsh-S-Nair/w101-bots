@@ -52,6 +52,15 @@ class CommandsTests(unittest.TestCase):
         w.reveal.assert_not_called()
         self.assertEqual(w.toggle_run.call_count, 1)
 
+    def test_navigation_runs_are_explicit_and_reject_mixed_modes(self):
+        body = vars(parse(["navigate", "ice-adamiceblade", "--runs", "4"]))
+        for change in [dict(runs=True), dict(runs=11), dict(enter_new=True), dict(profile="main")]:
+            with self.assertRaises(ValueError):
+                dispatch(self.window, dict(body, **change))
+        self.assertEqual(dispatch(self.window, body)["job"], "Questing")
+        self.window.toggle_run.assert_called_once_with(
+            quest_options=("ice-adamiceblade", 12, False, None), navigation_runs=4)
+
     def test_reject_owner_wrong_selection_and_arbitrary_commands(self):
         for body in ({"task": "delete"}, {"task": "run", "name": "delete"},
                      vars(parse(["quest", "main"])), vars(parse(["quest", "ice-adamiceblade", "--enter-new"])),

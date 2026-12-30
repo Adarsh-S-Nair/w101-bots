@@ -8,7 +8,7 @@ from src.automation.quest_realms import realm_open
 from src.utils.game_session import detect_game
 from src.wizard_profiles import EXPECTED_ENV, PROFILE_ENV, Profiles
 from src.automation.wizard_creation import CreationGame, _selection, _ink, _bright
-from src.utils import pve_reader, quest_reader
+from src.utils import combat_reader, pve_reader, quest_reader
 from src.utils.wizard_reader import _blue, _parse, _text
 from src.utils.logger import logger
 
@@ -99,7 +99,7 @@ def start(game, wizard, enter_new):
         if realm_open(frame):
             raise RuntimeError("Quest world unavailable")
     if not pve_reader.book_open(frame):
-        if not _world(frame) or quest_reader.dialogue_open(frame):
+        if not _world(frame) or combat_reader.choosing(frame) or quest_reader.dialogue_open(frame):
             raise RuntimeError("Quest world unavailable")
         game.tap("c")
     for _ in range(2):

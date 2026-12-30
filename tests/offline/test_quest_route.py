@@ -176,6 +176,44 @@ class TravelTests(unittest.TestCase):
         self.assertFalse(game.keys)
 
 
+class TrialTests(unittest.TestCase):
+    def test_movement_only_and_stop_short(self):
+        game = FakeGame()
+        bot = quest.QuestingAutomation(None)
+        bot.navigation_runs = 3
+        with patch.object(quest, "QuestGame", return_value=game), \
+                patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "distance", return_value=23), \
+                patch.object(quest, "start_questing", side_effect=AssertionError):
+            self.assertTrue(bot.execute().success)
+        self.assertEqual(game.keys, [])
+        self.assertEqual(game.allowed_keys, ("w", "a", "d"))
+
+    def test_fight_and_prompt_stop_without_interaction(self):
+        from src.automation.quest_trials import run_trials, Trial
+        game = FakeGame()
+        with patch.object(quest.read, "objective", return_value="defeatpirates"), \
+                self.assertRaisesRegex(RuntimeError, "talk objective"):
+            run_trials(game, 2)
+        trial = Trial(game, quest.read.caption(game.frame()))
+        with patch.object(quest.read, "prompt_open", return_value=True), \
+                self.assertRaisesRegex(RuntimeError, "interrupted"):
+            trial.frame()
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            trial.hold("x", .1)
+        self.assertFalse(game.keys)
+
+    def test_multiple_bounded_trials_release_forward(self):
+        from src.automation.quest_trials import run_trials
+        game = FakeGame()
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "distance", return_value=32):
+            run_trials(game, 3)
+        self.assertEqual(game.keys, ["w"]*3)
+        self.assertFalse(game.forward)
+        self.assertLess(game.clock(), 3)
+
+
 class RetreatTests(unittest.TestCase):
     def test_input_stop_identifies_control_and_launcher_event(self):
         from src.launcher_activity import parse_event

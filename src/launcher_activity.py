@@ -26,6 +26,8 @@ class ProgressEvent(Event):
 STEPS = {
     "Entering the selected level 1 wizard": ("quest.enter", "Entering the selected level 1 wizard"),
     "Skipping the optional tutorial": ("quest.tutorial", "Skipping the tutorial"),
+    "Quest movement test": ("quest.navigation", "Testing movement only · No quest interactions"),
+    "Quest movement test finished": ("quest.navigation_end", "Movement test finished"),
     "Quest step limit reached": ("quest.limit", "Completed the requested quest steps"),
     "Quest scanning for patrol": ("quest.scan", "Looking around for the quest enemy"),
     "Quest checking realms": ("quest.realms", "Checking the current realm population"),
@@ -176,6 +178,8 @@ FAILURES = {
     "Quest arrow lost": ("quest.arrow", "Couldn’t read the quest arrow direction"),
     "Quest patrol missing": ("quest.no_patrol", "No clear approach to the quest enemy after looking around"),
     "Quest stopped by input": ("quest.input", "Questing stopped after F8 or a mouse click"),
+    "Quest navigation test interrupted": ("quest.navigation_stop", "Movement stopped at a scene change or obstacle"),
+    "Quest navigation needs talk objective": ("quest.navigation_objective", "Track a talk objective before testing"),
     "Quest battle exit unverified": ("quest.exit_unverified", "Could not verify a clear edge after battle"),
     "Quest patrol blocked": ("quest.blocked", "No clear sidewalk past another patrol for 10 seconds"),
     "QuestingAutomation failed: Mouse moved or game took control of the cursor": (

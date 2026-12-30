@@ -1402,7 +1402,16 @@ With one open 3440 x 1440 client, use these examples individually.
 .\venv\Scripts\python.exe -m tools.wizard status
 .\venv\Scripts\python.exe -m tools.wizard create Ice Adam Ice Blade --style A
 .\venv\Scripts\python.exe -m tools.wizard quest ice-adamiceblade --steps 4
+.\venv\Scripts\python.exe -m tools.wizard navigate ice-adamiceblade --runs 3
 ~~~
+
+Use `navigate` with a tracked talk objective for 1–10 short movement trials.
+The launcher verifies the active non-owner wizard via the character book.
+Only forward and turn keys are then enabled. Each trial lasts up to 1.4 seconds
+of travel and logs bearings, observed edges, patrols, movement and distance.
+The test stops short of the marker or on a scene change. It does not talk,
+turn in quests, switch realms or play a battle. A moving enemy can still pull
+the wizard into a duel, which needs manual attention.
 
 Creation previews by default. Add `--submit` to press Done once after verifying
 the name. For a new level 1 wizard at character selection, add `--enter-new`
