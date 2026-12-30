@@ -31,6 +31,7 @@ export function StartGame({ onClick, disabled }) {
 export function HomeBanner({
   energy,
   profiles,
+  review,
   mobile,
   choose,
   open,
@@ -70,6 +71,7 @@ export function HomeBanner({
           <Wizard
             key={profiles.active}
             profiles={profiles}
+            review={review}
             mobile={mobile}
             choose={choose}
             energy={energy}

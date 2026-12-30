@@ -34,6 +34,7 @@ function Home({ home, data }) {
       </div>
       <HomeBanner
         profiles={home.profiles}
+        review={data.reviewWizard && ((id) => send('reviewWizard', id))}
         locked={!!data.wizardBlock}
         choose={(id) => send('wizard', id)}
         energy={home.energy}

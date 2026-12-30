@@ -30,6 +30,7 @@ from src.launcher_pets import PetPanel
 from src.garden_auto import GardenAuto, desktop_blocker, local_folder, local_time, next_visit
 from src.launcher_energy import EnergyMonitor
 from src.launcher_exit import ExitWorker
+from src.launcher_deletion import DeletionWorker, available as disposable_wizard
 from src.energy import garden_action
 from src.launcher_observer import GameObserver
 from src.launcher_wizards import WizardMonitor
@@ -516,6 +517,31 @@ class Launcher(QWidget):
         if self.bot == "pets":
             self.status.setVisible(bool(self.pets.status[0]))
             self.status_text(*self.pets.status)
+
+    def review_wizard(self, key):
+        if self.bot != "home" or not self.wizards:
+            return
+        target = disposable_wizard(self.wizards)
+        if not target or target.key != key:
+            return
+        self.process = DeletionWorker(target, self.wizards.session)
+        self.process.finished.connect(self.deletion_finished)
+        self.lock(True)
+        self.observer.wake()
+        self.hide()
+        self.process.start()
+
+    def deletion_finished(self):
+        worker, self.process = self.process, None
+        worker.deleteLater()
+        self.lock(False)
+        self.wizards.reset("unknown")
+        self.observer.wake()
+        if self.closing:
+            self.close()
+            return
+        self.reveal()
+        self.game_monitor.show_result("Character review", worker.message, "warning", timeout=12000)
 
     def save_exit(self):
         session = self.observer.world_session
@@ -1465,7 +1491,7 @@ class Launcher(QWidget):
             if self.play_all.stage == "energy":
                 self.play_all.abort("Stopped before training.")
                 return
-        if isinstance(self.process, ExitWorker):
+        if isinstance(self.process, (ExitWorker, DeletionWorker)):
             self.process.requestInterruption()
             return
         if self.pets.library.worker:

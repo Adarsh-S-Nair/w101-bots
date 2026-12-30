@@ -136,6 +136,10 @@
 .wizardList button span:nth-child(2) {
   flex: 1;
 }
+.wizardList button.wizardReview {
+  border-top: 1px solid var(--track);
+  color: var(--red);
+}
 .wizardList small {
   display: block;
   color: var(--muted);

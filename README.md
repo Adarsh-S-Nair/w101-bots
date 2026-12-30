@@ -24,6 +24,28 @@ waits for the profiles to match before starting in-game tasks. A Character book
 reading updates the wizard it identifies. Shared Crowns stay visible across
 profiles. Finish a running job or save pending edits before switching.
 
+### Review a disposable wizard
+
+The desktop launcher can delete one explicitly designated level 1 or 2 test
+wizard. This is **off by default**. The original profile is always protected.
+To opt in, put a single JSON object such as
+`{"name":"Example Frost","school":"Ice","level":2}` in
+`%LOCALAPPDATA%\W101 Bot Launcher\disposable-wizard.json`. Remove the file to
+disable the action. The name, school and level must match the active saved
+profile and the highlighted wizard at character selection (3440 x 1440).
+
+Move anything valuable off that wizard first. On desktop Home, open the
+wizard name menu and choose **Review deletion**. The bot checks the banner
+twice and opens the game's blank prompt. Check both images in the local
+review window, mark the inventory check and type the requested phrase.
+**Delete permanently** authorizes one submission after another identity
+check. Cancel or let the review expire to leave the game prompt blank.
+F8, focus loss during input or a mismatched screen stops the attempt.
+Cancel any remaining prompt in the game. Check the result there before
+continuing. The launcher keeps the local profile and its history, including
+when a new wizard reuses the same name and school. No scheduled job, retry,
+phone control or Questing run can approve deletion.
+
 With one windowed or borderless Wizard101 client focused and the launcher idle,
 press **Shift+Tab** to open the launcher over the dimmed game. Press it again or
 click the dimmed area to return. Drag the launcher title bar to move it within

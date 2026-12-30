@@ -13,6 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src import enemy_catalog
 from src.launcher import ROOT
+from src.launcher_deletion import available as disposable_wizard
 from src.activity_timeline import load_timeline, preview_path
 from src.snack_balance import snack_balance, snack_inventory
 from src.energy import TrainingBudget, garden_action
@@ -239,6 +240,8 @@ class Bridge(QObject):
             self.timeline = None
         if w.bot == "home":
             data["home"] = home_state(w)
+            if getattr(w, "wizards", None) and disposable_wizard(w.wizards):
+                data["reviewWizard"] = True
             if self.timeline is None:
                 folder = w.schedule.folder
                 self.timeline = load_timeline(folder.parent if folder else None)
@@ -372,6 +375,8 @@ class Bridge(QObject):
                 w.reload_launcher()
             elif w.bot == "home" and action == "wizard" and isinstance(arg, str) and w.wizards:
                 w.wizards.select(arg)
+            elif w.bot == "home" and action == "reviewWizard" and isinstance(arg, str):
+                w.review_wizard(arg)
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":
