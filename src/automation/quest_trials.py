@@ -1,4 +1,11 @@
 """Guarded movement to a verified talk prompt on an already tracked talk objective."""
+from collections import deque
+import json
+import zipfile
+
+import cv2
+
+from src.wizard_profiles import data_folder
 from src.automation import questing_automation as quest
 from src.navigation.ground import load_model
 from src.utils import quest_reader as read
@@ -15,6 +22,28 @@ class Trial:
         self.clock = game.clock
         self.commands = []
         self.reported = None
+        self.samples = deque(maxlen=100)
+        self.next_sample = 0
+
+    def review(self, arrived):
+        if not self.samples:
+            return
+        try:
+            folder = data_folder() / "navigation"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / ("arrival.zip" if arrived else "interrupted.zip")
+            temp = path.with_suffix(".tmp")
+            with zipfile.ZipFile(temp, "w") as archive:
+                timeline = []
+                for i, (stamp, distance, command, pixels) in enumerate(self.samples):
+                    name = f"view-{i:03}.jpg"
+                    archive.writestr(name, pixels)
+                    timeline.append([name, stamp, distance, command])
+                archive.writestr("run.json", json.dumps(dict(arrived=arrived, views=timeline,
+                                                             commands=self.commands)))
+            temp.replace(path)
+        except (OSError, ValueError, zipfile.BadZipFile):
+            logger.warning("Navigation review unavailable")
 
     def progress(self, distance):
         if (self.reported is None or abs(self.reported-distance) >= 5 or
@@ -31,6 +60,18 @@ class Trial:
         if not read.same_caption(self.caption, read.caption(frame)):
             logger.info("Navigation stopped on changed quest caption")
             raise RuntimeError("Quest navigation test interrupted")
+        # Only validated game frames. Keep review I/O outside the movement loop.
+        now = self.clock()
+        if now >= self.next_sample and getattr(self.game, "session", None) is not None:
+            self.next_sample = now+.5
+            try:
+                view = cv2.resize(frame, (860, 360), interpolation=cv2.INTER_AREA)
+                view[300:] = 0
+                ok, pixels = cv2.imencode(".jpg", view, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                if ok:
+                    self.samples.append((round(now, 3), self.reported, len(self.commands), pixels.tobytes()))
+            except cv2.error:
+                pass
         return frame
 
     def hold(self, key, seconds):
@@ -63,10 +104,12 @@ def run_trials(game, runs):
     trial.ground_model = model
     trial.stall_limit = runs
     logger.info("Quest movement test")
+    result = None
     try:
         result = quest._follow_objective(trial, caption, objective, stand_off=3)
         if result != "arrived":
             raise RuntimeError("Quest navigation test interrupted")
     finally:
         logger.info("Navigation actions=%s", trial.commands)
+        trial.review(result == "arrived")
     logger.info("Quest movement test finished")

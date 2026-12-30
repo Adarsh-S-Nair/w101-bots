@@ -34,10 +34,55 @@ This estimates visible geometry only. Flat open maps, steep slopes,
 occluded enemies and off-camera patrols remain limitations. A boundary
 can be scenery inside the map. It does not prove collision or aggro range.
 
-The movement-only command follows the same route as ordinary Questing.
+### Movement-only trials
+
+With the depth model installed, run `python -m tools.wizard navigate <profile>`
+for the selected test wizard. The launcher verifies identity first. The
+movement worker only permits W, A and D. During a Unicorn Way talk objective
+at 3440×1440 it also uses the experimental planner in `passage.py`. Ordinary
+Questing and other areas continue to use the existing controller.
+
+The local random forest in `terrain.py` classifies texture, colour and
+gradients as blocked, street, path or grass. `local_map.py` projects the
+votes onto a quest-relative grid, accumulating observations at rest.
+A* scores progress, exposure and landing width. When leaving a grass
+island the planner compares direct routes to paths across the street.
+A route needs a straight segment with enough clearance for the wizard.
+Only narrow occlusions under the wizard can be filled from surrounding
+evidence. Moving starts a new map.
+
+The planner associates rank labels over time, estimates ground contact
+from motion, and checks predicted separation at several walking speeds.
+This can allow crossing with distant enemies outside the route. It waits
+for a stable gap and checks depth before committing. Optical flow estimates
+progress and fresh terrain observations verify arrival. Lost translation
+allows one retry toward a newly verified close path. A hazard stop has no
+such retry. Ground estimates assume a level view. Zoom, hills, moving
+scenery, overlapping labels and unseen patrols can still cause mistakes.
+
+The controller can walk past another talk prompt if the tracked speaker
+is visible. Floating names are steering hints only.
 It verifies the exact talk prompt twice and exits without interacting.
 Neither a distance reading nor the end of a walk counts as success.
 The default deadline is two minutes for the whole movement test.
+
+Each live navigation trial retains up to 100 recent game views in memory.
+After release it replaces `navigation/arrival.zip` or
+`navigation/interrupted.zip` in the wizard data folder. The archive has
+860×360 JPEGs with the bottom HUD masked and a `run.json` timeline.
+Names may be visible. Keep these archives local.
+
+To update the model, review captured views and label polygons manually.
+See `assets/navigation/labels.json` for the seven training views and format.
+Each key names an image relative to the manifest. Each class lists polygons
+as alternating x and y values in 860×360 coordinates. The original user and
+game captures stay local. To fit new data use
+`python -m tools.train_terrain <manifest.json> --output <candidate.xml.gz>`.
+Training balances all four classes. Promote a reviewed candidate by
+replacing `assets/navigation/terrain.xml.gz` before starting a new worker.
+There is no automatic retraining from completed or interrupted runs.
+
+### Boundary tracking
 
 The controller samples local material on each side of the wizard to
 track bends against raised ground. It can keep forward held through

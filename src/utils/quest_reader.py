@@ -138,6 +138,48 @@ def visible_speaker(frame, objective, *, nearby=False):
     return False
 
 
+def speaker_offset(frame, objective):
+    """Use a unique steering hint only. The talk prompt must still match exactly."""
+    offsets = []
+    for offset, label in friendly_labels(frame):
+        name = _read(label)
+        if len(name) >= 5 and re.match("talkto" + name + r"(?:in|at|on|$)", objective):
+            offsets.append(offset)
+        elif (abs(offset) < 350 and len(name) > 7
+              and re.match("talkto[a-z]{1,10}" + name[-7:] + r"(?:in|at|on|$)", objective)):
+            offsets.append(offset)
+    return offsets[0] if len(offsets) == 1 else None
+
+
+def raised_distance(frame):
+    """Single translucent digit over the robe, only for a raised talk scroll."""
+    if not prompt_open(frame):
+        return None
+    patch = frame[955:988, 1665:1775, 1]
+    contrast = cv2.morphologyEx(patch, cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
+    ink = cv2.inRange(contrast, 35, 255)
+    # A second digit would have strokes outside the central glyph.
+    if max(cv2.countNonZero(ink[:, start:start+12]) for start in (32, 65)) > 25:
+        return None
+    ink[:, :45] = ink[:, 61:] = 0
+    digits = _digits(ink)
+    if digits and digits[1] == 1:
+        text = _read(digits[0], 7)
+        if len(text) == 1 and text in "123456789" and text == _read(digits[0], 8):
+            return int(text)
+
+
+def other_talk_prompt(frame, objective):
+    """A different, legible talk scroll can be passed in movement-only trials."""
+    if not prompt_open(frame) or not objective.startswith("talkto"):
+        return None
+    name = _read(_black(frame[1140:1175, 1400:1980]))
+    if (len(name) >= 6 and not objective.startswith("talkto" + name)
+            and _read(_black(frame[1211:1266, 1825:2003])) == "totalk"
+            and _read(_black(frame[1215:1246, 1650:1685])) == "x"):
+        return name
+
+
 def talk_target(frame, objective):
     if not prompt_open(frame) or not objective.startswith("talkto"):
         return None

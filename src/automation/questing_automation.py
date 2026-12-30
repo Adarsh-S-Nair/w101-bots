@@ -10,7 +10,11 @@ from src.core.action_result import ActionResult
 from src.core.automation_base import AutomationBase
 from src.navigation import NavigationGame
 from src.navigation.quest_route import Pursuit, Route
-from src.navigation.ground import GroundRoute, load_model
+from src.navigation.ground import DepthModel, GroundRoute, load_model
+from src.navigation.passage import (
+    around_corner, finish_crossing, follow_path, follow_refuge, navigate_passage, pass_speaker,
+)
+from src.navigation.terrain import MODEL as TERRAIN_MODEL
 from src.quest_combat import ATTACKS
 from src.utils import combat_reader as combat
 from src.utils import pve_reader, quest_reader as read
@@ -876,6 +880,12 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
     pursuit_left = 12.0
     model = getattr(game, "ground_model", None)
     route = GroundRoute(model) if model else Route()
+    hybrid = (stand_off and isinstance(model, DepthModel) and TERRAIN_MODEL.is_file()
+              and objective.startswith("talkto") and objective.endswith("inunicornway"))
+    mapped_at = None
+    tried_refuge = False
+    path_at = corner_at = passing_at = None
+    prompt_retries = 0
     closest = float('inf')
     scans = 0
     hunt_scans = 0
@@ -917,6 +927,18 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                     if read.talk_target(game.frame(), objective) == speaker:
                         logger.info("Navigation verified talk prompt for %s", speaker)
                         return "arrived"
+                elif hybrid and not combat.any_rank(frame):
+                    remaining = read.distance(frame) or read.raised_distance(frame)
+                    logger.info("Navigation alternate prompt remaining=%s", remaining)
+                    if (remaining and (passing_at is None or remaining < passing_at)
+                            and pass_speaker(game, frame, objective, remaining, deadline)):
+                        passing_at = remaining
+                        prompt_retries = 0
+                        continue
+                    if prompt_retries < 2:
+                        prompt_retries += 1
+                        game.wait(.18)
+                        continue
                 raise RuntimeError("Quest talk unverified")
             if speaker:
                 _talk(game, frame, objective, speaker)
@@ -994,6 +1016,31 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             game.wait(.10)
             hunt_scans += 1
             continue
+        if (hybrid and not prompt and distance is not None and 12 < distance <= 35
+                and (corner_at is None or distance < corner_at-4)
+                and around_corner(game, caption, frame, distance, model, deadline)):
+            corner_at = distance
+            route = GroundRoute(model)
+            waiting_since = None
+            continue
+        if (hybrid and not prompt and distance is not None and distance > 15
+                and (path_at is None or distance < path_at-1)
+                and follow_path(game, caption, frame, distance, deadline)):
+            path_at = distance
+            route = GroundRoute(model)
+            waiting_since = None
+            continue
+        if (hybrid and not prompt and distance is not None and distance > 15
+                and finish_crossing(game, caption, frame, model, deadline)):
+            route = GroundRoute(model)
+            waiting_since = None
+            continue
+        if (hybrid and not tried_refuge and not prompt and distance is not None and distance > 15
+                and follow_refuge(game, caption, frame, deadline)):
+            tried_refuge = True
+            route = GroundRoute(model)
+            waiting_since = None
+            continue
         # Near a speaker, face the marker first. A broad search for a
         # distant edge can turn the camera away from the destination.
         nearby = (model and not prompt and objective.startswith("talkto")
@@ -1019,6 +1066,17 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                     route.approach(game, frame, objective, angle, nearby=nearby)):
                 logger.info("Quest approaching visible speaker at distance=%s", distance)
                 unsafe = False
+            if (hybrid and (unsafe or tried_refuge) and not prompt and distance is not None and distance > 15
+                    and (route.open_ground or tried_refuge)
+                    and (tried_refuge or distance > 42 or combat.any_rank(frame))
+                    and (mapped_at is None or abs(distance-mapped_at) > 3)):
+                mapped_at = distance
+                if navigate_passage(game, caption, distance, model, deadline):
+                    tried_refuge = False
+                    route = GroundRoute(model)
+                    waiting_since = None
+                    pivoted = inspected_heading = False
+                    continue
             if blocked:
                 unsafe |= (distance is None or distance <= 6 or
                            not route.bypass)
