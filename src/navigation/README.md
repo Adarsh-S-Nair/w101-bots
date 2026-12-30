@@ -13,6 +13,18 @@ It tracks which side the outer wall or grass is on, independently of the
 current steering angle. The reader prefers paving underfoot. Where no
 paving is visible, sustained contrast along a ground boundary provides a
 weaker cue. A scenery edge alone cannot establish that the path is walkable.
+At the original HUD scale the reader samples 26 rows between the horizon
+and the wizard's feet. It fits a line to consistent curb and paving
+boundaries. The projected center ahead steers through a bend while the
+near center checks whether the wizard is still alongside the paving.
+Steering uses a short median filter that clears after a turn. Patrol
+clearance is rechecked on the current frame without that delay. A distant
+patrol can overlap a continuous strip in projection. A close one blocks it.
+When a patrol blocks movement, the log records recent observations as
+(time, arrow angle, side, edges, patrols, requested turn). Each edge gives
+the side, near offset, projected offset and continuity flag. Patrols give
+the offset and label height in pixels.
+
 Short occlusions preserve direction. Losing the edge near a patrol stops
 forward motion. Unobstructed travel without a visible edge can follow the
 quest arrow.

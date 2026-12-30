@@ -58,6 +58,48 @@ class TravelTests(unittest.TestCase):
             self.assertIsNone(route.choose([edge], [(-245, 25), crossing], .1, -7))
         self.assertIsNone(route.choose([Edge(1, 384)], [(-245, 25)], .2, -7))
 
+    def test_pavement_alongside_wizard_can_bend_past_distant_patrol(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame[720:1090, 1770:1860] = (45, 149, 200)
+        frame[720:1090, 1860:2500] = (145, 185, 218)
+        frame[720:1090, 2500:] = (65, 150, 100)
+        edges = quest.read.road_edges(frame)
+        self.assertTrue(edges[0].continuous)
+        route = Route()
+        self.assertGreater(route.choose(edges, [(499, 27), (95, 25)], .1, 40), 0)
+        self.assertIsNone(route.choose(edges, [(120, 31)], .2, 40))
+        frame[960:1090] = 0
+        edges = quest.read.road_edges(frame)
+        self.assertFalse(edges[0].continuous)
+        self.assertIsNone(route.choose(edges, [(499, 27), (95, 25)], .3, 40))
+
+    def test_fitted_curb_looks_through_bend_and_ignores_occlusion(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        # The pavement beside us is to the right but heads left.
+        for y in range(570, 1090):
+            if 775 < y < 865:
+                continue
+            border = 1720 + y - 1010
+            frame[y, border-70:border] = (45, 149, 200)
+            frame[y, border:border+680] = (145, 185, 218)
+        for sign in (1, -1):
+            view = frame[:, ::sign]
+            edges = quest.read.road_edges(view)
+            self.assertEqual(len(edges), 1)
+            self.assertGreater(edges[0].offset*sign, 0)
+            self.assertLess(edges[0].lookahead*sign, -120)
+            self.assertLess(Route().steer(view, 0, 0)*sign, 0)
+        frame[800:] = 0
+        self.assertEqual(list(quest.read._curbs(frame)), [])
+
+    def test_steering_rejects_one_outlier_and_limits_divergence(self):
+        route = Route()
+        lane = Edge(1, 10, True, True, True, -315)
+        for now, edge in [(0, lane), (.08, lane), (.15, Edge(1, 420, lookahead=430))]:
+            self.assertLess(route.choose([edge], [], now, 0), 0)
+        self.assertGreaterEqual(route.choose([lane], [], .5, 41), -4)
+        self.assertIsNone(route.choose([lane], [(0, 34)], .6, 0))
+
     def test_no_forward_or_repeated_pivot_if_view_never_clears(self):
         game = FakeGame()
         with patch.object(quest.read, "distance", return_value=154), \

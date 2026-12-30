@@ -1,5 +1,7 @@
 """Per-objective steering in screen space. Positive angles turn right."""
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
+from statistics import median
 
 from src.utils import combat_reader as combat, quest_reader as read
 
@@ -10,23 +12,59 @@ class Route:
     last_seen: float = -1
     pivot: float = 0
 
+    samples: deque = field(default_factory=lambda: deque(maxlen=3))
+    trace: deque = field(default_factory=lambda: deque(maxlen=10))
+    strip: bool = False
+    bypass: bool = False
+
     def steer(self, frame, now, heading):
-        return self.choose(read.road_edges(frame), combat.patrols(frame), now, heading)
+        edges, patrols = read.road_edges(frame), combat.patrols(frame)
+        angle = self.choose(edges, patrols, now, heading)
+        if not self.trace or now-self.trace[-1][0] >= .24 or angle is None:
+            self.trace.append((round(now, 2), round(heading), self.side,
+                               [(e.side, e.offset, e.lookahead, int(e.continuous))
+                                for e in edges[:3]], patrols[:4],
+                               None if angle is None else round(angle)))
+        return angle
+
+    def _course(self, edge, now, heading):
+        # Drop a single spurious curb before it can reverse a turn.
+        # Steering taps are separated by more than the sampling window,
+        # so pre-turn observations cannot command a second correction.
+        while self.samples and now-self.samples[0][0] > .24:
+            self.samples.popleft()
+        aim = edge.lookahead if edge.lookahead is not None else edge.offset
+        self.samples.append((now, aim))
+        aim = median(x for _, x in self.samples)
+        if edge.lookahead is not None:
+            # Perspective compresses distant horizontal displacements.
+            angle = max(-22, min(22, aim/21))
+        else:
+            angle = max(-34, min(34, aim/29))
+        # Avoid following a wall away from the objective, which would
+        # immediately force the arrow controller to turn us back.
+        if abs(heading) <= 45:
+            angle = max(heading-45, min(heading+45, angle))
+        return angle
 
     def choose(self, edges, patrols, now, heading):
         """Return a turn in degrees or None when forward motion is unsafe."""
         self.pivot = 0
+        self.strip = self.bypass = False
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
         ahead = any(min(0, heading*29)-min(500, 12*h) <= x <= max(0, heading*29)+min(500, 12*h)
                     for x, h in patrols)
         if self.side and now - self.last_seen > 1.6 and not ahead:
             self.side = 0
+            self.samples.clear()
         options = [edge for edge in edges if not self.side or edge.side == self.side]
         edge = min(options, key=lambda e: (not e.underfoot,
                    abs(e.offset) + (0 if e.paved else 140)), default=None)
         if edge:
             self.side, self.last_seen = edge.side, now
+            self.strip = edge.continuous or (edge.underfoot and edge.paved)
+            self.bypass = self.strip or abs(edge.offset) >= 160
             aim = edge.offset
         elif self.side and now-self.last_seen < .32 and not patrols:
             # Bridge a brief occlusion without replaying a steering tap.
@@ -41,6 +79,12 @@ class Route:
             # Never set out across a patrol to reach a better-looking edge.
             margin = min(500, 12*height)
             if min(0, aim)-margin <= offset <= max(0, aim)+margin:
+                # A far label can project across a bend. A strip seen
+                # both at the feet and ahead is a short, verified step;
+                # recheck each frame and stop if a patrol closes in.
+                if (edge and edge.continuous and height < 30
+                        and (edge.underfoot or aim*edge.side >= 160)):
+                    continue
                 # An offset curb is close enough to merge onto while
                 # steering away from a distant patrol. Keep at least
                 # half the margin at the start and all of it at the aim.
@@ -64,7 +108,7 @@ class Route:
 
         if not edge:
             return heading
-        return max(-34, min(34, aim/29))
+        return self._course(edge, now, heading)
 
 
 @dataclass

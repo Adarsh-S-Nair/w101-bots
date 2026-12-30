@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from functools import lru_cache
 import re
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -220,6 +221,65 @@ class Edge:
     offset: int
     underfoot: bool = False
     paved: bool = False
+    continuous: bool = False
+    lookahead: Optional[int] = None
+
+
+@dataclass(frozen=True)
+class Curb:
+    side: int
+    foot: int
+    lookahead: int
+
+
+def _curbs(frame):
+    """Fit the border between gold curb and pale paving in perspective.
+
+    Each scan line votes at most once for a candidate. A short patch,
+    horizontal crossing or occlusion by the avatar can't define a lane.
+    Coordinates are relative to the avatar at the original UI scale.
+    """
+    strip = cv2.resize(frame[570:1090, 80:3360], (410, 26), interpolation=cv2.INTER_AREA)
+    hsv = cv2.cvtColor(strip, cv2.COLOR_BGR2HSV)
+    gold = cv2.inRange(hsv, (13, 120, 90), (26, 255, 255))
+    stone = cv2.inRange(hsv, (12, 26, 150), (25, 112, 255))
+    for side in (-1, 1):
+        # Read inside to outside on both sides. Require enough paving
+        # beyond the curb, leaving space for the character to walk.
+        rows, ends = np.nonzero(np.diff(np.pad(gold[:, ::side].astype(int),
+                                               ((0, 0), (1, 1))), axis=1))
+        starts, ends = ends[::2], ends[1::2]
+        rows = rows[::2]
+        sums = cv2.integral(stone[:, ::side], sdepth=cv2.CV_32S)
+        sums = np.diff(sums, axis=0)
+        span = 20 + rows
+        coverage = sums[rows, np.minimum(410, ends+span)] - sums[rows, ends]
+        ok = ((ends-starts >= 3) & (ends-starts <= 24) & (coverage > 140*span))
+        y = 580 + rows[ok]*20
+        if len(y) < 10 or len(y) > 100:
+            continue
+        x = (ends[ok]-205)*8*side
+        # Fit hypotheses from separated near and far samples. Exclude
+        # slopes that would be a path crossing the wizard's direction.
+        a, b = np.nonzero(y[None, :]-y[:, None] >= 240)
+        slopes = (x[b]-x[a])/(y[b]-y[a])
+        good = np.abs(slopes) <= 2
+        if not good.any():
+            continue
+        a, slopes = a[good], slopes[good]
+        errors = np.abs(x[:, None]-x[a] - (y[:, None]-y[a])*slopes)
+        support = np.zeros((26, len(a)))
+        np.maximum.at(support, rows[ok], np.maximum(0, 1-errors/72))
+        best = np.argmax(support.sum(axis=0))
+        keep = errors[:, best] < 55
+        if len(np.unique(y[keep])) < 10 or y[keep].min() > 730 or y[keep].max() < 950:
+            continue
+        # A roughly half-width inset grows toward the feet as the path
+        # widens in the image. Steer for the lane ahead, not the feet.
+        slope, intercept = np.polyfit(y[keep], x[keep], 1)
+        foot = round(slope*1030 + intercept + side*350)
+        lookahead = round(slope*660 + intercept + side*180)
+        yield Curb(side, foot, lookahead)
 
 
 def road_edges(frame):
@@ -227,17 +287,32 @@ def road_edges(frame):
     near = _paving(frame[720:960, 80:3360], near=True)
     feet = _paving(frame[960:1090, 80:3360], near=True)
     far = _paving(frame[520:720, 80:3360], near=False)
+    curves = {c.side: c for c in _curbs(frame)}
     edges = []
     for side in (-1, 1):
         foot = feet.get(side)
         here = foot is not None and abs(foot) <= 210
         ahead = near.get(side, far.get(side))
+        curb = curves.get(side)
+        if curb and (abs(curb.foot) <= 820 or side in near):
+            # Prefer the line over the median patch only when both are on
+            # the same path. A lawn or wall can hide the edge of the strip.
+            middle = round((curb.foot + curb.lookahead)/2)
+            if side not in near or abs(near[side]-middle) <= 320:
+                connected = abs(curb.foot) <= 625 and abs(curb.lookahead) <= 650
+                edges.append(Edge(side, middle, abs(curb.foot) <= 300,
+                                  True, connected, curb.lookahead))
+                continue
         if ahead is not None and (not here or abs(ahead-foot) <= 500):
-            edges.append(Edge(side, ahead, here, True))
+            # Follow a curb beside the wizard through a bend even when
+            # the center of the paving isn't underneath the avatar yet.
+            connected = (side in near and foot is not None and abs(foot) <= 540
+                         and abs(ahead-foot) <= 320 and abs(ahead) <= 590)
+            edges.append(Edge(side, ahead, here, True, connected))
         elif here:
             edges.append(Edge(side, foot, True, True))
     if not any(e.underfoot for e in edges):
-        edges.extend(e for e in _boundaries(frame) if e.side not in near)
+        edges.extend(e for e in _boundaries(frame) if not any(p.side == e.side for p in edges))
     return edges
 
 

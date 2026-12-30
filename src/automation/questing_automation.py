@@ -160,7 +160,6 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
     # can take over steering without a key-up and a second stationary scan.
     hunting = not leaving_prompt and tracker is not None
     blocked = hunting and tracker.blocked
-    close = blocked and tracker.close_patrol
     scan = None
     next_scan = start
     end = min(deadline, approach_limit(start, distance))
@@ -186,7 +185,6 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 if scan is not None and scan.done():
                     target = scan.result()
                     blocked = tracker.blocked
-                    close = tracker.close_patrol
                     scan = None
                     if target is not None and now-scanned_at < .45:
                         confirmed = tracker.confirm(frame, target)
@@ -230,10 +228,12 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 angle = route.steer(frame, now, angle)
                 if angle is None:
                     break
-                if blocked and _patrol_edge(frame, close) is None:
+                if blocked and not route.bypass:
                     break
-            if abs(angle) > 8 and now-last_steer >= .25 and end-now > .15:
-                game.hold("d" if angle > 0 else "a", min(.15, .75*abs(angle)/150))
+            if abs(angle) > (5 if route.strip else 8) and now-last_steer >= .25 and end-now > .15:
+                gain = .60 if route.strip else .75
+                game.hold("d" if angle > 0 else "a", min(.15, gain*abs(angle)/150))
+                route.samples.clear()
                 last_steer = game.clock()
 
 
@@ -734,11 +734,12 @@ def _follow_objective(game, caption, objective):
             unsafe = route.steer(frame, game.clock(), angle) is None
             if blocked:
                 unsafe |= (distance is None or distance <= 6 or
-                           _patrol_edge(frame, tracker.close_patrol) is None)
+                           not route.bypass)
         if unsafe:
             bypassing = False
             if waiting_since is None:
                 waiting_since = game.clock()
+                logger.info("Quest route distance=%s samples=%s", distance, list(route.trace))
                 logger.info("Quest waiting for patrol")
             elif game.clock()-waiting_since >= 10:
                 raise RuntimeError("Quest patrol blocked")
@@ -771,6 +772,7 @@ def _follow_objective(game, caption, objective):
             if distance is None or (last_distance is not None and distance >= last_distance):
                 stalled += 1
                 if stalled >= (4 if distance is None else 2):
+                    logger.info("Quest route stalled distance=%s samples=%s", distance, list(route.trace))
                     raise RuntimeError("Quest stalled")
             else:
                 stalled = 0
