@@ -208,6 +208,17 @@ class StreetNavigation(unittest.TestCase):
         cv2.rectangle(image, (1640, 256), (1750, 274), (0, 255, 255), -1)
         self.assertFalse(combat_reader.any_rank(image))
 
+    def test_two_lobed_wisp_with_glow_is_not_a_rank(self):
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        patch = image[334:392, 2564:2635]
+        patch[:] = (130, 130, 250)
+        patch[1:20, 10:27] = (0, 0, 250)
+        patch[7:28, 42:61] = (0, 0, 250)
+        patch[35:52, :43] = (0, 0, 250)
+        self.assertFalse(combat_reader.any_rank(image))
+        patch[patch[:, :, 0] > 0] = 0
+        self.assertTrue(combat_reader.any_rank(image))
+
     def test_red_rank_blocks_street_but_a_red_name_alone_is_not_a_patrol(self):
         image = self.patrol("DARK FAIRY")
         image[:, :, 1] = 0

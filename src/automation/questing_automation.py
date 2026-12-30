@@ -294,7 +294,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                     break
                 if getattr(route, "probe", False) or (blocked and not route.bypass):
                     break
-            cooldown = .08 if arrow and abs(angle) > 28 else .25
+            cooldown = .08 if arrow and (abs(angle) > 28 or route.patrols.tracks) else .25
             if abs(angle) > (5 if route.strip else 8) and now-last_steer >= cooldown and end-now > .15:
                 gain = .80 if getattr(route, "bend", 0) else .60 if route.strip else .75
                 pulse = route.pulse(angle) if arrow else min(.15, gain*abs(angle)/150)
@@ -968,6 +968,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     # off-path maneuvers remain exclusive to the movement-only trial.
     hybrid = stand_off and mapped_path
     arrow = ArrowRoute() if stand_off and isinstance(model, DepthModel) else None
+    last_pivot = 0.
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -1139,6 +1140,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 closest = distance
                 stalled = 0
                 waiting_since = None
+                last_pivot = 0.
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
@@ -1148,12 +1150,20 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 continue
             now = game.clock()
             steer = arrow.steer(frame, now, angle, moving=False)
-            if steer is None or game.clock()-now > .4:
+            fresh = game.clock()-now <= .4
+            if steer is None or not fresh:
                 if waiting_since is None:
                     waiting_since = now
                     logger.info("Quest arrow waiting for a clear stride")
                 if now-waiting_since > 26:
                     raise RouteLost("Quest route unverified")
+                # One look per stall. Never alternate left and right in place.
+                if fresh and distance > 6 and arrow.pivot and not last_pivot:
+                    last_pivot = arrow.pivot
+                    logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
+                    game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
+                    game.wait(.10)
+                    continue
                 game.wait(.06)
                 continue
             if stalled >= game.stall_limit:

@@ -7,6 +7,32 @@ import numpy as np
 
 from src.navigation.local_map import FEET, FOCAL, HORIZON
 
+YAW_RATE = 150.
+PULSE_LIMIT = .15
+TURN_GAIN = .8
+RUNNING_DELAY = .15
+
+
+def steering_arc(turns, speeds=(1.,), *, running=False):
+    """Ground positions at .05-unit intervals for successive W + turn taps."""
+    turns = np.asarray(turns)[None, :, None]
+    times = np.arange(30)*.05/np.asarray(speeds)[:, None, None]
+    # Integrate at the midpoint of each step. Between key pulses the
+    # wizard keeps running along the tangent while the next view arrives.
+    elapsed = np.maximum(0., (times[..., 1:]+times[..., :-1])/2 - (RUNNING_DELAY if running else 0.))
+    remaining = np.abs(turns)
+    turned = np.zeros_like(elapsed)
+    for start in np.arange(0., elapsed.max(), .35):
+        pulse = np.where(remaining > 8, np.minimum(remaining*TURN_GAIN, PULSE_LIMIT*YAW_RATE), 0.)
+        turned = turned + np.minimum(pulse, np.maximum(0., elapsed-start)*YAW_RATE)
+        remaining = remaining-pulse
+    yaw = np.radians(np.sign(turns)*turned)
+
+    def integrate(direction):
+        return np.pad(np.cumsum(direction*.05, axis=-1), ((0, 0), (0, 0), (1, 0)))
+
+    return integrate(np.sin(yaw)), integrate(np.cos(yaw)), times
+
 
 @dataclass(frozen=True)
 class FloorCamera:

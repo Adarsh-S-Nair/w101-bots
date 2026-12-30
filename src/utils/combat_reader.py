@@ -133,10 +133,18 @@ def _ranked(frame, *, wide=False):
         # Roof trim can fill a label-sized box but has no separate
         # letter-height components. Count glyphs before trusting the rank.
         components = cv2.connectedComponentsWithStats(label)[2][1:]
-        if np.count_nonzero(components[:, cv2.CC_STAT_HEIGHT] > h*.55) < 2:
+        letters = np.count_nonzero(components[:, cv2.CC_STAT_HEIGHT] > h*.55)
+        if letters < 2:
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
+            # A red wisp can break into two bright lobes above a second
+            # streak. Only reject that compact shape with a pink glow
+            # across both rows. Preserve short red names and partial ranks.
+            if wide and letters == 2 and w < 3*h:
+                glow = cv2.inRange(scene[y:y+2*h, x:x+w], (96, 96, 220), (210, 210, 255))
+                if all(cv2.countNonZero(part) > .15*w*h for part in (glow[:h], glow[h:])):
+                    continue
             yield int(x+w//2+start), y, label
 
 

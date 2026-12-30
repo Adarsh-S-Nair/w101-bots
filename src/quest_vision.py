@@ -196,7 +196,7 @@ def _visible_ground(votes, camera, frame):
 
 def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
            patrols=None, end=None, obstacles=(), crossing=None, zones=None,
-           camera=None, ground=None):
+           camera=None, ground=None, running=False):
     if not _seen(frame):
         return
     now = time.monotonic()
@@ -249,6 +249,7 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
             sample["zones"] = zones[:32]
             if camera is not None:
                 sample["camera"] = [camera.horizon, camera.feet]
+                sample["running"] = running
             if zones and ground is not None and camera is not None:
                 sample["floor"] = _visible_ground(ground, camera, frame)
         elif _view.votes is not None:

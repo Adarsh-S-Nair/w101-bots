@@ -5,7 +5,8 @@ import cv2 as cv
 import numpy as np
 
 from src import quest_vision as vision
-from src.navigation.camera import FloorCamera, FloorEstimator
+from src.navigation.camera import (FloorCamera, FloorEstimator, PULSE_LIMIT, TURN_GAIN,
+                                   YAW_RATE, steering_arc)
 from src.navigation.engine import delta
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
 from src.navigation.quest_route import Route
@@ -34,6 +35,12 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera()):
 
 def free_rays(votes, turns, distance, camera=FloorCamera()):
     """Check the footprint against solid objects. Street, path and grass all count."""
+    t = np.radians(turns[:, None])
+    step = np.linspace(.1, distance, 16)
+    return _free_paths(votes, np.sin(t)*step, np.cos(t)*step, camera)
+
+
+def _free_paths(votes, lateral, ahead, camera):
     # Keep the avatar mask unknown. Require observed ground alongside
     # the mask, and reject obstacles in the actual direction of travel.
     known = votes.sum(axis=2)
@@ -41,17 +48,15 @@ def free_rays(votes, turns, distance, camera=FloorCamera()):
     floor = known-solid
     if min(np.maximum(floor[y:y+8, 165:199].mean(), floor[y:y+8, 231:265].mean())
            for y in (99, 110, 121)) < .30:
-        return np.zeros(len(turns), bool)
+        return np.zeros(lateral.shape[:-1], bool)
     blocked = cv.blur(solid, (7, 5)) > .62
-    t = np.radians(turns[:, None])
-    step = np.linspace(.1, distance, 16)
-    depth = 1 + np.cos(t)*step*camera.cosine
-    x, y = camera.pixel(np.sin(t)*step, np.cos(t)*step)
+    depth = 1 + ahead*camera.cosine
+    x, y = camera.pixel(lateral, ahead)
     row = np.rint(y/8).astype(int)
     col = np.rint(x/8).astype(int)
     pad = np.rint(13/depth).astype(int)
     wall = cv.dilate(blocked.astype(np.uint8), np.ones((3, 9), np.uint8))
-    return ~np.any(wall[row, col] | wall[row, col-pad] | wall[row, col+pad], axis=1).astype(bool)
+    return ~np.any(wall[row, col] | wall[row, col-pad] | wall[row, col+pad], axis=-1).astype(bool)
 
 
 class ArrowRoute(Route):
@@ -60,9 +65,9 @@ class ArrowRoute(Route):
     resolution = 4.
     turns = np.arange(-60., 61., resolution)
     # One steering pulse, then a fresh look before turning any farther.
-    yaw_rate = 150.
-    pulse_limit = .15
-    gain = .8
+    yaw_rate = YAW_RATE
+    pulse_limit = PULSE_LIMIT
+    gain = TURN_GAIN
 
     def pulse(self, angle):
         return min(self.pulse_limit, self.gain*abs(angle)/self.yaw_rate)
@@ -77,6 +82,7 @@ class ArrowRoute(Route):
         self.flow = None
         self.heading = None
         self.reason = None
+        self.contacts = []
 
     def observe(self, frame, now, heading, moving):
         patrols = self.patrols
@@ -84,6 +90,11 @@ class ArrowRoute(Route):
         if not moving:
             self.flow = Travel(frame)
             mask = patrols.motion.update(frame, heading, now)
+            # After releasing W the camera can still be pitching. Broad
+            # background motion is not a measurement of a patrol's boots.
+            if mask is not None and mask.mean() > .10:
+                mask = None
+                patrols.motion.views.clear()
         else:
             patrols.motion.views.clear()
             dt = now-patrols.last
@@ -99,20 +110,39 @@ class ArrowRoute(Route):
             for track in patrols.tracks:
                 track.x += s*step
                 track.y -= c*step
+        camera = self.estimator.estimate(frame, now, moving)
+        if (moving or self.heading is None or abs(delta(heading-self.heading)) > 2
+                or abs(camera.horizon-self.camera.horizon) > 15):
+            self.contacts.clear()
+            mask = None
+        self.contacts = [entry for entry in self.contacts if 0 <= now-entry[0] < .65]
         self.heading = heading
-        self.camera = self.estimator.estimate(frame, now, moving)
+        self.camera = camera
         observations, zones = [], []
+        contacts = []
         for x, y, label in combat.patrol_labels(frame, wide=True):
             h, w = label.shape
             glyph = combat._label_height(label)
             y += h-glyph
             measured = patrols.motion.feet(mask, x, y, glyph)
-            zone = patrol_zone(x, y, glyph, w, measured, self.camera)
+            if measured is not None:
+                contacts.append((now, x, y, glyph, measured-y))
+            # Retain a recent foot measurement through gaps in the motion
+            # mask. Never let a smoothed drawing move a hazard farther away.
+            nearby = [offset for _, px, py, ph, offset in self.contacts
+                      if abs(px-x) < 2*glyph and abs(py-y) < .65*glyph and abs(ph-glyph) <= 3]
+            _, anchor, row, radius = patrol_zone(x, y, glyph, w, measured, self.camera)
+            if nearby:
+                prior = round(y+np.median(nearby))
+                if measured is None or abs(prior-anchor) < 2*glyph:
+                    anchor = prior if measured is None else round(.6*anchor+.4*prior)
+                    row = max(row, anchor)
+            zone = x, anchor, row, radius
             zones.append(zone)
-            _, _, row, radius = zone
             lateral, ahead = self.camera.ground(x, row)
             c, s = rotation(heading)
             observations.append((lateral*c-ahead*s, lateral*s+ahead*c, radius))
+        self.contacts.extend(contacts)
         patrols.update(observations, now)
         return zones
 
@@ -132,7 +162,50 @@ class ArrowRoute(Route):
             margin = min(margin, gap-track.radius-STEERING_RESERVE)
         return margin
 
-    def choose_turn(self, votes, heading, now):
+    def _avoid(self, votes, heading, now, moving):
+        """Compare the swept running curves, including observation latency."""
+        turns = np.arange(-76., 77., self.resolution)
+        turns = turns[(abs(turns-heading) <= 78) & ((abs(turns) > 8) | (turns == 0))]
+        side, forward, times = steering_arc(turns, (.72, 1., 1.4), running=moving)
+        clear = _free_paths(votes, side[..., 2:], forward[..., 2:], self.camera).all(axis=0)
+        c, s = rotation(heading)
+        x, y = side*c-forward*s, side*s+forward*c
+        margin = np.full(len(turns), np.inf)
+        for track in self.patrols.tracks:
+            age = now-track.last
+            tx, ty = track.predict(age+times)
+            uncertainty = .20 if track.count < 3 else .08
+            gap = np.hypot(tx-x, ty-y)-track.radius-.25*age-uncertainty*times-.21
+            if age == 0:
+                static = np.hypot(track.x-x, track.y-y)-track.radius-STEERING_RESERVE
+                gap = np.minimum(gap, static)
+            margin = np.minimum(margin, gap.min(axis=(0, 2)))
+        valid = clear & (margin > .025)
+        if valid.any():
+            cost = abs(turns-heading) + 40*np.maximum(0., .55-margin)
+            if self.course is not None:
+                cost += .18*abs(turns-heading-self.course)
+            return float(turns[np.argmin(np.where(valid, cost, np.inf))])
+        if moving:
+            return None
+        # When even the start of the curve is unsafe, face a promising
+        # gap at rest. This never authorizes forward motion by itself.
+        sides = turns[abs(turns) >= 28]
+        open_side = free_rays(votes, sides, .65, self.camera)
+        options = []
+        for angle in sides[open_side]:
+            gap = self._clearance(heading-angle, .45, now)
+            if gap > 0:
+                # Prefer a view that could sustain a full stride.
+                reach = self._clearance(heading-angle, 1.3, now)
+                options.append((reach <= 0, abs(angle-heading) - 65*min(.55, gap), float(angle)))
+        if options:
+            self.pivot = min(options)[-1]
+
+    def choose_turn(self, votes, heading, now, *, moving=False):
+        self.pivot = 0.
+        if self.patrols.tracks:
+            return self._avoid(votes, heading, now, moving)
         turns = self.turns
         # Forward stays down during the turn. Check the whole first stride,
         # from the old bearing through the maximum yaw of one key pulse.
@@ -170,15 +243,18 @@ class ArrowRoute(Route):
                 return best[1]
 
     def steer(self, frame, now, heading, *, hunt_distance=None, moving=True):
+        self.pivot = 0.
         zones = self.observe(frame, now, heading, moving)
         if zones is None:
             self.reason = "Stale view"
             return None
         votes = segment(frame, observe=False)
-        turn = self.choose_turn(votes, heading, now)
+        turn = self.choose_turn(votes, heading, now, moving=moving)
         self.reason = "Following quest" if turn is not None else "Checking route"
+        if self.pivot:
+            self.reason = "Looking for a gap"
         if turn is not None:
             self.course = delta(turn-heading)
         vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones,
-                      camera=self.camera, ground=votes)
+                      camera=self.camera, ground=votes, running=moving)
         return turn

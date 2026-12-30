@@ -1,14 +1,14 @@
 """Click-through route diagnostics. Game observations never include these pixels."""
 import json
 import time
-from math import cos, hypot, radians, sin, tan, tau
+from math import hypot, radians, tan, tau
 
 from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from src.launcher_overlay import game_rect
-from src.navigation.camera import FloorCamera
+from src.navigation.camera import FloorCamera, steering_arc
 from src.navigation.local_map import STEERING_RESERVE
 
 # Published by the Qt thread, read only by the paired phone preview thread.
@@ -41,8 +41,8 @@ def _line(sample):
     # the corridor instead of fitting an arc to its last visible row.
     if "camera" in sample:
         camera = FloorCamera(*sample["camera"])
-        angle = radians(steer)
-        return [camera.pixel(sin(angle)*step, cos(angle)*step) for step in (0., .22, .48)]
+        side, forward, _ = steering_arc([steer], running=sample.get("running", False))
+        return list(zip(*camera.pixel(side[0, 0, :21], forward[0, 0, :21])))
     slope = 1192*tan(radians(max(-55, min(55, steer)))) / (1100-370)
     rows = sample.get("route") or ()
     if not rows and action == "Crossing":
@@ -127,23 +127,27 @@ def _draw_ground(p, sample):
             clip.addPolygon(QPolygonF([QPointF(*point) for point in contour]))
             clip.closeSubpath()
         p.setClipPath(clip)
-    for x, anchor, row, radius in sorted(sample["zones"], key=lambda z: z[1]):
+    # Merge intersecting ground footprints before painting. The reserve
+    # should never draw stripes across another patrol or stack opacity.
+    core, buffer, near = QPainterPath(), QPainterPath(), QPainterPath()
+    for x, anchor, row, radius in sample["zones"]:
         if anchor <= camera.horizon+45:
             continue
-        margin = hypot(*camera.ground(x, row))-radius
-        rgb = (255, 70, 52) if margin < .9 else (255, 177, 44)
-        zone = _footprint(camera, x, anchor, radius)
-        # Outer dashes show the steering reserve around the estimated pull.
-        outer = _footprint(camera, x, anchor, radius+STEERING_RESERVE)
-        p.setBrush(QColor(*rgb, 26))
-        p.setPen(QPen(QColor(*rgb, 225), 4, Qt.DashLine, Qt.RoundCap))
-        p.drawPolygon(outer)
-        p.setBrush(QColor(*rgb, 55))
-        p.setPen(QPen(QColor(50, 8, 0, 155), 10))
-        p.drawPolygon(zone)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(*rgb), 6))
-        p.drawPolygon(zone)
+        zone, outer = QPainterPath(), QPainterPath()
+        zone.addPolygon(_footprint(camera, x, anchor, radius))
+        outer.addPolygon(_footprint(camera, x, anchor, radius+STEERING_RESERVE))
+        zone.closeSubpath()
+        outer.closeSubpath()
+        core, buffer = core.united(zone), buffer.united(outer)
+        if hypot(*camera.ground(x, row))-radius < .9:
+            near = near.united(zone)
+    p.fillPath(buffer, QColor(255, 171, 45, 28))
+    p.strokePath(buffer, QPen(QColor(255, 199, 95, 210), 3, Qt.DashLine, Qt.RoundCap))
+    p.fillPath(core.subtracted(near), QColor(255, 148, 25, 48))
+    p.fillPath(near, QColor(255, 45, 28, 78))
+    p.strokePath(core, QPen(QColor(60, 15, 0, 135), 9))
+    p.strokePath(core, QPen(QColor(255, 167, 52), 5))
+    p.strokePath(near, QPen(QColor(255, 77, 55), 5))
     p.restore()
 
 

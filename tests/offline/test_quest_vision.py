@@ -424,6 +424,26 @@ class VisionTests(unittest.TestCase):
         self.assertFalse(pixels[:, :438].any())
         self.assertFalse(pixels[:100].any())
 
+    def test_running_line_starts_forward_and_follows_the_steering_arc(self):
+        sample = dict(camera=[210, 1020], action="Following quest", running=True, steer=-60)
+        points = display._line(sample)
+        self.assertEqual(points[0], (1720, 1020))
+        self.assertEqual(points[3][0], 1720)
+        self.assertLess(points[-1][0], 1550)
+        self.assertLess(points[-1][1], points[3][1])
+
+    def test_duplicate_ground_zones_do_not_stack_opacity(self):
+        zone = [2229, 724, 724, 1.03]
+        samples = []
+        for count in (1, 2):
+            pixels = np.zeros((360, 860, 3), np.uint8)
+            image = display.QImage(pixels.data, 860, 360, pixels.strides[0], display.QImage.Format_BGR888)
+            with display.QPainter(image) as painter:
+                display._draw(painter, dict(zones=[zone]*count))
+            samples.append(pixels)
+        self.assertTrue(samples[0].any())
+        np.testing.assert_array_equal(*samples)
+
     def test_floor_projection_foreshortens_and_matches_avoidance_radius(self):
         from src.navigation.camera import FloorCamera
         from src.navigation.local_map import PATROL_RADIUS

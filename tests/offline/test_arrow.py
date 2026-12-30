@@ -85,6 +85,60 @@ class ArrowTests(unittest.TestCase):
         self.route.patrols.update([], .9)
         self.assertEqual(self.route.choose_turn(self.votes, 0, .9), 0)
 
+    def test_turn_with_forward_held_can_clear_a_blocked_straight_stride(self):
+        for side in (-1, 1):
+            self.route.patrols.tracks = [Track(1.30*side, .99, 0., count=5)]
+            self.assertLess(self.route._clearance(0, .45, 0), 0)
+            turn = self.route.choose_turn(self.votes, 0, 0, moving=True)
+            self.assertLess(turn*side, -8)
+            self.assertFalse(self.route.pivot)
+
+    def test_pivot_requires_stopped_wizard_and_an_open_side(self):
+        self.route.patrols.tracks = [Track(.6, 1.65, 0., count=5)]
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0, moving=True))
+        self.assertFalse(self.route.pivot)
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+        self.assertLess(self.route.pivot, 0)
+        self.votes[:, :, BLOCKED] = 1
+        self.votes[:, :, STREET] = 0
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+        self.assertFalse(self.route.pivot)
+
+    def test_pivot_does_not_repeat_or_walk_on_old_frame(self):
+        game = FakeGame()
+        game.ground_model = object.__new__(quest.DepthModel)
+        game.progress = lambda distance: None
+        caption = quest.read.caption(game.frame())
+
+        def blocked(route, *args, **kwargs):
+            route.pivot = -48 if not game.keys else 48
+
+        with patch.object(ArrowRoute, "steer", blocked), \
+                patch.object(quest, "_walk", side_effect=AssertionError), \
+                patch.object(quest.read, "caption", return_value=caption), \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(quest.read, "distance", return_value=217), \
+                patch.object(quest.read, "prompt_open", return_value=False), \
+                self.assertRaises(RuntimeError):
+            quest._follow_route(game, caption, "talktocereninunicornway", 3, 1.)
+        self.assertEqual(game.keys, ["a"])
+        self.assertGreaterEqual(game.now, 1.)
+
+    def test_camera_settling_does_not_become_measured_patrol_feet(self):
+        frame = FakeGame().frame()
+        label = np.ones((27, 259), np.uint8)
+        motion = self.route.patrols.motion
+        with patch.object(self.route.estimator, "estimate", return_value=FloorCamera()), \
+                patch.object(quest.combat, "patrol_labels", return_value=[(1162, 358, label)]), \
+                patch.object(motion, "update", side_effect=[np.ones((300, 860)), None, None, None]), \
+                patch.object(motion, "feet", side_effect=lambda mask, *args: 828 if mask is not None else None):
+            first = self.route.observe(frame, 0, 0, False)[0]
+            self.assertLess(first[1], 600)
+            with patch.object(motion, "feet", return_value=624):
+                self.route.observe(frame, .2, 0, False)
+            self.assertEqual(self.route.observe(frame, .4, 0, False)[0][1], 624)
+            self.assertEqual(self.route.observe(frame, .6, 25, False)[0], first)
+
     def test_zones_keep_off_center_contact_and_group_clearance(self):
         self.assertEqual(patrol_zone(10, 420, 25, 230, 593), (10, 593, 595, PATROL_RADIUS))
         self.assertGreater(patrol_zone(10, 420, 25, 530, 593)[3], PATROL_RADIUS)
