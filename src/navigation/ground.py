@@ -226,6 +226,7 @@ class GroundRoute(Route):
         self.observing = False
         self.scanned = False
         self.open_views = 0
+        self.blocked_aim = None
 
     def inspect_side(self, heading):
         # When looking out across an unbounded patch of ground, try
@@ -248,6 +249,8 @@ class GroundRoute(Route):
         angle = None
         local = [edge for edge in scene.edges if edge.underfoot]
         occupied = bool(patrols) or (self.crossing.started is not None and combat.any_rank(frame))
+        prior_aim = self.blocked_aim
+        self.blocked_aim = None
         if self.crossing.started is not None and occupied:
             self.crossing.reset()
         elif (scene.tight_side and not patrols and not combat.any_rank(frame)
@@ -278,13 +281,20 @@ class GroundRoute(Route):
                 self.observing = self.crossing.since is not None
         elif (scene.clearance and len(scene.edges) == 1 and not scene.landing
               and abs(scene.edges[0].offset) < 500
-              and all(h < 36 and y < 780 and abs(x) > 6*h for x, h, y in patrols)):
+              and all(h < 36 and y < 780 for _, h, y in patrols)):
             # Distant ranks can overlap a boundary in projection.
             # Only rotate in place. Recheck before any forward step.
             self.crossing.reset()
             edge = scene.edges[0]
             if (not self.side or edge.side == self.side) and edge.side*edge.lookahead > 105:
-                self.pivot = max(-22, min(22, edge.lookahead/21))
+                # A label in the center calls for a second consistent
+                # bearing before rotating. It still blocks travel.
+                self.blocked_aim = (now, edge.lookahead)
+                stable = (prior_aim is not None and .08 <= now-prior_aim[0] <= .8
+                          and abs(prior_aim[1]-edge.lookahead) < 65)
+                if stable or all(abs(x) > 6*h for x, h, _ in patrols):
+                    self.blocked_aim = None
+                    self.pivot = max(-22, min(22, edge.lookahead/21))
         else:
             self.crossing.reset()
         if (angle is None and not self.pivot and scene.clearance and not scene.edges

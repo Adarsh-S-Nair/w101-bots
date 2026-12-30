@@ -140,6 +140,17 @@ class CrossingTests(unittest.TestCase):
             self.assertIsNone(route.steer(None, .2, 95))
             self.assertEqual(route.pivot, 0)
 
+    def test_repeated_wall_bearing_allows_only_a_look_past_distant_rank(self):
+        edge = Edge(1, 250, False, False, True, 431)
+        route = GroundRoute(lambda _: Scene((edge,), True))
+        with patch.object(combat, "patrols", return_value=[(115, 28, 686)]):
+            self.assertIsNone(route.steer(None, 0, -48))
+            self.assertEqual(route.pivot, 0)
+            self.assertIsNone(route.steer(None, .45, -48))
+            self.assertGreater(route.pivot, 0)
+            self.assertIsNone(route.steer(None, 2, -48))
+            self.assertEqual(route.pivot, 0)
+
     def test_short_recovery_needs_a_consistent_side_and_clear_view(self):
         left = Scene((Edge(-1, -350, False, False, True, -165),), True)
         right = Scene((Edge(1, 350, False, False, True, 165),), True)
