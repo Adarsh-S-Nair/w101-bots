@@ -74,7 +74,9 @@ trial capture. Each new capture gets its own classification.
 The planner associates rank labels over time, estimates ground contact
 from motion, and checks predicted separation at several walking speeds.
 This can allow crossing with distant enemies outside the route. It waits
-for a stable gap and checks depth before committing. Optical flow estimates
+for a stable gap with an extra 150 ms of travel at the fastest modeled
+speed to allow for camera motion when starting. It checks depth before
+committing and rechecks separation during travel. Optical flow estimates
 progress and fresh terrain observations verify arrival. Lost translation
 allows one retry toward a newly verified close path. A hazard stop has no
 such retry. Ground estimates assume a level view. Zoom, hills, moving

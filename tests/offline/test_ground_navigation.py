@@ -431,6 +431,17 @@ class BendTests(unittest.TestCase):
         self.assertFalse(terrain.path_shoulder(self.votes))
         self.assertFalse(passage._bend(self.votes, -78, -9))
 
+    def test_entry_needs_room_for_camera_shift_before_first_step(self):
+        from src.navigation.local_map import Patrols
+        patrols = Patrols()
+        target = (0., 2.12)
+        for offset, clear in ((.72, False), (1.2, True)):
+            for now in (0., .15, .30):
+                patrols.update([(offset, 0., .58)], now)
+            self.assertGreater(passage._free(patrols, (0., 0.), target, now), 0)
+            self.assertEqual(passage._entry_margin(patrols, target, now) > 0, clear)
+        self.assertLess(passage._entry_margin(patrols, target, now+1), 0)
+
     def test_only_same_readonly_capture_reuses_classification(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
         frame.flags.writeable = False

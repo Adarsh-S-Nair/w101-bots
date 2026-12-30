@@ -205,6 +205,7 @@ FAILURES = {
     "Quest route unverified": ("quest.route_unknown", "Could not verify a clear path to the objective"),
     "Quest terrain unavailable": ("quest.terrain", "Could not load the terrain classifier"),
     "Quest passage blocked": ("quest.passage_blocked", "Could not confirm a clear route to the landing"),
+    "Quest crossing interrupted by patrol": ("quest.patrol_stop", "Stopped during the crossing because a patrol was too close"),
     "Quest waypoint unverified": ("quest.landing_lost", "Stopped before confirming the landing"),
     "Quest depth unavailable": ("quest.depth_missing", "Install the local navigation model before testing"),
     "Quest navigation test interrupted": ("quest.navigation_stop", "Movement stopped at a scene change or obstacle"),

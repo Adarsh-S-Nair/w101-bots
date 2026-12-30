@@ -220,6 +220,14 @@ def _free(patrols, start, end, now):
     return min(patrols.margin(start, end, now, speed) for speed in (.72, 1., 1.4))
 
 
+def _entry_margin(patrols, target, now):
+    # Before leaving cover reserve one fast stride between observations.
+    # Camera motion at takeoff can shift the projected feet of a patrol.
+    # Once committed, keep testing actual separation on each moving frame.
+    reserve = 1.4 * .15
+    return _free(patrols, (0., 0.), target, now) - reserve
+
+
 def path_center(votes, row):
     """Estimate the middle of the nearest path band crossing a ground row."""
     data = votes[row-3:row+4]
@@ -691,7 +699,7 @@ def finish_crossing(game, caption, frame, model, deadline, *, adjacent=False):
     if not scene.clearance or scene.turn or scene.tight_side:
         return False
     patrols = Patrols()
-    for _ in range(4):
+    for observation in range(4):
         frame = _frame(game, caption)
         if frame is None:
             return True
@@ -703,9 +711,10 @@ def finish_crossing(game, caption, frame, model, deadline, *, adjacent=False):
         c, s = rotation(heading)
         target = -s*length, c*length
         patrols.observe(frame, heading, now)
-        if _free(patrols, (0., 0.), target, game.clock()) <= .06:
+        if _entry_margin(patrols, target, game.clock()) <= 0:
             return False
-        game.wait(.09)
+        if observation < 3:
+            game.wait(.09)
     _move(game, caption, frame, heading, target, patrols, deadline, model_clear=True)
     _face_goal(game, caption)
     return True
@@ -770,7 +779,7 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
                 reason = "landed"
                 break
             if clearance <= 0 or game.clock()-stamp > .45:
-                reason = "patrol or stale"
+                reason = "patrol" if clearance <= 0 else "stale"
                 break
             nearby = path_ahead(votes)
             if (gaps >= 3 or travel > length+.18) and (nearby is None or nearby >= 1.5):
@@ -787,6 +796,8 @@ def _move(game, caption, frame, heading, target, patrols, deadline, *, model_cle
     support = floor_support(segment(frame))
     logger.info("Passage stop=%s travel=%.2f support=%.2f", reason, travel, support)
     if not departed or support < .55:
+        if reason == "patrol":
+            raise RuntimeError("Quest crossing interrupted by patrol")
         if reason in ("landed", "obstruction"):
             # At a wall the forward strip can already be beyond the path
             # after stopping. Re-survey from rest without repeating W.
@@ -896,8 +907,8 @@ def navigate_passage(game, caption, distance, model, deadline):
                        if math.dist(aligned, (-s*d, c*d)) < .55
                        and grid.clear_segment((-s*d, c*d))), None)
         if stamp-report > 1.5:
-            margin = None if target is None else round(_free(patrols, (0., 0.), target, game.clock()), 2)
-            logger.info("Passage heading=%.1f error=%.1f landing=%s tracks=%d margin=%s",
+            margin = None if target is None else round(_entry_margin(patrols, target, game.clock()), 2)
+            logger.info("Passage heading=%.1f error=%.1f landing=%s tracks=%d entry_margin=%s",
                         heading, angle, target is not None, len(patrols.tracks), margin)
             report = stamp
         if abs(angle) > 12 or target is None:
@@ -915,7 +926,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             observations = 0
             continue
         lost_since = None
-        margin = _free(patrols, (0., 0.), target, game.clock())
+        margin = _entry_margin(patrols, target, game.clock())
         # Moving silhouettes without a legible rank also interrupt
         # observation. Restrict this check to the intended passage.
         view = cv.resize(frame[390:935, 1200:2240], (130, 68), interpolation=cv.INTER_AREA)
@@ -927,10 +938,10 @@ def navigate_passage(game, caption, distance, model, deadline):
         # that we will use on the first moving frame.
         obstacles = _obstructions(votes)
         stale = game.clock()-stamp > .42
-        if motion or obstacles or margin <= .06 or stale:
+        if motion or obstacles or margin <= 0 or stale:
             if stale:
                 reason = "Refreshing view"
-            elif margin <= .06:
+            elif margin <= 0:
                 reason = "Patrol in crossing"
             else:
                 reason = "Terrain blocked" if obstacles else "Motion ahead"
@@ -963,7 +974,7 @@ def navigate_passage(game, caption, distance, model, deadline):
             raise RuntimeError("Quest arrow lost")
         patrols.observe(frame, heading, now)
         if (_obstructed(segment(frame)) or now-stamp > .75
-                or _free(patrols, (0., 0.), target, game.clock()) <= .06
+                or _entry_margin(patrols, target, game.clock()) <= 0
                 or game.clock()+4 > deadline):
             clear_since = None
             continue

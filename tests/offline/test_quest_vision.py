@@ -78,6 +78,17 @@ class VisionTests(unittest.TestCase):
                 else:
                     self.assertGreaterEqual(left, 219*8)
 
+    def test_crossing_survey_does_not_flash_departure_patch(self):
+        from src.navigation.floor_preview import preview
+        from src.navigation.terrain import PATH
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[132:145, 155:275, PATH] = 1
+        self.assertTrue(preview(votes, [], None, 0, {}, []))
+        patrols = SimpleNamespace(tracks=[])
+        self.assertFalse(preview(votes, [], patrols, 0, {}, []))
+        votes[88:132, 155:275, PATH] = 1
+        self.assertTrue(preview(votes, [], patrols, 0, {}, []))
+
     def test_no_path_across_gap_without_committed_crossing(self):
         from src.navigation.floor_preview import preview, crossing_preview
         from src.navigation.terrain import PATH, STREET

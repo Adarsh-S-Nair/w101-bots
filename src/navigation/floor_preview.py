@@ -279,6 +279,10 @@ def preview(votes, banks, patrols, heading, labels, obstacles, lane=None, steer=
         _underfoot(floor, votes, banks, lane, foreground)
     room = _room(floor, patrols, heading, labels, obstacles)
     rows = _corridor(room, lane, steer)
+    # While surveying a crossing, a few rows directly under the wizard
+    # are just the departure point, not a navigable path ahead.
+    if rows and patrols is not None and rows[-1][0] > FEET-110:
+        return []
     if rows and lane is None and steer is None:
         # A stationary survey has no chosen turn. Don't advertise an
         # unrelated strip merely because it grazes the acquisition box.
