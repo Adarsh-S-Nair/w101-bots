@@ -101,6 +101,8 @@ class RollingTests(unittest.TestCase):
             if tick < 3:
                 self.assertFalse(r.patrol_clear(5, stamp))
         self.assertTrue(r.patrol_clear(5, stamp+.1))
+        bound = r.patrols.motion.size_limit(1705, 350, name, stamp+.1, 0, True)
+        self.assertEqual(bound, 423+6.5*24)
         r.patrols.motion.offsets.append((stamp, 1853, 423, 24, 11))
         r.observe(self.frame, floor(), 7, stamp+.2, False, lane=True)
         self.assertFalse(r.patrol_clear(5, stamp+.2))

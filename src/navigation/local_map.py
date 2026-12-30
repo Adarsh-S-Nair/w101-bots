@@ -139,7 +139,7 @@ class MotionFloor:
             return None
         return max(rows)
 
-    def size_limit(self, x, y, label, now):
+    def size_limit(self, x, y, label, now, heading=0., moving=False):
         """Estimate a near bound when the avatar or effects hide the feet.
 
         Use only intact small lines with stable apparent size. Across the
@@ -153,9 +153,13 @@ class MotionFloor:
         stats = cv.connectedComponentsWithStats(label)[2][1:]
         if np.count_nonzero(stats[:, cv.CC_STAT_HEIGHT] >= .65*h) < 4:
             return None
-        self.sizes.append((now, x, y, h, w))
-        samples = [(at, py, height) for at, px, py, height, width in self.sizes
-                   if 0 <= now-at <= 1.3 and abs(x-px) <= 4*h and abs(y-py) <= h
+        # Match by bearing during steering. Camera pitch can lift the
+        # label at takeoff. Retain the nearer stationary bound then.
+        bearing = math.degrees(math.atan2(x-1720, FOCAL))-heading
+        self.sizes.append((now, bearing, y, h, w))
+        samples = [(at, py, height) for at, angle, py, height, width in self.sizes
+                   if 0 <= now-at <= 1.3 and abs(angle-bearing) <= 4
+                   and -h <= py-y <= (4*h if moving else h)
                    and abs(height-h) <= 3 and abs(width-w) <= .05*w]
         if len({at for at, _, _ in samples}) < 3 or now-samples[0][0] < .25:
             return None
@@ -235,7 +239,7 @@ class Patrols:
                 # Lane tracking alone can use partial contacts. Crossings
                 # and landings require ordinary ground measurements.
                 bound = self.motion.lane_row(mask, x, y, label.shape[0], w, now, moving)
-                size = self.motion.size_limit(x, y, label, now)
+                size = self.motion.size_limit(x, y, label, now, heading, moving)
                 if bound is not None or size is not None:
                     # A closer measured figure always wins. Never mistake
                     # an unmeasured 11.5-height fallback for a contact.

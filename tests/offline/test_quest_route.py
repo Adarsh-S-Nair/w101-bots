@@ -258,6 +258,7 @@ class VisionTravelTests(unittest.TestCase):
 
         def observe(frame):
             moving.append(game.forward)
+            game.wait(.12)
             return votes, 0
 
         with patch.object(passage, "_path_view", side_effect=observe), \
@@ -268,7 +269,8 @@ class VisionTravelTests(unittest.TestCase):
                 patch.object(passage.RollingRoute, "choose", return_value=(None, None)), \
                 patch.object(passage.RollingRoute, "patrol_clear", side_effect=[False, False, True, False]), \
                 patch.object(quest.read, "heading", return_value=0):
-            passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 84, 10)
+            # Waiting for two blocked frames exceeds the short motion budget.
+            passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 15, 10)
         self.assertEqual(moving, [False, False, False, False, True])
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)

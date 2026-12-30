@@ -1000,7 +1000,12 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
         # A goal well off to the side merits only a short advance.
         # The caller must verify progress before repeating this detour.
         budget = min(1.5 if bend else 7., (distance-10)/16)
-        while game.clock() < min(deadline, started+budget):
+        # Waiting for a gap costs wall time, not travel distance. Anchor
+        # the movement budget to the first press, including any rechecks.
+        limit = min(deadline, started+(budget if lane_only else 16.))
+        launched = False
+        confirmed_depth = None
+        while game.clock() < limit:
             frame = _frame(game, caption)
             if frame is None:
                 return True
@@ -1013,7 +1018,17 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 steer = _edge_steer(frame, votes, model)
             supported = _supported_lane(votes, steer)
             if not supported and votes is not None and steer is not None and not lane_only:
-                supported = _depth_lane(frame, votes, steer, model)
+                # Reuse only stationary depth for an unchanged camera.
+                # The current frame must still pass the terrain test.
+                if (walking or confirmed_depth is None or now-confirmed_depth[0] > 1.2
+                        or abs(delta(angle-confirmed_depth[1])) > 2):
+                    confirmed_depth = None
+                def depth(image):
+                    nonlocal confirmed_depth
+                    if confirmed_depth is None:
+                        confirmed_depth = now, angle, model(image)
+                    return confirmed_depth[2]
+                supported = _depth_lane(frame, votes, steer, depth if model is not None else None)
             if votes is None:
                 if _near_patrol(frame):
                     break
@@ -1082,9 +1097,13 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
             # and the next inference. Counting the previous inference
             # twice made open-ground steering stop after one frame.
             accepted = game.clock()
-            if accepted-last > .5 or accepted-now > .5:
+            if accepted-last > .5 or accepted-now > .5 or accepted >= limit:
                 break
             if not walking:
+                if not launched:
+                    limit = min(deadline, accepted+budget)
+                    launched = True
+                confirmed_depth = None
                 keys.enter_context(game.pressed("w"))
                 walking = True
             # The camera lags keyboard yaw by about one observation.
