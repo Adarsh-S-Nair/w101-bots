@@ -359,6 +359,19 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(game.forward)
         self.assertTrue(game.keys)
 
+    def test_close_marker_is_inspected_before_a_broad_edge_search(self):
+        from src.automation.quest_trials import run_trials
+        game = FakeGame()
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "heading", return_value=-52), \
+                patch.object(quest.read, "distance", return_value=9), \
+                patch.object(quest.read, "caption", return_value=quest.read.caption(game.frame())), \
+                patch.object(quest.read, "prompt_open", side_effect=lambda _: bool(game.keys)), \
+                patch.object(quest.read, "talk_target", side_effect=["ceren", None]), \
+                self.assertRaisesRegex(RuntimeError, "talk unverified"):
+            run_trials(game, 1)
+        self.assertEqual(game.keys, ["a"])
+
     def test_one_route_continues_until_stable_arrival(self):
         from src.automation.quest_trials import run_trials
         game = FakeGame()

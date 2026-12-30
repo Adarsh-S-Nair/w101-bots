@@ -952,6 +952,16 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             game.wait(.10)
             hunt_scans += 1
             continue
+        # Near a speaker, face the marker first. A broad search for a
+        # distant edge can turn the camera away from the destination.
+        nearby = (model and not prompt and objective.startswith("talkto")
+                  and distance is not None and 6 < distance <= 15)
+        if nearby and abs(angle) > 14 and not combat.any_rank(frame):
+            if turns >= 4:
+                raise RuntimeError("Quest stalled")
+            turns += 1
+            _inspect_heading(game, route, angle)
+            continue
         # Don't take even the first step across a patrol. A temporary
         # loss of the edge is a reason to look again, not to run down
         # the middle while waiting on OCR.
@@ -981,7 +991,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
             if model:
                 # Occlusion and busy crossings never fall through to
                 # the colour-based recovery or an arrow-only advance.
-                if not route.pivot:
+                if not route.pivot and not nearby:
                     route.pivot = route.inspect_side(angle)
                 if route.pivot and inspection_count < 5:
                     inspection_count += 1
