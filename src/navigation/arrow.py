@@ -54,6 +54,13 @@ def patrol_zone(x, y, h, width, contact=None, camera=FloorCamera(), *, body_bott
     # for peripheral distortion, close ranks and any nearer foot evidence.
     distant = 400 <= x <= 3040 and h <= 32 and y+.35*h < camera.horizon
     bound = (6.35 if distant else 9)*h
+    if (not distant and contact is None and 400 <= x <= 3040
+            and 20 <= h <= 36 and y <= camera.horizon+.5*h):
+        # At the horizon an overlap can add a few pixels to the glyph
+        # height without any approach. Avoid magnifying that error again
+        # through the near-rank growth term while the boots are occluded.
+        feet = anchor
+        bound = 7.35*h
     row = max(min(1439, max(feet, anchor)), camera.horizon+bound)
     if body_bottom is not None and y <= camera.horizon+.7*h:
         # Peripheral billboards enlarge with angle. Only compensate when a
@@ -266,7 +273,8 @@ class ArrowRoute(Route):
             # Retain a recent foot measurement through gaps in the motion
             # mask. Never let a smoothed drawing move a hazard farther away.
             nearby = [offset for _, px, py, ph, offset in self.contacts
-                      if abs(px-x) < 2*glyph and abs(py-y) < .65*glyph and abs(ph-glyph) <= 3]
+                      if abs(px-x) < 2*glyph and abs(py-y) < .65*glyph
+                      and (abs(ph-glyph) <= 3 or (high and abs(ph-glyph) <= .2*glyph))]
             body = (compact_body(frame, x, y, glyph)
                     if y <= self.camera.horizon+.7*glyph else None)
             _, anchor, row, radius = patrol_zone(
@@ -291,6 +299,11 @@ class ArrowRoute(Route):
                                 and width <= 4.5*glyph and abs(gx-x) <= 1.65*glyph
                                 and abs(gy-(top+height)) < glyph):
                             ground = max(ground or 0, gy)
+                            # Retain direct observations across a merged
+                            # label or a briefly occluded leg. Never renew
+                            # the timestamp from a cached contact.
+                            if measured is None and not moving:
+                                contacts.append((now, x, y, glyph, gy-y))
                         elif top-y > 4.5*glyph and width > 4.5*glyph:
                             # A broad shape starting well below the rank
                             # is commonly a foreground parapet or a sign.

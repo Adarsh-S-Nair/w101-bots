@@ -204,6 +204,12 @@ def _rank_centers(frame, x, y, label):
     for start, end, join in ((1., 2., .36), (.90, 2.25, .70)):
         patch = frame[y+round(start*h):y+round(end*h), left:left+w]
         ink = _rank_ink(patch)
+        if start < 1.:
+            # Recover faded edges only around existing lettering, and
+            # only after a wide ranked name has already been confirmed.
+            warm = cv2.inRange(patch, (0, 140, 190), (95, 255, 255))
+            span = 2*(h//3)+1
+            ink |= warm & cv2.dilate(ink, np.ones((span, span), np.uint8))
         bands = cv2.dilate(ink, np.ones((2, max(4, round(h*join))), np.uint8))
         stats = cv2.connectedComponentsWithStats(bands)[2][1:]
         centers = sorted((int(left+i+width/2-.55*h), bool(width > 4*h))

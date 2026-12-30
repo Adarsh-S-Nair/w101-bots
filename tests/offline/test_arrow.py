@@ -207,6 +207,25 @@ class ArrowTests(unittest.TestCase):
         self.assertEqual(patrol_zone(*args, camera=camera, ground_contact=450),
                          patrol_zone(*args, camera=camera))
 
+    def test_merged_rank_at_horizon_does_not_look_like_a_charge(self):
+        camera = FloorCamera(318, 1073)
+        before = patrol_zone(1170, 331, 30, 165, camera=camera)
+        after = patrol_zone(1170, 327, 34, 165, camera=camera)
+        self.assertLess(after[2]-before[2], 35)
+        self.assertGreater(camera.ground(1170, after[2])[1], 2.)
+        measured = patrol_zone(1170, 327, 34, 165, 710, camera)
+        self.assertGreaterEqual(measured[2], 710)
+
+    def test_faded_subtitle_edges_split_only_around_confirmed_ink(self):
+        frame = FakeGame().frame()
+        frame[430:447, 2580:2650] = (0, 190, 255)
+        frame[420:438, 2850:2920] = (86, 145, 205)
+        label = np.ones((29, 598), np.uint8)
+        centers = quest.combat._rank_centers
+        self.assertEqual(len(centers(frame, 2746, 392, label)), 1)
+        frame[422:436, 2880:2915] = (0, 190, 255)
+        self.assertEqual(len(centers(frame, 2746, 392, label)), 2)
+
     def test_intercept_deflects_and_close_contact_brakes(self):
         track = Track(.65, 2.35, 0, vx=-.25, count=6)
         self.route.patrols.tracks.append(track)
