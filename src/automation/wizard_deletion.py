@@ -1,4 +1,5 @@
 """One manually reviewed deletion at character selection. Never part of a run."""
+from dataclasses import dataclass
 import json
 import time
 
@@ -12,6 +13,15 @@ from src.utils.pve_reader import book_open
 from src.utils.quest_reader import dialogue_open
 from src.utils.wizard_reader import _blue, _book_fields, _parse, _text
 from src.wizard_profiles import Wizard, account_folder
+
+
+@dataclass(frozen=True)
+class DeletionRequest:
+    target: Wizard
+    expires: float
+
+    def expired(self):
+        return time.monotonic() >= self.expires
 
 
 def disposable(profiles):
@@ -215,50 +225,48 @@ class DeletionGame(FocusedGame):
                 pyautogui.hotkey("shift", letter, _pause=False)
 
 
-def review_deletion(target, session, approve, canceled, eligible, *, selection_only=False,
+def review_deletion(request, session, canceled, eligible, *, selection_only=False,
                     report=lambda message: None):
-    """Open once, ask locally, and re-read the same window. Never retry submission."""
-    def connect():
-        if (canceled() or not eligible() or session.kind != "client"
-                or detect_game() != session or not session.activate()):
-            raise RuntimeError("Wizard or game session changed.")
-        return DeletionGame(canceled, expected_session=session)
+    """Use one preconfirmed request on one focused client. Never retry submission."""
+    target = request.target
 
-    game = connect()
+    def stopped():
+        return canceled() or request.expired()
+
+    def check_request():
+        if stopped():
+            raise RuntimeError("Deletion expired or stopped. Cancel any open prompt.")
+        if session.kind != "client" or not eligible() or detect_game() != session:
+            raise RuntimeError("Wizard or game session changed. Cancel any open prompt.")
+
+    check_request()
+    if not session.activate():
+        raise RuntimeError("Could not activate Wizard101.")
+    game = DeletionGame(stopped, expected_session=session)
     _reach_selection(game, target, selection_only, eligible, report)
     report(f"Verifying {target.name} at character selection")
     _verify(game, target, "selection")
     game.aim(2070, 1380)
     _verify(game, target, "selection")
-    if not eligible() or detect_game() != session or canceled():
-        raise RuntimeError("Wizard or game session changed.")
+    check_request()
     game.click()
     game.wait(.5)
     report("Checking the name on the deletion prompt")
-    frame = _verify(game, target, "empty")
-    started = time.monotonic()
-    if not approve(frame):
-        return "Canceled. The in-game prompt was left blank. Choose Cancel in Wizard101."
-    report("Rechecking the wizard before submission")
-    previous = game
-    game = connect()
-    if game.window != previous.window or game.area != previous.area:
-        raise RuntimeError("The game window changed. Cancel the prompt.")
+    _verify(game, target, "empty")
+    check_request()
     game.aim(1720, 805)
     _verify(game, target, "empty")
-    if time.monotonic() - started > 60:
-        raise RuntimeError("Review expired. Cancel the prompt.")
+    check_request()
     game.click()
     game.wait(.15)
+    check_request()
     game.type_word()
     game.wait(.25)
     _verify(game, target, "ready")
     game.aim(1595, 910)
-    if not eligible() or detect_game() != session:
-        raise RuntimeError("Wizard changed. Cancel the prompt.")
+    check_request()
     _verify(game, target, "ready")
-    if time.monotonic() - started > 60 or canceled():
-        raise RuntimeError("Review expired or stopped. Cancel the prompt.")
+    check_request()
     try:
         game.click()
     except Exception as error:

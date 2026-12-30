@@ -5,10 +5,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PySide6.QtWidgets import QApplication, QCheckBox, QDialogButtonBox, QLineEdit
 
 from src.automation import wizard_deletion as deletion
-from src.launcher_deletion import available, confirmation
+from src.launcher_deletion import DeletionReview, available
 from src.wizard_profiles import Wizard, Profiles
 
 
@@ -52,22 +51,17 @@ class Protection(unittest.TestCase):
         self.path.write_text('{"name":"Adam IceBlade","school":"Ice","level":3}')
         self.assertIsNone(deletion.disposable(self.profiles))
 
-    def test_native_approval_requires_inventory_and_exact_phrase(self):
-        app = QApplication.instance() or QApplication([])
-        dialog = confirmation(ICE, np.zeros((1440, 3440, 3), np.uint8))
-        self.addCleanup(dialog.deleteLater)
-        field = dialog.findChild(QLineEdit)
-        check = dialog.findChild(QCheckBox)
-        buttons = dialog.findChild(QDialogButtonBox)
-        button = next(b for b in buttons.buttons() if buttons.buttonRole(b) == QDialogButtonBox.DestructiveRole)
-        field.setText("DELETE Adam IceBlade")
-        self.assertFalse(button.isEnabled())
-        check.setChecked(True)
-        self.assertTrue(button.isEnabled())
-        self.assertFalse(button.autoDefault())
-        for text in ("DELETE Adam", "DELETE Adam Raven", "DELETE Adam IceBlade ", ""):
-            field.setText(text)
-            self.assertFalse(button.isEnabled())
+    def test_confirmation_bound_to_wizard_word_and_dialog(self):
+        review = DeletionReview(ICE)
+        valid = dict(token=review.token, id=ICE.key, phrase="abracadabra")
+        self.assertEqual(review.confirm(valid).target, ICE)
+        self.assertEqual(review.confirm(dict(valid, phrase="ABRACADABRA")).target, ICE)
+        for bad in (None, ICE.key, {}, dict(valid, id=MAIN.key), dict(valid, token="stale")):
+            self.assertIsNone(review.confirm(bad))
+        for phrase in (None, True, "", "abracadabr", "ABRACADABRA ", "DELETE Adam IceBlade"):
+            self.assertIsNone(review.confirm(dict(valid, phrase=phrase)))
+        with patch.object(deletion.time, "monotonic", return_value=review.expires):
+            self.assertIsNone(review.confirm(valid))
 
     def test_banner_and_full_question_are_independent(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
@@ -153,8 +147,9 @@ class Workflow(unittest.TestCase):
             context.start()
             self.addCleanup(context.stop)
 
-    def review(self, approve=True):
-        return deletion.review_deletion(ICE, self.session, lambda _: approve, lambda: False, lambda: True)
+    def review(self, canceled=False):
+        request = deletion.DeletionRequest(ICE, deletion.time.monotonic() + 180)
+        return deletion.review_deletion(request, self.session, lambda: canceled, lambda: True)
 
     def test_recheck_before_every_click_and_single_submission(self):
         self.review()
@@ -164,8 +159,10 @@ class Workflow(unittest.TestCase):
         self.game.type_word.assert_called_once_with()
 
     def test_cancel_never_types(self):
-        self.review(False)
-        self.game.click.assert_called_once()
+        with self.assertRaisesRegex(RuntimeError, "stopped"):
+            self.review(canceled=True)
+        self.session.activate.assert_not_called()
+        self.game.click.assert_not_called()
         self.game.type_word.assert_not_called()
 
     def test_changed_screen_at_every_stage(self):
@@ -183,7 +180,12 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.game.click.call_count, 3)
 
     def test_expiry_after_last_read_never_submits(self):
-        with patch.object(deletion.time, "monotonic", side_effect=[0, 50, 61]):
+        def reading(*args):
+            if self.verify.call_count == 6:
+                clock.return_value = 181
+
+        self.verify.side_effect = reading
+        with patch.object(deletion.time, "monotonic", return_value=0) as clock:
             with self.assertRaisesRegex(RuntimeError, "expired"):
                 self.review()
         self.assertEqual(self.game.click.call_count, 2)

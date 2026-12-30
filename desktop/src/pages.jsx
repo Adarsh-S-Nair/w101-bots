@@ -1,22 +1,99 @@
-import React, { useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock } from 'lucide-react'
+import React, { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, LogOut, Trash2, BookOpen, Crown, Clock } from 'lucide-react'
 import { Emblem } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { backend, send } from './bridge'
 import { Energy } from './energy'
 import { Garden } from './garden'
 import { OverviewRow, TriviaStreak } from './overview'
+import { Portrait } from './wizard'
 import { HomeBanner, Wallet } from './home'
 import { ActivityLink, Timeline } from './timeline'
 
-function ExitBar() {
+function DeleteWizardDialog({ wizard, token }) {
+  const dialog = useRef(null)
+  const [phrase, setPhrase] = useState('')
+  const ready = phrase.toUpperCase() === 'ABRACADABRA'
+  useEffect(() => {
+    const node = dialog.current
+    node.showModal()
+    const timer = setTimeout(() => send('cancelWizardDeletion'), 60000)
+    return () => {
+      clearTimeout(timer)
+      node.close()
+    }
+  }, [])
+  function confirm() {
+    if (!ready || !dialog.current.open) return
+    dialog.current.close()
+    send('confirmWizardDeletion', { id: wizard.id, token, phrase })
+  }
+  return (
+    <dialog
+      ref={dialog}
+      className="deleteDialog"
+      aria-labelledby="deleteTitle"
+      aria-describedby="deleteWarning"
+      onCancel={() => send('cancelWizardDeletion')}
+    >
+      <header>
+        <Portrait wizard={wizard} />
+        <div>
+          <h2 id="deleteTitle">Delete {wizard.name}?</h2>
+          <strong>
+            Level {wizard.level} &middot; {wizard.school}
+          </strong>
+        </div>
+      </header>
+      <p id="deleteWarning">
+        You will permanently lose this wizard's progress and items. The launcher will verify the wizard
+        at character selection and delete them without asking again.
+      </p>
+      <label>
+        Type <strong>ABRACADABRA</strong> to confirm
+        <input
+          autoComplete="off"
+          spellCheck={false}
+          value={phrase}
+          onChange={(event) => setPhrase(event.target.value)}
+        />
+      </label>
+      <div className="exitBar">
+        <button onClick={() => send('cancelWizardDeletion')}>Cancel</button>
+        <button className="deleteWizard" disabled={!ready} onClick={confirm}>
+          Delete permanently <Trash2 size={16} aria-hidden="true" />
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
+function HomeActions({ home, data }) {
+  const wizard = home.profiles?.wizards.find(
+    (item) => item.id === home.profiles.active && item.id === data.deletableWizard,
+  )
+  if (!wizard && !home.canExit) return null
   const hint =
     'Equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101'
   return (
     <div className="exitBar">
-      <button aria-description={hint} onClick={() => send('saveExit')}>
-        Save &amp; Exit <LogOut size={16} aria-hidden="true" />
-      </button>
+      {wizard && (
+        <button
+          className="deleteWizard"
+          aria-haspopup="dialog"
+          onClick={() => send('beginWizardDeletion', wizard.id)}
+        >
+          Delete wizard <Trash2 size={16} aria-hidden="true" />
+        </button>
+      )}
+      {home.canExit && (
+        <button aria-description={hint} onClick={() => send('saveExit')}>
+          Save &amp; Exit <LogOut size={16} aria-hidden="true" />
+        </button>
+      )}
+      {wizard && data.deletionToken && (
+        <DeleteWizardDialog key={data.deletionToken} wizard={wizard} token={data.deletionToken} />
+      )}
     </div>
   )
 }
@@ -34,7 +111,6 @@ function Home({ home, data }) {
       </div>
       <HomeBanner
         profiles={home.profiles}
-        review={data.reviewWizard && ((id) => send('reviewWizard', id))}
         locked={!!data.wizardBlock}
         choose={(id) => send('wizard', id)}
         energy={home.energy}
@@ -56,7 +132,7 @@ function Home({ home, data }) {
       </div>
       <div className="homeFooter">
         <ActivityLink latest={home.timeline?.[0]} open={() => showActivity(true)} />
-        {home.canExit && <ExitBar />}
+        <HomeActions home={home} data={data} />
       </div>
     </div>
   )

@@ -456,6 +456,74 @@ small {
   border-top: 1px solid var(--track);
   padding: 4px 4px 5px 0;
 }
+.exitBar {
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+.home:has(.deleteWizard) .overview {
+  grid-template-rows: repeat(4, minmax(54px, 1fr));
+}
+.homeFooter:has(.deleteWizard + button) .activityLink time {
+  display: none;
+}
+.exitBar .deleteWizard {
+  color: var(--red);
+}
+.deleteDialog {
+  width: min(410px, 92vw);
+  padding: 24px;
+  border-radius: 20px;
+  background:
+    linear-gradient(var(--pop), var(--pop)) padding-box,
+    var(--button-rim) border-box;
+  border: 1px solid transparent;
+  box-shadow: 0 12px 54px #10082166;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.deleteDialog::backdrop {
+  background: #100b1db3;
+}
+.deleteDialog header {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.deleteDialog .wizardPortrait {
+  width: 60px;
+}
+.deleteDialog h2 {
+  margin: 0;
+  font:
+    400 21px 'Skranji',
+    Georgia,
+    serif;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.deleteDialog strong {
+  color: var(--accent);
+}
+.deleteDialog p {
+  margin: 18px 0;
+}
+.deleteDialog input {
+  display: block;
+  margin: 6px 0 22px;
+  background: var(--base);
+  border: 1px solid var(--track);
+  border-radius: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.deleteDialog .exitBar {
+  justify-content: flex-end;
+}
 .exitBar button {
   --exit-face: var(--soft);
   flex: none;

@@ -519,25 +519,23 @@ class Launcher(QWidget):
             self.status.setVisible(bool(self.pets.status[0]))
             self.status_text(*self.pets.status)
 
-    def review_wizard(self, key):
-        if self.bot != "home" or not self.wizards:
-            return
-        target = disposable_wizard(self.wizards)
-        if not target or target.key != key:
+    def review_wizard(self, request):
+        if (self.bot != "home" or not self.wizards or request.expired()
+                or disposable_wizard(self.wizards) != request.target):
             return
         session = detect_game()
         if session.kind in ("closed", "launcher"):
-            self.toggle_run(start_game=True, review_target=target)
+            self.toggle_run(start_game=True, review_request=request)
             return
-        self._start_review(target, session)
+        self._start_review(request, session)
 
-    def _start_review(self, target, session, *, selection_only=False):
-        if session.kind != "client" or target != disposable_wizard(self.wizards):
+    def _start_review(self, request, session, *, selection_only=False):
+        if session.kind != "client" or request.expired() or request.target != disposable_wizard(self.wizards):
             self.reveal()
             self.game_monitor.show_result("Character review stopped",
-                                          "Check the active profile and keep one game open.", "warning")
+                                          "Check the profile and game, then confirm again on Home.", "warning")
             return
-        self.process = DeletionWorker(target, session, selection_only=selection_only)
+        self.process = DeletionWorker(request, session, selection_only=selection_only)
         self.process.step.connect(self.game_monitor.set_step)
         self.process.finished.connect(self.deletion_finished)
         self.lock(True)
@@ -1166,7 +1164,7 @@ class Launcher(QWidget):
             if self.game_monitor.timer.isActive():
                 self.game_monitor.show()
 
-    def toggle_run(self, *, automatic=False, start_game=False, review_target=None):
+    def toggle_run(self, *, automatic=False, start_game=False, review_request=None):
         if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
             return
         if start_game != (self.bot == "home"):
@@ -1250,7 +1248,7 @@ class Launcher(QWidget):
                     command.append("--garden-quit")
             self.process = start_process(command, self.output,
                                          trivia_started=self.run_timer.started)
-            self.review_after_start = review_target if start_game else None
+            self.review_after_start = review_request if start_game else None
             self.observer.wake()
         except OSError as exc:
             self.log.add(Event("error", "Couldn’t start Python", "process.start",

@@ -35,15 +35,18 @@ disable the action. The name, school and level must match the active saved
 profile and the live wizard (3440 x 1440).
 
 Move anything valuable off that wizard first. On desktop Home, select the
-test profile and click **Delete wizard** beside the portrait. If the game is
-closed, the launcher uses Start W101. In the world, it checks the Character
-book before using Quit to return to character selection. At selection it
+test profile and click **Delete wizard** at the bottom of Overview. Check the
+portrait, full name, school and level. Type `ABRACADABRA` and click **Delete
+permanently** within 60 seconds, or cancel to leave the game untouched.
+This authorizes one attempt for that wizard, valid for three minutes.
+
+If the game is closed, the launcher uses Start W101. In the world, it checks
+the Character book before using Quit to return to character selection. It
 checks the highlighted wizard twice and opens the game's blank prompt.
-A different wizard, fight, dialogue or unreadable screen stops the process.
-The bot never guesses a seat or clicks Play. Check both images in the local
-review window, mark the inventory check and type the requested phrase.
-**Delete permanently** authorizes one submission after another identity
-check. Cancel or let the review expire to leave the game prompt blank.
+The launcher verifies the name on that prompt, fills in the word and checks
+the wizard and button again before submitting. There is no second launcher
+confirmation. A different wizard, fight, dialogue or unreadable screen stops
+the process. The bot never guesses a seat or clicks Play.
 F8, focus loss during input or a mismatched screen stops the attempt.
 Cancel any remaining prompt in the game. Check the result there before
 continuing. The launcher keeps the local profile and its history, including

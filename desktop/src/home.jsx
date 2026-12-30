@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Play, ChevronDown, ChevronRight, Clock3, Trash2 } from 'lucide-react'
+import { Play, ChevronDown, ChevronRight, Clock3 } from 'lucide-react'
 import { agenda, agendaTime } from './agenda'
 import { Wizard } from './wizard'
 import { EnergyDial } from './energy'
@@ -31,7 +31,6 @@ export function StartGame({ onClick, disabled }) {
 export function HomeBanner({
   energy,
   profiles,
-  review,
   mobile,
   choose,
   open,
@@ -79,21 +78,7 @@ export function HomeBanner({
         ) : (
           <EnergyDial e={energy} open={open} />
         )}
-        {!mobile && review && profiles ? (
-          <div className="wizardActions">
-            {canStart && <StartGame onClick={startGame} />}
-            <button
-              className="deleteWizard"
-              onClick={() => review(profiles.active)}
-              title="Go to character selection and review this wizard before deleting"
-            >
-              <Trash2 size={14} aria-hidden="true" />
-              Delete wizard
-            </button>
-          </div>
-        ) : (
-          canStart && <StartGame onClick={startGame} />
-        )}
+        {canStart && <StartGame onClick={startGame} />}
       </div>
       <div className="playQueue">
         <div className="queueText">

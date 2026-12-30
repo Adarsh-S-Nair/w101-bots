@@ -13,7 +13,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from src import enemy_catalog
 from src.launcher import ROOT
-from src.launcher_deletion import available as disposable_wizard
+from src.launcher_deletion import DeletionReview, available as disposable_wizard
 from src.activity_timeline import load_timeline, preview_path
 from src.snack_balance import snack_balance, snack_inventory
 from src.energy import TrainingBudget, garden_action
@@ -228,6 +228,7 @@ class Bridge(QObject):
         self.activity = None
         self.timeline = None
         self.revision = 0
+        self.deletion_review = None
 
     def snapshot(self):
         w = self.w
@@ -237,11 +238,18 @@ class Bridge(QObject):
             data["wizardId"] = w.wizards.profiles.active
             data["wizardBlock"] = w.wizards.blocker
         if w.bot != "home":
+            self.deletion_review = None
             self.timeline = None
         if w.bot == "home":
             data["home"] = home_state(w)
-            if getattr(w, "wizards", None) and disposable_wizard(w.wizards):
-                data["reviewWizard"] = True
+            target = disposable_wizard(w.wizards) if getattr(w, "wizards", None) else None
+            if target:
+                data["deletableWizard"] = target.key
+            review = self.deletion_review
+            if review and review.target == target and time.monotonic() < review.expires:
+                data["deletionToken"] = review.token
+            else:
+                self.deletion_review = None
             if self.timeline is None:
                 folder = w.schedule.folder
                 self.timeline = load_timeline(folder.parent if folder else None)
@@ -334,6 +342,7 @@ class Bridge(QObject):
 
     @Slot()
     def connectUI(self):
+        self.deletion_review = None
         self.last = self.photo_keys = None
         self.ready = True
         icons = {}
@@ -364,6 +373,8 @@ class Bridge(QObject):
             return
         self.dispatching = True
         try:
+            # Any command consumes the pending dialog, including cancel or navigation.
+            review, self.deletion_review = self.deletion_review, None
             arg = json.loads(raw)
             self.offer_training = False
             if w.pets.library.worker:
@@ -375,8 +386,14 @@ class Bridge(QObject):
                 w.reload_launcher()
             elif w.bot == "home" and action == "wizard" and isinstance(arg, str) and w.wizards:
                 w.wizards.select(arg)
-            elif w.bot == "home" and action == "reviewWizard" and isinstance(arg, str):
-                w.review_wizard(arg)
+            elif w.bot == "home" and action == "beginWizardDeletion" and w.wizards:
+                target = disposable_wizard(w.wizards)
+                if target and target.key == arg:
+                    self.deletion_review = DeletionReview(target)
+            elif w.bot == "home" and action == "confirmWizardDeletion" and review:
+                request = review.confirm(arg)
+                if request:
+                    w.review_wizard(request)
             elif w.bot == "home" and action == "energy":
                 w.energy.configure(arg)
             elif w.bot == "home" and action == "saveExit":

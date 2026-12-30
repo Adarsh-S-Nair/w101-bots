@@ -98,19 +98,36 @@ class DesktopTests(unittest.TestCase):
         client = GameSession("client", 22)
         self.command("select", "Home")
         with patch.object(w, "wizards", Mock()), patch("launcher.disposable_wizard", return_value=target), \
+                patch("src.desktop.disposable_wizard", return_value=target), \
                 patch("launcher.start_process") as launch, patch.object(w, "_start_review") as review, \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True):
             w.wizards.blocker = ""
             w.wizards.profiles.active = target.key
             w.wizards.snapshot.return_value = {}
             w.wizards.wallet.return_value = {}
-            self.command("reviewWizard", "fire-adamraven")
+
+            def open_dialog():
+                self.command("beginWizardDeletion", target.key)
+                return dict(token=self.bridge.snapshot()["deletionToken"], id=target.key, phrase="abracadabra")
+
+            self.command("reviewWizard", target.key)
+            self.command("beginWizardDeletion", "fire-adamraven")
+            self.assertIsNone(self.bridge.deletion_review)
+            canceled = open_dialog()
+            self.command("cancelWizardDeletion")
+            self.command("confirmWizardDeletion", canceled)
+            self.command("confirmWizardDeletion", dict(open_dialog(), phrase="ABRACADABR"))
+            changed = open_dialog()
+            with patch("launcher.disposable_wizard", return_value=Wizard(target.name, "Ice", 1)):
+                self.command("confirmWizardDeletion", changed)
+            review.assert_not_called()
             launch.assert_not_called()
             for kind, code in (("closed", 1), ("launcher", 0)):
                 with patch("launcher.detect_game", return_value=GameSession(kind)):
-                    self.command("reviewWizard", target.key)
+                    self.command("confirmWizardDeletion", open_dialog())
                 self.assertEqual(launch.call_args.args[0][-2:], ["--type", "start"])
-                self.assertEqual(w.review_after_start, target)
+                request = w.review_after_start
+                self.assertEqual(request.target, target)
                 w.process.poll.return_value = code
                 w.output.put(None)
                 with patch("launcher.detect_game", return_value=client):
@@ -118,11 +135,15 @@ class DesktopTests(unittest.TestCase):
                 self.assertIsNone(w.review_after_start)
                 if code:
                     review.assert_not_called()
-            review.assert_called_once_with(target, client, selection_only=True)
+            review.assert_called_once_with(request, client, selection_only=True)
             review.reset_mock()
             with patch("launcher.detect_game", return_value=client):
-                self.command("reviewWizard", target.key)
-            review.assert_called_once_with(target, client)
+                payload = open_dialog()
+                self.command("confirmWizardDeletion", payload)
+                self.command("confirmWizardDeletion", payload)
+            review.assert_called_once()
+            self.assertEqual(review.call_args.args[1], client)
+            self.assertEqual(review.call_args.args[0].target, target)
             self.assertEqual(launch.call_count, 2)
 
     def test_play_all_rechecks_energy_and_finishes_in_order(self):

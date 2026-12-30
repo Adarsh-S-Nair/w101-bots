@@ -4,7 +4,7 @@ import { Countdown } from './ui'
 import { EnergyOrb } from './energy'
 import './wizard.css'
 
-function Portrait({ wizard }) {
+export function Portrait({ wizard }) {
   return (
     <span className="wizardPortrait" aria-hidden="true">
       {wizard?.portrait ? <img src={wizard.portrait} alt="" /> : <WandSparkles size={28} />}
