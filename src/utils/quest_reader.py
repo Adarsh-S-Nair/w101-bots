@@ -324,15 +324,15 @@ def road_edges(frame):
             # the same path. A lawn or wall can hide the edge of the strip.
             middle = round((curb.foot + curb.lookahead)/2)
             if side not in near or abs(near[side]-middle) <= 320:
-                connected = abs(curb.foot) <= 625 and abs(curb.lookahead) <= 650
+                connected = abs(curb.foot) <= 740 and abs(curb.lookahead) <= 740
                 edges.append(Edge(side, middle, abs(curb.foot) <= 300,
                                   True, connected, curb.lookahead))
                 continue
         if ahead is not None and (not here or abs(ahead-foot) <= 500):
             # Follow a curb beside the wizard through a bend even when
             # the center of the paving isn't underneath the avatar yet.
-            connected = (side in near and foot is not None and abs(foot) <= 540
-                         and abs(ahead-foot) <= 320 and abs(ahead) <= 590)
+            connected = (side in near and foot is not None and abs(foot) <= 740
+                         and abs(ahead-foot) <= 320 and abs(ahead) <= 740)
             edges.append(Edge(side, ahead, here, True, connected))
         elif here:
             edges.append(Edge(side, foot, True, True))

@@ -119,6 +119,15 @@ class TravelTests(unittest.TestCase):
         self.assertGreaterEqual(route.choose([lane], [], .5, 41), -4)
         self.assertIsNone(route.choose([lane], [(0, 34)], .6, 0))
 
+    def test_projected_depth_only_relaxes_distant_traffic_on_connected_paving(self):
+        route = Route()
+        edge = Edge(1, 400, False, True, True, 300)
+        self.assertIsNotNone(route.choose([edge], [(230, 33, 720)], .1, 25))
+        self.assertIsNone(route.choose([edge], [(230, 33, 800)], .2, 25))
+        self.assertIsNone(route.choose([edge], [(230, 37, 700)], .3, 25))
+        self.assertIsNone(route.choose([Edge(1, 400)], [(230, 33, 720)], .4, 25))
+        self.assertIsNone(route.choose([], [(230, 33, 720)], .5, 25))
+
     def test_no_forward_or_repeated_pivot_if_view_never_clears(self):
         game = FakeGame()
         with patch.object(quest.read, "distance", return_value=154), \

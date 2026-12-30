@@ -23,7 +23,9 @@ patrol can overlap a continuous strip in projection. A close one blocks it.
 When a patrol blocks movement, the log records recent observations as
 (time, arrow angle, side, edges, patrols, requested turn). Each edge gives
 the side, near offset, projected offset and continuity flag. Patrols give
-the offset and label height in pixels.
+the offset, label height and estimated ground row in pixels. The ground
+row is a conservative image heuristic. It never clears a street crossing
+or authorizes pursuit.
 
 Short occlusions preserve direction. Losing the edge near a patrol stops
 forward motion. Unobstructed travel without a visible edge can follow the

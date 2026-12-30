@@ -49,7 +49,7 @@ def counter(frame, slots):
             return remaining, total
 
 
-def _nameplates(frame):
+def _ranked(frame):
     """Yellow or orange world labels with smaller rank lettering underneath."""
     scene = frame[:850, 500:2940]
     yellow = cv2.inRange(scene, (0, 195, 210), (75, 255, 255))
@@ -71,13 +71,21 @@ def _nameplates(frame):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
-            yield int(x+w//2+500), label
+            yield int(x+w//2+500), y, label
+
+
+def _nameplates(frame):
+    for x, _, label in _ranked(frame):
+        yield x, label
 
 
 def patrols(frame):
     """Read geometry without waiting for text recognition."""
     center = frame.shape[1] // 2
-    return tuple((x-center, mask.shape[0]) for x, mask in _nameplates(frame)
+    # Conservative screen-space extent below a rank label. This is
+    # only a near/far cue for a short step on visible paving. It never
+    # certifies an open street or changes identification for pursuit.
+    return tuple((x-center, mask.shape[0], y+14*mask.shape[0]) for x, y, mask in _ranked(frame)
                  if mask.shape[0] >= 21)
 
 

@@ -54,7 +54,7 @@ class Route:
         # Keep the wall on the same side, even if another path appears
         # nearer during a bend. An underfoot strip beats a distant guess.
         ahead = any(min(0, heading*29)-min(500, 12*h) <= x <= max(0, heading*29)+min(500, 12*h)
-                    for x, h in patrols)
+                    for x, h, *_ in patrols)
         if self.side and now - self.last_seen > 1.6 and not ahead:
             self.side = 0
             self.samples.clear()
@@ -74,21 +74,23 @@ class Route:
         else:
             aim = round(heading*29)
 
-        for offset, height in patrols:
+        for offset, height, *depth in patrols:
             # A broad safety margin for approaching or crossing patrols.
             # Never set out across a patrol to reach a better-looking edge.
             margin = min(500, 12*height)
-            if min(0, aim)-margin <= offset <= max(0, aim)+margin:
+            projected = edge.lookahead if edge and edge.lookahead is not None else aim
+            if min(0, aim, projected)-margin <= offset <= max(0, aim, projected)+margin:
                 # A far label can project across a bend. A strip seen
                 # both at the feet and ahead is a short, verified step;
                 # recheck each frame and stop if a patrol closes in.
-                if (edge and edge.continuous and height < 30
+                distant = height < 30 if not depth else height < 36 and depth[0] < 780
+                if (edge and edge.continuous and distant
                         and (edge.underfoot or aim*edge.side >= 160)):
                     continue
                 # An offset curb is close enough to merge onto while
                 # steering away from a distant patrol. Keep at least
                 # half the margin at the start and all of it at the aim.
-                if (edge and edge.paved and height < 30 and 160 <= aim*edge.side < 400
+                if (edge and edge.paved and distant and 160 <= aim*edge.side < 400
                         and offset*edge.side < -margin/2 and (aim-offset)*edge.side > margin):
                     continue
                 # The avatar is still in the street. A distant patrol
@@ -97,7 +99,7 @@ class Route:
                 # again from the new viewpoint before any forward step.
                 if edge and edge.paved and not edge.underfoot and aim*edge.side >= 400:
                     clear_exit = (abs(heading) <= 20 and
-                                  all(h < 32 and (aim-x)*edge.side > 12*h for x, h in patrols))
+                                  all(h < 32 and (aim-x)*edge.side > 12*h for x, h, *_ in patrols))
                     # When the objective and a fitted lane both wrap
                     # around the same corner, look through the turn.
                     # This only permits rotation, never a forward step.
@@ -105,7 +107,7 @@ class Route:
                               and 20 < heading*edge.side <= 90)
                     if clear_exit or corner:
                         self.pivot = max(-24, min(24, aim/21))
-                if not edge or not edge.underfoot or height >= 32:
+                if not edge or not edge.underfoot or height >= 32 or (depth and not distant):
                     return None
                 # Distant street patrols can overlap a sidewalk in projection.
                 # Only pass on a verified strip continuing beneath the feet.
