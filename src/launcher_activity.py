@@ -24,6 +24,7 @@ class ProgressEvent(Event):
 # Never pass arbitrary stdout, UI text, answers, file paths or exceptions to
 # the activity feed or the copyable report. The original file logger is separate.
 STEPS = {
+    "Quest scanning for patrol": ("quest.scan", "Looking around for the quest enemy"),
     "Quest checking realms": ("quest.realms", "Looking for a random Perfect realm"),
     "Quest quiet realm verified": ("quest.quiet", "Verified arrival in the selected realm"),
     "Quest journal check": ("quest.journal", "Checking the quest journal"),

@@ -527,6 +527,7 @@ def _follow_objective(game, caption, objective):
     target = None
     steps = 0
     pursuit_left = 12.0
+    scans = 0
     waiting_since = None
     bypassing = False
     missing_since = None
@@ -605,6 +606,17 @@ def _follow_objective(game, caption, objective):
         if angle is None:
             if missing_since is None:
                 missing_since = game.clock()
+            # At the spawn point a translucent arrow can disappear into
+            # the road. Look around in place, never walk on a guessed bearing.
+            if (tracker and not prompt and not blocked and scans < 6
+                    and game.clock() - missing_since >= .55):
+                if not scans:
+                    logger.info("Quest scanning for patrol")
+                game.hold("d", .39)
+                game.wait(.14)
+                scans += 1
+                missing_since = None
+                continue
             if game.clock() - missing_since >= 3:
                 raise RuntimeError("Quest arrow lost")
             game.wait(.2)
@@ -648,7 +660,7 @@ def _follow_objective(game, caption, objective):
     raise RuntimeError("Quest time limit")
 
 
-def start_questing(game):
+def start_questing(game, *, steps=None):
     """Finish an open conversation or close a recognized book before changing realm."""
     if game.area[2:] not in ((3439, 1440), (3440, 1440)):
         raise RuntimeError("Quest resolution unsupported")
@@ -663,10 +675,10 @@ def start_questing(game):
     if not _world(frame) or combat.choosing(frame) or read.dialogue_open(frame):
         raise RuntimeError("Quest world unavailable")
     choose_realm(game, _world)
-    follow_quest(game)
+    follow_quest(game, steps=steps)
 
 
-def follow_quest(game):
+def follow_quest(game, *, steps=None):
     if game.area[2:] not in ((3439, 1440), (3440, 1440)):
         raise RuntimeError("Quest resolution unsupported")
     frame = _start(game)
@@ -687,6 +699,11 @@ def follow_quest(game):
             raise RuntimeError("Quest enemy unsupported")
         reason = _follow_objective(game, caption, objective)
         caption, objective = _next_objective(game, caption, objective, reason)
+        if steps is not None:
+            steps -= 1
+            if steps <= 0:
+                logger.info("Quest step limit reached")
+                return
 
 
 class QuestingAutomation(AutomationBase):

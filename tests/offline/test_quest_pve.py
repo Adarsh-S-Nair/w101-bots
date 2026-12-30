@@ -246,6 +246,16 @@ class StreetNavigation(unittest.TestCase):
         road[960:1090] = 0
         self.assertIsNone(quest._patrol_edge(road, False))
 
+    def test_missing_arrow_only_turns_for_one_search_with_prepared_battle(self):
+        from tests.offline.test_questing import FakeGame
+        game = FakeGame()
+        game.battle = True
+        with patch.object(combat_reader.StreetTracker, "locate", return_value=None), patch.object(
+                quest.read, "heading", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "Quest arrow lost"):
+                quest._follow_objective(game, quest.read.caption(game.frame()), PIRATES)
+        self.assertEqual(game.keys, ["d"]*6)
+
     def test_patrol_with_no_verified_path_stays_put_and_reports_reason(self):
         from tests.offline.test_questing import FakeGame
         game = FakeGame()
