@@ -489,7 +489,7 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
         return (live is not None and live[1] == cards and live[0].button("feed_pet") == button
                 and live[0].point(best.x, 800) == panel.point(best.x, 800))
 
-    if resume and isinstance(resume, str):
+    if isinstance(resume, str):
         if (choice != resume or tray != expected or not panel.button("feed_pet")
                 or panel.xp() != (pet.xp, pet.xp_max)):
             raise Unreadable("The selected snack or XP changed. Check the interrupted round.")
@@ -497,7 +497,7 @@ def feed_once(game, pet, report, *, inventory=None, resume=None):
     else:
         if panel.button("feed_pet") or any(s.selected for s in tray):
             raise Unreadable("A snack was already selected. Check the tray.")
-        if resume:
+        if resume is not None:
             # The previous skip stopped at the count check with no card
             # selected. Verify the saved XP and two independent live trays.
             current = {s.name: s.count for s in tray}
@@ -594,7 +594,7 @@ def train_batch(game, pet, budget, report, charged, verified, *, resume=None):
     inventory = {}
     for completed in range(budget.runs):
         report(f"{pet.name} · Run {completed+1} of up to {budget.runs}")
-        if resume and not completed:
+        if resume is not None and not completed:
             pet, snack, reward = feed_once(game, pet, report, inventory=inventory, resume=resume)
             remaining = budget.runs - 1
         else:
@@ -616,7 +616,7 @@ def train_batch(game, pet, budget, report, charged, verified, *, resume=None):
         _click(game, point, "Finish" if done else "Play Again", recheck=same_reward)
         if done:
             break
-    spent = (count - bool(resume)) * budget.cost
+    spent = (count - (resume is not None)) * budget.cost
     return f"{count} run{'s' if count != 1 else ''} · +{pet.xp-start} XP · {spent} energy"
 
 

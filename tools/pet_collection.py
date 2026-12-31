@@ -282,7 +282,7 @@ def main():
             if expected is not None and game.session != expected:
                 raise RuntimeError("Wizard101 session changed before training.")
             resume = resume_selection(game, json.loads(args.pending_feed)) if args.pending_feed else None
-            if resume:
+            if resume is not None:
                 pet = target
                 emit(resumedFeed=True)
             else:
@@ -291,7 +291,7 @@ def main():
                 preparing = False
             verified_runs = 0
             spent = 0
-            balance = budget.available if resume else 0
+            balance = budget.available if resume is not None else 0
 
             def charged(before, cost):
                 nonlocal spent, balance
@@ -312,7 +312,7 @@ def main():
                     start = verified_runs
                     try:
                         summary = train_batch(game, pet, budget, report, charged, verified,
-                                              **({"resume": resume} if resume else {}))
+                                              **({"resume": resume} if resume is not None else {}))
                         break
                     except TalentCheck as check:
                         resume = None

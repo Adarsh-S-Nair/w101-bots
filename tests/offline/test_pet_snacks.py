@@ -9,7 +9,7 @@ import numpy as np
 from src.energy import TrainingBudget
 from src.utils.garden_cursor import PointerInterrupted
 from src.utils.pet_menu import Unreadable
-from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, _count, choose
+from src.utils.pet_snacks import FEED, SNACKS, Panel, Snack, _badge_counts, _count, choose
 from src.utils.pet_training import SkipOffer, TalentCheck, feed_once, resume_selection, train_batch
 from tests.offline.test_pet_strategy import LUCKY
 
@@ -168,9 +168,40 @@ class SnackTests(unittest.TestCase):
             field[8:24, 10+9*i:18+9*i] = digit
             enlarged = cv.resize(field, None, fx=2, fy=2)
             self.assertEqual(_count("1" if not i else "11", enlarged), (1, 11, 111)[i])
+        # Both grouped and isolated OCR read this exact bread badge as "HI".
+        with patch("src.utils.pet_snacks._lines", side_effect=AssertionError("unexpected OCR")):
+            self.assertEqual(_badge_counts([enlarged]), [111])
         field[21:23, 18] = 255  # Truly merged digits must not become 11.
         with self.assertRaises(Unreadable):
             _count("11", cv.resize(field, None, fx=2, fy=2))
+
+    def test_tray_reads_mixed_digits_and_checks_partial_matches_against_ocr(self):
+        def badge(text):
+            field = np.zeros((68, 92), np.uint8)
+            left = 46 - 13*len(text)
+            for char in text:
+                width = 16 if char == "1" else 22
+                if char == "?":
+                    field[18:50, left:left+width] = 255
+                else:
+                    field[18:50, left:left+width] = cv.resize(FEED.masks["digits"][int(char)], (width, 32))
+                left += 26
+            return field
+
+        with patch("src.utils.pet_snacks._lines") as ocr:
+            fields = [badge(n) for n in ("105", "116", "111", "23", "47", "89")]
+            self.assertEqual(_badge_counts(fields), [105, 116, 111, 23, 47, 89])
+            ocr.assert_not_called()
+            uncertain = badge("1?6")
+            ocr.return_value = ["116"]
+            self.assertEqual(_badge_counts([fields[0], uncertain, fields[2]]), [105, 116, 111])
+            ocr.assert_called_once_with([uncertain], retry=True)
+            for misread in ("16", "115", "216"):
+                ocr.return_value = [misread]
+                with self.assertRaises(Unreadable):
+                    _badge_counts([uncertain])
+            with self.assertRaises(Unreadable):
+                _badge_counts([badge("01")])
 
     def test_repeated_ones_require_distinct_matching_digits(self):
         for digits in ("1", "11", "111", "101"):
@@ -292,12 +323,15 @@ class SnackTests(unittest.TestCase):
             with self.assertRaisesRegex(Unreadable, "interrupted round"):
                 train_batch(game, LUCKY, budget, Mock(), charged, verified, resume={"Golden Wheat Bread": count})
             game._click_at_cursor.assert_not_called()
-        locate.side_effect = [before, before, selected, reward, reward]
-        result = train_batch(game, LUCKY, budget, Mock(), charged, verified, resume={"Golden Wheat Bread": 111})
-        self.assertIn("0 energy", result)
-        charged.assert_not_called()
-        verified.assert_called_once_with(replace(LUCKY, xp=LUCKY.xp+50), "Fancy Yogurt")
-        self.assertEqual(game._click_at_cursor.call_args_list, [call((132, 800)), call((979, 1005)), call((145, 1005))])
+        for pending in ({"Golden Wheat Bread": 111}, {}):
+            game.reset_mock()
+            verified.reset_mock()
+            locate.side_effect = [before, before, selected, reward, reward]
+            result = train_batch(game, LUCKY, budget, Mock(), charged, verified, resume=pending)
+            self.assertIn("0 energy", result)
+            charged.assert_not_called()
+            verified.assert_called_once_with(replace(LUCKY, xp=LUCKY.xp+50), "Fancy Yogurt")
+            self.assertEqual(game._click_at_cursor.call_args_list, [call((132, 800)), call((979, 1005)), call((145, 1005))])
 
     @patch("src.utils.pet_training._panel_stats", return_value=tuple(zip(LUCKY.trained, LUCKY.caps)))
     @patch("src.utils.pet_training.locate")

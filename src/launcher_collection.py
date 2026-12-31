@@ -215,6 +215,12 @@ def pending_feed(path, pet):
                                     str(error.get("message", "")))
             if mismatch and mismatch[1] in SNACKS:
                 return dict(paid=paid, selection={mismatch[1]: int(mismatch[2])})
+            # No inventory baseline yet on the first round. An empty mapping
+            # requires two matching live trays without inventing a saved count.
+            if row.get("verified") == 0 and error.get("message") in (
+                    "Couldn’t read the mega snack quantities.",
+                    "The mega snack digits don’t match the count."):
+                return dict(paid=paid, selection={})
         return None
 
 

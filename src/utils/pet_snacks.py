@@ -14,7 +14,7 @@ from src.utils.pet_reader import _text
 
 
 _MASKS = Path(__file__).resolve().parents[2] / "assets/templates/game/pet_snacks.npz"
-# Label masks only. Locate each dialog independently of the window and screen size.
+# Label and digit masks. Locate each dialog independently of the window and screen size.
 _REGION = (1160, 200, 2280, 1240)
 _ANCHORS = (("xp", 1304, 852.5), ("strength", 1871, 361.5))
 FEED = MapReference("Feed Your Pet", _MASKS, (("feed", 1718, 245), *_ANCHORS), _REGION)
@@ -74,6 +74,58 @@ def _count(text, field):
                 raise Unreadable("The mega snack digits don’t match the count.")
         return int("1" * len(glyphs))
     return int(text)
+
+
+def _badge_digits(field):
+    """Read separated glyphs left to right, leaving uncertain digits for OCR."""
+    height, width = field.shape
+    ink = cv.threshold(field, 127, 255, cv.THRESH_BINARY)[1]
+    _, labels, stats, _ = cv.connectedComponentsWithStats(ink)
+    parts = sorted((x, y, w, h, i) for i, (x, y, w, h, _) in enumerate(stats[1:], 1)
+                   if h >= .32*height and abs(y + h/2 - height/2) <= .18*height)
+    if not 1 <= len(parts) <= 3:
+        return ()
+    left = parts[0][0]
+    right = parts[-1][0] + parts[-1][2]
+    if abs((left + right - width)/2) > .1*width:
+        return ()
+    # Normalized 0–9 masks from the stat labels and HUD. Repeated narrow
+    # ones can look like letters to OCR even in an isolated, stable crop.
+    refs = FEED.masks["digits"]
+    digits = []
+    for x, y, w, h, i in parts:
+        if x == 0 or x+w == width or y == 0 or y+h == height or not .3 <= w/h <= .95:
+            return ()
+        glyph = (labels[y:y+h, x:x+w] == i).astype(np.uint8)*255
+        # A one-pixel change in a serif can shift the entire narrow stem.
+        if w/h < .60 and cv.absdiff(_center_digit(glyph), _center_digit(refs[1])).mean() < 34:
+            digits.append("1")
+            continue
+        glyph = cv.resize(glyph, (22, 32), interpolation=cv.INTER_AREA)
+        errors = np.abs(refs - glyph.astype(np.float32)).mean(axis=(1, 2)) / 255
+        best, second = np.argsort(errors)[:2]
+        confident = best != 1 and errors[best] < .18 and errors[second] - errors[best] > .075
+        digits.append(str(best) if confident else None)
+    return tuple(digits)
+
+
+def _badge_counts(fields):
+    digits = [_badge_digits(field) for field in fields]
+    unresolved = [field for field, row in zip(fields, digits) if not row or None in row]
+    texts = iter(_lines(unresolved, retry=True) if unresolved else ())
+    counts = []
+    for field, row in zip(fields, digits):
+        if row and None not in row:
+            number = "".join(row)
+        else:
+            number = str(_count(next(texts), field))
+            if row and (len(row) != len(number) or any(
+                    d is not None and d != c for d, c in zip(row, number))):
+                raise Unreadable("The mega snack digits don’t match the count.")
+        if number.startswith("0"):
+            raise Unreadable("The mega snack digits don’t match the count.")
+        counts.append(int(number))
+    return counts
 
 
 @dataclass
@@ -148,9 +200,8 @@ class Panel:
                 return ()
             return tuple(Snack(name, x, s.count, selected)
                          for (name, x, selected), s in zip(cards, known))
-        counts = _lines(fields, retry=True)
-        return tuple(Snack(name, x, _count(n, field), selected)
-                     for (name, x, selected), n, field in zip(cards, counts, fields))
+        return tuple(Snack(name, x, count, selected)
+                     for (name, x, selected), count in zip(cards, _badge_counts(fields)))
 
 
 def reveal_close(frame, panel):

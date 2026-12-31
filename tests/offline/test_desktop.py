@@ -1403,6 +1403,13 @@ class DesktopTests(unittest.TestCase):
             self.assertIsNone(check(dict(event="feed_verified")))
             end[1]["message"] = "Couldn’t verify the reward."
             self.assertIsNone(check())
+            end[1]["message"] = "Couldn’t read the mega snack quantities."
+            end[0]["message"] = "Rechecking the feeding screen · " + end[1]["message"]
+            start[1]["verified"] = 0
+            self.assertEqual(check()["selection"], {})
+            self.assertIsNone(check(dict(event="step", message="Feeding Golden Wheat Bread…")))
+            start[1]["verified"] = 1
+            self.assertIsNone(check())
 
     def test_retry_after_snack_selection_saves_reward_without_second_debit(self):
         from src.energy import Energy, Gear
