@@ -473,7 +473,8 @@ def approach_marked_speaker(game, frame, objective, name, distance, deadline, *,
             return verge and distance <= 6
         return abs(angle) <= tolerance
 
-    if not 2 <= distance <= (16 if verge and name else 6):
+    maximum = (16 if verge else 9) if name else 6
+    if not 2 <= distance <= maximum:
         return False
     # Verify the destination twice at rest. Never wait on OCR with W down.
     raised = name is not None
@@ -548,6 +549,11 @@ def pass_speaker(game, frame, objective, distance, deadline):
             return False
         offset = read.speaker_offset(frame, objective)
     occluded = offset is None
+    # A nearby NPC can hide a shoulder and clip the target's surname.
+    # Require the centered quest badge and aligned arrow on two frames.
+    if (7 <= distance <= 9 and (occluded or abs(offset) < 80)
+            and read.centered_quest_marker(frame, objective)):
+        return approach_marked_speaker(game, frame, objective, name, distance, deadline)
     if distance <= 4 or (distance <= 6 and (
             occluded or abs(offset) < 80 and read.centered_quest_marker(frame, objective))):
         return approach_marked_speaker(game, frame, objective, name, distance, deadline)

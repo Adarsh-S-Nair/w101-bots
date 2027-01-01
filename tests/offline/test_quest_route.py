@@ -439,6 +439,18 @@ class SpeakerApproachTests(unittest.TestCase):
         with patch.object(quest.read, "_read", side_effect=["cerep", "chant"]*2):
             self.assertIsNone(quest.read._split_speaker(parts + [parts[1]], objective))
 
+    def test_raised_digit_keeps_right_stroke_but_trims_robe_seam(self):
+        frame = np.full((1440, 3440, 3), 190, np.uint8)
+        ink = frame[955:988, 1665:1775]
+        ink[5:26, 58:62] = 96
+        ink[5:9, 48:60] = 96
+        ink[26:, 59:61] = 130
+        with patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "_read", return_value="5") as read:
+            self.assertEqual(quest.read.raised_distance(frame), 5)
+        self.assertEqual(read.call_args.args[0].shape, (21, 14))
+        self.assertEqual(read.call_count, 2)
+
     def test_faded_raised_distance_ignores_thin_seam_but_not_second_digit(self):
         frame = np.full((1440, 3440, 3), 190, np.uint8)
         ink = frame[955:988, 1665:1775]
@@ -533,6 +545,20 @@ class SpeakerApproachTests(unittest.TestCase):
             self.assertTrue(step())
             self.assertEqual(game.keys, ["w"])
             self.assertFalse(game.forward)
+
+    def test_centered_badge_past_another_speaker_at_eight_units(self):
+        from src.navigation import passage
+        game = FakeGame()
+        with patch.object(quest.read, "centered_quest_marker", return_value=True), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "speaker_offset", return_value=None), \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(passage, "_approach_arrow", return_value=True), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            self.assertTrue(passage.pass_speaker(game, game.frame(), "talktotarget", 8, 10))
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
 
     def test_final_step_rechecks_marker_then_brakes_if_heading_changes(self):
         from src.navigation import passage

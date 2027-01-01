@@ -685,6 +685,156 @@ class ArrowTests(unittest.TestCase):
         self.assertEqual(game.keys, ["a"])
         self.assertGreaterEqual(game.now, 1.)
 
+    def test_measured_curb_can_turn_while_running_but_not_cut_corner(self):
+        from src.navigation.arrow import Curb
+        for side in (-1, 1):
+            route = ArrowRoute()
+            route.curb = Curb(11*side, .655*side, side)
+            self.assertIsNone(route.choose_turn(self.votes, 2*side, 1.))
+            self.assertTrue(route.sidewalk_pivot)
+            turn = route.choose_turn(self.votes, 2*side, 2., moving=True)
+            self.assertGreater(turn*side, 12)
+            route.patrols.update([(0, 1.0, 1.03)], 3.)
+            self.assertIsNone(route.choose_turn(self.votes, 2*side, 3., moving=True))
+
+    def test_flat_distance_permits_one_curb_correction_only_after_walking(self):
+        from src.navigation.arrow import Curb
+        from tests.offline.test_questing import hud
+        game = FakeGame()
+        game.ground_model = object.__new__(quest.DepthModel)
+        game.progress = lambda distance: None
+        game.stall_limit = 3
+        hud(game.world, 0, 292)
+        caption = quest.read.caption(game.frame())
+        observed = []
+
+        def steer(route, *args, **kwargs):
+            observed.append(len(game.keys))
+            if len(game.keys) == 1:
+                return 0.
+            route.curb = Curb(45, .34, 1)
+            route.sidewalk_pivot = True
+            route.pivot = 45.
+
+        def walk(*args, **kwargs):
+            with game.pressed("w"):
+                game.wait(.4)
+
+        with patch.object(ArrowRoute, "steer", steer), patch.object(quest, "_walk", walk), \
+                patch.object(quest.read, "distance", return_value=292) as distance, \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(quest.read, "prompt_open", return_value=False), \
+                self.assertRaises(quest.RouteLost):
+            quest._follow_route(game, caption, "talktocereninunicornway", 3, 12.)
+        self.assertEqual(game.keys, ["d", "w", "d"])
+        self.assertGreaterEqual(distance.call_count, 4)
+        self.assertLess(distance.call_count, len(observed))
+        self.assertLess(game.clock(), 7.)
+
+    def test_blocked_sidewalk_look_requires_end_and_visible_landing(self):
+        from src.navigation.arrow import Curb
+        from src.navigation.terrain import GRASS
+        route = self.route
+        route.surveyed = True
+        route.patrols.tracks = [Track(0., 2., 0.)]
+        for side in (-1, 1):
+            route.curb = Curb(0., side*.34, side)
+            votes = self.votes.copy()
+            with patch("src.navigation.arrow.segment", return_value=votes[:, ::-side]):
+                self.assertIsNone(route.blocked_look(None, 0))
+                votes[62:72, 82:124] = np.eye(4)[GRASS]
+                yaw, crossing = route.blocked_look(None, 0)
+                self.assertTrue(crossing)
+                self.assertTrue(45 < yaw*side < 52)
+                self.assertFalse(route.detour)
+                votes[79:94, 170:200] = np.eye(4)[PATH]
+                self.assertIsNone(route.blocked_look(None, 0))
+                votes[110:133, 230:260] = np.eye(4)[BLOCKED]
+                votes[110:133, 141:171] = np.eye(4)[PATH]
+                self.assertEqual(route.blocked_look(None, 0), (side*28., False))
+
+    def test_grass_crossing_rechecks_patrols_without_following_departure_curb(self):
+        from src.navigation.arrow import Curb
+        route = self.route
+        route.curb = Curb(35., -.10, -1)
+        route.inspect_crossing(-50., 0.)
+        with patch.object(route, "_edge", return_value=45.) as edge:
+            self.assertEqual(route.choose_turn(self.votes, 50., 6.), 0.)
+            route.patrols.tracks = [Track(0., 0., 6.2)]
+            self.assertIsNone(route.choose_turn(self.votes, 50., 6.2))
+            edge.assert_not_called()
+            route.update_detour(6.5, 1.4)
+            self.assertFalse(route.crossing)
+            self.assertFalse(route.detour)
+
+    def test_grass_island_can_look_around_the_other_side_of_a_wall(self):
+        from src.navigation.terrain import GRASS
+        self.route.surveyed = True
+        self.route.patrols.tracks = [Track(1., 1., 0.)]
+        self.votes[86:106, 135:185] = np.eye(4)[BLOCKED]
+        with patch("src.navigation.arrow.segment", return_value=self.votes):
+            self.assertIsNone(self.route.blocked_look(None, 7))
+            self.votes[117:141] = np.eye(4)[GRASS]
+            self.assertEqual(self.route.blocked_look(None, 7), (-101., True))
+
+    def test_chest_prompt_requires_title_action_and_key(self):
+        frame = FakeGame().frame()
+        quest.read._prompt_text.cache_clear()
+        self.addCleanup(quest.read._prompt_text.cache_clear)
+        with patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "_read", side_effect=["woodenchest", "toopen", "x", "totalk"]):
+            self.assertTrue(quest.read.chest_prompt(frame))
+            self.assertTrue(quest.read.chest_prompt(frame))
+            frame[1211:1266, 1825:2003] ^= 255
+            self.assertFalse(quest.read.chest_prompt(frame))
+
+    def test_chest_scroll_keeps_movement_guarded_until_talk_target(self):
+        game = FakeGame()
+        game.ground_model = object.__new__(quest.DepthModel)
+        game.progress = lambda distance: None
+        game.stall_limit = 2
+        caption = quest.read.caption(game.frame())
+        with patch.object(quest, "_walk") as walk, \
+                patch.object(ArrowRoute, "steer", return_value=0.) as steer, \
+                patch.object(quest.read, "heading", return_value=10), \
+                patch.object(quest.read, "distance", return_value=203), \
+                patch.object(quest.read, "caption", return_value=caption), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "chest_prompt", side_effect=lambda _: not walk.called), \
+                patch.object(quest.read, "talk_target", return_value="ceren"), \
+                patch.object(quest, "_talk", side_effect=AssertionError):
+            result = quest._follow_route(game, caption, "talktocereninunicornway", 3, 12.)
+        self.assertEqual(result, "arrived")
+        self.assertTrue(walk.call_args.kwargs["leaving_prompt"])
+        self.assertTrue(steer.call_args.kwargs["confirm"])
+
+    def test_return_leg_recovers_before_matching_best_distance(self):
+        game = FakeGame()
+        game.ground_model = object.__new__(quest.DepthModel)
+        game.progress = lambda distance: None
+        game.stall_limit = 2
+        caption = quest.read.caption(game.frame())
+        readings = iter([293, 301, 297, 294, 294, 294])
+        with patch.object(quest, "_walk") as walk, \
+                patch.object(ArrowRoute, "steer", return_value=0.), \
+                patch.object(quest.read, "heading", return_value=0), \
+                patch.object(quest.read, "distance", side_effect=readings), \
+                patch.object(quest.read, "prompt_open", return_value=False), \
+                self.assertRaisesRegex(RuntimeError, "Quest stalled"):
+            quest._follow_route(game, caption, "talktocereninunicornway", 3, 12.)
+        self.assertEqual([call.args[2] for call in walk.call_args_list], [293, 301, 297, 294, 294])
+
+    def test_distance_comparison_rejects_changed_or_faded_digits(self):
+        from tests.offline.test_questing import hud
+        world = FakeGame().world
+        label = quest.read.distance_ink(hud(world, 0, 296))
+        self.assertTrue(label)
+        world[1206:1239, 1665:1670] = (80, 177, 219)
+        self.assertEqual(label, quest.read.distance_ink(world))
+        self.assertNotEqual(label, quest.read.distance_ink(hud(world, 0, 298)))
+        world[1206:1239] //= 2
+        self.assertIsNone(quest.read.distance_ink(world))
+
     def test_camera_settling_does_not_become_measured_patrol_feet(self):
         frame = FakeGame().frame()
         label = np.ones((27, 259), np.uint8)

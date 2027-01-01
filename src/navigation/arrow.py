@@ -15,7 +15,7 @@ from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Pat
 from src.navigation.patrol_projection import compact_body, figure, moving_contact
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
-from src.navigation.terrain import BLOCKED, PATH, STREET, segment
+from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET, segment
 from src.utils import combat_reader as combat
 
 
@@ -341,6 +341,7 @@ class ArrowRoute(Route):
         self.visible = []
         self.sweeps = []
         self.detour = 0.
+        self.crossing = False
         self.detour_until = 0.
         self.detour_travel = 0.
         self.surveyed = False
@@ -405,11 +406,64 @@ class ArrowRoute(Route):
             return path
         return heading
 
+    def blocked_look(self, frame, heading):
+        """Suggest a stationary look after repeated failed sidewalk probes."""
+        if self.approaching or self.detour or abs(heading) > 40:
+            return None
+        votes = segment(frame, observe=False)
+        for sign in (-1, 1):
+            view = votes if sign < 0 else votes[:, ::-1]
+            # The robe can hide a low wall directly in front. Look down
+            # the adjacent paving when the opposite shoulder is solid.
+            if (view[110:133, 230:260, BLOCKED].mean() > .7
+                    and view[110:133, 141:171, PATH].mean() > .78):
+                return sign*28., False
+            # On a broad grass island with an obstacle on one side and
+            # traffic blocking the other, inspect the opposite way around
+            # the obstacle. A new view must still pass the full forecast.
+            if (self.surveyed and self.patrols.tracks and abs(heading) <= 30
+                    and view[86:106, 135:185, BLOCKED].mean() > .60
+                    and view[86:106, 245:295, STREET].mean() > .48
+                    and min(view[122:137, x:x+50, GRASS].mean() for x in (135, 245)) > .78):
+                return heading+sign*108., True
+        if not self.curb or not self.surveyed or not self.patrols.tracks:
+            return None
+        # Only consider a crossing where the sidewalk actually runs out.
+        # Require a substantial grass landing beyond a visible street.
+        sign = self.curb.side
+        view = votes if sign < 0 else votes[:, ::-1]
+        end = view[77:87, 170:267]
+        if (end[:, :30, STREET].mean() < .5 or end[:, -30:, STREET].mean() < .3
+                or max(end[:, :30, PATH].mean(), end[:, -30:, PATH].mean()) > .3
+                or view[95:130, 130:160, STREET].mean() < .75):
+            return None
+        grass = (view[55:82, :175, GRASS] > .60).astype(np.uint8)
+        for x, y, w, h, area in cv.connectedComponentsWithStats(grass)[2][1:]:
+            if area < 200 or w < 28 or h < 6:
+                continue
+            # Aim from the wizard's feet. A ray from the camera cuts
+            # inside the landing and can run straight into a sign.
+            for fraction in (.5, .25, .75):
+                col = 1720+sign*8*(215-x-w*fraction)
+                lateral, ahead = self.camera.ground(col, 8*(55+y+h))
+                angle = math.degrees(math.atan2(lateral, ahead))
+                if (abs(angle-heading) <= 65 and abs(angle) >= 28
+                        and free_rays(votes, np.array([angle]), 1.45, self.camera)[0]):
+                    return angle, True
+
+    def inspect_crossing(self, bearing, now):
+        """Hold the landing direction while checking for a full safe stride."""
+        self.detour = bearing
+        self.detour_travel = 0.
+        self.detour_until = now+12.
+        self.crossing = True
+
     def start_detour(self, bearing, now):
         """Keep the chosen passing side when a turn takes a patrol offscreen."""
         if self.detour or abs(bearing) < 25:
             return
         self.detour = math.copysign(75., bearing)
+        self.crossing = False
         self.detour_travel = 0.
         self.detour_until = now+3.5
 
@@ -419,6 +473,7 @@ class ArrowRoute(Route):
         self.detour_travel += travel
         if now >= self.detour_until or self.detour_travel >= 1.35:
             self.detour = 0.
+            self.crossing = False
 
     def observe(self, frame, now, heading, moving):
         patrols = self.patrols
@@ -754,7 +809,7 @@ class ArrowRoute(Route):
             turn = self.curb.turn
             if abs(delta(heading-turn)) > 145:
                 self.curb = None
-            elif abs(turn) > 29:
+            elif abs(turn) > (44 if moving else 29):
                 if not moving:
                     self.pivot = float(np.clip(turn, -90, 90))
                     self.sidewalk_pivot = True
@@ -809,7 +864,9 @@ class ArrowRoute(Route):
                     preferred = .8*lane+.2*heading
         else:
             self.path_course = None
-        edge = self._edge(votes, heading, now, lane)
+        # The departure curb is not a lane to follow across a junction.
+        # With no edge the short sidewalk probe is also unavailable.
+        edge = None if self.crossing and self.detour else self._edge(votes, heading, now, lane)
         if self.patrols.tracks or self.detour or edge is not None:
             if edge is not None and not self.detour and (self.curb or abs(edge-heading) > 35):
                 preferred = edge

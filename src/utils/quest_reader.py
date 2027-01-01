@@ -266,8 +266,12 @@ def raised_distance(frame):
     # A second digit would have strokes outside the central glyph.
     if max(cv2.countNonZero(ink[:, start:start+12]) for start in (32, 65)) > 25:
         return None
-    ink[:, :45] = ink[:, 61:] = 0
-    digits = _digits(ink)
+    ink[:, :45] = ink[:, 62:] = 0
+    # A diagonal robe edge can join the lower curve of the digit.
+    # Preserve the right stroke and try the HUD's baseline first.
+    trimmed = ink.copy()
+    trimmed[:5] = trimmed[26:] = 0
+    digits = _digits(trimmed) or _digits(ink)
     if not digits:
         # A high-contrast robe seam through the translucent arrow can
         # attach a narrow stroke above or below the single central digit.
@@ -292,6 +296,27 @@ def talk_hint(frame):
     """The passive X-to-talk hint, distinct from an open dialogue."""
     return (_read(_black(frame[1211:1266, 1825:2003])) == "totalk" and
             _read(_black(frame[1215:1246, 1650:1685])) == "x")
+
+
+@lru_cache(maxsize=8)
+def _prompt_text(ink, shape):
+    return _read(np.frombuffer(ink, np.uint8).reshape(shape))
+
+
+def prompt_title_ink(frame):
+    return _black(frame[1140:1175, 1400:1980]).tobytes()
+
+
+def chest_prompt(frame):
+    """A passive loot prompt, never permission to interact."""
+    def text(patch):
+        mask = _black(patch)
+        return _prompt_text(mask.tobytes(), mask.shape)
+
+    return (prompt_open(frame)
+            and text(frame[1140:1175, 1400:1980]) == "woodenchest"
+            and text(frame[1211:1266, 1825:2003]) == "toopen"
+            and text(frame[1215:1246, 1650:1685]) == "x")
 
 
 def other_talk_prompt(frame, objective):
@@ -851,6 +876,16 @@ def _outline(face):
                 any(abs(across[w]) < abs(across[n])+15 for w, n in ((1, 2), (6, 5)))):
             continue
         return float(np.degrees(np.arctan2(axis[0], -axis[1])))
+
+
+def distance_ink(frame):
+    """Exact silhouette for stationary, unobscured quest distance reads."""
+    patch = frame[1206:1239, 1665:1775]
+    if patch.size and patch[:, :, 1].mean() > 140:
+        digits = _digits(cv2.inRange(patch, (0,)*3, (65,)*3))
+        if digits:
+            ink, count = digits
+            return count, ink.shape, ink.tobytes()
 
 
 def distance(frame):

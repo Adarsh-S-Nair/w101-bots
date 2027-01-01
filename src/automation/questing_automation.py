@@ -85,7 +85,7 @@ class QuestGame(NavigationGame):
             return
         for delay in (.12, .18):
             self.wait(delay)
-            if not _can_exit(self.frame(), allow_talk=True):
+            if not _can_exit(self.frame(), allow_talk=True, allow_chest=True):
                 return
         if any(win32api.GetAsyncKeyState(ord(k)) & 0x8000 for k in "WASD"):
             return
@@ -182,7 +182,8 @@ def _patrol_edge(frame, close):
         return edge
 
 
-def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None, stand_off=0):
+def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=None, route=None, stand_off=0,
+          prompt_title=None):
     """Keep forward held through cleared bends. Check the HUD while OCR runs."""
     start = game.clock()
     # Close in on foot at roughly ten units per second. Leave a little
@@ -230,6 +231,9 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                 break
             # An unrelated prompt may linger as we leave the previous NPC.
             if read.prompt_open(frame) != leaving_prompt or not read.same_caption(caption, read.caption(frame)):
+                break
+            # Never wait for prompt OCR while W is down.
+            if prompt_title is not None and read.prompt_title_ink(frame) != prompt_title:
                 break
             if hunting:
                 now = game.clock()
@@ -288,7 +292,7 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
             if pending is None and end-now > .24:
                 sampled = now
                 pending = pool.submit(read.distance, frame)
-            if (route.edge_only or not leaving_prompt) and (
+            if (arrow or route.edge_only or not leaving_prompt) and (
                     best is None or best > 6 or blocked or arrow):
                 if hunting and best is not None and best <= 13:
                     break
@@ -568,10 +572,11 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
         _pursue(game, caption, target, pool, deadline, seen, tracker)
 
 
-def _can_exit(frame, *, allow_talk=False):
+def _can_exit(frame, *, allow_talk=False, allow_chest=False):
     return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
             and not pve_reader.book_open(frame) and not pve_reader.deck_open(frame)
-            and (not read.prompt_open(frame) or (allow_talk and read.talk_hint(frame))))
+            and (not read.prompt_open(frame) or (allow_talk and read.talk_hint(frame))
+                 or (allow_chest and read.chest_prompt(frame))))
 
 
 def _exit_hazard(frame):
@@ -929,6 +934,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         if initial is not None:
             deadline += min(180, max(0, initial-80)*.8)
     recovered_at = None
+    chest_at = None
     while True:
         try:
             return _follow_route(game, caption, objective, stand_off, deadline)
@@ -939,14 +945,22 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                 raise
             game.wait(.35)
             frame = game.frame()
-            if read.prompt_open(frame):
+            chest = read.chest_prompt(frame)
+            if read.prompt_open(frame) and not chest:
                 return _verify_arrival(game, read.talk_target(frame, objective), objective)
             remaining = read.distance(frame)
-            if (not _can_exit(frame) or read.objective(read.caption(frame)) != objective
+            if (not _can_exit(frame, allow_chest=chest) or read.objective(read.caption(frame)) != objective
                     or remaining is None or remaining <= stand_off
                     or (recovered_at is not None and remaining > recovered_at-5)):
                 raise
-            recovered_at = remaining
+            # The chest scroll raises and lowers the helper on entry and
+            # exit. Both transitions release W and require a new view.
+            if chest:
+                if chest_at is not None and remaining > chest_at-5:
+                    raise
+                chest_at = remaining
+            else:
+                recovered_at = remaining
             caption = read.caption(frame)
             logger.info("Navigation replanning at %s after %s", remaining, error)
 
@@ -982,7 +996,7 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
         game.wait(delay)
         view = game.frame()
         angle = read.heading(view)
-        if angle is None or read.prompt_open(view):
+        if angle is None or (read.prompt_open(view) and not read.chest_prompt(view)):
             raise RuntimeError("Quest patrol scan lost the marker")
         return view, angle
 
@@ -1040,6 +1054,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     arrow = ArrowRoute() if stand_off and isinstance(model, DepthModel) else None
     pivot_distance = None
     walked_since_pivot = False
+    curb_correction = False
+    looked_at = None
+    waiting_label = None
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -1081,7 +1098,8 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             caption = current
         changed = False
         prompt = read.prompt_open(frame)
-        if prompt and objective.startswith("talkto"):
+        chest = prompt and arrow is not None and read.chest_prompt(frame)
+        if prompt and not chest and objective.startswith("talkto"):
             speaker = read.talk_target(frame, objective)
             if stand_off:
                 if speaker:
@@ -1131,7 +1149,17 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 continue
         blocked = tracker and not prompt and tracker.blocked
         if stand_off:
-            distance = read.distance(frame)
+            # During a stationary wait, match the complete, bright distance
+            # label before reusing its OCR. Always reread after movement,
+            # a prompt, a fade or any change to the ink.
+            label = read.distance_ink(frame) if arrow is not None and not prompt else None
+            if (waiting_since is not None and waiting_label is not None
+                    and label == waiting_label[0] and game.clock()-waiting_label[1] < .9):
+                distance = waiting_label[2]
+            else:
+                distance = read.distance(frame)
+                waiting_label = ((label, game.clock(), distance)
+                                 if label and distance and distance > 18 else None)
             if (hybrid and not prompt and hasattr(game, "enter_gate")
                     and ((distance is not None and distance >= 70)
                          or (95 <= (game.distance or 0) <= 125 and (distance or 0) <= 6))
@@ -1217,10 +1245,11 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         # Keep the arrow in control until the verified prompt or final
         # stand-off. Changing planners mid-approach can trigger a crossing
         # search even on the last few steps of a clear lawn.
-        if arrow is not None and not prompt:
+        if arrow is not None and (not prompt or chest):
             # Re-arm only after a walking leg and measured progress.
             if pivot_distance is not None and walked_since_pivot and distance <= pivot_distance-4:
                 pivot_distance = None
+                curb_correction = False
             arrow.update_detour(game.clock())
             arrow.approaching = distance <= 15
             if distance <= 6:
@@ -1237,11 +1266,16 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                     and combat.any_rank(frame)):
                 _survey_patrols(game, arrow, frame, angle, deadline)
                 continue
-            if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
+            # A bend can briefly put the goal behind us. Look back along
+            # the curb once the distance confirms we're walking away.
+            reversing = (arrow.on_bend and not arrow.detour and distance >= closest+5
+                         and abs(angle) > 100)
+            if reversing or abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 arrow.start_candidate = None
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
                 aim = arrow.face_route(frame, angle, game.clock(), losing_ground=distance >= closest+2)
+                waiting_label = None
                 game.hold("d" if aim > 0 else "a", min(1., abs(aim)/arrow.yaw_rate))
                 game.wait(.20)
                 turns += 1
@@ -1251,16 +1285,44 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             fresh = game.clock()-now <= .4
             if not fresh:
                 arrow.start_candidate = None
+            # Repeated failed probes need a different view, not another
+            # identical stride. Allow one look per stretch of progress.
+            if (fresh and not chest and not arrow.pivot and distance > 18
+                    and (looked_at is None or distance <= looked_at-4)
+                    and (stalled >= 2 or (steer is None and waiting_since is not None
+                                         and now-waiting_since >= 3.))):
+                look = arrow.blocked_look(frame, angle)
+                if look:
+                    yaw, crossing = look
+                    looked_at = distance
+                    arrow.start_candidate = waiting_label = None
+                    logger.info("Quest inspecting %s at %.1f", "grass crossing" if crossing else "paving", yaw)
+                    game.hold("d" if yaw > 0 else "a", abs(yaw)/arrow.yaw_rate)
+                    game.wait(.18)
+                    if crossing:
+                        # Retain the island bearing for the normal swept
+                        # path and patrol checks from the new view.
+                        arrow.inspect_crossing(yaw-angle, game.clock())
+                    continue
             if steer is None or not fresh:
                 if waiting_since is None:
                     waiting_since = now
                     logger.info("Quest arrow waiting for a clear stride")
-                if now-waiting_since > 26:
+                # A blocked request to face the curb won't clear as a
+                # patrol walks by. Resurvey instead of staring at it.
+                locked = (pivot_distance is not None and arrow.sidewalk_pivot
+                          and (not walked_since_pivot or curb_correction))
+                if now-waiting_since > (4 if locked else 26):
                     raise RouteLost("Quest route unverified")
-                # One look per stall. Never alternate left and right in place.
-                if fresh and distance > 6 and arrow.pivot and pivot_distance is None:
+                # Distance can stay flat around a corner. Allow one extra
+                # measured curb correction after walking, never at rest.
+                adjust = (walked_since_pivot and not curb_correction
+                          and arrow.sidewalk_pivot and arrow.curb is not None)
+                if fresh and distance > 6 and arrow.pivot and (pivot_distance is None or adjust):
+                    curb_correction = pivot_distance is not None
                     pivot_distance = distance
                     walked_since_pivot = False
+                    waiting_label = None
                     last_pivot = arrow.pivot
                     logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
                     game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
@@ -1275,13 +1337,18 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                     continue
                 game.wait(.06)
                 continue
+            # Count consecutive unproductive strides. A return leg can be
+            # making steady progress well before it beats the route best.
+            if last_distance is not None and distance <= last_distance-2:
+                stalled = 0
             if stalled >= game.stall_limit:
                 raise RuntimeError("Quest stalled")
             stalled += 1
             turns = 0
             arrow.bend = steer
             logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
-            _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow)
+            _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow,
+                  leaving_prompt=chest, prompt_title=read.prompt_title_ink(frame) if chest else None)
             walked_since_pivot = True
             # A fresh walking leg ends this wait. The progress and
             # overall time limits still bound repeated short strides.
