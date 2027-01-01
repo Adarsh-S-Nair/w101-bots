@@ -23,7 +23,10 @@ target twice and never presses X. The usual identity, interruption and
 idle-on-failure guards apply. Normal Questing and ordinary navigation trials
 keep their existing controllers. The learned trial has no scripted route fallback.
 
-The policy scores 12 actions with three possible continuations each. At each
+The experimental `--learned` flag uses the learned rollout controller below.
+Its predecessors remain available for offline comparisons.
+
+The base policy scores 12 actions with three possible continuations each. At each
 observation it chooses the highest predicted return among eligible actions.
 Inputs describe relative goal direction, terrain along each trajectory and
 predicted separation from moving enemies. Training samples new goals,
@@ -36,8 +39,8 @@ linear correction to its scores. It uses the previous executed turn, early
 progress away from the goal, alignment, forward motion and predicted
 clearance. The search compares whole routes on matched scenes and rewards
 arrivals while penalizing encounters, collisions, immediate turn reversals,
-movement away from the goal and elapsed time. Live trials keep the base
-network without this correction. The stall guard compares
+movement away from the goal and elapsed time. Live trials do not use
+this correction. The stall guard compares
 median distances over successive windows with the best window so far.
 
 This is a local controller. It has no long-term map for detours. It relies on
@@ -170,10 +173,11 @@ At 0.3 seconds the linear fit was better (0.167 versus 0.192). These
 measurements use known identities, so they exclude detection and matching
 errors.
 
-## Learned rollout controller (offline only)
+## Learned rollout controller
 
 `--rollout` selects an experimental controller in the evaluator and archive
-replay. The launcher and live commands are unchanged. This is a hybrid
+replay. The experimental movement-only trial uses this controller with
+`tools.wizard navigate PROFILE --learned`. This is a hybrid
 model-based policy. A neural network forecasts patrol positions and uncertainty.
 Monotonic regression estimates contact cost from forecast separation,
 uncertainty and wall distance. The same learned return model ranks 1,080

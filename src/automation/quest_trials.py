@@ -226,10 +226,11 @@ class Trial:
 
 
 def _follow_learned(game, objective):
-    """Only the network chooses actions. Guards can release keys or end a trial."""
+    """The learned rollout controller chooses actions within the trial guards."""
     from src.navigation.learned import LearnedNavigator
 
-    navigator = LearnedNavigator()
+    navigator = LearnedNavigator(rollout=True)
+    logger.info("Quest movement policy=rollout")
     start = last_valid = next_read = game.clock()
     progress_check = start + 3
     pending = reference = None

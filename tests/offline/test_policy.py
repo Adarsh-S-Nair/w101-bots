@@ -140,8 +140,10 @@ class LearnedTrialTests(unittest.TestCase):
                 patch.object(trials.read, "talk_target", side_effect=speaker) as verify, \
                 patch.object(trials.read, "heading", return_value=0), \
                 patch.object(trials.read, "distance", return_value=15), \
+                patch("src.navigation.learned.LearnedNavigator", wraps=LearnedNavigator) as factory, \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             trials.run_trials(game, 1, learned=True)
+        factory.assert_called_once_with(rollout=True)
         self.assertEqual(step.call_count, 2)
         self.assertEqual(verify.call_count, 2)
         self.assertEqual(game.keys, ["w"])
