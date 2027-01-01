@@ -514,8 +514,11 @@ the original selection and quantities. The Guide never retries a Feed Pet
 click from the previous run.
 
 **Automatic level-ups.** The trainer checks the pet name, next age, red
-combat talent row and close button on the live popup. The blue row is a
-Derby ability. It closes the popup, chooses **Finish** and checks the same
+combat talent row and close button on the live popup. If the tray alignment
+misreads the text, it locates the popup by its own red X and retries on
+fresh frames. It still requires the exact name and next age. Saved screenshots
+are optional diagnostics. The blue row is a Derby ability.
+It closes the popup, chooses **Finish** and checks the same
 equipped pet in both normal and Full Talent View. The new talent must agree
 with the popup and the previous collection. The launcher saves the new age,
 XP, stats and ten-slot pool, records the talent in Activity and refreshes the

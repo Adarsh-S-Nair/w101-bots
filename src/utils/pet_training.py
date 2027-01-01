@@ -63,21 +63,24 @@ def capture_reveal(game, folder):
 
     saved = 0
     for delay in (0, .8, 1.6):
+        training_wait(game, delay)
+        _, frame = observe_window()
+        if not frame or frame.session != game.session or frame.window != game.window:
+            raise Unreadable("Wizard101 changed during the level-up.")
+        pixels = frame.capture((0, 0, frame.width, frame.height))
+        if not frame.current():
+            raise Unreadable("Wizard101 lost focus during the level-up.")
+        if pixels is None:
+            continue
         try:
-            training_wait(game, delay)
-            _, frame = observe_window()
-            if not frame or frame.session != game.session or frame.window != game.window:
-                break
-            pixels = frame.capture((0, 0, frame.width, frame.height))
-            if pixels is None or not frame.current():
-                break
             ok, data = cv2.imencode(".png", pixels)
             if ok:
                 folder.mkdir(parents=True, exist_ok=True)
                 (folder / f"reveal-{saved+1}.png").write_bytes(data.tobytes())
                 saved += 1
-        except (OSError, cv2.error, RuntimeError):
-            break
+        except (OSError, cv2.error):
+            # Diagnostics are optional. Only live observations authorize input.
+            continue
     return saved
 
 
@@ -405,14 +408,27 @@ def check_talents(game, pet, report, *, close_book=False):
 
 def verify_level_up(game, pet, panel, report, preview, *, close_book=True):
     """Dismiss only a matching live reveal, then reconcile the equipped pet in both views."""
-    frame = training_frame(game)
-    result = read_reveal(frame, panel, pet)
-    if not result:
-        raise Unreadable("Couldn’t verify the level-up, pet name and new talent.")
+    def read_popup(frame):
+        # The popup can render a couple of pixels off the snack tray grid.
+        # Re-anchor to its X before giving up on the exact name and age.
+        point = reveal_close(frame, panel)
+        if point:
+            result = read_reveal(frame, panel, pet)
+            if result:
+                return panel, point, result
+        popup = find_reveal(frame)
+        if popup is not None and (popup.left, popup.top, popup.scale) != (panel.left, panel.top, panel.scale):
+            result = read_reveal(frame, popup, pet)
+            if result:
+                return popup, reveal_close(frame, popup), result
+
+    report(f"Checking {pet.name}’s level-up and new talent…")
+    popup, point, result = _wait_for(
+        game, read_popup, "Couldn’t verify the level-up, pet name and new talent.", attempts=6)
     preview(result)
     report(f"{pet.name} · {result} · Checking the reward…")
-    _click(game, reveal_close(frame, panel), "Close level-up",
-           verify=lambda live: read_reveal(live, panel, pet) == result)
+    _click(game, point, "Close level-up",
+           verify=lambda live: read_reveal(live, popup, pet) == result)
 
     def finish(frame):
         reward = locate(frame, REWARD)

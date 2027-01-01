@@ -317,14 +317,14 @@ def main():
                     except TalentCheck as check:
                         resume = None
                         emit(talentCheck=True)
-                        report(f"{pet.name} may have leveled up. Saving the reveal…")
+                        report(f"Waiting for {pet.name}’s level-up…")
                         count = 0
                         folder = builds_path().parent / "pet-level-up"
                         try:
                             count = capture_reveal(game, folder)
                         except (OSError, cv2.error):
                             pass
-                        if count != 3 or check.panel is None or not check.snack:
+                        if check.panel is None or not check.snack:
                             emit(complete=True, revealFrames=count)
                             return 0
                         emit(revealFrames=count)

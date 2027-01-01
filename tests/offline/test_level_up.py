@@ -55,6 +55,7 @@ class LevelUpTests(unittest.TestCase):
         self.game.read.side_effect = [(self.normal, EPIC.key), (self.normal, self.compact),
                                       (self.expanded, self.full)]
         self.read = self.mock("pet_training.read_reveal", RESULT)
+        self.find = self.mock("pet_training.find_reveal", None)
         self.close = self.mock("pet_training.reveal_close", (2190, 1140))
         self.reward = Mock()
         self.reward.button.return_value = (1305, 1205)
@@ -105,6 +106,25 @@ class LevelUpTests(unittest.TestCase):
             self.scan()
         self.close.return_value = (2190, 1140)
         self.read.side_effect = [RESULT, None]
+        with self.assertRaises(Unreadable):
+            self.scan()
+        self.game._click_at_cursor.assert_not_called()
+
+    def test_delayed_popup_reanchors_and_rechecks_before_automatic_talent_scan(self):
+        popup = Panel(None, 1162, 202, .997)
+        self.find.side_effect = [None, popup]
+        self.read.side_effect = lambda frame, box, pet: RESULT if box is popup else None
+        self.assertEqual(self.scan(), MEGA)
+        self.assertEqual([c.args[1] for c in self.read.call_args_list],
+                         [self.panel, self.panel, popup, popup])
+        self.assertEqual(self.game._click_at_cursor.call_args_list,
+                         [call((2198, 1150)), call((1313, 1215))])
+        self.game.click.assert_called_once_with(self.normal, "toggle")
+        self.game.press_pets.assert_called_once_with()
+
+    def test_reanchored_popup_changed_during_hover_does_not_click(self):
+        self.find.return_value = Panel(None, 1162, 202, .997)
+        self.read.side_effect = [None, RESULT, "Mega · Fire-Dealer"]
         with self.assertRaises(Unreadable):
             self.scan()
         self.game._click_at_cursor.assert_not_called()
@@ -205,7 +225,8 @@ class LevelUpTests(unittest.TestCase):
         self.mock("pet_training.saved_target", EPIC)
         self.mock("pet_training.TrainingGame", self.game)
         self.mock("pet_training.prepare_training", EPIC)
-        self.mock("pet_training.capture_reveal", 3)
+        # Saving diagnostic images is not required for live verification.
+        self.mock("pet_training.capture_reveal", 0)
         skip = self.mock("pet_training.skip_once", None)
         skip.side_effect = lambda game, pet, budget, report, charged, **kw: charged(120, 10)
         self.mock("pet_training.feed_once", None).side_effect = check

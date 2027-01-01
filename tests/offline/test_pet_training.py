@@ -33,9 +33,29 @@ class TrainingSessionTests(unittest.TestCase):
         other = Mock(session=GameSession("client", 44), window=6)
         with TemporaryDirectory() as tmp, patch("src.utils.game_capture.observe_window",
                 side_effect=[("focused", frame), ("focused", other)]):
-            self.assertEqual(capture_reveal(game, Path(tmp)), 1)
+            with self.assertRaisesRegex(Unreadable, "Wizard101 changed"):
+                capture_reveal(game, Path(tmp))
             self.assertEqual(len(list(Path(tmp).glob("*.png"))), 1)
             other.capture.assert_not_called()
+
+    def test_reveal_capture_never_swallows_a_stop_request(self):
+        from src.utils.garden_cursor import InputStop
+        from src.utils.pet_training import capture_reveal
+        game = Mock()
+        game.wait.side_effect = InputStop("F8")
+        with self.assertRaises(InputStop):
+            capture_reveal(game, Mock())
+
+    def test_reveal_diagnostics_can_fail_without_losing_live_checks(self):
+        from src.utils.pet_training import capture_reveal
+        game = Mock(session=GameSession("client", 42), window=5)
+        frame = Mock(session=game.session, window=game.window, width=80, height=45)
+        frame.capture.return_value = np.zeros((45, 80, 3), np.uint8)
+        folder = Mock()
+        folder.mkdir.side_effect = OSError("no storage")
+        with patch("src.utils.game_capture.observe_window", return_value=("focused", frame)):
+            self.assertEqual(capture_reveal(game, folder), 0)
+        self.assertEqual(frame.current.call_count, 3)
 
     def test_reveal_bypasses_quit_even_if_screenshot_fails(self):
         from src.utils.pet_training import TalentCheck
