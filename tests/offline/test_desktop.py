@@ -2668,6 +2668,28 @@ class DesktopTests(unittest.TestCase):
             self.command("auto", False)
             auto.assert_called_once_with(False)
 
+    def test_guide_and_home_train_lexie_while_keeping_nikki_at_epic(self):
+        from src.pet_family import Family
+        from tests.offline.test_pet_strategy import EPIC_LEXIE, LEO, NIKKI
+        self.command("select", "Pets")
+        self.command("tab", "Goal")
+        self.command("save")
+        lib = self.window.pets.library
+        lib.pets = [EPIC_LEXIE, NIKKI]
+        lib.family = Family().record(self.window.pets.build(), EPIC_LEXIE, LEO, NIKKI, "2026-12-19")
+        self.command("tab", "Guide")
+        step = self.bridge.snapshot()["pets"]["guide"]
+        self.assertEqual(step["heading"], "Train Plucky Lexie to Mega")
+        self.assertEqual((step["pets"], step["backups"]), ([0], [1]))
+        self.assertIn("Aim for Pain-Giver", step["detail"])
+        self.command("pet", 1)
+        self.command("tab", "Guide")
+        self.assertEqual(lib.step["heading"], "Keep Happy Nikki at Epic")
+        self.assertNotIn("trainingId", lib.step)
+        self.command("select", "Home")
+        target = self.bridge.snapshot()["home"]["energy"]["pet"]
+        self.assertEqual((target["name"], target["target"]), ("Plucky Lexie", "Mega"))
+
     def test_project_recognizes_an_unlinked_epic_without_inventing_a_hatch(self):
         from src.pet_family import Family
         from tests.offline.test_pet_strategy import (

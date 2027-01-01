@@ -30,6 +30,9 @@ LEO = Kiosk("Young Leo", "Sparkling Elf", pool=(
 EPIC_LEXIE = replace(pet(LEXIE.name, GIVER, PROOF, DEALER, BREAKER), xp=26, xp_max=2125,
                      pool=("Rare", GIVER, "Ultra-Rare", PROOF, "Uncommon", "Epic",
                            DEALER, "Common", BREAKER, "Ultra-Rare"))
+NIKKI = replace(pet("Happy Nikki", GIVER, PAIN, PROOF, DEALER), xp=20, xp_max=2125,
+                caps=(254, 249, 259, 260, 250),
+                pool=("Rare", GIVER, PAIN, PROOF, "Uncommon", "Epic", DEALER, "Common", "Ultra-Rare", "Epic"))
 LUCKY = replace(pet("Princess Lucky", GIVER, PAIN, PROOF, MIGHTY), socket="Unknown",
                 xp=239, xp_max=2125, caps=(320, 249, 260, 260, 250),
                 pool=("Rare", GIVER, PAIN, PROOF, "Rare", "Ultra-Rare", "Common",
@@ -42,12 +45,12 @@ def guide(*pets, selected=None):
 
 class BreedingTests(unittest.TestCase):
     def test_kiosk_protects_one_highest_base_even_with_more_than_two_candidates(self):
-        for lucky in (LUCKY, replace(LUCKY, socket="Empty")):
+        verified = replace(LUCKY, socket="Empty")
+        for lucky, trainee, backup in ((LUCKY, LUCKY, EPIC_LEXIE), (verified, EPIC_LEXIE, verified)):
             pets = [lucky, C, EPIC_LEXIE, B]
             plan = recommend(rank(pets, EXAMPLE), EXAMPLE, donors=(LEO,))
-            self.assertEqual((plan.route, plan.target, plan.parent.pet), ("train", "Mega", lucky))
-            self.assertEqual(plan.parent.missing, (DEALER, BREAKER))
-            self.assertEqual([r.pet for r in plan.backups], [EPIC_LEXIE])
+            self.assertEqual((plan.route, plan.target, plan.parent.pet), ("train", "Mega", trainee))
+            self.assertEqual([r.pet for r in plan.backups], [backup])
             self.assertEqual(plan.donor, LEO)
         self.assertIsNone(LUCKY.base_caps())
         # The socket can supply Mighty if Lexie learns Pain-Giver.
@@ -97,7 +100,33 @@ class BreedingTests(unittest.TestCase):
         goal = replace(EXAMPLE, jewel="")
         self.assertFalse(rank([EPIC_LEXIE], goal)[0].base)
 
-    def test_project_promotes_the_better_pool_with_one_backup_and_a_known_donor(self):
+    def test_keep_nikki_if_lexie_fails_and_finish_if_she_learns_pain_giver(self):
+        family = Family().record(EXAMPLE, EPIC_LEXIE, LEO, NIKKI, "2026-12-19")
+        settings = dict(donors=family.donors(EXAMPLE), generations=family.generations(EXAMPLE))
+        for outcome, route, parent in (("Fire-Boon", "kiosk", NIKKI), (PAIN, "complete", None)):
+            mega = pet(LEXIE.name, *EPIC_LEXIE.talents, outcome)
+            plan = recommend(rank([mega, NIKKI], EXAMPLE), EXAMPLE, **settings)
+            self.assertEqual((plan.route, plan.parent.pet), (route, parent or mega))
+            if plan.route == "kiosk":
+                self.assertEqual(plan.donor, LEO)
+            else:
+                self.assertEqual(plan.parent.missing, (MIGHTY,))
+
+    def test_generation_breaks_ties_but_never_overrides_better_pool_or_caps(self):
+        for child, protected in ((replace(NIKKI, name="Child", xp=1000), "Child"),
+                                 (replace(NIKKI, name="Child", caps=LEXIE.caps), NIKKI.name),
+                                 (replace(EPIC_LEXIE, name="Child", caps=NIKKI.caps), NIKKI.name)):
+            family = Family().record(EXAMPLE, NIKKI, LEO, child, "2026-12-20")
+            family = family.record(EXAMPLE, EPIC_LEXIE, LEO, NIKKI, "2026-12-19")
+            depths = family.generations(EXAMPLE)
+            self.assertEqual((depths[NIKKI.key], depths[child.key]), (1, 2))
+            self.assertEqual(family.generations(replace(EXAMPLE, name="Other")), {})
+            plan = recommend(rank([NIKKI, child], EXAMPLE), EXAMPLE,
+                             donors=family.donors(EXAMPLE), generations=depths)
+            self.assertEqual(plan.backups[0].pet.name, protected)
+            self.assertNotEqual(plan.parent.pet.name, protected)
+
+    def test_project_protects_the_better_pool_with_one_backup_and_a_known_donor(self):
         donor = Kiosk("Visitor", "Other", pool=("Rare", "Uncommon", PAIN, PROOF, "Rare",
                                                 DEALER, "Common", MIGHTY, "Armor Breaker", "Ultra-Rare"))
         first = replace(pet("A", GIVER, PROOF, DEALER), xp=400,
@@ -110,16 +139,16 @@ class BreedingTests(unittest.TestCase):
         donors = family.donors(EXAMPLE)
         ranked = rank([second, first], EXAMPLE)
         plan = recommend(ranked, EXAMPLE, donors=donors)
-        self.assertEqual((plan.route, plan.target, plan.parent.pet), ("train", "Epic", second))
-        self.assertEqual([r.pet for r in plan.backups], [first])
-        self.assertEqual(recommend(ranked, EXAMPLE, first, donors=donors).route, "keep")
+        self.assertEqual((plan.route, plan.target, plan.parent.pet), ("train", "Epic", first))
+        self.assertEqual([r.pet for r in plan.backups], [second])
+        self.assertEqual(recommend(ranked, EXAMPLE, second, donors=donors).route, "keep")
         self.assertEqual(recommend(ranked, EXAMPLE).route, "pair")
         self.assertFalse(family.donors(replace(EXAMPLE, name="Unrelated")))
         wrong = Family().record(EXAMPLE, first, donor, replace(second, body="Other"), "2026-12-16")
         self.assertFalse(wrong.donors(EXAMPLE))
-        failed = pet("B", GIVER, DEALER, MIGHTY, "Fire-Boon")
-        retry = recommend(rank([first, failed], EXAMPLE), EXAMPLE, donors=donors)
-        self.assertEqual((retry.route, retry.parent.pet, retry.donor), ("kiosk", first, donor))
+        failed = pet("A", GIVER, PROOF, DEALER, "Fire-Boon")
+        retry = recommend(rank([second, failed], EXAMPLE), EXAMPLE, donors=donors)
+        self.assertEqual((retry.route, retry.parent.pet, retry.donor), ("kiosk", second, donor))
         promoted = replace(second, age="Epic", talents=(*second.talents, PROOF),
                            pool=(*second.pool[:3], PROOF, *second.pool[4:]))
         next_plan = recommend(rank([first, promoted], EXAMPLE), EXAMPLE, donors=donors)

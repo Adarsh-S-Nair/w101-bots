@@ -208,7 +208,7 @@ def _training(ranked, backups, target):
         return Plan("train", trainee, target=STAGES[target], backups=backups)
 
 
-def _project_training(ranked, bases, goal, donors):
+def _project_training(ranked, bases, goal, donors, generations):
     """One verified parent at the highest clean stage plus a proven kiosk partner."""
     wanted = {t.casefold() for t in goal.slots if t}
     partners = [d for d in donors if len(wanted.intersection(t.casefold() for t in d.talents)) == 5]
@@ -223,7 +223,17 @@ def _project_training(ranked, bases, goal, donors):
         return Plan("verify", max(unverified, key=lambda r: len(r.matches)))
     if not bases:
         return None
-    backups = [r for r in bases if len(r.matches) == stage]
+
+    # Reserve the strongest verified parent before considering any promotion.
+    # Compare the same six goals even if one pet already learned the planned jewel.
+    def parent_priority(entry):
+        flexible = assess(entry.pet, goal, include_jewel=True)
+        return _quality(flexible), generations.get(entry.pet.key, 0)
+
+    parents = [r for r in bases if len(r.matches) == stage]
+    priorities = {r.pet.key: parent_priority(r) for r in parents}
+    strongest = max(priorities.values())
+    backups = [r for r in parents if priorities[r.pet.key] == strongest]
     choices = []
     for entry in ranked:
         pet = entry.pet
@@ -246,17 +256,17 @@ def _project_training(ranked, bases, goal, donors):
                               for name, slots in fit.slots) if fit else 0
                 coverage = len(set(backup.missing).intersection(donor.talents))
                 score = (len(trainee.matches), bool(fit), -fit.gap if fit else 0,
-                         aligned, coverage, _quality(backup), pet.xp or 0)
+                         aligned, coverage, pet.xp or 0)
                 choices.append((score, Plan("train", trainee, target=STAGES[target],
                                             backups=(backup,), donor=donor)))
     if choices:
         return max(choices, key=lambda item: item[0])[1]
-    backup = max(backups, key=_quality)
+    backup = backups[0]
     donor = max(partners, key=lambda d: len(set(backup.missing).intersection(d.talents)))
     return Plan("kiosk", backup, target=STAGES[stage], donor=donor, search=backup.missing[:2])
 
 
-def _next_step(ranked, goal, donors):
+def _next_step(ranked, goal, donors, generations):
     usable = [r for r in ranked if r.place and not (r.uncertain or r.short) and r.matches]
     bases = [r for r in usable if r.base]
     ready = next((r for r in bases if r.finished), None)
@@ -264,7 +274,7 @@ def _next_step(ranked, goal, donors):
         return Plan("complete", ready)
 
     if donors:
-        project = _project_training(ranked, bases, goal, donors)
+        project = _project_training(ranked, bases, goal, donors, generations)
         if project:
             return project
 
@@ -300,9 +310,9 @@ def _next_step(ranked, goal, donors):
     return Plan("verify", verify) if verify else Plan("fresh", ranked[0])
 
 
-def recommend(ranked, goal, selected=None, *, donors=()):
+def recommend(ranked, goal, selected=None, *, donors=(), generations=None):
     """Selecting a pet may explain its role, never unprotect a parent."""
-    plan = _next_step(ranked, goal, donors)
+    plan = _next_step(ranked, goal, donors, generations or {})
     focus = next((r for r in ranked if r.pet == selected), None)
     if not focus or focus.pet == plan.parent.pet:
         return plan

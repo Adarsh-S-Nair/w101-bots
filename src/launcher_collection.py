@@ -569,7 +569,7 @@ class PetLibrary(QWidget):
             ranked = [r for r in ranked if r.pet.key in members or
                       (r.same_body and r.matches and not r.outside)]
         plan = recommend(ranked, goal, None if project else self.selected,
-                         donors=self.family.donors(goal)) if ranked else None
+                         donors=self.family.donors(goal), generations=self.family.generations(goal)) if ranked else None
         if plan and plan.parent and plan.parent.pet.key in self.talent_checks:
             return replace(plan, route="verify", target="")
         return plan

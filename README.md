@@ -751,10 +751,13 @@ changes or tell which pets have moved out of the book.
   suggest a kiosk search or training a new pet to Adult.
 * A recorded kiosk parent with five distinct matching natural talents and a
   prior hatch that kept the goal body lets you protect just one verified pet
-  at your highest successful stage. With two matching Epics, keep one at Epic
-  and train the other toward Mega. With one Epic, train a promising younger
-  pet or hatch the Epic with the kiosk parent to rebuild. The guide favors
-  a viable talent pool, then possible slots matching revealed donor talents.
+  at your highest successful stage. The guide protects the parent with the
+  fewest known talent pool conflicts, then favors a confirmed pool and higher
+  base caps. Ties favor the longer recorded family line within this goal.
+  With two matching Epics, keep the stronger parent at Epic and train the
+  other toward Mega if its pool permits. With one Epic, train a promising
+  younger pet or hatch the Epic with the kiosk parent to rebuild. Among
+  trainees the guide considers possible slots matching revealed donor talents.
   These are clues only. Check the donor's availability and the game's body
   warnings before a new hatch.
 * An Ancient or Epic scanned in Full Talent View can be a trainee with a

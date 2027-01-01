@@ -104,6 +104,20 @@ class Family:
     def members(self, goal):
         return {p.key for h in self.project(goal) for p in (*h.owned, h.child)}
 
+    def generations(self, goal):
+        """Longest recorded line in this project, independent of hatch entry order."""
+        parents = {h.child.key: h.owned for h in self.project(goal)}
+        depths = {}
+
+        def depth(key):
+            if key not in depths:
+                depths[key] = max((1 + depth(p.key) for p in parents.get(key, ())), default=0)
+            return depths[key]
+
+        for key in parents:
+            depth(key)
+        return depths
+
     def donors(self, goal):
         """Kiosk partners previously used to keep this goal body in this project."""
         body = goal.body.casefold()
