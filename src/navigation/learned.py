@@ -10,7 +10,8 @@ from src.navigation.terrain import forest, segment
 
 
 class LearnedNavigator:
-    def __init__(self):
+    def __init__(self, *, residual=None):
+        self.residual = residual
         # Load before any keys go down. No fallback to scripted steering.
         policy.weights()
         forest()
@@ -21,7 +22,7 @@ class LearnedNavigator:
         self.patrols = Patrols()
         self.flow = self.heading = None
 
-    def step(self, frame, now, heading, moving):
+    def step(self, frame, now, heading, moving, *, previous_turn=0):
         camera = self.estimator.estimate(frame, now, moving)
         votes = segment(frame, observe=False, learned_only=True)
         if moving and self.flow is not None:
@@ -53,7 +54,8 @@ class LearnedNavigator:
             observations.append((lateral*c-forward*s, lateral*s+forward*c, radius))
             zones.append((x, anchor, row, radius))
         self.patrols.update(observations, now)
-        action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now)
+        action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now,
+                                                 previous_turn=previous_turn, residual=self.residual)
         yaw, advance = float(policy.YAW[action]), bool(policy.WALK[action])
         label = "Move" if advance else "Turn" if yaw else "Wait"
         if excluded[scores.argmax()]:

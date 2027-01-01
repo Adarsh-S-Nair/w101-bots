@@ -29,7 +29,16 @@ Inputs describe relative goal direction, terrain along each trajectory and
 predicted separation from moving enemies. Training samples new goals,
 obstructions, patrol velocities and sensor noise. Each 2.4-second rollout earns
 progress toward its goal or a penalty for contact. No map names, waypoints,
-absolute positions or recorded steering decisions enter the network.
+absolute positions or scripted routes enter the network.
+
+An optional offline experiment freezes the rollout network and fits a small
+linear correction to its scores. It uses the previous executed turn, early
+progress away from the goal, alignment, forward motion and predicted
+clearance. The search compares whole routes on matched scenes and rewards
+arrivals while penalizing encounters, collisions, immediate turn reversals,
+movement away from the goal and elapsed time. Live trials keep the base
+network without this correction. The stall guard compares
+median distances over successive windows with the best window so far.
 
 This is a local controller. It has no long-term map for detours. It relies on
 the HUD arrow, rank-label proposals, terrain classifiers, ground projection,
@@ -44,20 +53,26 @@ An enemy with no visible rank can go undetected.
 ```powershell
 $env:OPENBLAS_NUM_THREADS = "1"
 venv/Scripts/python.exe -m tools.train_policy --output candidate.npz
-venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 41000
+venv/Scripts/python.exe -m tools.tune_policy --output tuned.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 63000
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 63000 --residual tuned.npz
 venv/Scripts/python.exe -m tools.replay_policy path/to/arrival.zip
+venv/Scripts/python.exe -m tools.replay_policy path/to/arrival.zip --residual tuned.npz
 venv/Scripts/python.exe -m tools.train_patrol path/to/bodies.json --generic --output candidate.xml.gz
 venv/Scripts/python.exe -m tools.train_patrol path/to/bodies.json --generic --hold-out pirate
 ```
 
-The two training commands can write candidates outside the shipped assets.
-The evaluation and replay commands load the shipped models. The simulator
-supplies noisy visible class masks and estimates contact positions from them.
+Training commands can write candidates outside the shipped assets.
+Tuning starts from the shipped network with the correction reset to zero.
+Evaluation and replay load the shipped models. Use `--residual` to score a
+candidate alongside them. Replay restores the preceding turn from recorded
+key timestamps. The simulator supplies noisy visible class masks and
+estimates contact positions from them.
 It skips the real rank and body detectors. Replay uses the saved goal bearing
 and actual camera motion because trial archives mask the HUD. Replay cannot
 show where different actions would have taken the wizard.
 
-On seeds 41000–41099 per layout with 0.035 noise, outcomes were as follows.
+On seeds 41000–41099 per layout with 0.035 noise, the base model gave these results.
 
 | Layout | Controller | Arrived | Patrol encounter | Wall collision | Timed out |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -65,6 +80,13 @@ On seeds 41000–41099 per layout with 0.035 noise, outcomes were as follows.
 | Crossings | Learned | 48 | 7 | 2 | 43 |
 | District | Direct goal | 3 | 71 | 26 | 0 |
 | District | Learned | 79 | 4 | 10 | 7 |
+
+On 400 matched trials (100 seeds starting at 63000 and 86200 per layout),
+the default tuning experiment reduced consecutive opposite turn commands
+from 3,219 to 828. Arrivals changed from 263 to 262 and patrol encounters
+rose from 27 to 37. The extra encounters ruled out using this candidate in
+the game. A reversal here means two adjacent decisions with opposite
+nonzero turns. A wait or straight step breaks the pair.
 
 The local body manifest maps a 240×520 crop filename to
 `[split, species, lower_edge_y]`. Use `train` or `test`, keep encounters

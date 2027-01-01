@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -32,6 +32,19 @@ class PolicyTests(unittest.TestCase):
             action, _, _ = self.choose(sign*45)
             self.assertTrue(policy.WALK[action])
             self.assertGreater(sign*policy.YAW[action], 0)
+
+    def test_history_only_changes_the_scores_of_opposing_turns(self):
+        def decision(previous):
+            return policy.decide(self.votes, FloorCamera(), 0, [], 0, previous_turn=previous,
+                                 residual=np.array([0, 0, -.15, 0, 0], np.float32))
+
+        _, unsafe, baseline = decision(0)
+        for previous in (-12, 65):
+            _, mask, scores = decision(previous)
+            np.testing.assert_array_equal(unsafe, mask)
+            opposing = previous*policy.YAW < 0
+            np.testing.assert_allclose(scores[~opposing], baseline[~opposing])
+            self.assertTrue(np.all(scores[opposing] < baseline[opposing]))
 
     def test_mirrored_patrol_diverts_learned_scores_even_before_guard(self):
         for sign in [-1, 1]:
@@ -78,6 +91,38 @@ class PolicyTests(unittest.TestCase):
 
 
 class LearnedTrialTests(unittest.TestCase):
+    def test_turn_context_uses_executed_commands_and_clears_on_wait(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        trial.stall_limit = 1
+        steps = [(False, 65), (True, -12), (False, 0), RuntimeError("end")]
+        with patch.object(trials.read, "heading", return_value=0), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(LearnedNavigator, "step", side_effect=steps) as step, \
+                self.assertRaisesRegex(RuntimeError, "end"):
+            trials._follow_learned(trial, "talktotarget")
+        self.assertEqual([c.kwargs["previous_turn"] for c in step.call_args_list], [0, 65, -12, 0])
+        self.assertFalse(game.forward)
+
+    def test_oscillating_distance_exhausts_budget_despite_one_bad_read(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        trial.stall_limit = 2
+        job = MagicMock()
+        job.done.return_value = True
+        # First window includes a spurious low value. Then improve, retreat
+        # and return to the best distance. Going back cannot reset the budget.
+        job.result.side_effect = [1, 90, 90, 90] + [80]*4 + [90]*4 + [80]*7
+        with patch.object(trials, "ThreadPoolExecutor") as pool, \
+                patch.object(trial, "frame", return_value=game.frame()), \
+                patch.object(trials.read, "heading", return_value=0), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)), \
+                self.assertRaisesRegex(RuntimeError, "stalled"):
+            pool.return_value.__enter__.return_value.submit.return_value = job
+            trials._follow_learned(trial, "talktotarget")
+        self.assertGreaterEqual(game.now, 12)
+        self.assertFalse(game.forward)
+
     def test_continuous_forward_and_release_before_confirming_talk(self):
         game = FakeGame()
         # The raised caption first shifts, then settles as the prompt opens.

@@ -87,9 +87,16 @@ def observe(votes, camera, heading, tracks, now, track_heading=None):
     return features([heading], walls[None], gaps)[0], gaps[0]
 
 
-def decide(votes, camera, heading, tracks, now, *, track_heading=None):
+def decide(votes, camera, heading, tracks, now, *, track_heading=None, previous_turn=0, residual=None):
     x, gap = observe(votes, camera, heading, tracks, now, track_heading)
-    scores = predict(x, weights()).reshape(len(YAW), 3).max(axis=1)
+    values = predict(x, weights())
+    if residual is not None:
+        # Offline experiment only. Keep the frozen network and veto intact.
+        opposite = (previous_turn*YAW < 0).repeat(3)
+        context = np.stack((np.minimum(x[:, 1], 0), x[:, 2], opposite, x[:, 4],
+                            x[:, 17:21].min(axis=-1)), axis=-1)
+        values = values + context @ residual
+    scores = values.reshape(len(YAW), 3).max(axis=1)
     if not np.isfinite(scores).all():
         raise RuntimeError("Quest invalid policy scores")
     # Exclude imminent contacts before choosing the highest learned value.

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import json
+from statistics import median
 import zipfile
 
 import cv2
@@ -232,8 +233,10 @@ def _follow_learned(game, objective):
     start = last_valid = next_read = game.clock()
     progress_check = start + 3
     pending = reference = None
+    distances = []
     stalls = 0
     moving = False
+    previous_turn = 0
     # Release W before waiting for an outstanding OCR job, including on errors.
     with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as keys:
         while game.clock() < start + 240:
@@ -243,6 +246,7 @@ def _follow_learned(game, objective):
             except RouteLost:
                 keys.close()
                 moving = False
+                previous_turn = 0
                 if not game.check_transition:
                     raise
                 continue
@@ -254,23 +258,27 @@ def _follow_learned(game, objective):
                 pending = None
                 if distance is not None:
                     game.progress(distance)
-                    if reference is None:
-                        reference = distance
-                    elif stamp >= progress_check:
-                        stalls = stalls + 1 if distance >= reference else 0
+                    distances.append(distance)
+                    if stamp >= progress_check and len(distances) >= 3:
+                        # Avoid locking the best distance to one bad OCR read.
+                        current = median(distances)
+                        distances.clear()
+                        stalls = stalls + 1 if reference is not None and current >= reference else 0
                         if stalls >= game.stall_limit:
                             raise RuntimeError("Quest learned navigation stalled")
-                        reference = distance
+                        # Returning to an already reached distance isn't progress.
+                        reference = current if reference is None else min(reference, current)
                         progress_check = stamp + 3
             if pending is None and stamp >= next_read:
                 pending = pool.submit(read.distance, frame)
                 next_read = stamp + .75
             heading = read.heading(frame, dim=True)
             if heading is not None:
-                forward, yaw = navigator.step(frame, stamp, heading, moving)
+                forward, yaw = navigator.step(frame, stamp, heading, moving, previous_turn=previous_turn)
             if heading is None or game.clock()-stamp > .4:
                 keys.close()
                 moving = False
+                previous_turn = 0
                 if game.clock()-last_valid > 3:
                     raise RuntimeError("Quest learned observation unavailable")
                 game.wait(.08)
@@ -284,6 +292,7 @@ def _follow_learned(game, objective):
                 moving = forward
             if yaw:
                 game.hold("d" if yaw > 0 else "a", min(34.5, abs(yaw))/150)
+            previous_turn = yaw
             game.wait(.05)
     raise RuntimeError("Quest learned navigation timed out")
 
