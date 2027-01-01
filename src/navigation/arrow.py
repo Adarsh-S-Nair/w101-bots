@@ -267,8 +267,9 @@ class ArrowRoute(Route):
                     # Cover the opposite look and return to the route.
                     # Age and uncertainty still grow from the real capture.
                     track.remember_until = now+3.
-        vision.report(frame, "Checking patrols", heading, patrols=self.patrols,
-                      camera=self.camera, zones=zones, sweeps=self.sweeps)
+            # Only the second frame is current when the pair is accepted.
+            vision.report(frame, "Checking patrols", heading, patrols=self.patrols,
+                          camera=self.camera, zones=zones, sweeps=self.sweeps)
 
     def confirm_start(self, heading, turn, now):
         """Require agreement in world space before pressing W around traffic."""

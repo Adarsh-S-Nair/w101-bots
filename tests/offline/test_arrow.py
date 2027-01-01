@@ -51,7 +51,7 @@ class ArrowTests(unittest.TestCase):
             game = FakeGame()
             route = ArrowRoute()
             with patch("src.navigation.terrain.segment", return_value=self.votes), \
-                    patch.object(quest.read, "heading", side_effect=[48*side, -48*side, -48*side, 0]), \
+                    patch.object(quest.read, "heading", side_effect=[48*side, -48*side, -48*side, 0, 0]), \
                     patch.object(route, "survey_view") as observe:
                 quest._survey_patrols(game, route, game.frame(), 48*side, 10)
             self.assertEqual(game.keys, ["d", "a"] if side == 1 else ["a", "d"])
@@ -64,7 +64,7 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, 231:249] = (0, 0, 1, 0)
         game = FakeGame()
         with patch("src.navigation.terrain.segment", return_value=self.votes), \
-                patch.object(quest.read, "heading", side_effect=[105, 105, 9, 9, 57]), \
+                patch.object(quest.read, "heading", side_effect=[105, 105, 9, 9, 57, 57]), \
                 patch.object(self.route, "survey_view"):
             quest._survey_patrols(game, self.route, game.frame(), 57, 10)
         self.assertEqual(game.keys, ["a", "d", "a"])
@@ -78,10 +78,32 @@ class ArrowTests(unittest.TestCase):
     def test_delayed_camera_does_not_trigger_an_extra_turn(self):
         game = FakeGame()
         with patch("src.navigation.terrain.segment", return_value=self.votes), \
-                patch.object(quest.read, "heading", side_effect=[48, -22, -48, -48, -21, 0]), \
+                patch.object(quest.read, "heading", side_effect=[48, -22, -48, -48, -21, 0, 0]), \
                 patch.object(self.route, "survey_view"):
             quest._survey_patrols(game, self.route, game.frame(), 48, 10)
         self.assertEqual(game.keys, ["d", "a"])
+
+    def test_patrol_scan_discards_drifting_views_before_tracking(self):
+        game = FakeGame()
+        # First reading is within tolerance, but the camera is still turning.
+        readings = [41, 53, 47, -32, -46, -48, -7, 3, 1]
+        with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                patch.object(quest.read, "heading", side_effect=readings), \
+                patch.object(self.route, "survey_view") as observe:
+            quest._survey_patrols(game, self.route, game.frame(), 5, 10)
+        self.assertEqual(game.keys, ["a", "d", "a"])
+        self.assertEqual([call.args[1] for call in observe.call_args_list], [53, 47, -46, -48])
+        self.assertTrue(self.route.surveyed)
+
+    def test_continuous_scan_drift_stops_without_walking(self):
+        game = FakeGame()
+        with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                patch.object(quest.read, "heading", side_effect=[35, 45, 55, 45, 55, 45, 55]), \
+                patch.object(self.route, "survey_view", side_effect=AssertionError), \
+                self.assertRaisesRegex(RuntimeError, "stable view"):
+            quest._survey_patrols(game, self.route, game.frame(), 0, 10)
+        self.assertEqual(game.keys, ["a"])
+        self.assertFalse(self.route.surveyed)
 
     def test_confirmed_flank_survives_opposite_look_without_refreshing_its_age(self):
         route = self.route

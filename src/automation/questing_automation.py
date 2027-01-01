@@ -981,26 +981,31 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
     for target in (center+first, center-first, center):
         for attempt in range(3):
             error = delta(heading-target)
-            if abs(error) <= 12:
+            if abs(error) > 12:
+                duration = abs(error)/arrow.yaw_rate
+                if game.clock()+duration+.28 >= deadline:
+                    raise RuntimeError("Quest patrol scan timed out")
+                game.hold("d" if error > 0 else "a", duration)
+                frame, heading = capture(.18)
+            # Camera yaw can continue after key-up. Wait for two consecutive
+            # settled frames before correcting yaw or estimating mob motion.
+            for sample in range(6):
+                prior, before, stamp = frame, heading, game.clock()
+                frame, heading = capture(.10)
+                if abs(delta(heading-before)) <= 6:
+                    break
+            else:
+                raise RuntimeError("Quest patrol scan could not verify a stable view")
+            if abs(delta(heading-target)) <= 12 and abs(delta(before-target)) <= 15:
                 break
-            if attempt == 2 or game.clock()+abs(error)/arrow.yaw_rate+.25 >= deadline:
-                raise RuntimeError("Quest patrol scan could not verify heading")
-            game.hold("d" if error > 0 else "a", abs(error)/arrow.yaw_rate)
-            frame, heading = capture(.18)
-            if abs(delta(heading-target)) > 12:
-                # The camera can finish rotating after key-up. Don't
-                # compound a delayed first reading with another pulse.
-                frame, heading = capture(.14)
-        if target == center:
-            # The normal steering check must use a new forward capture.
-            break
-        arrow.survey_view(frame, heading, game.clock(), confirmed=False)
-        frame, settled = capture(.10)
-        if abs(delta(settled-target)) > 15 or abs(delta(settled-heading)) > 6:
-            raise RuntimeError("Quest patrol scan could not verify a stable view")
-        heading = settled
-        arrow.survey_view(frame, heading, game.clock(), confirmed=True)
-        logger.info("Navigation patrol look heading=%.1f tracks=%d", heading, len(arrow.patrols.tracks))
+        else:
+            raise RuntimeError("Quest patrol scan could not verify heading")
+        if target != center:
+            settled_at = game.clock()
+            arrow.survey_view(prior, before, stamp, confirmed=False)
+            arrow.survey_view(frame, heading, settled_at, confirmed=True)
+            logger.info("Navigation patrol look heading=%.1f tracks=%d retries=%d",
+                        heading, len(arrow.patrols.tracks), sample)
     arrow.surveyed = True
 
 
