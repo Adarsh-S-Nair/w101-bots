@@ -148,6 +148,60 @@ class HatcheryGame(Game):
 
 
 class HatcheryTests(unittest.TestCase):
+    def doorway(self):
+        scene = hud()
+        cv.putText(scene, "Talk To Sybil", (1610, 1337), 0, .85, (15, 237, 255), 2)
+        door = cv.resize(travel.PAVILION.masks["hatchery_door"], None, fx=4, fy=4)
+        h, w = door.shape
+        scene[236:236+h, 1470:1470+w][door > 120] = (130, 200, 225)
+        scroll = cv.resize(travel.PAVILION.masks["scroll_suffix"], None, fx=.82, fy=.82,
+                           interpolation=cv.INTER_AREA)
+        h, w = scroll.shape
+        scene[470:470+h, 1878:1878+w][scroll > 115] = 255
+        return scene
+
+    def test_faint_arrow_then_disappearing_door_keeps_one_forward_hold_until_loading(self):
+        game = HatcheryGame()
+        game.indoor[:, 2400:2800] = 0
+        game.angle = 0
+        dim = quest_arrow(self.doorway(), -4, distance=503)
+        arrow = dim[1140:1310, 1560:1880]
+        arrow[:] = np.where(arrow[:, :, 1:2] > 180, (46, 80, 82), (47, 47, 47))
+        self.assertIsNone(travel.quest_reader.heading(dim))
+        self.assertAlmostEqual(travel.quest_reader.heading(dim, dim=True), -4, delta=2)
+        self.assertTrue(travel._door_ahead(dim))
+        self.assertFalse(travel._door_ahead(np.roll(dim, -400, axis=1)))
+        self.assertTrue(travel._hatchery_landmark(dim))
+
+        def frame():
+            if game.opened:
+                return game.indoor
+            if game.started is None or game.time - game.started < .15:
+                return dim
+            if game.time - game.started < .85:
+                self.assertTrue(game.walking)
+                return game.hud  # Same quest, no visible arrow or arch.
+            if game.time - game.started < 1.5:
+                return game.loading
+            self.assertFalse(game.walking)
+            return game.hud
+
+        game.frame = frame
+        self.assertTrue(travel.leave_hatchery(game, Mock()))
+        self.assertEqual(game.actions, ["m", "w"])
+        self.assertFalse(game.walking)
+
+    def test_doorway_without_arrow_needs_loading_and_cannot_renew_forward(self):
+        game = HatcheryGame()
+        game.opened, game.angle = False, 0
+        scene = self.doorway()
+        game.frame = lambda: scene
+        with self.assertRaisesRegex(RuntimeError, "didn't see the Pavilion load"):
+            travel._follow_hatchery_arrow(game, travel.quest_reader.caption(scene))
+        self.assertFalse(game.walking)
+        self.assertEqual(game.actions, ["w"])
+        self.assertLess(game.time, 2)
+
     def test_indoor_map_to_arrow_then_fresh_outdoor_marker_and_play_prompt(self):
         game = HatcheryGame()
         with patch("src.utils.pet_training.equip_target") as equip, \

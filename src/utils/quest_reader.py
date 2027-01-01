@@ -718,7 +718,7 @@ def _paving(patch, *, near):
     return candidates
 
 
-def heading(frame):
+def heading(frame, *, dim=False):
     """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
     raised = prompt_open(frame)
     offset = 251 if raised else 0
@@ -740,6 +740,12 @@ def heading(frame):
     angle = _outline(faded)
     if angle is None:
         angle = _faded_heading(patch, raised=raised)
+    if angle is None and dim:
+        # Against the Hatchery's dark floor even the face can fall below
+        # 90 green. Require the complete arrow in relative yellow contrast.
+        blue, green, red = cv2.split(patch.astype(np.int16))
+        gold = (np.minimum(green, red) - blue > 22) & (np.abs(green - red) < 15)
+        angle = _outline(np.uint8(gold) * 255)
     if angle is None and raised:
         # At interaction range the robe shows through the arrow. The two
         # horizontal shadow edges under its wings still identify straight ahead.
