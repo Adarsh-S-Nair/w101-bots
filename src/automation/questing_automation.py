@@ -959,6 +959,51 @@ def _verify_arrival(game, speaker, objective):
     raise RuntimeError("Quest talk unverified")
 
 
+def _survey_patrols(game, arrow, frame, heading, deadline):
+    """Inspect both flanks at rest. Trial.frame guards the world and quest."""
+    # Start on the nearer flank. Keep the original view as the center
+    # when on paving so a diagonal arrow doesn't turn us off the path.
+    from src.navigation.terrain import segment
+    center = heading if arrow._attached(segment(frame, observe=False)) else 0.
+    first = 48 if heading >= center else -48
+
+    def capture(delay):
+        if game.clock()+delay >= deadline:
+            raise RuntimeError("Quest patrol scan timed out")
+        game.wait(delay)
+        view = game.frame()
+        angle = read.heading(view)
+        if angle is None or read.prompt_open(view):
+            raise RuntimeError("Quest patrol scan lost the marker")
+        return view, angle
+
+    logger.info("Navigation checking both sides for patrols")
+    for target in (center+first, center-first, center):
+        for attempt in range(3):
+            error = delta(heading-target)
+            if abs(error) <= 12:
+                break
+            if attempt == 2 or game.clock()+abs(error)/arrow.yaw_rate+.25 >= deadline:
+                raise RuntimeError("Quest patrol scan could not verify heading")
+            game.hold("d" if error > 0 else "a", abs(error)/arrow.yaw_rate)
+            frame, heading = capture(.18)
+            if abs(delta(heading-target)) > 12:
+                # The camera can finish rotating after key-up. Don't
+                # compound a delayed first reading with another pulse.
+                frame, heading = capture(.14)
+        if target == center:
+            # The normal steering check must use a new forward capture.
+            break
+        arrow.survey_view(frame, heading, game.clock(), confirmed=False)
+        frame, settled = capture(.10)
+        if abs(delta(settled-target)) > 15 or abs(delta(settled-heading)) > 6:
+            raise RuntimeError("Quest patrol scan could not verify a stable view")
+        heading = settled
+        arrow.survey_view(frame, heading, game.clock(), confirmed=True)
+        logger.info("Navigation patrol look heading=%.1f tracks=%d", heading, len(arrow.patrols.tracks))
+    arrow.surveyed = True
+
+
 def _follow_route(game, caption, objective, stand_off, deadline):
     last_distance = None
     turns = stalled = near = 0
@@ -1167,6 +1212,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 stalled = 0
                 waiting_since = None
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
+                arrow.start_candidate = None
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
                 aim = arrow.face_route(frame, angle, game.clock(), losing_ground=distance >= closest+2)
@@ -1175,9 +1221,14 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 game.wait(.20)
                 turns += 1
                 continue
+            if not arrow.surveyed and not arrow.approaching and combat.any_rank(frame):
+                _survey_patrols(game, arrow, frame, angle, deadline)
+                continue
             now = game.clock()
-            steer = arrow.steer(frame, now, angle, moving=False)
+            steer = arrow.steer(frame, now, angle, moving=False, confirm=True)
             fresh = game.clock()-now <= .4
+            if not fresh:
+                arrow.start_candidate = None
             if steer is None or not fresh:
                 if waiting_since is None:
                     waiting_since = now

@@ -49,6 +49,8 @@ class Track:
     vy: float = 0.
     count: int = 1
     radius: float = PATROL_RADIUS
+    # Only a confirmed stationary survey can extend an off-camera track.
+    remember_until: float = -math.inf
 
     def predict(self, seconds):
         return self.x + self.vx*seconds, self.y + self.vy*seconds
@@ -261,16 +263,18 @@ class Patrols:
 
     def update(self, observations, now):
         """Update associations and return the matching track for each observation."""
-        if self.last is not None and (now < self.last or now-self.last > 1.2):
+        if self.last is not None and now < self.last:
             self.tracks.clear()
         self.last = now
-        self.tracks = [t for t in self.tracks if now-t.last <= .85]
+        self.tracks = [t for t in self.tracks if now-t.last <= .85 or now < t.remember_until]
         pairs = []
         for i, track in enumerate(self.tracks):
             dt = now-track.last
             for j, obs in enumerate(observations):
                 d = math.dist(track.predict(dt), obs[:2])
-                if .025 <= dt and d < .22 + .85*dt:
+                # A long look away can hide several similar enemies.
+                # Never assign an old velocity to a newly seen body.
+                if .025 <= dt <= .85 and d < .22 + .85*dt:
                     pairs.append((d, i, j))
         used, matched = set(), {}
         for _, i, j in sorted(pairs):

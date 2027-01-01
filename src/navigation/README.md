@@ -101,6 +101,14 @@ ground. The controller checks running curves and braking independently
 and can veto every turn. The trial records contacts without drawing
 pull circles. The patrol territory overlay is independent of steering.
 
+At the first stationary patrol encounter outside the final approach,
+the trial looks about 48 degrees to either side and back before walking.
+It checks two views per flank and retains confirmed off-camera tracks
+for up to three seconds from the observation. On an attached sidewalk
+the sweep centers on the current view. On open ground it centers on the
+quest bearing. Starting or resuming near traffic needs two compatible
+safe headings. A continuous running leg still checks each frame.
+
 The following ground and crossing helpers also support specialized
 maneuvers and older route modes.
 

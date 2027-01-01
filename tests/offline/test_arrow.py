@@ -46,6 +46,73 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, :, STREET] = 0
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
 
+    def test_survey_checks_both_flanks_before_fresh_forward_view(self):
+        for side in (1, -1):
+            game = FakeGame()
+            route = ArrowRoute()
+            with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                    patch.object(quest.read, "heading", side_effect=[48*side, -48*side, -48*side, 0]), \
+                    patch.object(route, "survey_view") as observe:
+                quest._survey_patrols(game, route, game.frame(), 48*side, 10)
+            self.assertEqual(game.keys, ["d", "a"] if side == 1 else ["a", "d"])
+            self.assertEqual([call.args[1] for call in observe.call_args_list],
+                             [48*side, 48*side, -48*side, -48*side])
+            self.assertTrue(route.surveyed)
+            self.assertFalse(game.forward)
+
+    def test_survey_preserves_sidewalk_heading_and_refuses_missing_arrow(self):
+        self.votes[:, 231:249] = (0, 0, 1, 0)
+        game = FakeGame()
+        with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                patch.object(quest.read, "heading", side_effect=[105, 105, 9, 9, 57]), \
+                patch.object(self.route, "survey_view"):
+            quest._survey_patrols(game, self.route, game.frame(), 57, 10)
+        self.assertEqual(game.keys, ["a", "d", "a"])
+        game = FakeGame()
+        with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                patch.object(quest.read, "heading", return_value=None), \
+                self.assertRaisesRegex(RuntimeError, "lost the marker"):
+            quest._survey_patrols(game, ArrowRoute(), game.frame(), 57, 10)
+        self.assertEqual(game.keys, ["a"])
+
+    def test_delayed_camera_does_not_trigger_an_extra_turn(self):
+        game = FakeGame()
+        with patch("src.navigation.terrain.segment", return_value=self.votes), \
+                patch.object(quest.read, "heading", side_effect=[48, -22, -48, -48, -21, 0]), \
+                patch.object(self.route, "survey_view"):
+            quest._survey_patrols(game, self.route, game.frame(), 48, 10)
+        self.assertEqual(game.keys, ["d", "a"])
+
+    def test_confirmed_flank_survives_opposite_look_without_refreshing_its_age(self):
+        route = self.route
+        tracks = route.patrols
+        tracks.update([(1.2, 1., 1.)], .2)
+        def observe(frame, now, heading, moving):
+            tracks.update([(1.1, 1., 1.), (-2., 3., 1.)], now)
+            return []
+
+        with patch.object(route, "observe", side_effect=observe):
+            route.survey_view(FakeGame().frame(), -48, .4, confirmed=True)
+        tracks.update([], 1.8)
+        self.assertEqual(len(tracks.tracks), 1)
+        self.assertEqual(tracks.tracks[0].last, .4)
+        self.assertLess(route._clearance(0, 1., 1.8), 0)
+        tracks.update([], 3.5)
+        self.assertFalse(tracks.tracks)
+
+    def test_single_clear_frames_from_fairy_pull_do_not_start_walking(self):
+        self.route.patrols.tracks = [Track(0., 3., 0.)]
+        for at, heading, turn in ((3.81, 5, 12), (4.12, 4, None), (5.38, -16, 12),
+                                  (5.67, -20, None), (6.39, -31, -16)):
+            self.assertFalse(self.route.confirm_start(heading, turn, at))
+        # A different passing side needs its own confirmation.
+        self.assertFalse(self.route.confirm_start(-31, 16, 6.7))
+        self.assertTrue(self.route.confirm_start(-30, 12, 7.))
+        self.assertFalse(self.route.confirm_start(-30, 12, 7.1))
+        self.assertFalse(self.route.confirm_start(-30, 12, 8.))
+        self.route.patrols.tracks = []
+        self.assertTrue(self.route.confirm_start(0, 0, 10.))
+
     def test_reviewed_fairy_bend_stays_on_either_sidewalk(self):
         # At 292 units the marker pointed 72 degrees across the street.
         # An obscured lane left only one shoulder of paving visible.

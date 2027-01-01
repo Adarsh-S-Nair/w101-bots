@@ -255,6 +255,36 @@ class ArrowRoute(Route):
         self.detour = 0.
         self.detour_until = 0.
         self.detour_travel = 0.
+        self.surveyed = False
+        self.start_candidate = None
+
+    def survey_view(self, frame, heading, now, *, confirmed):
+        """Observe in the quest coordinate system without committing a turn."""
+        zones = self.observe(frame, now, heading, moving=False)
+        if confirmed:
+            for track in self.patrols.tracks:
+                if track.last == now and track.count >= 2:
+                    # Cover the opposite look and return to the route.
+                    # Age and uncertainty still grow from the real capture.
+                    track.remember_until = now+3.
+        vision.report(frame, "Checking patrols", heading, patrols=self.patrols,
+                      camera=self.camera, zones=zones, sweeps=self.sweeps)
+
+    def confirm_start(self, heading, turn, now):
+        """Require agreement in world space before pressing W around traffic."""
+        previous = self.start_candidate
+        self.start_candidate = None
+        if turn is None:
+            return False
+        if self.approaching or (not self.patrols.tracks and now-self.patrol_seen >= 1.6):
+            return True
+        course = delta(turn-heading)
+        if previous is not None:
+            at, prior = previous
+            if .08 <= now-at <= .8 and abs(delta(course-prior)) <= 15:
+                return True
+        self.start_candidate = (now, course)
+        return False
 
     @property
     def heading_limit(self):
@@ -698,7 +728,7 @@ class ArrowRoute(Route):
         if not moving and not self.approaching:
             self.pivot = _look_around_wall(votes, self.camera, heading)
 
-    def steer(self, frame, now, heading, *, hunt_distance=None, moving=True):
+    def steer(self, frame, now, heading, *, hunt_distance=None, moving=True, confirm=False):
         self.pivot = 0.
         zones = self.observe(frame, now, heading, moving)
         if zones is None:
@@ -707,6 +737,10 @@ class ArrowRoute(Route):
         votes = segment(frame, observe=False)
         turn = self.choose_turn(votes, heading, now, moving=moving)
         self.reason = "Following quest" if turn is not None else "Checking route"
+        if confirm and not moving and not self.confirm_start(heading, turn, now):
+            if turn is not None:
+                self.reason = "Confirming patrol gap"
+            turn = None
         if self.pivot:
             self.reason = "Looking for a gap"
         if turn is not None:
