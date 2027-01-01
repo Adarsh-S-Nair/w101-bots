@@ -143,7 +143,7 @@ class LearnedTrialTests(unittest.TestCase):
                 patch("src.navigation.learned.LearnedNavigator", wraps=LearnedNavigator) as factory, \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             trials.run_trials(game, 1, learned=True)
-        factory.assert_called_once_with(rollout=True)
+        factory.assert_called_once_with(hud=True)
         self.assertEqual(step.call_count, 2)
         self.assertEqual(verify.call_count, 2)
         self.assertEqual(game.keys, ["w"])

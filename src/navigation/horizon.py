@@ -80,8 +80,11 @@ class Horizon(RolloutPlanner):
         super().__init__()
         self.params = weights() if params is None else np.asarray(params, np.float32)
 
-    def decide(self, votes, camera, heading, yaw, observations, now, previous_turn=0):
+    def decide(self, votes, camera, heading, yaw, observations, now, previous_turn=0, *,
+               depth=None, progress=0., extras=None):
         wall_gain, mob_gain, wp, mp, rotation, idle, change, revisit = self.params
+        if extras is not None:
+            gain, rate, uncertainty_scale, radius_scale = extras
         obs = [(x+self.position[0], y+self.position[1], r) for x, y, r in observations]
         self.ids = self.tracker.update(obs, now, self.position)
         offset = self.memory.update(self.position, yaw, now, camera, surfaces(votes))
@@ -89,7 +92,8 @@ class Horizon(RolloutPlanner):
         distance = cv.distanceTransform((~contact).astype(np.uint8), cv.DIST_L2, 5)*CELL
         wall = wall_gain*(self.wall[bin_distance(distance)]/1.35)**wp
         goal_angle = np.radians(heading+yaw)
-        depth = self.bearings.estimate(self.position, goal_angle)
+        if depth is None:
+            depth = self.bearings.estimate(self.position, goal_angle)
         goal = np.array([np.sin(goal_angle), np.cos(goal_angle)], np.float32)*max(.35, depth)
         future, terminal = spatial_value(goal, offset, wall[::2, ::2])
         probes = rotate(PATH, yaw)+offset
@@ -100,14 +104,17 @@ class Horizon(RolloutPlanner):
             center, uncertainty = self.tracker.predict(now, TIMES)
             later = np.zeros((len(TIMES)-H, *PATCH.shape[:2]), np.float32)
             risk = np.zeros_like(local)
+            if extras is not None:
+                uncertainty = uncertainty*uncertainty_scale
             for track, xy, std in zip(self.tracker.tracks, center-self.position+offset, uncertainty):
                 table = mob_gain*(self.patrol[bin_sigma(std)]/1.35)**mp
                 dt = np.hypot(probes[..., 0]-xy[:H, 0], probes[..., 1]-xy[:H, 1])
                 collision |= dt[:, :2] <= track.radius
-                np.maximum(risk, table[np.arange(H), bin_distance(dt/track.radius)], out=risk)
+                scale = track.radius if extras is None else track.radius*radius_scale
+                np.maximum(risk, table[np.arange(H), bin_distance(dt/scale)], out=risk)
                 d = np.hypot(PATCH[..., 0]-xy[H:, 0, None, None], PATCH[..., 1]-xy[H:, 1, None, None])
                 np.maximum(later, table[np.arange(H, len(TIMES))[:, None, None],
-                                        bin_distance(d/track.radius)], out=later)
+                                        bin_distance(d/scale)], out=later)
             local += risk
             # Back up one risk map per time slice to the end of the sampled paths.
             for hazard in later[::-1]:
@@ -123,9 +130,16 @@ class Horizon(RolloutPlanner):
                 costs += revisit*np.exp(-((probes[..., 0]-x)**2+(probes[..., 1]-y)**2)/.25)
         loss = (costs*active).sum(1)+continuation*(length.min(1) > .32)
         loss += change*(TURN[:, 0]*previous_turn < 0)
+        if extras is not None:
+            # Correct the continuation value using the observed progress rate.
+            loss += (gain+rate*progress)*(length[:, -1]-depth)
         scores = -loss.reshape(len(YAW), -1).min(1)
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid horizon scores")
-        # Same emergency mask as rollout. No direction is prescribed.
+        # HUD learns from the full action set. A close approach can make
+        # every stationary continuation more costly than moving away.
+        if extras is not None:
+            return int(scores.argmax()), np.zeros_like(WALK), scores
+        # Historical controls retain their original emergency mask.
         veto = WALK & collision.any(1).reshape(len(YAW), -1).all(1)
         return int(np.where(veto, -np.inf, scores).argmax()), veto, scores

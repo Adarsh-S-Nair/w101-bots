@@ -23,7 +23,7 @@ target twice and never presses X. The usual identity, interruption and
 idle-on-failure guards apply. Normal Questing and ordinary navigation trials
 keep their existing controllers. The learned trial has no scripted route fallback.
 
-The experimental `--learned` flag uses the learned rollout controller below.
+The experimental `--learned` flag uses the HUD controller below.
 Its predecessors remain available for offline comparisons.
 
 The base policy scores 12 actions with three possible continuations each. At each
@@ -176,8 +176,7 @@ errors.
 ## Learned rollout controller
 
 `--rollout` selects an experimental controller in the evaluator and archive
-replay. The experimental movement-only trial uses this controller with
-`tools.wizard navigate PROFILE --learned`. This is a hybrid
+replay. This is a hybrid
 model-based policy. A neural network forecasts patrol positions and uncertainty.
 Monotonic regression estimates contact cost from forecast separation,
 uncertainty and wall distance. The same learned return model ranks 1,080
@@ -277,8 +276,8 @@ worlds, so it is a stress test. It cannot isolate the effect of noise.
 
 ## Time-dependent planner (offline only)
 
-`--horizon` runs in the simulator and saved-camera replay. The live
-`--learned` trial still selects Rollout. Horizon reuses its learned motion
+`--horizon` runs in the simulator and saved-camera replay.
+Horizon reuses Rollout's learned motion
 forecast, association model and contact costs. Cross-entropy search fits
 eight shared parameters for wall and patrol risk scales and exponents,
 turning, waiting, turn reversal and revisits. Eight candidates see the
@@ -336,6 +335,72 @@ and no timeouts. The interval describes sampling from this generator.
 A separate stress test with different seeds at twice the usual noise
 finished 129/150 with 21 encounters. Saved-camera replay can compare
 commands on recorded frames only. It cannot validate a changed route.
+
+## HUD controller
+
+The experimental movement-only command selects this policy with `--learned`.
+For offline evaluation or replay select `--hud`. Both call the same
+`HudPlanner.observe` method with terrain votes, a floor camera, local
+patrol detections, arrow bearing, previous turn, estimated travel and
+newly completed distance samples. The policy receives no world coordinates,
+absolute yaw, exact displacement, map name, seed or scripted route.
+
+Each asynchronous distance read carries its original exposure time.
+The pose estimator compares that reading to its historical range prediction
+and uses the displacement since exposure to estimate current range. It
+accounts for the bearing change due to translation when estimating camera
+rotation. Four recent readings provide the signed progress rate. The
+on-foot scale assumes about ten quest units and 1.4 camera baselines
+per second. Old recordings only store the latest displayed distance, so
+replay approximates its timing. New learned trials log the reading
+consumed by each decision.
+
+The controller uses Horizon's motion network, contact models, kinematic
+paths and time-dependent search. Cross-entropy training updates the
+original eight parameters plus four more for range change, its interaction
+with recent progress, forecast uncertainty and patrol separation. HUD
+ranks all actions by their learned costs. The older binary collision
+mask could forbid walking away from an approaching patrol. It remains in
+the older models. Launcher checks for interruptions, missing arrows,
+combat, stalls and the talk prompt still apply.
+
+Each generation compares eight candidates in 40 fresh worlds. Four
+generations use 120 random corridors and 40 worlds with other obstacles,
+including dense scenes. The training generator and held-out generators
+are separate. All four test layout families were known during development.
+The simulator approximates detector output from visible semantic pixels.
+It adds missed observations, uncertain stride and range scale, noisy
+integer bearings, and delayed distance readings. It does not run the
+game's real RGB detection, optical flow, OCR or launcher timing. A fixed
+0.3-second simulator tick and 140-tick cap also differ from a live trial.
+
+To reproduce from the shipped Horizon, Rollout and motion weights, run
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+venv/Scripts/python.exe -m tools.train_horizon --hud --runs 40 --rounds 4 --seed 3710000 --workers 7 --output candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 300 --seed 4750000 --layouts crossings district slalom gallery --hud candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 4850000 --noise .07 --layouts crossings district slalom gallery --hud candidate.npz
+venv/Scripts/python.exe -m tools.replay_policy path/to/interrupted.zip --hud --trace
+```
+
+After development on seeds starting at 345000, the frozen model was
+tested on 300 new seeds per layout with noise .035. A separate batch
+used 100 different seeds per layout at .07. The two batches differ in
+both seed and noise, so they cannot isolate the effect of noise.
+
+| Layout | Arrivals | Patrol encounters | Wall collisions | Timeouts | Higher-noise arrivals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Crossings | 295/300 | 5 | 0 | 0 | 98/100 |
+| District | 299/300 | 1 | 0 | 0 | 98/100 |
+| Staggered walls | 297/300 | 3 | 0 | 0 | 97/100 |
+| Gallery | 298/300 | 2 | 0 | 0 | 100/100 |
+
+The higher-noise batch had six patrol encounters and one district wall
+collision. Real-camera replay still shows substantial disagreement with
+the arrow. In a 53-frame archived stall, 15 proposed forward steps faced
+more than 90 degrees away. Some may be detours. These are proposals on
+the recorded trajectory and give no closed-loop success estimate in game.
 
 ## Default movement to a tracked objective
 

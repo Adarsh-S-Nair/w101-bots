@@ -39,6 +39,7 @@ class Trial:
         self.current = None
         self.next_sample = 0
         self.learned = False
+        self.hud_reading = None
 
     def capture(self):
         if self.current is None or self.index is not None:
@@ -62,6 +63,8 @@ class Trial:
             if self.index is not None:
                 # The depth preview completes asynchronously on the same
                 # sample object. Serialize after forward has been released.
+                if self.learned:
+                    sample["hud_reading"] = self.hud_reading
                 self.decisions.append((self.index, sample))
 
     def review(self, arrived):
@@ -226,14 +229,15 @@ class Trial:
 
 
 def _follow_learned(game, objective):
-    """The learned rollout controller chooses actions within the trial guards."""
+    """The learned HUD controller chooses actions within the trial guards."""
     from src.navigation.learned import LearnedNavigator
 
-    navigator = LearnedNavigator(rollout=True)
-    logger.info("Quest movement policy=rollout")
+    navigator = LearnedNavigator(hud=True)
+    logger.info("Quest movement policy=hud")
     start = last_valid = next_read = game.clock()
     progress_check = start + 3
-    pending = reference = None
+    pending = reference = reading = None
+    exposure = None
     distances = []
     stalls = 0
     moving = False
@@ -258,6 +262,7 @@ def _follow_learned(game, objective):
                 distance = pending.result()
                 pending = None
                 if distance is not None:
+                    reading = (exposure, distance)
                     game.progress(distance)
                     distances.append(distance)
                     if stamp >= progress_check and len(distances) >= 3:
@@ -271,11 +276,15 @@ def _follow_learned(game, objective):
                         reference = current if reference is None else min(reference, current)
                         progress_check = stamp + 3
             if pending is None and stamp >= next_read:
+                exposure = stamp
                 pending = pool.submit(read.distance, frame)
                 next_read = stamp + .75
             heading = read.heading(frame, dim=True)
             if heading is not None:
-                forward, yaw = navigator.step(frame, stamp, heading, moving, previous_turn=previous_turn)
+                game.hud_reading = reading
+                forward, yaw = navigator.step(frame, stamp, heading, moving,
+                                              previous_turn=previous_turn, reading=reading)
+                reading = None
             if heading is None or game.clock()-stamp > .4:
                 keys.close()
                 moving = False

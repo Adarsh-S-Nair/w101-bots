@@ -11,6 +11,7 @@ import numpy as np
 from src.navigation.camera import FloorCamera
 from src.navigation.engine import delta
 from src.navigation.horizon import MODEL as HORIZON_MODEL, Horizon, weights as horizon_weights
+from src.navigation.hud import MODEL as HUD_MODEL, HudPlanner, UNITS, weights as hud_weights
 from src.navigation.local_map import Patrols
 from src.navigation.policy import WALK, YAW, decide
 from src.navigation.temporal import Planner
@@ -65,8 +66,28 @@ def gallery(seed):
                  rng.uniform(3.5, 5.7), rng.uniform(.965, 1.035))
 
 
+class HudSensor:
+    """Synthetic front end. Only quantized readings cross into the controller."""
+    def __init__(self, seed):
+        self.rng = np.random.default_rng(seed+317)
+        self.pending = None
+        self.next_read = 0.
+        self.scale = self.rng.uniform(.94, 1.06)
+        self.stride = self.rng.uniform(.96, 1.04)
+
+    def sample(self, now, heading, distance, moving, noise):
+        reading, self.pending = self.pending, None
+        if now >= self.next_read:
+            self.next_read = now+.75
+            if self.rng.random() >= noise:
+                self.pending = now, round(distance*UNITS*self.scale+self.rng.normal(0, 6*noise))
+        bearing_read = delta(round(heading+self.rng.normal(0, 28*noise)))
+        flow = max(0., DT*self.stride+self.rng.normal(0, .52*noise)) if moving else 0.
+        return bearing_read, flow, reading
+
+
 def run(args, *, residual=None, temporal=False, rollout=False, world=None,
-        coefficients=None, extended=True, checkpoint=None, horizon=None):
+        coefficients=None, extended=True, checkpoint=None, horizon=None, hud=None):
     seed, layout, noise, direct = args
     if world is None:
         custom = {"slalom": slalom, "gallery": gallery}
@@ -75,7 +96,11 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
     rng = np.random.default_rng(seed+500)
     patrols = Patrols()
     planner = None
-    if not direct and horizon is not None:
+    if not direct and hud is not None:
+        planner = HudPlanner(hud)
+        sensor = HudSensor(seed)
+        walk = False
+    elif not direct and horizon is not None:
         planner = Horizon(horizon)
     elif not direct and (temporal or rollout):
         planner = RolloutPlanner(extended=extended) if rollout else Planner()
@@ -92,8 +117,12 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
             turn, walk = heading, abs(heading) < 120
         else:
             ids = render(world, pos, yaw, now)
-            votes, observed = sense(ids, yaw, rng, noise)
-            if planner:
+            votes, observed = sense(ids, 0. if hud is not None else yaw, rng, noise)
+            if hud is not None:
+                angle, travel, reading = sensor.sample(now, heading, math.dist(world.goal, pos), walk, noise)
+                action, _, _ = planner.observe(votes, FloorCamera(), angle, observed, now, previous,
+                                               travel, reading)
+            elif planner:
                 action, _, _ = planner.decide(votes, FloorCamera(), heading, yaw, observed, now, previous)
             else:
                 patrols.update(observed, now)
@@ -117,7 +146,7 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
         for track in patrols.tracks:
             track.x -= dx
             track.y -= dy
-        if planner:
+        if planner and hud is None:
             planner.position += (dx, dy)
         pos = end
     return "timeout", reversals, away, tick+1
@@ -145,6 +174,8 @@ if __name__ == "__main__":
     mode.add_argument("--rollout", action="store_true", help="Evaluate learned step risks and returns")
     mode.add_argument("--horizon", nargs="?", const=str(HORIZON_MODEL), type=horizon_weights,
                       help="Evaluate the time-dependent planner, optionally with an alternate npz")
+    mode.add_argument("--hud", nargs="?", const=str(HUD_MODEL), type=hud_weights,
+                      help="Use delayed distance, arrow bearing and estimated motion")
     mode.add_argument("--checkpoint", type=rollout_weights, help="Evaluate a candidate rollout npz")
     args = parser.parse_args()
     with Pool(args.workers) as pool:
@@ -153,7 +184,7 @@ if __name__ == "__main__":
                 trials = [(args.seed+i, layout, args.noise, direct) for i in range(args.runs)]
                 rollout = args.rollout or args.checkpoint is not None
                 worker = partial(run, residual=args.residual, temporal=args.temporal,
-                                 rollout=rollout, checkpoint=args.checkpoint, horizon=args.horizon)
+                                 rollout=rollout, checkpoint=args.checkpoint, horizon=args.horizon, hud=args.hud)
                 outcomes, reversals, away, steps = zip(*pool.map(worker, trials))
                 label = "base" if args.residual is None else "candidate"
                 if args.temporal:
@@ -162,6 +193,8 @@ if __name__ == "__main__":
                     label = "rollout"
                 if args.horizon is not None:
                     label = "horizon"
+                if args.hud is not None:
+                    label = "hud"
                 print(layout, "arrow" if direct else label, Counter(outcomes),
                       "reversals", sum(reversals), "walking away", sum(away),
                       "steps", sum(steps), flush=True)
