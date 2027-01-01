@@ -1,5 +1,6 @@
 """Quest arrow steering with a local collision check, independent of road type."""
 import math
+from dataclasses import dataclass
 from itertools import groupby
 
 import cv2 as cv
@@ -140,6 +141,93 @@ def path_heading(votes, camera):
         return max(options)[1]
 
 
+@dataclass(frozen=True)
+class Curb:
+    angle: float
+    offset: float
+    side: int
+
+    @property
+    def turn(self):
+        return self.angle + math.degrees(math.atan2(self.offset - self.side*.34, .92))
+
+
+def find_curb(frame, votes, camera):
+    """Fit the gold border in ground space. Require paving opposite the street."""
+    im = cv.resize(frame[480:1256], (860, 194), interpolation=cv.INTER_AREA)
+    hsv = cv.cvtColor(im, cv.COLOR_BGR2HSV)
+    gold = cv.inRange(hsv, (12, 125, 92), (27, 255, 255))
+    gold = cv.morphologyEx(gold, cv.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    angles = np.radians(np.arange(-85, 86, 2))
+    c, s = np.cos(angles), np.sin(angles)
+    best, curb = .22, None
+    for comp in cv.findContours(gold, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE)[0]:
+        if len(comp) < 115:
+            continue
+        x, y = comp[:, 0, :].astype(float).T
+        depth = (camera.feet-camera.horizon)/np.maximum(45., 482+4*y-camera.horizon)
+        across = (4*x+2-1720)*depth/FOCAL
+        ahead = (depth-1)/camera.cosine
+        use = (ahead > -.22) & (ahead < 1.65) & (abs(across) < 1.4)
+        if use.sum() < 45:
+            continue
+        u, v = across[use, None], ahead[use, None]
+        projection = u*c-v*s
+        offsets = np.median(projection, axis=0)
+        residual = abs(projection-offsets)
+        near = residual < .085
+        score = np.maximum(0, 1-residual/.12).mean(axis=0)
+        i = score.argmax()
+        if near[:, i].mean() < .60 or abs(offsets[i]) > .78:
+            continue
+        along = (u[:, 0]*s[i]+v[:, 0]*c[i])[near[:, i]]
+        start, end = along.min(), along.max()
+        if end-start < .49 or start > .98 or end < .38:
+            continue
+        distances = np.linspace(max(0., start), end, 16)
+        for side in (-1, 1):
+            offset = offsets[i]*side
+            if offset < -.08:
+                continue
+            probes = offsets[i]+side*np.array([-.49, -.36, -.13, .20, .33, .48])[:, None]
+            px, py = camera.pixel(probes*c[i]+distances*s[i], distances*c[i]-probes*s[i])
+            samples = votes[np.rint(py/8).astype(int).clip(0, 179), np.rint(px/8).astype(int).clip(0, 429)]
+            paving = samples[:3, :, PATH].mean()
+            street = samples[3:, :, STREET].mean()
+            quality = (end-start)*score[i]*(paving+street)
+            if paving > .12 and street > .28 and quality > best:
+                best = quality
+                curb = Curb(math.degrees(angles[i]), offsets[i], side)
+    return curb
+
+
+def sidewalk_tangent(votes, camera):
+    """Direction of a sidewalk viewed obliquely across the curb.
+
+    A ray to the strip center oversteers when standing on its outer
+    edge. Fit the change in center instead. Used for a look only.
+    """
+    depths = np.array([.10, .22, .40, .60, .80, 1.])
+    across = np.linspace(-1.4, 1.4, 113)
+    x, y = camera.pixel(across, depths[:, None])
+    bands = cv.blur(votes, (7, 5))[np.rint(y/8).astype(int), np.rint(x/8).astype(int)]
+    path = (bands[:, :, PATH] > .48).astype(np.uint8)
+    path = cv.morphologyEx(path, cv.MORPH_CLOSE, np.ones((1, 5), np.uint8))
+    n, labels = cv.connectedComponents(path)
+    for i in range(1, n):
+        rows = [across[row == i] for row in labels]
+        if any(len(row) < 6 for row in rows[:5]) or min(abs(rows[0])) > .21:
+            continue
+        centers = np.array([row.mean() for row in rows if len(row) >= 6])
+        d = depths[:len(centers)]
+        slope, offset = np.polyfit(d, centers, 1)
+        if abs(offset) > .42 or np.max(abs(centers-offset-slope*d)) > .13:
+            continue
+        angle = math.degrees(math.atan(slope))
+        if 25 <= abs(angle) <= 62 and (bands[:, across*np.sign(angle) < -.1, STREET] > .5).mean() > .35:
+            return angle
+
+
 def free_rays(votes, turns, distance, camera=FloorCamera()):
     """Check the footprint against solid objects. Street, path and grass all count."""
     t = np.radians(turns[:, None])
@@ -257,6 +345,11 @@ class ArrowRoute(Route):
         self.detour_travel = 0.
         self.surveyed = False
         self.start_candidate = None
+        self.sidewalk_until = -math.inf
+        self.on_bend = False
+        self.sidewalk_pivot = False
+        self.curb = None
+        self.curb_seen = -math.inf
 
     def survey_view(self, frame, heading, now, *, confirmed):
         """Observe in the quest coordinate system without committing a turn."""
@@ -290,7 +383,7 @@ class ArrowRoute(Route):
     @property
     def heading_limit(self):
         # Crossing perpendicular to the arrow is normal during a dodge.
-        return 120 if self.detour else 90
+        return 145 if self.on_bend else 120 if self.detour else 90
 
     def face_route(self, frame, heading, now, *, losing_ground=False):
         """Choose a stationary look before the first running stride."""
@@ -488,11 +581,11 @@ class ArrowRoute(Route):
             return None
         if any(t.last == now for t in self.patrols.tracks):
             self.patrol_seen = now
-        elif not 0 <= now-self.patrol_seen < 1.6:
+        elif not self.on_bend and not 0 <= now-self.patrol_seen < 1.6:
             return None
         # Wisps can hide the far path while a continuous shoulder is still
         # visible next to the robe. Don't infer a lane from a distant strip.
-        if self._attached(votes) and abs(heading) <= 90:
+        if (self.curb or self._attached(votes)) and abs(heading) <= self.heading_limit:
             self.edge_seen = now
             self.edge_course = (lane if lane is not None else 0.)-heading
         if self.edge_course is not None and 0 <= now-self.edge_seen < 1.6:
@@ -517,6 +610,8 @@ class ArrowRoute(Route):
             # Don't force a turn into the street just because a straight
             # stride on a visible sidewalk is nearly perpendicular.
             limit = max(78, min(95, abs(heading))) if edge is not None else 78
+            if self.on_bend:
+                limit = self.heading_limit
             turns = turns[abs(turns-heading) <= limit]
         if short:
             turns = turns[abs(turns-edge) <= 20]
@@ -564,6 +659,14 @@ class ArrowRoute(Route):
                 gap = np.minimum(gap, static-reserve)
             margin = np.minimum(margin, gap.min(axis=(0, 2)))
         valid = clear & (margin > .025)
+        if self.curb and edge is not None:
+            # Reject arcs that would run over the measured curb or veer
+            # off the opposite shoulder to manufacture extra clearance.
+            curb = self.curb
+            ca, sa = rotation(curb.angle)
+            inset = curb.side*(curb.offset-side*ca+forward*sa)
+            valid &= inset.min(axis=(0, 2)) >= min(.12, curb.side*curb.offset-.015)
+            valid &= abs(turns-edge) <= 14
         # All curves start at Adam's feet. If waiting there is the danger,
         # don't reject a safe escape just because it shares that origin.
         escape = waiting < STEERING_RESERVE and not np.any(valid & (braking > .025))
@@ -610,6 +713,8 @@ class ArrowRoute(Route):
                 return step
         if moving:
             return None
+        if now-self.curb_seen < 1.25 and edge is not None:
+            return None
         # When even the start of the curve is unsafe, face a promising
         # gap at rest. This never authorizes forward motion by itself.
         sides = turns[abs(turns) >= 28]
@@ -643,6 +748,20 @@ class ArrowRoute(Route):
         self.pivot = 0.
         self.pivot_urgent = False
         self.update_detour(now)
+        self.on_bend = (not self.approaching and not self.detour and now-self.curb_seen < 1.25)
+        self.sidewalk_pivot = False
+        if self.curb and not self.approaching and not self.detour:
+            turn = self.curb.turn
+            if abs(delta(heading-turn)) > 145:
+                self.curb = None
+            elif abs(turn) > 29:
+                if not moving:
+                    self.pivot = float(np.clip(turn, -90, 90))
+                    self.sidewalk_pivot = True
+                return None
+            else:
+                self.curb_seen = now
+                self.sidewalk_until = max(self.sidewalk_until, now+1.25)
         if not moving and not self.approaching and not self.detour:
             look = _sidewalk_turn(votes, heading)
             if look and self._clearance(heading-look, .45, now) > .20:
@@ -655,6 +774,23 @@ class ArrowRoute(Route):
         lane = None
         if not self.detour and not self.approaching:
             path = path_heading(votes, self.camera)
+            # The arrow can swing past perpendicular as a waypoint changes.
+            # A patrol slipping out of view must not cancel the sidewalk
+            # mid-stride and trigger a U-turn across the curb.
+            if self.curb:
+                path = self.curb.turn
+                self.on_bend = True
+            elif self.surveyed and (now < self.sidewalk_until or self.patrols.tracks
+                                    or now-self.patrol_seen < 1.6):
+                if not moving and now >= self.sidewalk_until:
+                    tangent = sidewalk_tangent(votes, self.camera)
+                    if tangent is not None and abs(heading-tangent) <= 115:
+                        self.pivot = tangent
+                        self.sidewalk_pivot = True
+                        self.patrol_seen = now
+                        return None
+                if self._attached(votes) and (path is None or abs(path) < 40):
+                    self.on_bend = now < self.sidewalk_until or abs(heading-(path or 0)) <= 90
             if path is not None:
                 self.path_course = path-heading
                 self.path_seen = now
@@ -664,7 +800,7 @@ class ArrowRoute(Route):
                 path = heading+self.path_course
             # The marker can point diagonally across a busy bend while
             # the sidewalk still makes progress toward the destination.
-            limit = 85 if self.patrols.tracks else 45
+            limit = self.heading_limit if self.on_bend else 85 if self.patrols.tracks else 45
             if path is not None and abs(path-heading) <= limit and abs(path) <= 48:
                 lane = path
                 # Do not turn a slight bias from an occluded path into
@@ -675,7 +811,7 @@ class ArrowRoute(Route):
             self.path_course = None
         edge = self._edge(votes, heading, now, lane)
         if self.patrols.tracks or self.detour or edge is not None:
-            if edge is not None and not self.detour and abs(edge-heading) > 35:
+            if edge is not None and not self.detour and (self.curb or abs(edge-heading) > 35):
                 preferred = edge
             if edge is not None and self.detour and abs(delta(preferred-edge)) > 34:
                 self.detour = 0.
@@ -736,6 +872,9 @@ class ArrowRoute(Route):
             self.reason = "Stale view"
             return None
         votes = segment(frame, observe=False)
+        self.curb = None
+        if not self.approaching and (self.patrols.tracks or self.surveyed):
+            self.curb = find_curb(frame, votes, self.camera)
         turn = self.choose_turn(votes, heading, now, moving=moving)
         self.reason = "Following quest" if turn is not None else "Checking route"
         if confirm and not moving and not self.confirm_start(heading, turn, now):

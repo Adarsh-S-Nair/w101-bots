@@ -498,6 +498,42 @@ class SpeakerApproachTests(unittest.TestCase):
             regions.return_value.append((-100, 500, label))
             self.assertIsNone(quest.read.peripheral_speaker(None, "talktotargetnpcinarea"))
 
+    def test_verified_grass_approach_past_another_speaker_bridges_faded_arrow(self):
+        from src.navigation import passage, terrain
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[:, :199, terrain.GRASS] = 1
+        votes[102:126, 232:253, terrain.BLOCKED] = 1
+        game = FakeGame()
+        with patch.object(passage, "segment", return_value=votes), \
+                patch.object(quest.read, "other_talk_prompt", return_value="othernpc"), \
+                patch.object(quest.read, "speaker_offset", return_value=257) as target, \
+                patch.object(quest.read, "heading", return_value=None) as heading, \
+                patch.object(quest.read, "distance", return_value=None), \
+                patch.object(quest.read, "raised_distance", return_value=None) as raised, \
+                patch.object(quest.read, "caption", return_value="objective"), \
+                patch.object(quest.read, "objective", return_value="talktotarget"), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(combat, "any_rank", return_value=False):
+            def step():
+                return passage.approach_marked_speaker(
+                    game, game.frame(), "talktotarget", "othernpc", 5, 10, verge_offset=257)
+
+            target.return_value = 150
+            self.assertFalse(step())
+            target.return_value = 257
+            heading.return_value = 45
+            self.assertFalse(step())
+            heading.return_value = None
+            raised.return_value = 9
+            self.assertFalse(step())
+            raised.return_value = None
+            votes[96:130, 205:225, terrain.BLOCKED] = 1
+            self.assertFalse(step())
+            votes[96:130, 205:225, terrain.BLOCKED] = 0
+            self.assertTrue(step())
+            self.assertEqual(game.keys, ["w"])
+            self.assertFalse(game.forward)
+
     def test_final_step_rechecks_marker_then_brakes_if_heading_changes(self):
         from src.navigation import passage
         game = FakeGame()

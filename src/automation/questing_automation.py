@@ -279,11 +279,11 @@ def _walk(game, caption, distance, deadline, *, leaving_prompt=False, tracker=No
                         # Slow stretches no longer force a stop at the old ETA.
                         end = min(deadline, limit)
                         best, progress = remaining, now
-                    elif remaining > best + (6 if arrow and route.detour else 3):
+                    elif remaining > best + (6 if arrow and (route.detour or route.on_bend) else 3):
                         break
             # Lateral clearance can briefly leave the quest distance flat.
             # Keep all scene, collision and deadline checks active.
-            if now >= end or now-progress >= (2.6 if arrow and route.detour else 1.25):
+            if now >= end or now-progress >= (2.6 if arrow and (route.detour or route.on_bend) else 1.25):
                 break
             if pending is None and end-now > .24:
                 sampled = now
@@ -964,7 +964,16 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
     # Start on the nearer flank. Keep the original view as the center
     # when on paving so a diagonal arrow doesn't turn us off the path.
     from src.navigation.terrain import segment
-    center = heading if arrow._attached(segment(frame, observe=False)) else 0.
+    from src.navigation.arrow import find_curb, sidewalk_tangent
+    votes = segment(frame, observe=False)
+    camera = arrow.estimator.estimate(frame, game.clock(), False)
+    curb = find_curb(frame, votes, camera)
+    tangent = curb.turn if curb else sidewalk_tangent(votes, camera)
+    sidewalk = arrow._attached(votes)
+    center = heading if sidewalk else 0.
+    if tangent is not None and abs(heading-tangent) <= 115:
+        center = heading-tangent
+        sidewalk = True
     first = 48 if heading >= center else -48
 
     def capture(delay):
@@ -982,7 +991,7 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
         for attempt in range(3):
             error = delta(heading-target)
             if abs(error) > 12:
-                duration = abs(error)/arrow.yaw_rate
+                duration = min(1., abs(error)/arrow.yaw_rate)
                 if game.clock()+duration+.28 >= deadline:
                     raise RuntimeError("Quest patrol scan timed out")
                 game.hold("d" if error > 0 else "a", duration)
@@ -1007,6 +1016,10 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
             logger.info("Navigation patrol look heading=%.1f tracks=%d retries=%d",
                         heading, len(arrow.patrols.tracks), sample)
     arrow.surveyed = True
+    if sidewalk:
+        arrow.sidewalk_until = game.clock()+10.
+        arrow.on_bend = True
+        arrow.patrol_seen = game.clock()
 
 
 def _follow_route(game, caption, objective, stand_off, deadline):
@@ -1085,7 +1098,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                         passing_at = remaining
                         prompt_retries = 0
                         continue
-                    if prompt_retries < 2:
+                    if prompt_retries < (5 if remaining is None else 2):
                         prompt_retries += 1
                         game.wait(.18)
                         continue
@@ -1213,21 +1226,25 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             if distance <= 6:
                 arrow.detour = 0.
             if distance < closest:
+                if arrow.on_bend:
+                    arrow.sidewalk_until = game.clock()+10.
                 closest = distance
                 stalled = 0
                 waiting_since = None
+            if arrow.approaching or game.clock() >= arrow.sidewalk_until:
+                arrow.on_bend = False
+            if (not arrow.surveyed and not arrow.approaching and abs(angle) <= 120
+                    and combat.any_rank(frame)):
+                _survey_patrols(game, arrow, frame, angle, deadline)
+                continue
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 arrow.start_candidate = None
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
                 aim = arrow.face_route(frame, angle, game.clock(), losing_ground=distance >= closest+2)
-                cap = 1.2 if abs(aim) > 135 and abs(angle) <= 135 else .9
-                game.hold("d" if aim > 0 else "a", min(cap, abs(aim)/arrow.yaw_rate))
+                game.hold("d" if aim > 0 else "a", min(1., abs(aim)/arrow.yaw_rate))
                 game.wait(.20)
                 turns += 1
-                continue
-            if not arrow.surveyed and not arrow.approaching and combat.any_rank(frame):
-                _survey_patrols(game, arrow, frame, angle, deadline)
                 continue
             now = game.clock()
             steer = arrow.steer(frame, now, angle, moving=False, confirm=True)
@@ -1247,6 +1264,11 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                     last_pivot = arrow.pivot
                     logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
                     game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
+                    if arrow.sidewalk_pivot:
+                        # Only grant extra turn budget after actually looking
+                        # along the sidewalk. Steering checks fresh ground.
+                        arrow.sidewalk_until = game.clock()+10.
+                        arrow.on_bend = True
                     if arrow.pivot_urgent:
                         arrow.start_detour(last_pivot-angle, game.clock())
                     game.wait(.10)

@@ -46,6 +46,46 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, :, STREET] = 0
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
 
+    def test_curb_needs_paving_and_street_and_guides_either_side(self):
+        from src.navigation.arrow import find_curb
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        camera = FloorCamera()
+        for y in range(680, 1180):
+            x = int(1720 + .34*FOCAL*(y-camera.horizon)/(camera.feet-camera.horizon))
+            frame[y, x-30:x+30] = (10, 170, 220)
+        self.assertIsNone(find_curb(frame, self.votes, camera))
+        self.votes[:, :234] = (0, 0, 1, 0)
+        for direction in (1, -1):
+            curb = find_curb(frame[:, ::direction], self.votes[:, ::direction], camera)
+            self.assertEqual(curb.side, direction)
+            self.assertAlmostEqual(curb.turn, 0, delta=4)
+            route = ArrowRoute()
+            route.curb = curb
+            turn = route.choose_turn(self.votes[:, ::direction], 83*direction, 1.)
+            self.assertLessEqual(abs(turn), 8)
+            route.patrols.update([(0, .8, 1.03)], 2.)
+            self.assertIsNone(route.choose_turn(self.votes[:, ::direction], 0, 2.))
+
+    def test_oblique_sidewalk_turns_away_from_traffic_on_either_side(self):
+        from src.navigation.arrow import sidewalk_tangent
+        camera = self.route.camera
+        for y in range(60, 150):
+            depth = (camera.feet-camera.horizon)/(8*y-camera.horizon)
+            lateral = (np.arange(430)*8-1720)*depth/FOCAL
+            self.votes[y, abs(lateral+.85*(depth-1)/camera.cosine+.22) < .3] = (0, 0, 1, 0)
+            self.votes[y, 199:231] = 0
+        for sign in (-1, 1):
+            votes = self.votes[:, ::sign]
+            self.assertAlmostEqual(sidewalk_tangent(votes, camera), -40*sign, delta=6)
+            route = ArrowRoute()
+            route.surveyed = True
+            route.patrols.update([(0, 2., 1.)], 1.)
+            self.assertIsNone(route.choose_turn(votes, sign*46, 1.))
+            self.assertTrue(route.sidewalk_pivot)
+            self.assertLess(sign*route.pivot, -30)
+        self.votes[108:] = (0, 1, 0, 0)
+        self.assertIsNone(sidewalk_tangent(self.votes, camera))
+
     def test_survey_checks_both_flanks_before_fresh_forward_view(self):
         for side in (1, -1):
             game = FakeGame()
@@ -148,6 +188,22 @@ class ArrowTests(unittest.TestCase):
                 turn = route.choose_turn(votes, -72*side, 0.)
             self.assertIsNotNone(turn)
             self.assertLessEqual(abs(turn), 8)
+
+    def test_surveyed_bend_survives_offscreen_patrol_and_wide_marker(self):
+        self.votes[:, 231:249] = (0, 0, 1, 0)
+        for side in (1, -1):
+            route = ArrowRoute()
+            route.surveyed = True
+            route.sidewalk_until = 10.
+            with patch("src.navigation.arrow.path_heading", return_value=None):
+                turn = route.choose_turn(self.votes[:, ::side], 111*side, 3., moving=True)
+                self.assertLessEqual(abs(turn), 8)
+                self.assertGreaterEqual(route.heading_limit, 128)
+            with patch("src.navigation.arrow.path_heading", return_value=16*side):
+                turn = route.choose_turn(self.votes[:, ::side], 128*side, 3.3, moving=True)
+                self.assertAlmostEqual(turn, 16*side, delta=8)
+                route.choose_turn(self.votes[:, ::side], 30, 11.)
+                self.assertEqual(route.heading_limit, 90)
 
     def test_face_visible_sidewalk_before_wide_arrow_turn(self):
         frame = FakeGame().frame()

@@ -448,21 +448,59 @@ def _approach_arrow(frame, objective, distance):
             and read.objective(read.caption(frame)) == objective)
 
 
-def approach_marked_speaker(game, frame, objective, name, distance, deadline):
+def _clear_verge(frame):
+    """Check the forward footprint and grass shoulder without turning into a wall."""
+    votes = segment(frame)
+    for view in (votes, votes[:, ::-1]):
+        if (min(view[y:y+8, 174:199, GRASS].mean() for y in (102, 110, 118, 126)) > .65
+                and view[102:134, 174:199, GRASS].mean() > .80
+                and view[102:126, 232:253, BLOCKED].mean() > .50):
+            return free_rays(view, np.array([-4., 0.]), .70).all()
+    return False
+
+
+def approach_marked_speaker(game, frame, objective, name, distance, deadline, *, verge_offset=None):
     """Finish a short approach while the quest arrow is still visible."""
-    if not 2 <= distance <= 6:
+    verge = verge_offset is not None
+    # At the end of a low wall the badge moves sideways rapidly. Keep
+    # walking straight on the grass, never steer at the badge through stone.
+    limit = (23 if distance <= 6 else 12) if verge else 7
+    # The raised arrow can fade into the robe on alternating frames.
+    # For this straight step only, the independently verified target
+    # bearing can bridge a missing angle, never a conflicting one.
+    def aligned(angle, tolerance):
+        if angle is None:
+            return verge and distance <= 6
+        return abs(angle) <= tolerance
+
+    if not 2 <= distance <= (16 if verge and name else 6):
         return False
-    # A foreground NPC can hide the paving. Verify the target badge,
-    # quest and distance twice while stationary. Never wait on OCR with W down.
+    # Verify the destination twice at rest. Never wait on OCR with W down.
     raised = name is not None
     header = frame[1140:1175, 1400:1980, 1] < 70 if raised else None
     for _ in range(2):
         heading = read.heading(frame)
-        if (heading is None or abs(heading) > 7 or combat.any_rank(frame)
-                or not read.centered_quest_marker(frame, objective)
-                or not _approach_arrow(frame, objective, distance)
+        if (not aligned(heading, limit) or combat.any_rank(frame)
                 or read.prompt_open(frame) != raised
                 or (raised and read.other_talk_prompt(frame, objective) != name)):
+            return False
+        if verge:
+            # A single faded digit on the robe can vanish or fluctuate
+            # within the last few units. Use the verified name, bearing
+            # and clear grass for a short step. Reject a longer reading.
+            if not _clear_verge(frame) or read.objective(read.caption(frame)) != objective:
+                return False
+            remaining = read.distance(frame) or read.raised_distance(frame)
+            if distance <= 6:
+                if remaining is not None and not 2 <= remaining <= 6:
+                    return False
+            elif remaining is None or abs(remaining-distance) > 1:
+                return False
+            offset = read.speaker_offset(frame, objective)
+            if (offset is None or abs(offset) > (300 if distance <= 6 else 160)
+                    or abs(offset-verge_offset) > 45):
+                return False
+        elif not read.centered_quest_marker(frame, objective) or not _approach_arrow(frame, objective, distance):
             return False
         frame = game.frame()
 
@@ -472,7 +510,7 @@ def approach_marked_speaker(game, frame, objective, name, distance, deadline):
         if raised and np.count_nonzero((view[1140:1175, 1400:1980, 1] < 70) != header) > 100:
             return False
         angle = read.heading(view)
-        return (angle is not None and abs(angle) <= 10 and not combat.any_rank(view)
+        return (aligned(angle, limit+3) and not combat.any_rank(view)
                 and read.prompt_open(view) == raised and not read.dialogue_open(view))
 
     if game.clock()+.5 >= deadline or not valid(frame):
@@ -497,6 +535,10 @@ def pass_speaker(game, frame, objective, distance, deadline):
         return False
     offset = read.speaker_offset(frame, objective)
     logger.info("Navigation target offset=%s", offset)
+    if (distance is not None and 3 <= distance <= 16 and offset is not None
+            and approach_marked_speaker(game, frame, objective, name, distance, deadline,
+                                        verge_offset=offset)):
+        return True
     if distance is None:
         # No estimate, no forward movement. Re-read the HUD after the look.
         return offset is None and _look_past_speaker(game, frame, objective, name, deadline)
