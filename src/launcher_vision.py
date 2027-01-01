@@ -190,6 +190,41 @@ def _pull_color(distance):
     return QColor("#ff5447" if distance <= 1 else "#ff993b" if distance < 1.5 else "#ffd472")
 
 
+def _draw_prediction(p, sample, camera):
+    """Draw a continuous ground path with a dashed guide behind the avatar."""
+    path = sample.get("path", ())
+    p.save()
+    colors = ("#65ffae", "#ffb338", "#ff554b")
+    # The wizard hides almost the entire straight-ahead projection. Keep
+    # a translucent dashed guide through the avatar and solid paint on ground.
+    p.save()
+    p.setClipRect(QRectF(1510, 390, 420, 800))
+    for i, ((x, y, _), (u, v, risk)) in enumerate(zip(path, path[1:])):
+        if i % 3 != 2:
+            ink = QColor(colors[risk])
+            ink.setAlpha(165)
+            p.setPen(QPen(ink, 6, Qt.SolidLine, Qt.RoundCap))
+            p.drawLine(QPointF(x, y), QPointF(u, v))
+    p.restore()
+    _clip_ground(p, {"floor": sample.get("path_floor", []), "figures": sample.get("figures", [])})
+    for shadow in (True, False):
+        for (x, y, _), (u, v, risk) in zip(path, path[1:]):
+            width = 4+11*(y-camera.horizon)/(camera.feet-camera.horizon)
+            pen = QPen(QColor(8, 25, 22, 155) if shadow else QColor(colors[risk]),
+                       width+5 if shadow else width)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            p.drawLine(QPointF(x, y), QPointF(u, v))
+    p.restore()
+    if path:
+        p.save()
+        x, y, risk = path[-1]
+        p.setPen(QPen(QColor("#1a2425"), 3))
+        p.setBrush(QColor(colors[risk]))
+        p.drawEllipse(QPointF(x, y), 12 if risk == 2 else 8, 12 if risk == 2 else 8)
+        p.restore()
+
+
 def _draw_patrols(p, sample):
     """Individual fixed-radius rings, without the planner's merged safety margin."""
     camera = FloorCamera(*sample["camera"])
@@ -202,7 +237,7 @@ def _draw_patrols(p, sample):
         color = _pull_color(distance)
         rim = _footprint(camera, x, y, radius)
         tint = QColor(color)
-        tint.setAlpha(48 if distance <= 1 else 23)
+        tint.setAlpha(42 if distance <= 1 else 16)
         p.setBrush(tint)
         p.setPen(QPen(QColor(42, 18, 5, 165), 7))
         p.drawPolygon(rim)
@@ -218,7 +253,24 @@ def _draw_patrols(p, sample):
             start = camera.pixel(lateral+.9*radius*dx, ahead+.9*radius*dy)
             p.drawLine(QPointF(*start), QPointF(*end))
         labels.append((distance, x, y))
+    for (x, y, _, _), (vx, vy) in zip(sample["zones"], sample.get("velocities", ())):
+        lateral, ahead = camera.ground(x, y)
+        end = QPointF(*camera.pixel(lateral+vx, ahead+vy))
+        start = QPointF(x, y)
+        length = hypot(end.x()-x, end.y()-y)
+        if length < 9:
+            continue
+        direction = (end-start)/length
+        across = QPointF(-direction.y(), direction.x())
+        p.setPen(QPen(QColor(24, 12, 29, 205), 7))
+        p.drawLine(start, end)
+        p.setPen(QPen(QColor("#ffe8a4"), 3, Qt.DashLine))
+        p.drawLine(start, end)
+        p.setBrush(QColor("#ffe8a4"))
+        p.setPen(QPen(QColor("#42201b"), 2))
+        p.drawPolygon(QPolygonF([end, end-direction*15+across*7, end-direction*15-across*7]))
     p.restore()
+    _draw_prediction(p, sample, camera)
 
     font = p.font()
     font.setPixelSize(22)
@@ -228,6 +280,11 @@ def _draw_patrols(p, sample):
     for distance, x, y in sorted(labels):
         color = _pull_color(distance)
         rect = QRectF(min(3344, max(6, x-45)), y+27, 90, 36)
+        # Closely paired patrols need separate leaders beside one another.
+        for _, other_x, other_y in labels:
+            if 0 < abs(x-other_x) < 90 and abs(y-other_y) < 40:
+                rect.moveLeft(min(3344, max(6, x-96 if x < other_x else x+6)))
+                break
         while any(other.intersects(rect) for other in used):
             rect.translate(0, 41)
         if rect.bottom() > 1290:
@@ -239,7 +296,10 @@ def _draw_patrols(p, sample):
         p.drawRoundedRect(rect, 17, 17)
         p.setPen(QColor("#fff7dc"))
         p.drawText(rect, Qt.AlignCenter, f"{distance:.1f}×")
-    status = f"Patrols  ·  {len(labels)}     |     1.0×  est. pull edge" if labels else "Patrols  ·  None detected"
+    status = f"Patrols  ·  {len(labels)}" if labels else "Patrols  ·  None detected"
+    if sample.get("decision"):
+        source = "Quest" if sample["has_arrow"] else "Forward"
+        status = f"{source} preview  ·  {sample['decision']}     |     {status}     |     Radius  {sample['percent']}%"
     width = p.fontMetrics().horizontalAdvance(status)+46
     badge = QRectF(1720-width/2, 26, width, 44)
     p.setBrush(QColor(25, 17, 10, 218))

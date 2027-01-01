@@ -310,10 +310,25 @@ function Questing({ data }) {
         >
           <Navigation size={17} /> Navigate to Quest Destination
         </button>
+        {data.patrolOverlay && (
+          <div className="patrolScale" role="group" aria-label="Preview pull radius">
+            <strong>Preview radius</strong>
+            {[50, 60, 75, 90, 100].map((percent) => (
+              <button
+                key={percent}
+                aria-pressed={data.patrolRadius === percent}
+                onClick={() => send('patrolRadius', percent)}
+              >
+                {percent}%
+              </button>
+            ))}
+          </div>
+        )}
         <small aria-live="polite">
           {data.patrolOverlay
-            ? data.patrolIssue || 'Return to the game and move freely. 1.0× marks the estimated pull edge.'
-            : data.navigationBlock || 'Patrol Overlay is view only. Navigation stops before talking to the NPC.'}
+            ? data.patrolIssue || 'View only. 100% is the original estimate. Return to the game to test.'
+            : data.navigationBlock ||
+              'Patrol Overlay is view only. Navigation stops before talking to the NPC.'}
         </small>
       </div>
       <Launch data={data} hint={data.hint} />

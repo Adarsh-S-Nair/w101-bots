@@ -2650,6 +2650,20 @@ class DesktopTests(unittest.TestCase):
             self.window.vision.refresh()
             self.assertIsNone(vision._current)
 
+    def test_manual_path_warns_even_when_avatar_blocks_the_floor(self):
+        from src import launcher_vision as vision
+        image = vision.QImage(3440, 1440, vision.QImage.Format_ARGB32)
+        image.fill(0)
+        sample = dict(manual=True, camera=(370, 1100), path_floor=[], zones=[], decision="Stop",
+                      percent=75, has_arrow=True, path=[(1720, 1100, 0), (1720, 1050, 0),
+                                                     (1720, 1000, 1), (1720, 950, 2)])
+        with vision.QPainter(image) as painter:
+            vision._draw(painter, sample)
+        clear = image.pixelColor(1720, 1075)
+        self.assertGreater(clear.green(), clear.red())
+        hit = image.pixelColor(1720, 950)
+        self.assertGreater(hit.red(), hit.green())
+
     def test_patrol_overlay_is_view_only_and_scoped_to_questing(self):
         w = self.window
         with patch("launcher.save_settings"), patch("launcher.start_process") as launch, \
@@ -2659,6 +2673,11 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(self.bridge.snapshot()["patrolOverlay"])
             self.command("patrolOverlay", True)
             self.assertTrue(self.bridge.snapshot()["patrolOverlay"])
+            self.assertEqual(self.bridge.snapshot()["patrolRadius"], 75)
+            self.command("patrolRadius", 100)
+            for bad in (False, 0, 200, "50"):
+                self.command("patrolRadius", bad)
+            self.assertEqual(self.bridge.snapshot()["patrolRadius"], 100)
             w.observer.patrols.painting = True
             self.command("patrolOverlay", False)
             hide.assert_called_once()

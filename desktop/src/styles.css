@@ -1186,6 +1186,31 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
 .questNavigate small {
   grid-column: 1 / -1;
 }
+.patrolScale {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 0;
+  color: #ffe2a1;
+}
+.patrolScale strong {
+  margin-right: 6px;
+}
+.patrolScale button {
+  flex: 1;
+  padding: 5px 0;
+  border: 1px solid #ac884e;
+  background: #29170790;
+  color: #ffe8c0;
+  border-radius: 8px;
+  font-weight: 600;
+}
+.patrolScale button:hover,
+.patrolScale button[aria-pressed='true'] {
+  background: linear-gradient(#ffe5a0, #d79d49);
+  color: #341c10;
+}
 .questNavigate:last-child {
   padding-bottom: 16px;
 }

@@ -124,12 +124,19 @@ class PatrolMonitor(QObject):
         super().__init__()
         self.window = window
         self.enabled = self.painting = False
+        self.percent = 75
         self.reader = None
         self.issue = ""
 
     def configure(self, enabled):
         if self.enabled != enabled:
             self.enabled = enabled
+            self.reset()
+            self.changed.emit()
+
+    def set_radius(self, percent):
+        if type(percent) is int and 50 <= percent <= 100 and self.percent != percent:
+            self.percent = percent
             self.reset()
             self.changed.emit()
 
@@ -159,7 +166,7 @@ class PatrolMonitor(QObject):
                 or combat_reader.choosing(image) or quest_reader.journal_open(image)
                 or quest_reader.dialogue_open(image)):
             return None, None, ""
-        reader = self.reader or PatrolView()
+        reader = self.reader or PatrolView(self.percent)
         sample = reader.measure(image, now)
         if not frame.current():
             return None, None, ""
@@ -170,6 +177,8 @@ class PatrolMonitor(QObject):
         if not self.enabled:
             return .35
         reader, sample, self.issue = result
+        if reader is not None and reader.percent != self.percent:
+            return .01
         if sample is None:
             self.reset()
             return .35

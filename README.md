@@ -1276,7 +1276,18 @@ never steers, clicks or starts a bot. Use 3440 × 1440 at normal interface scale
 Each ring is centered on a detected patrol's estimated ground position. The
 number measures your distance in modeled pull radii. **1.0×** is the estimated
 edge, **2.0×** is twice that distance. Gold turns orange below 1.5× and red at
-or inside 1.0×. Crowds, motion and occlusion can hide patrols or shift estimates.
+or inside 1.0×. The **Preview radius** defaults to 75% of the original estimate.
+Try 50%, 60%, 75%, 90% or 100% to compare. The choice affects both the circles
+and the simulated decisions for this session. It never changes automatic Questing.
+
+The banner shows what the preview would do. With a readable quest arrow it
+uses that bearing and nearby paths. Otherwise it previews walking forward.
+The projected line is green for clear, amber for a close pass and ends in red
+at a predicted pull. Dashes keep it visible behind your wizard. A distant
+crossing warns without stopping the next clear step. **Check ground** means
+there is no confirmed open stride. Short gold arrows show a patrol's estimated
+next second of motion after repeated observations. Crowds, camera turns and
+occlusion can hide patrols or shift estimates. These are uncalibrated predictions.
 The overlay pauses when the game loses focus. Use **Hide Patrol Overlay**,
 leave the Questing page or start a task to turn it off.
 

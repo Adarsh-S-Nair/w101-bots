@@ -282,6 +282,7 @@ class Bridge(QObject):
                 data["objective"] = w.observer.quest.objective
                 data["navigationBlock"] = navigation_blocker(w)
                 data["patrolOverlay"] = w.observer.patrols.enabled
+                data["patrolRadius"] = w.observer.patrols.percent
                 data["patrolIssue"] = w.observer.patrols.issue
             elif w.bot == "trivia":
                 r = w.recent
@@ -439,6 +440,8 @@ class Bridge(QObject):
                 w.gear.discard()
             elif action == "patrolOverlay" and w.bot == "questing" and type(arg) is bool:
                 w.observer.patrols.configure(arg)
+            elif action == "patrolRadius" and w.bot == "questing":
+                w.observer.patrols.set_radius(arg)
             elif action == "navigate" and w.bot == "questing" and isinstance(arg, str):
                 if w.overlay.active:
                     w.overlay.leave()

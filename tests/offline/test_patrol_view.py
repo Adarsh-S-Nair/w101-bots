@@ -7,6 +7,7 @@ import numpy as np
 
 from src.navigation import patrol_view
 from src.navigation.camera import FloorCamera
+from src.navigation.patrol_preview import PatrolMotion, preview
 from src.navigation.terrain import BLOCKED, STREET
 
 
@@ -28,7 +29,7 @@ class PatrolViewTests(unittest.TestCase):
     def test_ring_centered_on_visible_feet_with_body_cutout(self):
         sample = self.measure(self.outline)
         self.assertTrue(sample["manual"])
-        self.assertEqual(sample["zones"], [(1120, 631, 631, patrol_view.PATROL_RADIUS)])
+        self.assertEqual(sample["zones"], [(1120, 631, 631, patrol_view.PATROL_RADIUS*.75)])
         self.assertEqual(sample["figures"], [self.outline])
         self.assertTrue(sample["floor"])
 
@@ -36,9 +37,82 @@ class PatrolViewTests(unittest.TestCase):
         self.assertFalse(self.measure([])["zones"])
         self.assertFalse(self.measure(self.outline, BLOCKED)["zones"])
 
+    def test_overlap_needs_both_double_badge_and_two_bodies(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        rank = (1100, 400, 26, 204)
+        frame[400:424, 1000:1200] = (0, 0, 235)
+        frame[430:449, 1020:1064] = (0, 190, 0)
+        frame[470:515, 1076:1090] = (180, 10, 180)
+        self.assertFalse(patrol_view._fairies(frame, rank, False))
+        frame[475:528, 1103:1119] = (180, 10, 180)
+        pair = patrol_view._fairies(frame, rank, False)
+        self.assertEqual(len(pair), 2)
+        self.assertLess(pair[0][0], pair[1][0])
+        frame[430:449, 1044:1064] = 0
+        self.assertFalse(patrol_view._fairies(frame, rank, False))
+
+
+class PreviewTests(unittest.TestCase):
+    def setUp(self):
+        self.camera = FloorCamera()
+        self.votes = np.zeros((180, 430, 4), np.float32)
+        self.votes[:, :, STREET] = 1
+
+    def predict(self, x, y, velocity=(0., 0.), percent=75):
+        u, v = self.camera.pixel(x, y)
+        zone = (u, v, v, patrol_view.PATROL_RADIUS*percent/100)
+        return preview(self.votes, self.camera, [zone], [velocity], 0, True)
+
+    def test_distant_collision_warns_without_blocking_the_next_stride(self):
+        action, path = self.predict(0., 2.7)
+        self.assertEqual(action, "Continue · crossing ahead")
+        self.assertEqual(set(point[2] for point in path), {0, 1, 2})
+        self.assertEqual(path[-1][2], 2)
+        self.assertEqual(self.predict(0., 1.25)[0], "Stop")
+
+    def test_incoming_and_departing_patrol_at_the_same_position(self):
+        self.assertEqual(self.predict(.98, 1., (-.6, 0.))[0], "Turn left")
+        self.assertEqual(self.predict(.98, 1., (.6, 0.))[0], "Continue")
+        self.assertEqual(self.predict(0., 1.75, (0., -.6))[0], "Stop")
+
+    def test_radius_is_shared_by_decision_and_drawing(self):
+        self.assertEqual(self.predict(0., 1.75, percent=100)[0], "Stop")
+        self.assertTrue(self.predict(0., 1.75, percent=75)[0].startswith("Continue"))
+        self.assertEqual(patrol_view.PATROL_RADIUS, 1.03)
+
+    def test_no_arrow_or_missing_floor(self):
+        self.assertEqual(preview(self.votes, self.camera, [], [], None, False)[0], "Continue")
+        self.votes.fill(0)
+        self.assertEqual(preview(self.votes, self.camera, [], [], 0, False), ("Check ground", []))
+
+    def test_motion_requires_repeat_observations_and_compensates_for_camera(self):
+        motion = PatrolMotion()
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+
+        def measure(t, x):
+            u, v = self.camera.pixel(x, 1.)
+            return motion.measure(frame, self.votes, self.camera, [(u, v, v, .77)], t, True)[0]
+
+        with patch("src.navigation.patrol_preview._register", return_value=(np.eye(2), [-.1, 0.])):
+            for i in range(4):
+                self.assertEqual(measure(i*.2, 1.-i*.1), (0., 0.))
+            self.assertGreater(measure(.8, .75)[0], .09)
+            self.assertEqual(measure(2., .8), (0., 0.))
+
 
 @unittest.skipUnless(find_spec("PySide6"), "Install requirements-launcher.txt")
 class PatrolMonitorTests(unittest.TestCase):
+    def test_previous_radius_cannot_repaint_over_a_new_selection(self):
+        from src.launcher_observer import PatrolMonitor
+        window = Mock()
+        monitor = PatrolMonitor(window)
+        monitor.configure(True)
+        stale = patrol_view.PatrolView(75)
+        monitor.set_radius(50)
+        monitor.receive((stale, {"manual": True}, ""), 3)
+        window.vision.present.assert_not_called()
+        self.assertIsNone(monitor.reader)
+
     def test_focused_capture_and_late_result_after_toggle_off(self):
         from src.launcher_observer import PatrolMonitor
         from tests.offline.test_pavilion_travel import hud
