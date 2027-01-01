@@ -12,8 +12,8 @@ from src.navigation.learned import LearnedNavigator
 from tools.evaluate_policy import load_residual
 
 
-def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, trace=False):
-    navigator = LearnedNavigator(residual=residual, temporal=temporal, rollout=rollout)
+def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, horizon=False, trace=False):
+    navigator = LearnedNavigator(residual=residual, temporal=temporal, rollout=rollout, horizon=horizon)
     counts = Counter()
     with zipfile.ZipFile(path) as archive:
         run = json.loads(archive.read("run.json"))
@@ -55,8 +55,10 @@ if __name__ == "__main__":
     mode.add_argument("--residual", type=load_residual)
     mode.add_argument("--temporal", action="store_true")
     mode.add_argument("--rollout", action="store_true")
+    mode.add_argument("--horizon", action="store_true")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     for path in args.archives:
         print(path.name, replay(path, args.limit, residual=args.residual,
-                                temporal=args.temporal, rollout=args.rollout, trace=args.trace), flush=True)
+                                temporal=args.temporal, rollout=args.rollout, horizon=args.horizon,
+                                trace=args.trace), flush=True)

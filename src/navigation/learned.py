@@ -11,16 +11,19 @@ from src.navigation.terrain import forest, segment
 
 
 class LearnedNavigator:
-    def __init__(self, *, residual=None, temporal=False, rollout=False):
-        if temporal and rollout:
+    def __init__(self, *, residual=None, temporal=False, rollout=False, horizon=False):
+        if sum((temporal, rollout, horizon)) > 1:
             raise ValueError("Choose one learned policy")
         self.residual = residual
         self.planner = None
         # Load before any keys go down. No fallback to scripted steering.
-        if temporal or rollout:
+        if temporal or rollout or horizon:
             if residual is not None:
                 raise ValueError("Residual belongs to base policy")
-            if rollout:
+            if horizon:
+                from src.navigation.horizon import Horizon
+                self.planner = Horizon()
+            elif rollout:
                 from src.navigation.rollout import RolloutPlanner
                 self.planner = RolloutPlanner()
             else:

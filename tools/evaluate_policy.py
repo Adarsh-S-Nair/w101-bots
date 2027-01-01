@@ -10,6 +10,7 @@ import numpy as np
 
 from src.navigation.camera import FloorCamera
 from src.navigation.engine import delta
+from src.navigation.horizon import MODEL as HORIZON_MODEL, Horizon, weights as horizon_weights
 from src.navigation.local_map import Patrols
 from src.navigation.policy import WALK, YAW, decide
 from src.navigation.temporal import Planner
@@ -65,7 +66,7 @@ def gallery(seed):
 
 
 def run(args, *, residual=None, temporal=False, rollout=False, world=None,
-        coefficients=None, extended=True, checkpoint=None):
+        coefficients=None, extended=True, checkpoint=None, horizon=None):
     seed, layout, noise, direct = args
     if world is None:
         custom = {"slalom": slalom, "gallery": gallery}
@@ -74,7 +75,9 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
     rng = np.random.default_rng(seed+500)
     patrols = Patrols()
     planner = None
-    if not direct and (temporal or rollout):
+    if not direct and horizon is not None:
+        planner = Horizon(horizon)
+    elif not direct and (temporal or rollout):
         planner = RolloutPlanner(extended=extended) if rollout else Planner()
         if rollout and checkpoint is not None:
             planner.wall, planner.patrol, planner.reward = checkpoint
@@ -140,6 +143,8 @@ if __name__ == "__main__":
     mode.add_argument("--residual", type=load_residual, help="Apply an offline candidate from tools.tune_policy")
     mode.add_argument("--temporal", action="store_true", help="Evaluate the temporal planner")
     mode.add_argument("--rollout", action="store_true", help="Evaluate learned step risks and returns")
+    mode.add_argument("--horizon", nargs="?", const=str(HORIZON_MODEL), type=horizon_weights,
+                      help="Evaluate the time-dependent planner, optionally with an alternate npz")
     mode.add_argument("--checkpoint", type=rollout_weights, help="Evaluate a candidate rollout npz")
     args = parser.parse_args()
     with Pool(args.workers) as pool:
@@ -148,13 +153,15 @@ if __name__ == "__main__":
                 trials = [(args.seed+i, layout, args.noise, direct) for i in range(args.runs)]
                 rollout = args.rollout or args.checkpoint is not None
                 worker = partial(run, residual=args.residual, temporal=args.temporal,
-                                 rollout=rollout, checkpoint=args.checkpoint)
+                                 rollout=rollout, checkpoint=args.checkpoint, horizon=args.horizon)
                 outcomes, reversals, away, steps = zip(*pool.map(worker, trials))
                 label = "base" if args.residual is None else "candidate"
                 if args.temporal:
                     label = "temporal"
                 if rollout:
                     label = "rollout"
+                if args.horizon is not None:
+                    label = "horizon"
                 print(layout, "arrow" if direct else label, Counter(outcomes),
                       "reversals", sum(reversals), "walking away", sum(away),
                       "steps", sum(steps), flush=True)

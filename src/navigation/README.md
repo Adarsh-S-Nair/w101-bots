@@ -275,6 +275,68 @@ per layout), the selected policy reached 41 crossings, 45 district goals,
 22 slalom goals and 49 gallery goals. The higher-noise run used different
 worlds, so it is a stress test. It cannot isolate the effect of noise.
 
+## Time-dependent planner (offline only)
+
+`--horizon` runs in the simulator and saved-camera replay. The live
+`--learned` trial still selects Rollout. Horizon reuses its learned motion
+forecast, association model and contact costs. Cross-entropy search fits
+eight shared parameters for wall and patrol risk scales and exponents,
+turning, waiting, turn reversal and revisits. Eight candidates see the
+same 24 worlds per generation. Four generations use 96 distinct randomized
+worlds (72 with variable openings, 24 with scattered obstacles) with
+sensor noise from .015 to .065. Training uses arrival, failure type, time,
+backtracking and turn reversals. It never calls the evaluation layouts.
+
+This is a hybrid controller. Camera geometry, the action library, value
+iteration, objective and emergency collision mask are engineered. Only
+visible wall bases supported by floor evidence enter the rolling grid.
+Unseen space leaves prior observations intact. The planner scores 1,500
+possible five-step trajectories and estimates their continuation cost
+using a sequence of forecast risk maps up to 4.5 seconds ahead. Each
+decision uses local observations, motion history and relative bearing.
+There are no area IDs, scripted turns, waypoint lists or route-specific
+weights. The simulator provides exact ego motion and noisy semantic
+observations. In-game perception and motion estimates can be worse.
+
+To reproduce with the existing rollout and coverage weights, run
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+venv/Scripts/python.exe -m tools.train_horizon --output candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --seed 2380000 --runs 150 --layouts crossings district slalom gallery --rollout
+venv/Scripts/python.exe -m tools.evaluate_policy --seed 2380000 --runs 150 --layouts crossings district slalom gallery --horizon candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --seed 2380150 --runs 450 --layouts slalom --horizon
+venv/Scripts/python.exe -m tools.evaluate_policy --seed 2742000 --runs 150 --layouts slalom --noise .07 --horizon
+venv/Scripts/python.exe -m tools.replay_policy path/to/interrupted.zip --horizon --trace
+```
+
+Development included slalom batches starting at 171100, 171150, 171300
+and 177600. The layout was familiar during development. The following
+150 seeds per layout were reserved for comparison after fitting.
+
+| Layout | Rollout arrivals | Horizon arrivals | Horizon encounters | Horizon collisions | Horizon timeouts |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Crossings | 130 | 132 | 18 | 0 | 0 |
+| District | 139 | 148 | 2 | 0 | 0 |
+| Staggered walls (slalom) | 92 | 140 | 10 | 0 | 0 |
+| Gallery | 143 | 139 | 9 | 2 | 0 |
+
+On those 150 slalom routes, Rollout had 31 timeouts and 11 collisions.
+With Horizon, steps facing away from the goal fell from 2,003 to 260,
+but immediate turn reversals rose from 216 to 411. Repeating Horizon
+with unfiltered wall faces yielded 39 arrivals and 89 timeouts. Repeating
+with the initial cost parameters and filtered faces yielded 136 arrivals.
+These comparisons suggest the wall representation explains much of the
+improvement. The new policy still encounters more patrols in crossings
+and gallery than Rollout (18 versus 13 and 9 versus 3).
+
+Including another 450 slalom seeds, the fixed checkpoint finished 555/600
+(92.5%, Wilson 95% interval 90.1–94.3%) with 43 encounters, two collisions
+and no timeouts. The interval describes sampling from this generator.
+A separate stress test with different seeds at twice the usual noise
+finished 129/150 with 21 encounters. Saved-camera replay can compare
+commands on recorded frames only. It cannot validate a changed route.
+
 ## Default movement to a tracked objective
 
 Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
