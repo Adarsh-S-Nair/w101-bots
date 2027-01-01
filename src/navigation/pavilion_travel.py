@@ -31,10 +31,23 @@ def _hud(frame):
     return frame[2*h//3:, 2*w//3:]
 
 
-def _social_button(frame, scale):
+def _social_samples(scale, hovering):
+    normal, enlarged = _icon_at("social", scale), _icon_at("social_hover", scale)
+    yield normal
+    yield enlarged
+    if hovering:
+        # During the 70 to 84 px zoom, neither endpoint may match. Small
+        # interface scales need finer steps to keep the same match threshold.
+        widths = (range(normal.shape[1], enlarged.shape[1]+1) if scale < 1
+                  else (round(w*scale) for w in (74, 77, 81)))
+        for size in widths:
+            for name in ("social", "social_hover"):
+                yield cv.resize(_art()[name], (size, size))
+
+
+def _social_button(frame, scale, *, hovering=False):
     right = frame[:round(250*scale), -round(165*scale):]
-    for name in ("social", "social_hover"):
-        sample = _icon_at(name, scale)
+    for sample in _social_samples(scale, hovering):
         point = _find(right, sample)
         if point:
             x, y = point
@@ -202,14 +215,25 @@ def _social(game, scale, report, *, wizard_city=False):
             raise RuntimeError("Close the player menu in Friendly Players and retry.")
         _click(game, close, lambda f: Social(f, scale).popup_close(), "Close player menu")
     elif not current.open():
-        def button(live):
-            if travel_state(_hud(live)) in ("ready", "cooldown") and not Social(live, scale).open():
-                return _social_button(live, scale)
-
-        point = button(frame)
+        point = _social_button(frame, scale)
         if not point:
             raise RuntimeError("Couldn't find the Social button. Close other menus and retry.")
-        _click(game, point, button, "Social")
+
+        def hovered_button(live):
+            # Retry only a missing icon, never a moved control or a changed
+            # screen. _click still checks the center and sends one mouse-down.
+            for attempt in range(3):
+                if attempt:
+                    game.wait(.10)
+                    live = game.frame()
+                if travel_state(_hud(live)) not in ("ready", "cooldown") or Social(live, scale).open():
+                    return None
+                found = _social_button(live, scale, hovering=True)
+                if found is not None:
+                    return found
+            raise RuntimeError("Couldn’t verify Social after hovering. No click sent.")
+
+        _click(game, point, hovered_button, "Social")
     panel = _list(game, scale)
     for page in range(1, 31):
         report(f"Checking Friendly Players for Pet Pavilion · page {page}")

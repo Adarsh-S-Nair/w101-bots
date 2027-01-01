@@ -435,6 +435,48 @@ class PavilionTravelTests(unittest.TestCase):
         self.assertEqual(game.actions, ["Social", "Pet Pavilion row", "Go to Player"])
         self.assertGreater(game.time - game.started, 4)
 
+    def test_social_zoom_keeps_the_same_center_at_each_interface_scale(self):
+        for scale in (1, .75, .5, 1.25, .625, .875):
+            for width in range(round(70*scale), round(84*scale)+1):
+                with self.subTest(scale=scale, width=width):
+                    frame = np.zeros((320, 240, 3), np.uint8)
+                    x, y = 240-round(59*scale), round(176*scale)
+                    left, top = x-width//2, y-width//2
+                    icon = travel._art()["social_hover" if width >= 77*scale else "social"]
+                    frame[top:top+width, left:left+width] = cv.resize(icon, (width, width))
+                    found = travel._social_button(frame, scale, hovering=True)
+                    self.assertIsNotNone(found)
+                    self.assertLessEqual(np.linalg.norm(np.subtract(found, (x, y))), 2)
+                    self.assertIsNone(travel._social_button(frame//2, scale, hovering=True))
+
+    def test_social_rechecks_a_missing_hover_frame_without_repeating_click(self):
+        game = Game()
+        missing = game.hud.copy()
+        missing[:250, -165:] = 0
+        zoom = missing.copy()
+        zoom[138:215, 3343:3420] = cv.resize(travel._art()["social_hover"], (77, 77))
+        original = game.frame
+        frames = iter([game.hud, missing, zoom])
+        game.frame = lambda: original() if game.actions else next(frames)
+        self.assertTrue(travel._social(game, 1, Mock()))
+        self.assertEqual(game.actions, ["Social", "Pet Pavilion row", "Go to Player"])
+
+    def test_social_never_clicks_a_moved_missing_or_covered_icon(self):
+        game = Game()
+        missing = game.hud.copy()
+        missing[:250, -165:] = 0
+        moved = missing.copy()
+        stamp(moved, "social_hover", 3320, 134)
+        for changed in (moved, game.loading, game.listing, hud(house=True)):
+            game.frame = Mock(side_effect=[game.hud, changed, game.hud])
+            with self.assertRaisesRegex(RuntimeError, "Social changed"):
+                travel._social(game, 1, Mock())
+            self.assertEqual(game.frame.call_count, 2)
+        game.frame = Mock(side_effect=[game.hud, missing, missing, missing])
+        with self.assertRaisesRegex(RuntimeError, "No click sent"):
+            travel._social(game, 1, Mock())
+        self.assertEqual(game.actions, [])
+
     def test_move_to_go_removes_highlight_without_changing_player(self):
         game = Game()
         hover = game.popup.copy()
