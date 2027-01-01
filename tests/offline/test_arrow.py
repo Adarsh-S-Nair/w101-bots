@@ -8,6 +8,7 @@ from src.navigation.arrow import ArrowRoute, path_heading, patrol_zone
 from src.navigation.camera import FloorCamera, vanishing_horizon
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
 from src.navigation.patrol_projection import compact_body, moving_contact
+from src.navigation.patrol_territory import Territory
 from src.navigation.terrain import STREET, BLOCKED, PATH
 from tests.offline.test_questing import FakeGame
 
@@ -108,6 +109,49 @@ class ArrowTests(unittest.TestCase):
         # A close contact must still allow an emergency exit to the right.
         route.patrols.tracks = [Track(-1.30, .99, 0., count=5)]
         self.assertGreater(route.choose_turn(self.votes, 0, 0., moving=True), 8)
+
+    def test_wisp_hides_path_but_pivot_must_not_enter_occupied_street(self):
+        for sign in (1, -1):
+            route = ArrowRoute()
+            cam = route.camera = FloorCamera(252, 1041)
+            votes = self.votes.copy()
+            votes[:, :245] = (0, 0, 1, 0)
+            votes[:, 199:231] = 0
+            votes = votes[:, ::sign]
+            zones = [(1720+sign*1285, 580, 752, 1.03)]
+            route.street = Territory.street(votes, cam, zones)
+            self.assertEqual(route._road_turns(np.array([0, sign*76])).tolist(), [False, True])
+            route.patrols.update([(sign*1.7, .62, 1.03)], .2)
+            with patch("src.navigation.arrow.path_heading", return_value=None):
+                turn = route.choose_turn(votes, sign*11, .2)
+            self.assertLessEqual(sign*(turn or 0), 20)
+            self.assertLessEqual(sign*route.pivot, 20)
+            # Force the old detour. The edge is now behind the camera's
+            # shoulder. Don't run across the road even if a label drops.
+            route.start_detour(sign*65, .3)
+            route.street = Territory()
+            route.patrols.update([], 1.1)
+            self.assertIsNone(route.choose_turn(self.votes, sign*-66, 1.1))
+            self.assertEqual(route.detour, 0.)
+            self.assertLess(sign*route.pivot, 0)
+            route.patrols.update([], 2.1)
+            self.assertEqual(route.choose_turn(self.votes, 0, 2.1), 0)
+
+    def test_body_fragment_is_not_a_second_fairy_and_hidden_label_has_no_ring(self):
+        frame = FakeGame().frame()
+        outline = [[2972, 473], [3040, 473], [3040, 570], [2972, 570]]
+        ranks = [(3013, 474, 20, 63), (3061, 352, 37, 256), (1664, 219, 24, 181)]
+        def figure(frame, x, y, glyph, estimate):
+            return (3006, 580, outline) if x == 3061 else (x, estimate, [])
+
+        with patch("src.navigation.arrow._ranks", return_value=ranks), \
+                patch("src.navigation.arrow.figure", side_effect=figure), \
+                patch("src.navigation.arrow.compact_body", return_value=None), \
+                patch.object(self.route.estimator, "estimate", return_value=FloorCamera(252, 1041)):
+            zones = self.route.observe(frame, .1, 11, False)
+        self.assertEqual([pt[0] for pt in zones], [1664, 3006])
+        self.assertEqual(self.route.visible, [1])
+        self.assertEqual(len(self.route.patrols.tracks), 2)
 
     def test_pirate_closing_during_left_turn(self):
         # Measurements from consecutive views before an unwanted pull.

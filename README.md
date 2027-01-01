@@ -1305,7 +1305,16 @@ leave the Questing page or start a task to turn it off.
 Choose **Navigate to Quest Destination** for a tracked **Talk To** objective on
 the selected non-owner wizard. Navigation checks the Character book twice before
 moving and stops at the matching prompt. It can open the book itself. A different
-detected wizard blocks the run. Choose **Start Questing** for normal quest progress
+detected wizard blocks the run.
+
+The movement test checks the road beneath patrols before turning off a path.
+It remembers the path direction briefly during camera turns and can wait on
+the edge if the only route leads through occupied ground. It can still steer
+away from an imminent pull. The overlay draws rings for visible bodies or
+measured movement. A label alone can still trigger caution. Street rings
+are clipped at a distinct path unless a nearby or approaching mob threatens it.
+
+Choose **Start Questing** for normal quest progress
 including interactions. If the launcher needs to identify the wizard for full
 Questing, open the Character book with **C** first.
 Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.

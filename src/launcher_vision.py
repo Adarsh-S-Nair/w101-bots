@@ -19,7 +19,8 @@ REVEAL = .16
 
 
 def _lifetime(sample):
-    return MANUAL_LIFETIME if sample.get("manual") else LIFETIME
+    # A projected ground contact goes stale much faster than a route line.
+    return MANUAL_LIFETIME if sample.get("manual") or sample.get("zones") else LIFETIME
 
 
 def _opacity(age):

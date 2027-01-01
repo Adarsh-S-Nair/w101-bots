@@ -505,6 +505,22 @@ class VisionTests(unittest.TestCase):
         self.assertFalse(mask[656:].any())
         self.assertTrue(ground[90, 155, STREET])
 
+    def test_street_estimate_spares_path_but_incoming_patrol_still_warns(self):
+        from src.navigation.camera import FloorCamera
+        from src.navigation.terrain import STREET, PATH
+        camera = FloorCamera()
+        ground = np.zeros((180, 430, 4), np.float32)
+        ground[:, :235, PATH] = 1
+        ground[:, 235:, STREET] = 1
+        mask = np.ones(ground.shape[:2], np.uint8)
+        zone = (2100, 650, 685, 1.03)
+        distant = vision._patrol_ground(mask, camera, [zone], [], ground)
+        self.assertTrue(distant[81, 262])
+        self.assertFalse(distant[:, :235].any())
+        closing = vision._patrol_ground(mask, camera, [zone], [(-.6, -.6)], ground)
+        self.assertTrue(closing[:, :235].any())
+        self.assertLess(display._lifetime(dict(zones=[zone])), display.LIFETIME)
+
     def test_occluded_anchor_does_not_paint_an_unrelated_floor_patch(self):
         from src.navigation.camera import FloorCamera
         mask = np.zeros((180, 430), np.uint8)

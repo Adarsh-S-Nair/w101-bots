@@ -160,15 +160,19 @@ def refresh_ground(frame):
     report(frame, "Observing ground", heading(frame))
 
 
-def _patrol_ground(mask, camera, zones, sweeps):
+def _patrol_ground(mask, camera, zones, sweeps, votes=None):
     """Keep only floor connected to a contact within its projected footprint."""
     import cv2
     import numpy as np
     from src.navigation.local_map import STEERING_RESERVE
+    from src.navigation.terrain import PATH, STREET
 
     visible = np.zeros_like(mask)
     angles = np.arange(32)*np.pi/16
     directions = np.array([np.cos(angles), np.sin(angles)])
+    if votes is not None:
+        road = cv2.blur(votes[:, :, STREET], (11, 11))
+        path = cv2.blur(votes[:, :, PATH], (5, 5)) > .5
     for i, (x, anchor, _, radius) in enumerate(zones):
         if anchor <= camera.horizon+45:
             continue
@@ -181,6 +185,14 @@ def _patrol_ground(mask, camera, zones, sweeps):
         # A silhouette may cover the exact center. Look just below the
         # boots for a seed, without jumping across a broad foreground wall.
         u, v = round(x/8), round(anchor/8)
+        # A street contact and its uncertainty buffer can span several
+        # surfaces in perspective. Keep the paint off a distinct path,
+        # unless the mob is close or its measured motion reaches us.
+        if votes is not None and 0 <= u < road.shape[1] and v < road.shape[0]:
+            travel = np.clip(-float((center*sweep).sum())/max(1e-6, float((sweep*sweep).sum())), 0, 1)
+            if (road[max(50, v), u] > .45 and not path[v, u]
+                    and np.linalg.norm(center+travel*sweep) > radius+STEERING_RESERVE):
+                region[path] = 0
         left, top = max(0, u-4), max(0, v-2)
         ys, xs = np.nonzero(region[top:v+6, left:u+5])
         if not len(xs):
@@ -231,7 +243,7 @@ def _visible_ground(votes, camera, frame, zones=(), sweeps=()):
         except cv2.error:
             pass
     if zones:
-        mask = _patrol_ground(mask, camera, zones, sweeps)
+        mask = _patrol_ground(mask, camera, zones, sweeps, votes)
     contours, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
     return [(cv2.approxPolyDP(c, .8, True).reshape(-1, 2)*8).tolist()
             for c in sorted(contours, key=cv2.contourArea, reverse=True)[:32]

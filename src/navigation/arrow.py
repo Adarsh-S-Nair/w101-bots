@@ -11,6 +11,7 @@ from src.navigation.camera import (FloorCamera, FloorEstimator, PULSE_LIMIT, TUR
 from src.navigation.engine import delta
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, STEERING_RESERVE, Patrols, rotation
 from src.navigation.patrol_projection import compact_body, figure, moving_contact
+from src.navigation.patrol_territory import Territory
 from src.navigation.quest_route import Route
 from src.navigation.rolling import Travel, _entry_margin
 from src.navigation.terrain import BLOCKED, PATH, STREET, segment
@@ -188,12 +189,17 @@ class ArrowRoute(Route):
         self.approaching = False
         self.path_course = None
         self.path_seen = 0.
+        self.street = Territory()
+        self.street_seen = -math.inf
+        self.edge_course = None
+        self.edge_seen = -math.inf
         self.course = None
         self.flow = None
         self.heading = None
         self.reason = None
         self.contacts = []
         self.figures = []
+        self.visible = []
         self.sweeps = []
         self.detour = 0.
         self.detour_until = 0.
@@ -260,9 +266,16 @@ class ArrowRoute(Route):
         self.camera = camera
         observations, zones = [], []
         self.figures = []
+        self.visible = []
         c, s = rotation(heading)
         contacts = []
-        for x, y, glyph, w in _ranks(frame):
+        for x, y, glyph, w in sorted(_ranks(frame), key=lambda rank: rank[1]):
+            # A fairy's red wing can pass the two-row text detector. Only
+            # suppress a narrow fragment embedded in a previously measured
+            # body. Adjacent nameplates and merged groups still count.
+            if w < 4*glyph and any(cv.pointPolygonTest(np.int32(poly), (float(x), float(y+glyph/2)),
+                                                       False) >= 0 for poly in self.figures):
+                continue
             measured = patrols.motion.feet(mask, x, y, glyph)
             high = _can_range(x, y, glyph, camera)
             motion = moving_contact(mask, x, y, glyph) if high else None
@@ -319,6 +332,10 @@ class ArrowRoute(Route):
             if measured is not None and abs(gy-anchor) < 2*glyph:
                 gy = anchor
             row = max(row, gy)
+            # Text-only bounds remain collision hazards. Do not draw an
+            # estimated footprint under a banner, stray rank or hidden body.
+            if measured is not None or outline:
+                self.visible.append(len(zones))
             zones.append((gx, gy, row, radius))
             lateral, ahead = self.camera.ground(x, row)
             observations.append((lateral*c-ahead*s, lateral*s+ahead*c, radius))
@@ -345,7 +362,34 @@ class ArrowRoute(Route):
             margin = min(margin, gap-track.radius-STEERING_RESERVE)
         return margin
 
-    def _avoid(self, votes, heading, now, moving, preferred, lane):
+    def _edge(self, votes, heading, now, lane):
+        """Remember the direction along the bank during a brief look sideways."""
+        if self.approaching:
+            return None
+        if self.street.field is not None:
+            self.street_seen = now
+        elif not 0 <= now-self.street_seen < 1.6:
+            return None
+        # Wisps can hide the far path while a continuous shoulder is still
+        # visible next to the robe. Don't infer a lane from a distant strip.
+        attached = any(votes[106:136, x:x+17, PATH].reshape(3, -1).mean(1).min() > .5
+                       for x in (182, 231))
+        if attached and abs(heading) <= 48:
+            self.edge_seen = now
+            self.edge_course = (lane if lane is not None else 0.)-heading
+        if self.edge_course is not None and 0 <= now-self.edge_seen < 1.6:
+            return delta(heading+self.edge_course)
+        return None
+
+    def _road_turns(self, turns):
+        # Check where we will face *after* a pivot. The forward arc alone
+        # sees very little of a street while the camera is still turning.
+        angle = np.radians(turns[:, None])
+        reach = np.linspace(.18, 1.45, 18)
+        risk = self.street.sample(np.sin(angle)*reach, np.cos(angle)*reach)
+        return np.count_nonzero(risk > .35, axis=1) >= 4
+
+    def _avoid(self, votes, heading, now, moving, preferred, lane, edge=None):
         """Compare the swept running curves, including observation latency."""
         turns = np.arange(-76., 77., self.resolution)
         turns = turns[(abs(turns) > 8) | (turns == 0)]
@@ -393,6 +437,18 @@ class ArrowRoute(Route):
             valid &= landing > .025
         else:
             valid &= braking > .025
+        if edge is not None and not escape:
+            # A gap between patrols isn't a landing. Require both a safe
+            # swept curve and a safe new heading before leaving cover.
+            in_road = self.street.sample(side.reshape(-1, side.shape[-1]),
+                                         forward.reshape(-1, forward.shape[-1])).reshape(side.shape)
+            enters = (np.count_nonzero(in_road > .35, axis=2) >= 5).any(axis=0)
+            valid &= ~enters & ~self._road_turns(turns)
+            valid &= abs(turns-edge) <= 34
+            if abs(edge) > 48:
+                # A wide look has already turned us away from the path.
+                # Face back along it before W can carry us into the road.
+                valid[:] = False
         margin = np.minimum(margin, landing if escape else braking)
         # Don't abandon the path for a sharp turn out into the street
         # just because the far end of a stride is temporarily blocked.
@@ -417,6 +473,10 @@ class ArrowRoute(Route):
         # When even the start of the curve is unsafe, face a promising
         # gap at rest. This never authorizes forward motion by itself.
         sides = turns[abs(turns) >= 28]
+        if edge is not None and not escape:
+            sides = sides[(abs(sides-edge) <= 34) & ~self._road_turns(sides)]
+            if not len(sides):
+                return None
         open_side = free_rays(votes, sides, 1.45, self.camera)
         options = []
         # When a patrol is already close, bias the look toward a clear
@@ -437,7 +497,7 @@ class ArrowRoute(Route):
             self.pivot = min(options)[-1]
             # Looking down a clear corridor is not a commitment to run
             # sideways. Only preserve the side for an imminent intercept.
-            self.pivot_urgent = urgent
+            self.pivot_urgent = urgent and (edge is None or escape)
 
     def choose_turn(self, votes, heading, now, *, moving=False):
         self.pivot = 0.
@@ -465,8 +525,13 @@ class ArrowRoute(Route):
                     preferred = .8*lane+.2*heading
         else:
             self.path_course = None
-        if self.patrols.tracks or self.detour:
-            return self._avoid(votes, heading, now, moving, preferred, lane)
+        edge = self._edge(votes, heading, now, lane)
+        if self.patrols.tracks or self.detour or edge is not None:
+            if (edge is not None and self.detour and
+                    (abs(delta(preferred-edge)) > 34 or self._road_turns(np.array([preferred]))[0])):
+                self.detour = 0.
+                preferred = edge
+            return self._avoid(votes, heading, now, moving, preferred, lane, edge)
         turns = self.turns
         # Forward stays down during the turn. Check the whole first stride,
         # from the old bearing through the maximum yaw of one key pulse.
@@ -510,6 +575,7 @@ class ArrowRoute(Route):
             self.reason = "Stale view"
             return None
         votes = segment(frame, observe=False)
+        self.street = Territory.street(votes, self.camera, zones)
         turn = self.choose_turn(votes, heading, now, moving=moving)
         self.reason = "Following quest" if turn is not None else "Checking route"
         if self.pivot:
@@ -519,7 +585,11 @@ class ArrowRoute(Route):
             if (abs(self.course) >= 42 and abs(turn) > 8 and
                     any(math.hypot(t.x, t.y)-t.radius < 1.2 for t in self.patrols.tracks)):
                 self.start_detour(self.course, now)
-        vision.report(frame, self.reason, heading, turn, patrols=self.patrols, zones=zones,
+        # A pivot can change the scene by 75 degrees between two frames.
+        # Clear screen-space paint before the turn, retaining world tracks.
+        visible = [] if self.pivot else self.visible
+        vision.report(frame, self.reason, heading, turn, patrols=self.patrols,
+                      zones=[zones[i] for i in visible],
                       camera=self.camera, ground=votes, running=moving,
-                      figures=self.figures, sweeps=self.sweeps)
+                      figures=self.figures, sweeps=[self.sweeps[i] for i in visible])
         return turn

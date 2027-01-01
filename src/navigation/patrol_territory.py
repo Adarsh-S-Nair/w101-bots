@@ -5,7 +5,7 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.local_map import FOCAL, Track
-from src.navigation.terrain import BLOCKED
+from src.navigation.terrain import BLOCKED, STREET
 
 
 # Camera-to-wizard distances. Reproject the original observations, never an
@@ -110,6 +110,27 @@ class Territory:
     def clear(self):
         self.trails.clear()
         self.field = None
+
+    @classmethod
+    def street(cls, votes, camera, zones):
+        """Current occupied road for steering. Never reuse a screen mask
+        across camera turns or seed it from the conservative collision row."""
+        area = cls()
+        if not zones:
+            return area
+        terrain = _surfaces(votes, camera)
+        anchors = []
+        for x, y, *_ in zones:
+            side, ahead = camera.ground(x, y)
+            u, v = round(CENTER+side*SCALE), round(CENTER+ahead*SCALE)
+            if not (0 <= u < len(AXIS) and 0 <= v < len(AXIS)):
+                continue
+            patch = terrain[max(0, v-6):v+7, max(0, u-6):u+7]
+            if np.count_nonzero(patch == STREET) >= 35:
+                anchors.append((u, v, 1.))
+        if anchors:
+            area.field = _region(terrain, {STREET: anchors})
+        return area
 
     def align(self, rotation, offset):
         for trail in self.trails.values():
