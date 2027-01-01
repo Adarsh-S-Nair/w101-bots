@@ -110,7 +110,7 @@ def guarded_cursor(plot):
             step(point)
             sleep(.06)
         else:
-            glide(start, point, plot.area, step, sleep, seconds, clock=time.perf_counter)
+            glide(start, point, plot.area, step, sleep, seconds, clock=time.perf_counter, targeting=targeting)
         check()
         if targeting:
             log.info("Garden aim movement start=%s requested=%s verified=%s updates=%d elapsed=%.3fs",

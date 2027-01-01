@@ -32,8 +32,9 @@ class MouseTests(unittest.TestCase):
         mouse.click(1640, 180, gui=self.gui, guard=guard)
         guard.assert_called_once()
         self.assertGreater(len(self.points), 45)
-        self.assertAlmostEqual(self.now, mouse.stroke_duration(1600)+.06)
-        self.assertGreater(max(abs(y-180) for _, y in self.points), 20)
+        self.assertAlmostEqual(self.now, mouse.stroke_duration(1600)+.035)
+        self.assertLess(self.now, .30)
+        self.assertGreater(max(abs(y-180) for _, y in self.points), 70)
         self.assertTrue(all(c.kwargs == {"_pause": False} for c in self.gui.moveTo.call_args_list))
         self.gui.click.assert_called_once_with(1640, 180)
 
@@ -57,12 +58,22 @@ class MouseTests(unittest.TestCase):
         for direction in (-1, 1):
             points = []
             with patch.object(mouse.random, "choice", return_value=direction):
-                mouse.glide((10, 100), (850, 100), (0, 0, 1000, 200), points.append,
+                mouse.glide((10, 200), (850, 200), (0, 0, 1000, 400), points.append,
                             self.advance, clock=lambda: self.now)
             paths.append(points)
-        self.assertLess(min(y for _, y in paths[0]), 95)
-        self.assertGreater(max(y for _, y in paths[1]), 105)
+        self.assertLess(min(y for _, y in paths[0]), 165)
+        self.assertGreater(max(y for _, y in paths[1]), 235)
         self.assertEqual(paths[0][-1], paths[1][-1])
+
+    def test_edge_stroke_curves_inward_and_keeps_exact_destination(self):
+        points = []
+        with patch.object(mouse.random, "choice", return_value=-1):
+            mouse.glide((10, 0), (950, 0), (0, 0, 960, 160), points.append,
+                        self.advance, clock=lambda: self.now)
+        self.assertTrue(all(0 <= x < 960 and 0 <= y < 160 for x, y in points))
+        self.assertGreater(max(y for _, y in points), 40)
+        self.assertEqual(points[-1], (950, 0))
+        self.assertEqual(mouse.stroke_duration(4000), .30)
 
     def test_focus_change_during_approach_cancels_click(self):
         self.win.GetForegroundWindow.side_effect = lambda: 7 if self.now < .1 else 8

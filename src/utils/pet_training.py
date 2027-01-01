@@ -349,7 +349,7 @@ def _click(game, point, action, *, verify=None, recheck=None):
     target = tuple(a+b for a, b in zip(game.area, point))
     while True:
         try:
-            game.move(target, seconds=.12)
+            game.move(target, seconds=.09)
             if verify is not None and not verify(game.frame()):
                 raise Unreadable(f"The screen changed before {action}. Check Wizard101.")
             # PointerInterrupted can only be raised before mouse-down here.

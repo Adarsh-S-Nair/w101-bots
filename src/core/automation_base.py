@@ -142,7 +142,7 @@ class AutomationBase(ABC):
         
         return ActionResult.failure_result(f"Element '{criteria.name}' still present after {timeout}s timeout")
     
-    def click_element(self, element: UIElement, *, delay: float = .2) -> ActionResult:
+    def click_element(self, element: UIElement, *, delay: float = .045) -> ActionResult:
         """Click on a UI element"""
         try:
             logger.debug(f"Clicking on '{element.name}' at {element.center}")

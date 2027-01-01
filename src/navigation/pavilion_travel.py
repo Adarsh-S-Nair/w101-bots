@@ -57,14 +57,14 @@ def _wait(game, read, reason, seconds=5):
 def _click(game, point, check, name):
     """Re-read the control under the pointer. Never resend an uncertain click."""
     target = tuple(a+b for a, b in zip(game.area, point))
-    game.move(target, seconds=.15)
-    game.wait(.12)
+    game.move(target, seconds=.10)
+    game.wait(.08)
     live = check(game.frame())
     if live is None or math.dist(point, live) > 5:
         raise RuntimeError(f"{name} changed before the click. Check the game and retry.")
     game._click_at_cursor(target)
     game._confirm_release(name)
-    game.wait(.16)
+    game.wait(.075)
 
 
 class _Panel:
@@ -184,7 +184,7 @@ def _list(game, scale, previous=None):
         if previous is None and game.clock()-started >= 4 and panel.control("close") and not panel.control("next"):
             return panel
 
-    game.wait(.55)
+    game.wait(.25)
     return _wait(game, loaded, "Friendly Players didn't load a readable page. Check Social and retry.")
 
 
@@ -385,12 +385,12 @@ def _map_probe(game, frame, report):
     """Leave a verified Pavilion map open for the walker. Undo only our own map toggle."""
     report("Checking the current map for Pet Pavilion…")
     game.hold("m", .07)
-    game.wait(.65)
+    # Read early on fast clients, keeping the last probe at 1.05 s.
     for _ in range(3):
+        game.wait(.35)
         current = game.frame()
         if PAVILION.locate(current):
             return True
-        game.wait(.2)
 
     def center(image):
         h, w = image.shape[:2]

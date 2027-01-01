@@ -1018,10 +1018,10 @@ the panel requests exclusion from screen captures and stays hidden if
 Windows cannot confirm it. Exclusive fullscreen games may cover the panel.
 The bot leaves the game's display mode and resolution alone.
 
-The bots share the spell-aiming cursor motion for clicks and hovers. The
-pointer eases into and out of a shallow, slightly different curve on each
-move. Distance sets the usual travel time, up to 0.56 seconds. The target
-stays exact. Keep the target window in front and the mouse still while a
+The bots share curved pointer motion for clicks and hovers. Each approach
+varies the bend and eases into the exact target. Distance sets the usual
+travel time, up to 0.30 seconds. Garden spell aiming keeps its slower,
+shallower motion. Keep the target window in front and the mouse still while a
 bot is moving. A change of focus or unexpected pointer movement interrupts
 the approach before the click.
 

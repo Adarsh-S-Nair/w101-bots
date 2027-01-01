@@ -25,17 +25,24 @@ def stroke_timer():
 
 def stroke_duration(distance):
     """Give small aim adjustments a short stroke and longer reaches more time."""
-    return min(.56, .075 + .010 * math.sqrt(distance))
+    return min(.30, .04 + .0055 * math.sqrt(distance))
 
 
-def stroke_control(start, end, area):
-    """Keep a shallow quadratic curve inside the movement bounds."""
+def stroke_control(start, end, area, *, targeting=False):
+    """Vary the bend and its position, keeping the control point in bounds."""
     x, y, width, height = area
     dx, dy = end[0]-start[0], end[1]-start[1]
-    bend = random.choice((-1, 1)) * min(random.uniform(.04, .09), 100 / max(1, math.hypot(dx, dy)))
-    along = random.uniform(.44, .56)
-    return (min(x+width-1, max(x, start[0] + dx*along - dy*bend)),
-            min(y+height-1, max(y, start[1] + dy*along + dx*bend)))
+    if targeting:
+        along, offset, limit = random.uniform(.44, .56), random.uniform(.04, .09), 100
+    else:
+        along, offset, limit = random.uniform(.30, .70), random.uniform(.10, .22), 220
+    bend = random.choice((-1, 1)) * min(offset, limit / max(1, math.hypot(dx, dy)))
+    cx, cy = start[0] + dx*along, start[1] + dy*along
+    # Near an edge, bend inward rather than flattening against the boundary.
+    if not targeting and not (x <= cx-dy*bend < x+width and y <= cy+dx*bend < y+height):
+        bend = -bend
+    return (min(x+width-1, max(x, cx - dy*bend)),
+            min(y+height-1, max(y, cy + dx*bend)))
 
 
 def stroke_point(start, control, end, fraction):
@@ -47,15 +54,15 @@ def stroke_point(start, control, end, fraction):
 
 
 @stroke_timer()
-def glide(start, end, area, send, wait, seconds=None, *, clock=time.perf_counter):
+def glide(start, end, area, send, wait, seconds=None, *, clock=time.perf_counter, targeting=False):
     """Follow a single eased Bézier stroke. Only the path varies, never the target."""
     if start == end:
         return
     if seconds is None:
         seconds = stroke_duration(math.dist(start, end))
-    control = stroke_control(start, end, area)
+    control = stroke_control(start, end, area, targeting=targeting)
     started = clock()
-    steps = max(1, round(seconds*120))
+    steps = max(1, round(seconds*(120 if targeting else 200)))
     last = start
     # Sample by elapsed time so the cursor catches up after a slow frame.
     for i in range(1, steps+1):
@@ -128,7 +135,7 @@ def move_to(x, y, *, gui=None, speed=1.0):
     return check
 
 
-def click(x, y, *, delay=.06, gui=None, guard=None, triple=False, speed=1.0, pause_after=True):
+def click(x, y, *, delay=.035, gui=None, guard=None, triple=False, speed=1.0, pause_after=True):
     """Approach once, then revalidate focus and the exact destination before clicking."""
     if gui is None:
         import pyautogui as gui

@@ -256,7 +256,7 @@ class EggTests(TestCase):
             self.assertEqual(read.call_count, 2)
         game._click_at_cursor.assert_called_once_with((2070, 763))
         self.assertEqual(game.move.call_args_list,
-                         [call((2070, 763), seconds=.12), call((1760, 430), seconds=.1)])
+                         [call((2070, 763), seconds=.09), call((1760, 430), seconds=.1)])
 
     def test_missing_backpack_or_changed_name_cannot_reach_hatch(self):
         from src.utils import backpack_egg as bag

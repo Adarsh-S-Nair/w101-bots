@@ -400,6 +400,17 @@ class PavilionTravelTests(unittest.TestCase):
             travel._click(game, (1245, 772), lambda f: travel.Social(f, 1).row_point(2), "Pavilion")
         self.assertEqual(game.actions, [])
 
+    def test_map_probe_returns_early_but_still_waits_for_slow_maps(self):
+        for misses in (0, 2):
+            game = Game()
+            game.hold = Mock()
+            game.frame = Mock(return_value=game.hud)
+            with patch.object(travel, "PAVILION") as area:
+                area.locate.side_effect = [None] * misses + [True]
+                self.assertTrue(travel._map_probe(game, game.hud, Mock()))
+            self.assertAlmostEqual(game.clock(), .35 * (misses + 1))
+            game.hold.assert_called_once_with("m", .07)
+
     def test_idle_map_toggle_does_not_send_blind_travel_inputs(self):
         game = Game()
         game.hold = Mock()
