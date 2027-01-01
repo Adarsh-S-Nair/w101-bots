@@ -4,11 +4,11 @@ from unittest.mock import patch
 import numpy as np
 
 from src.automation import questing_automation as quest
+from src.navigation import patrol_body, steering
 from src.navigation.arrow import ArrowRoute, path_heading, patrol_zone
 from src.navigation.camera import FloorCamera, vanishing_horizon
 from src.navigation.local_map import FOCAL, PATROL_RADIUS, Track
 from src.navigation.patrol_projection import compact_body, moving_contact
-from src.navigation.patrol_territory import Territory
 from src.navigation.terrain import STREET, BLOCKED, PATH
 from tests.offline.test_questing import FakeGame
 
@@ -45,6 +45,86 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, :, BLOCKED] = 1
         self.votes[:, :, STREET] = 0
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
+
+    def test_reviewed_fairy_bend_stays_on_either_sidewalk(self):
+        # At 292 units the marker pointed 72 degrees across the street.
+        # An obscured lane left only one shoulder of paving visible.
+        for side in (1, -1):
+            route = ArrowRoute()
+            votes = self.votes.copy()
+            votes[:, 231:249] = (0, 0, 1, 0)
+            votes = votes[:, ::side]
+            route.patrols.update([(1.8*side, 3.4, 1.03)], 0.)
+            with patch("src.navigation.arrow.path_heading", return_value=None):
+                turn = route.choose_turn(votes, -72*side, 0.)
+            self.assertIsNotNone(turn)
+            self.assertLessEqual(abs(turn), 8)
+
+    def test_face_visible_sidewalk_before_wide_arrow_turn(self):
+        frame = FakeGame().frame()
+        with patch.object(quest.combat, "any_rank", return_value=True), \
+                patch("src.navigation.arrow.segment", return_value=self.votes), \
+                patch("src.navigation.arrow.path_heading", return_value=-37):
+            self.assertEqual(self.route.face_route(frame, -106, 0.), -37)
+            self.assertEqual(self.route.face_route(frame, 106, 0.), 106)
+            self.route.approaching = True
+            self.assertEqual(self.route.face_route(frame, -106, 0.), -106)
+
+    def test_sidewalk_bending_away_from_goal_needs_a_reverse_look(self):
+        frame = FakeGame().frame()
+        self.votes[:, 231:249] = (0, 0, 1, 0)
+        with patch.object(quest.combat, "any_rank", return_value=True), \
+                patch("src.navigation.arrow.segment", return_value=self.votes), \
+                patch("src.navigation.arrow.path_heading", return_value=-8):
+            self.assertEqual(self.route.face_route(frame, -106, 0., losing_ground=True), 172)
+            self.assertEqual(self.route.face_route(frame, -111, 0.), 172)
+
+    def test_flank_does_not_force_brake_while_running_away_on_paving(self):
+        self.votes[:, 231:249] = (0, 0, 1, 0)
+        self.route.patrols.tracks = [Track(-1.39, -.16, 0., count=4)]
+        turn = self.route.choose_turn(self.votes, 0, 0., moving=True)
+        self.assertIsNotNone(turn)
+        self.assertGreaterEqual(turn, 0)
+        self.route.patrols.tracks = [Track(0., 1.39, 0., count=4)]
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0., moving=True))
+
+    def test_forest_prefers_passing_behind_moving_patrol(self):
+        for direction in (1, -1):
+            tracks = [Track(-direction*1.8, 2.7, 0., vx=direction*.8, count=4)]
+            turns = self.route.turns
+            scores = steering.rank(self.votes, self.route.camera, 0, turns, tracks, 0, None)
+            self.assertGreater(direction*turns[scores.argmax()], 8)
+            self.assertGreater(scores.max(), scores[turns == 0].item()+.2)
+
+    def test_learned_preference_cannot_allow_collision(self):
+        self.route.patrols.tracks = [Track(1.30, .99, 0., count=5)]
+        with patch.object(steering, "rank", side_effect=lambda v, c, h, t, *_: (t > 0).astype(float)):
+            self.assertLess(self.route.choose_turn(self.votes, 0, 0., moving=True), -8)
+        self.route.patrols.tracks = [Track(0, .7, 0., count=5)]
+        self.assertIsNone(self.route.choose_turn(self.votes, 0, 0., moving=True))
+
+    def test_wall_pivot_uses_paving_at_feet_only_at_rest(self):
+        self.votes[106:128] = (1, 0, 0, 0)
+        self.votes[141:150] = (0, 0, 1, 0)
+        for goal in (-57, 57):
+            self.assertIsNone(self.route.choose_turn(self.votes, goal, 0., moving=True))
+            self.assertFalse(self.route.pivot)
+            self.assertIsNone(self.route.choose_turn(self.votes, goal, 0.))
+            self.assertEqual(self.route.pivot, np.sign(goal)*95)
+
+    def test_patrol_body_requires_matching_name_and_evidence_of_overlap(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        self.assertIsNone(patrol_body.contact(frame, 1720, 300, 25))
+        with patch.object(patrol_body, "locate", return_value=("fairy", 200, .8)):
+            name = frame[300:348, 1600:1840]
+            name[:, :, 2] = 255
+            self.assertIsNone(patrol_body.contact(frame, 1720, 300, 48))
+            name[:] = 0
+            name[:24, 10:36, 2] = name[:24, 40:72, 2] = 255
+            name[24:, 186:218, 2] = name[:, 104:139, 2] = 255
+            self.assertEqual(patrol_body.contact(frame, 1720, 300, 48), (536, 560))
+            name[:] = (0, 150, 255)
+            self.assertIsNone(patrol_body.contact(frame, 1720, 300, 28))
 
     def test_facade_requires_stationary_look_at_visible_flank(self):
         for side in (1, -1):
@@ -203,14 +283,11 @@ class ArrowTests(unittest.TestCase):
     def test_wisp_hides_path_but_pivot_must_not_enter_occupied_street(self):
         for sign in (1, -1):
             route = ArrowRoute()
-            cam = route.camera = FloorCamera(252, 1041)
+            route.camera = FloorCamera(252, 1041)
             votes = self.votes.copy()
             votes[:, :245] = (0, 0, 1, 0)
             votes[:, 199:231] = 0
             votes = votes[:, ::sign]
-            zones = [(1720+sign*1285, 580, 752, 1.03)]
-            route.street = Territory.street(votes, cam, zones)
-            self.assertEqual(route._road_turns(np.array([0, sign*76])).tolist(), [False, True])
             route.patrols.update([(sign*1.7, .62, 1.03)], .2)
             with patch("src.navigation.arrow.path_heading", return_value=None):
                 turn = route.choose_turn(votes, sign*11, .2)
@@ -219,7 +296,6 @@ class ArrowTests(unittest.TestCase):
             # Force the old detour. The edge is now behind the camera's
             # shoulder. Don't run across the road even if a label drops.
             route.start_detour(sign*65, .3)
-            route.street = Territory()
             route.patrols.update([], 1.1)
             self.assertIsNone(route.choose_turn(self.votes, sign*-66, 1.1))
             self.assertEqual(route.detour, 0.)

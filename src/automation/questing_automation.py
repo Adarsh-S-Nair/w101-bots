@@ -1169,8 +1169,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             if abs(angle) > (12 if distance <= 6 else arrow.heading_limit):
                 if turns >= 4:
                     raise RuntimeError("Quest stalled")
-                aim = delta(angle+arrow.detour)
-                game.hold("d" if aim > 0 else "a", min(.9, abs(aim)/150))
+                aim = arrow.face_route(frame, angle, game.clock(), losing_ground=distance >= closest+2)
+                cap = 1.2 if abs(aim) > 135 and abs(angle) <= 135 else .9
+                game.hold("d" if aim > 0 else "a", min(cap, abs(aim)/arrow.yaw_rate))
                 game.wait(.20)
                 turns += 1
                 continue
@@ -1204,6 +1205,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
             _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow)
             walked_since_pivot = True
+            # A fresh walking leg ends this wait. The progress and
+            # overall time limits still bound repeated short strides.
+            waiting_since = None
             last_distance = distance
             game.wait(.10)
             continue

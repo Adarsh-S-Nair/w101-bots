@@ -51,6 +51,20 @@ class VisionTests(unittest.TestCase):
         self.assertFalse(fresh["boxes"])
         self.assertEqual((fresh["goal"], fresh["steer"]), (5, -2))
 
+    def test_navigation_records_contacts_without_drawing_pull_areas(self):
+        from src.navigation.camera import FloorCamera
+        output = io.StringIO()
+        saved = []
+        zones = [(1450, 520, 555, 1.)]
+        with redirect_stdout(output), vision.record_decisions(lambda f, s: saved.append(s)), \
+                patch.object(vision, "_visible_ground", side_effect=AssertionError):
+            vision.report(np.empty(1), "Following quest", 5, 0, zones=zones,
+                          ground=np.empty(1), camera=FloorCamera(), running=True)
+        shown = json.loads(output.getvalue()[len(vision.PREFIX):])
+        self.assertEqual(shown["zones"], [])
+        self.assertEqual(saved[0]["zones"], zones)
+        self.assertEqual(saved[0]["sent"], shown["sent"])
+
     def test_only_nearby_connected_terrain_is_shaded(self):
         from src.navigation.terrain import PATH, GRASS
         votes = np.zeros((180, 430, 4), np.float32)

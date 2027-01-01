@@ -308,6 +308,15 @@ def report(frame, action, heading=None, steer=None, *, lane=None, target=None,
             if camera is not None:
                 sample["camera"] = [camera.horizon, camera.feet]
                 sample["running"] = running
+            # Keep measurements for replay without computing floor
+            # contours or painting radii during a navigation trial.
+            if getattr(_view, "record", None):
+                recorded = sample.copy()
+                sample.update(zones=[], sweeps=[], figures=[])
+                _send(sample)
+                recorded["sent"] = sample.get("sent", now)
+                _view.record(frame, recorded)
+                return
             if zones and ground is not None and camera is not None:
                 sample["floor"] = _visible_ground(ground, camera, frame, sample["zones"], sample["sweeps"])
         elif _view.votes is not None:

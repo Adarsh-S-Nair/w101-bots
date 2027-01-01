@@ -129,7 +129,10 @@ class Trial:
             self.index = None
             if stamp >= self.next_sample:
                 self.capture()
-            quest.vision.refresh_ground(frame)
+            # Arrow steering reports its own ground and patrol decisions.
+            # Don't race it with an extra depth pass during movement.
+            if not self.commands:
+                quest.vision.refresh_ground(frame)
         return frame
 
     def wait_for_world(self):

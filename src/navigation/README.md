@@ -78,8 +78,7 @@ on foot position, the display narrows the name-based uncertainty band.
 Predicted tracks still exclude ground, and display refinements never
 change braking.
 A missing steering decision
-doesn't clear the ground view. During movement tests validated frames
-can refresh the display between decisions. The desktop reveals new floor
+doesn't clear the ground view. The desktop reveals new floor
 over 160 ms and removes unsafe areas immediately. Unrefreshed estimates
 fade and expire at 1.25 seconds. The display never authorizes movement.
 
@@ -89,8 +88,21 @@ With the depth model installed, run `python -m tools.wizard navigate <profile>`
 for the selected test wizard. The launcher verifies identity first. The
 movement worker only permits W, A and D. After a terminal quest
 failure, the worker may request idle with Ctrl+D after releasing its keys
-and verifying the world view twice. Input stops and lost focus skip this. For Unicorn Way talk objectives
-only Navigate uses the experimental crossing planner in `passage.py`.
+and verifying the world view twice. Input stops and lost focus skip this.
+
+Movement-only trials use `arrow.py` for ordinary travel. The quest arrow
+provides the destination bearing. A forest in `patrol_body.py` estimates
+the bottom of a visible Dark Fairy or Skeletal Pirate below its name.
+Other enemies, clipped names and uncertain detections keep the geometry
+and motion fallback. A second forest in `steering.py` scores headings
+from the marker, path direction, ground texture classes and projected
+separation from moving enemies. The marker has more influence on clear
+ground. The controller checks running curves and braking independently
+and can veto every turn. The trial records contacts without drawing
+pull circles. The patrol territory overlay is independent of steering.
+
+The following ground and crossing helpers also support specialized
+maneuvers and older route modes.
 
 The local random forest in `terrain.py` classifies texture, colour and
 gradients as blocked, street, path or grass. `local_map.py` projects the
@@ -158,6 +170,35 @@ game captures stay local. To fit new data use
 Training balances all four classes. Promote a reviewed candidate by
 replacing `assets/navigation/terrain.xml.gz` before starting a new worker.
 There is no automatic retraining from completed or interrupted runs.
+
+### Training the patrol and turn models
+
+Use local manifests and keep whole encounters together when splitting
+data. Keep the original archives before another trial overwrites them.
+Review the intended direction independently of the bot's recorded
+action. A failed approach can still contain good examples.
+
+* `python -m tools.train_patrol crops.json --output bodies.xml.gz` takes
+  entries like `{"7.png": ["train", "fairy", 176]}`. Crop 240×520 pixels
+  from a 3440×1440 frame, centered horizontally at the detected label
+  and starting at its top. Label the visible bottom in crop pixels.
+  Classes are `fairy`, `pirate` and `hidden` (bottom 0). Use `test` for
+  evaluation. The trainer reports raw vote thresholds before the live
+  name-color and geometry checks.
+* `python -m tools.train_steering turns.json --output turns.xml.gz` takes
+  entries like `{"run.zip": ["train", {"12": -8, "30": 0}]}`. Each key
+  inside the archive entry is a view index with a recorded camera and
+  goal. Mark the preferred unobstructed heading in degrees, positive
+  to the right. The trainer adds recorded tracks and six randomized
+  crossings per view. Its utility score combines agreement with the
+  reviewed direction and estimated separation under constant velocity.
+  The trainer compares the forest alone and the weighted combination
+  with the arrow against direct arrow travel. This omits hard collision
+  checks and lane memory. It cannot measure live pull rates or completion.
+
+Both tools resolve filenames relative to the manifest. After offline
+checks, promote candidates to `assets/navigation/patrol-body.xml.gz`
+and `assets/navigation/steering.xml.gz` for a new movement-only worker.
 
 ### Commons paving
 
