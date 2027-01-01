@@ -5,9 +5,10 @@ import math
 import cv2 as cv
 import numpy as np
 
+from src.utils import quest_reader
 from src.utils.garden_reentry import TEMPLATES, _icon, spellbook_scale, travel_state
 from .pavilion import GRUMPY_GOBBLERS, PAVILION
-from .vision import matches_prompt
+from .vision import _ink, matches_prompt
 
 
 @lru_cache(maxsize=1)
@@ -256,9 +257,87 @@ def _social(game, scale, report, *, wizard_city=False):
 def _arrival(game, name, states):
     _wait(game, lambda f: True if not spellbook_scale(_hud(f)) else None,
           f"No loading screen for {name}. Travel wasn't repeated.", 16)
+    _wait_for_world(game, name, states)
+
+
+def _wait_for_world(game, name, states):
     _wait(game, lambda f: True if travel_state(_hud(f)) in states else None,
           f"Couldn't confirm arrival at {name}.", 60)
     game.wait(1.5)
+
+
+def _hatchery_landmark(frame):
+    # Either Doctor Purreau + Hatcher or the visible end of "Hatchery Scroll".
+    # The map itself says "The Hatchery" even when standing outdoors.
+    scene = frame[:1100]
+    green = cv.inRange(scene, (0, 210, 0), (70, 255, 90))
+    if _find(green, PAVILION.masks["purreau"], .75):
+        return True
+    white = cv.inRange(scene, (230, 230, 230), (255, 255, 255))
+    return bool(_find(white, PAVILION.masks["scroll_suffix"], .78))
+
+
+def _follow_hatchery_arrow(game, caption):
+    """Use Quest Helper only as far as the first loading screen. Never interact."""
+    deadline = game.clock() + 10
+    lost = None
+    while game.clock() < deadline:
+        frame = game.frame()
+        if not spellbook_scale(_hud(frame)):
+            return
+        angle = quest_reader.heading(frame)
+        if angle is None or not quest_reader.same_caption(caption, quest_reader.caption(frame)):
+            # Allow the door transition to start with all keys released.
+            if lost is None:
+                lost = game.clock()
+            if game.clock() - lost > 1.5:
+                raise RuntimeError("Lost the Hatchery exit arrow. Stopped before leaving the room.")
+            game.wait(.1)
+            continue
+        lost = None
+        if abs(angle) > 14:
+            game.hold("d" if angle > 0 else "a", min(.55, abs(angle) / 155))
+            game.wait(.15)
+            continue
+        with game.pressed("w"):
+            while game.clock() < deadline:
+                game.wait(.08)
+                frame = game.frame()
+                if not spellbook_scale(frame[1190:, 3160:]):
+                    return
+                angle = quest_reader.heading(frame)
+                if (angle is None or abs(angle) > 25
+                        or not quest_reader.same_caption(caption, quest_reader.caption(frame))):
+                    break
+                if abs(angle) > 8:
+                    game.hold("d" if angle > 0 else "a", abs(angle) / 170)
+    raise RuntimeError("Didn't reach the Hatchery exit in time. Stopped walking.")
+
+
+def leave_hatchery(game, report):
+    """Recover once from an indoor teleport. The caller must re-locate the outdoor marker."""
+    frame = game.frame()
+    if frame.shape[:2] not in ((1440, 3439), (1440, 3440)):
+        return False  # Quest Helper reader requires normal UI at 3440 × 1440.
+    box = PAVILION.locate(frame)
+    if not box or box.scale != 1 or box.read(frame) is not None or spellbook_scale(_hud(frame)) != 1:
+        return False
+    identified = _hatchery_landmark(frame)
+    report("Checking for the Hatchery…")
+    game.hold("m", .07)
+    game.wait(.45)
+    scene = _wait(game, lambda f: f if not box.matches(_ink(f)) and spellbook_scale(_hud(f)) == 1 else None,
+                  "Couldn't close the Pavilion map to check the Hatchery.")
+    if not identified and not _hatchery_landmark(scene):
+        raise RuntimeError("No Pavilion marker or Hatchery landmark. Stopped without walking.")
+    caption = quest_reader.caption(scene)
+    if cv.countNonZero(caption) < 150:
+        raise RuntimeError("Can't see Quest Helper in the Hatchery. Enable the quest arrow and retry.")
+    report("Following the quest arrow out of the Hatchery…")
+    _follow_hatchery_arrow(game, caption)
+    report("Waiting for the outdoor Pet Pavilion…")
+    _wait_for_world(game, "Pet Pavilion", {"ready", "cooldown"})
+    return True
 
 
 def _map_probe(game, frame, report):

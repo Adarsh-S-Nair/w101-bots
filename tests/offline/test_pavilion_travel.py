@@ -1,12 +1,15 @@
 """Synthetic HUDs and timed travel. Nothing connects to the game."""
 import unittest
+from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import cv2 as cv
 import numpy as np
 
 from src.navigation import pavilion_travel as travel
+from src.navigation.engine import MissingPlayerMarker
 from src.utils.pet_training import prepare_training
+from tests.offline.test_questing import hud as quest_arrow
 
 
 def stamp(frame, name, x, y):
@@ -83,6 +86,127 @@ class Game:
         if self.actions[-1] == "Pet Pavilion row" or elapsed < 3:
             return self.popup
         return self.loading if elapsed < 4 else self.hud
+
+
+class HatcheryGame(Game):
+    """Map open indoors, short left turn, loading screen, outdoor map at the tent."""
+
+    def __init__(self):
+        super().__init__()
+        self.indoor = hud()
+        self.indoor[172:1210, 984:2250] = 210
+        masks = travel.PAVILION.masks
+        for label, x, y in travel.PAVILION.anchors:
+            mask = masks[label]
+            h, w = mask.shape
+            u, v = 984+x-w//2, 172+y-h//2
+            self.indoor[v:v+h, u:u+w][mask > 0] = 0
+        self.outdoor = self.indoor.copy()
+        cv.fillConvexPoly(self.outdoor, np.int32([(1937, 697), (1911, 707), (1911, 687)]), (0, 250, 77))
+        cv.circle(self.outdoor, (1910, 697), 7, (255, 255, 255), -1)
+        mask = masks["purreau"]
+        h, w = mask.shape
+        self.indoor[100:100+h, 2500:2500+w, 1] = mask
+        cv.putText(self.hud, "Talk To Sybil", (1610, 1337), 0, .85, (15, 237, 255), 2)
+        self.opened = True
+        self.walking = False
+        self.angle = -42
+
+    def hold(self, key, seconds):
+        self.actions.append(key)
+        if key == "m":
+            self.opened = not self.opened
+        elif key == "a":
+            self.angle = 0
+        self.wait(seconds)
+
+    @contextmanager
+    def pressed(self, key):
+        assert key == "w" and not self.opened and self.angle == 0
+        self.actions.append(key)
+        self.walking = True
+        self.started = self.time
+        try:
+            yield
+        finally:
+            self.walking = False
+
+    def frame(self):
+        if self.started is None:
+            return self.indoor if self.opened else quest_arrow(self.hud, self.angle)
+        if self.time - self.started < .2:
+            return self.hud
+        if self.time - self.started < 1:
+            return self.loading
+        assert not self.walking
+        if self.opened:
+            return self.outdoor
+        if self.actions[-1] == "m":
+            from tests.offline.test_pet_training import prompt
+            return prompt()
+        return self.hud
+
+
+class HatcheryTests(unittest.TestCase):
+    def test_indoor_map_to_arrow_then_fresh_outdoor_marker_and_play_prompt(self):
+        game = HatcheryGame()
+        with patch("src.utils.pet_training.equip_target") as equip, \
+                patch("src.utils.pet_training.enter_gobblers") as enter:
+            prepare_training(game, Mock(), Mock(), Mock())
+        self.assertEqual(game.actions, ["m", "a", "w", "m", "m"])
+        self.assertFalse(game.walking)
+        equip.assert_called_once()
+        enter.assert_called_once()
+
+    def test_no_second_exit_or_equipment_without_outdoor_marker(self):
+        game = HatcheryGame()
+        game.outdoor = game.indoor
+        with patch("src.utils.pet_training.equip_target") as equip, self.assertRaises(MissingPlayerMarker):
+            prepare_training(game, Mock(), Mock(), Mock())
+        self.assertEqual(game.actions, ["m", "a", "w", "m"])
+        equip.assert_not_called()
+
+    def test_missing_marker_alone_does_not_authorize_walking(self):
+        game = HatcheryGame()
+        game.indoor[:, 2400:2800] = 0
+        with self.assertRaisesRegex(RuntimeError, "landmark"):
+            travel.leave_hatchery(game, Mock())
+        self.assertEqual(game.actions, ["m"])
+
+    def test_scroll_behind_map_also_identifies_hatchery(self):
+        game = HatcheryGame()
+        game.indoor[:, 2400:2800] = 0
+        mask = travel.PAVILION.masks["scroll_suffix"]
+        h, w = mask.shape
+        game.hud[432:432+h, 1200:1200+w] = mask[:, :, None]
+        self.assertTrue(travel.leave_hatchery(game, Mock()))
+        self.assertEqual(game.actions, ["m", "a", "w"])
+
+    def test_late_outdoor_marker_prevents_exit(self):
+        game = HatcheryGame()
+        game.indoor = game.outdoor
+        self.assertFalse(travel.leave_hatchery(game, Mock()))
+        self.assertFalse(game.actions)
+
+    def test_lost_arrow_and_interruption_release_forward(self):
+        for interrupted in (False, True):
+            game = HatcheryGame()
+            game.opened, game.angle = False, 0
+            initial = game.frame().copy()
+            missing = hud()
+
+            def frame():
+                if not game.actions:
+                    return initial
+                if interrupted:
+                    raise RuntimeError("Lost focus")
+                return missing
+
+            game.frame = frame
+            with self.assertRaisesRegex(RuntimeError, "Lost focus" if interrupted else "exit arrow"):
+                travel._follow_hatchery_arrow(game, travel.quest_reader.caption(initial))
+            self.assertEqual(game.actions, ["w"])
+            self.assertFalse(game.walking)
 
 
 class PavilionTravelTests(unittest.TestCase):

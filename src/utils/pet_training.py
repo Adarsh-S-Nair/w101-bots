@@ -7,8 +7,9 @@ import cv2
 import numpy as np
 
 from src.navigation import NavigationGame, navigate
+from src.navigation.engine import MissingPlayerMarker
 from src.navigation.pavilion import GRUMPY_GOBBLERS
-from src.navigation.pavilion_travel import reach_pavilion
+from src.navigation.pavilion_travel import leave_hatchery, reach_pavilion
 from src.navigation.vision import _candidates, _ink, _near
 from src.pet_builds import ATTRIBUTES
 from src.pet_collection import AGES, Pet, _conflict, check_talent_reading, learned_talent, load_collection
@@ -649,10 +650,16 @@ def prepare_training(game, target, report, trace):
             raise Unreadable("Pets didn’t close. Close it and retry training.")
     # Travel first so an unreachable destination never changes the equipped pet.
     reach_pavilion(game, report)
+    checked_hatchery = False
     while True:
         try:
-            navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
-            break
+            try:
+                navigate(game, GRUMPY_GOBBLERS, report=report, trace=trace)
+                break
+            except MissingPlayerMarker:
+                if checked_hatchery or not leave_hatchery(game, report):
+                    raise
+                checked_hatchery = True
         except PointerInterrupted as exc:
             # Unwind the walk first so every movement key is up. Navigate
             # checks the prompt or locates us on the map from scratch.

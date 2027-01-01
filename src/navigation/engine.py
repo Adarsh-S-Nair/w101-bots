@@ -62,7 +62,11 @@ def delta(angle):
     return (angle + 180) % 360 - 180
 
 
-def _pose(game, box, *, settle=0, turned_from=None, target=None):
+class MissingPlayerMarker(RuntimeError):
+    """The initial map never showed a player marker. No walking has started."""
+
+
+def _pose(game, box, *, initial=False, settle=0, turned_from=None, target=None):
     # A fresh heading already aligned with the path can end a turn early.
     # Otherwise allow the delayed map to catch up and confirm stability.
     if turned_from is not None:
@@ -75,14 +79,17 @@ def _pose(game, box, *, settle=0, turned_from=None, target=None):
     elif settle:
         game.wait(settle)
     previous = None
+    seen = False
     for _ in range(6):
         pose = box.read(game.frame())
+        seen |= pose is not None
         if pose and previous and math.dist(pose.point, previous.point) <= 4 and abs(
                 delta(pose.heading - previous.heading)) <= 9:
             return pose
         previous = pose
         game.wait(.10)
-    raise RuntimeError("Lost the map or couldn't read a steady player arrow.")
+    error = MissingPlayerMarker if initial and not seen else RuntimeError
+    raise error("Lost the map or couldn't read a steady player arrow.")
 
 
 def _bearing(origin, target):
@@ -256,7 +263,7 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
         return
     box = _open_map(game, frame, destination.area, report)
     report("Finding your wizard…")
-    current = _pose(game, box)
+    current = _pose(game, box, initial=True)
     path = [goal]
     deadline = game.clock() + 90
     turn_rate, speed = 150, None

@@ -469,7 +469,14 @@ The route needs a reachable gate, an available Wizard City destination
 and a friendly player in the Pavilion. It stops if it can't verify the route.
 Try **Preview only** first. You can also enter the Pavilion manually and retry.
 
-Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
+Friendly Players can land you inside the Hatchery. Its Pavilion map has no
+green player arrow. At 3440 × 1440 with normal UI scale, Train checks for
+Doctor Purreau or the Hatchery Scroll, then follows the yellow Quest Helper
+arrow until loading starts. Keep a quest outside the Hatchery tracked.
+Train tries this exit once and checks the outdoor map again before equipping
+a pet. You can retry from the open Pavilion map.
+
+Outdoors, Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
 and watches the player arrow while holding **W**. It steers as it walks.
 If progress stalls, it tries a mapped path that leads away from the blockage
 or turns to one side, checks for movement and aims back at the tent.
