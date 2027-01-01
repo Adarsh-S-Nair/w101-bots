@@ -151,6 +151,14 @@ def _classify(processes):
 
 def detect_game():
     """Prefer the game over its patcher. Never pick an arbitrary account."""
+    # Take a fresh snapshot at every guard. Avoid opening each process
+    # individually, but double-check absence before launching another client.
+    try:
+        session = passive_client()
+        if session.kind != "closed":
+            return session
+    except Exception:  # Optional pywin32 raises its own error type, outside OSError.
+        pass
     try:
         import psutil
     except ImportError:

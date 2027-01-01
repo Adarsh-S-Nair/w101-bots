@@ -45,24 +45,46 @@ class SwitchTests(unittest.TestCase):
         self.book = Mock()
         with patch.object(switch, "_selection", side_effect=selection), \
                 patch.object(switch, "_world", return_value=True), patch.object(switch, "_ready"), \
-                patch.object(switch, "dismiss_crown_shop", return_value=None), \
+                patch.object(switch, "dismiss_crown_shop", return_value=None) as shop, \
                 patch.object(switch.pve_reader, "book_open", return_value=False), \
                 patch.object(switch, "detect_game", return_value=self.game.session), \
                 patch.object(switch, "_identify", side_effect=[(w, frame) for w in readings]), \
                 patch.object(switch, "_pick") as pick:
             self.pick = pick
-            switch._switch(self.game, self.fire, Mock(), self.book)
+            self.shop = shop
+            switch._switch(self.game, self.fire, Mock(), self.book, already_playing=True)
         self.book.assert_called_once_with(frame, self.fire)
 
     def test_current_wizard_avoids_logout(self):
         self.run_switch([False], [self.fire])
         self.game.quit_to_selection.assert_not_called()
         self.pick.assert_not_called()
+        self.assertEqual(self.shop.call_args.kwargs["polls"], 1)
 
     def test_wrong_wizard_returns_once_then_verifies_the_requested_wizard(self):
         self.run_switch([False, True], [self.ice, self.fire])
         self.game.quit_to_selection.assert_called_once_with()
         self.pick.assert_called_once_with(self.game, self.fire)
+        self.assertEqual(self.shop.call_args.kwargs["polls"], 6)
+
+    def test_book_waits_for_the_requested_screen_without_repeating_c(self):
+        for opening in (True, False):
+            self.game.reset_mock()
+            frames = [object(), object()]
+            self.game.frame.side_effect = frames
+            with patch("src.launcher_exit._press") as press, \
+                    patch.object(switch.pve_reader, "book_open", side_effect=[not opening, opening]), \
+                    patch.object(switch, "_world", return_value=True):
+                self.assertIs(switch.SwitchGame.book(self.game, opening=opening), frames[1])
+                press.assert_called_once_with(self.game, "C")
+                self.assertEqual(self.game.wait.call_count, 2)
+
+    def test_book_close_requires_world(self):
+        with patch("src.launcher_exit._press") as press, \
+                patch.object(switch.pve_reader, "book_open", return_value=False), \
+                patch.object(switch, "_world", return_value=False), self.assertRaises(RuntimeError):
+            switch.SwitchGame.book(self.game)
+        press.assert_called_once_with(self.game, "C")
 
     def test_wrong_wizard_after_play_never_retries_or_publishes_balances(self):
         with self.assertRaisesRegex(RuntimeError, "mismatch"):
@@ -86,7 +108,7 @@ class SwitchTests(unittest.TestCase):
                 self.game.frame.side_effect = [loading, loading, ready]
                 with patch.object(switch, "_selection", side_effect=lambda f: f is ready and screen == "classroom"), \
                         patch.object(switch, "_world", side_effect=lambda f: f is ready and screen == "world"):
-                    self.assertEqual(switch._await_entry(self.game), screen == "classroom")
+                    self.assertEqual(switch._await_entry(self.game), (screen == "classroom", True))
                 self.assertEqual(self.game.wait.call_count, 2)
                 self.game.book.assert_not_called()
                 self.game.click.assert_not_called()

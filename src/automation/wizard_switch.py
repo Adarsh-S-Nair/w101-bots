@@ -43,10 +43,15 @@ class SwitchGame(FocusedGame):
         time.sleep(.015)  # Let Windows dispatch our own button-up.
         self.wait(.65)
 
-    def book(self):
+    def book(self, *, opening=False):
         from src.launcher_exit import _press
         _press(self, "C")
-        self.wait(.6)
+        for _ in range(10):
+            self.wait(.12)
+            frame = self.frame()
+            if pve_reader.book_open(frame) == opening and (opening or _world(frame)):
+                return frame
+        raise RuntimeError("Character book did not finish opening or closing.")
 
     def quit_to_selection(self):
         import pyautogui
@@ -147,10 +152,7 @@ def _identify(game):
     if not pve_reader.book_open(frame):
         if not _world(frame):
             raise RuntimeError("Return to the world outside combat and dialogue.")
-        game.book()
-        frame = game.frame()
-    if not pve_reader.book_open(frame):
-        raise RuntimeError("Could not open the Character book.")
+        frame = game.book(opening=True)
     fields = _book_fields(frame[165:440, 1000:2120])
     wizard = _parse(fields, True)
     check = game.frame()
@@ -161,7 +163,7 @@ def _identify(game):
 
 
 def _await_entry(game):
-    """Reacquire the classroom or world after the launcher's initial marker."""
+    """Return whether to select a wizard and whether to watch for a delayed shop."""
     # A loading screen can replace Play while the session and cursor guards
     # initialize. Missing classroom labels alone do not imply a loaded world.
     deadline = time.monotonic() + 60
@@ -169,13 +171,13 @@ def _await_entry(game):
     while time.monotonic() < deadline:
         frame = game.frame()
         if _selection(frame):
-            return True
+            return True, True
         if _world(frame) or pve_reader.book_open(frame):
-            return False
+            return False, waiting
         if combat_reader.choosing(frame) or quest_reader.dialogue_open(frame):
             raise RuntimeError("Return to the world outside combat and dialogue.")
         if shop_header(frame[:frame.shape[0]//5])[0]:
-            return False  # The guarded shop handler checks the close button.
+            return False, True  # The guarded shop handler checks the close button.
         if not waiting:
             game.report("Waiting for character selection or world")
             waiting = True
@@ -183,15 +185,16 @@ def _await_entry(game):
     raise RuntimeError("Timed out waiting for character selection or the world to load.")
 
 
-def _switch(game, target, check_cancel, report_book):
+def _switch(game, target, check_cancel, report_book, *, already_playing=False):
     if game.area[2:] != (3440, 1440):
         raise RuntimeError("Wizard switching requires 3440 x 1440 at normal interface scale.")
     for attempt in range(2):
-        entering = _await_entry(game)
+        entering, watch_shop = _await_entry(game)
         if entering:
             _pick(game, target)
             _ready(game, _world, 60)
-        if dismiss_crown_shop(check_cancel, session=game.session, polls=6) is not None:
+        polls = 1 if already_playing and not watch_shop and not attempt else 6
+        if dismiss_crown_shop(check_cancel, session=game.session, polls=polls) is not None:
             # The shop has its own guarded mouse and moved the pointer.
             game.check()
             _, game.move, game.wait = guarded_cursor(game)
@@ -201,8 +204,7 @@ def _switch(game, target, check_cancel, report_book):
         if matched and report_book:
             report_book(frame, wizard)
         game.book()
-        closed = game.frame()
-        if not _world(closed) or pve_reader.book_open(closed) or detect_game() != game.session:
+        if detect_game() != game.session:
             raise RuntimeError("Wizard101 changed during verification.")
         _target(target.key)
         if matched:
@@ -217,11 +219,11 @@ def _switch(game, target, check_cancel, report_book):
     raise RuntimeError("Wizard identity mismatch. Task stopped.")
 
 
-def enter_profile(session, key, check_cancel, report, report_book=None):
+def enter_profile(session, key, check_cancel, report, report_book=None, *, already_playing=False):
     def stopped():
         check_cancel()
         return False
 
     target = _target(key)
     game = SwitchGame(stopped, report=report, expected_session=session)
-    _switch(game, target, check_cancel, report_book)
+    _switch(game, target, check_cancel, report_book, already_playing=already_playing)

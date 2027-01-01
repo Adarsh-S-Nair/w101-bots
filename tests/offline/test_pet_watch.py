@@ -10,8 +10,7 @@ import numpy as np
 
 from src.pet_collection import load_collection, merge_collection
 from src.utils import game_capture, pet_watch as watch
-from src.utils.game_session import passive_client
-from src.utils.game_session import GameSession
+from src.utils.game_session import GameSession, detect_game, passive_client
 from src.utils.pet_menu import locate
 from tests.offline.test_pet_navigation import panel
 from tests.offline.test_pet_strategy import LEXIE
@@ -26,8 +25,18 @@ class PageTests(TestCase):
             self.assertEqual(passive_client().kind, "launcher")
             rows.append((1, 9, "WizardGraphicalClient.exe", None))
             self.assertEqual(passive_client(), GameSession("client", 9))
+            self.assertEqual(detect_game(), GameSession("client", 9))
             rows.append((1, 10, "Wizard101GraphicalClient.exe", None))
             self.assertEqual(passive_client().kind, "multiple")
+            self.assertEqual(detect_game().kind, "multiple")
+
+    def test_discovery_double_checks_empty_or_failed_snapshot(self):
+        api, system = Mock(), Mock()
+        api.WTSEnumerateProcesses.side_effect = [[], OSError()]
+        system.process_iter.return_value = [Mock(pid=12, info={"name": "WizardGraphicalClient.exe"})]
+        with patch.dict("sys.modules", win32ts=api, psutil=system):
+            for _ in range(2):
+                self.assertEqual(detect_game(), GameSession("client", 12))
 
     def test_only_one_focused_client_can_be_captured(self):
         gui = Mock()

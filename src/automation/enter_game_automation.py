@@ -53,10 +53,11 @@ class EnterGameAutomation(AutomationBase):
         except Exception as e:
             return ActionResult.failure_result("Enter game automation failed", error=e)
     
-    def _enter_profile(self, session):
+    def _enter_profile(self, session, *, already_playing=False):
         from src.automation.wizard_switch import enter_profile
         try:
-            enter_profile(session, self.run_wizard, self.check_cancel, self.report_switch, self.report_book)
+            enter_profile(session, self.run_wizard, self.check_cancel, self.report_switch, self.report_book,
+                          already_playing=already_playing)
         except Exception as exc:
             logger.error("Wizard switch stopped: %s", exc)
             return ActionResult.failure_result("Wizard switch stopped", error=exc)
@@ -77,7 +78,7 @@ class EnterGameAutomation(AutomationBase):
         title = marker("title_screen", templates.TITLE_SCREEN)
         play = marker("play_button", templates.PLAY_BUTTON)
         title_handled = play_handled = False
-        for _ in range(120):
+        for poll in range(120):
             self.check_cancel()
             if not session.in_front():
                 return ActionResult.failure_result("Wizard101 window unavailable")
@@ -85,7 +86,7 @@ class EnterGameAutomation(AutomationBase):
                 if not session.in_front():
                     return ActionResult.failure_result("Wizard101 window unavailable")
                 if self.run_wizard:
-                    return self._enter_profile(session)
+                    return self._enter_profile(session, already_playing=poll == 0)
                 return self._handle_already_running_game(book_visible=True)
             if not play_handled:
                 button = self.ui_detector.find_element(play, silent=True)

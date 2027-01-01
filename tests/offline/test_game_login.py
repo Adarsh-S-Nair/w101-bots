@@ -40,7 +40,7 @@ class GameLoginTests(unittest.TestCase):
         self.vault = Mock()
         self.vault.CredRead.return_value = dict(UserName="alice", CredentialBlob="Mock!2".encode("utf-16-le"))
         modules = patch.dict(sys.modules, {
-            "pyautogui": self.gui, "win32gui": self.win, "psutil": self.system,
+            "pyautogui": self.gui, "win32gui": self.win, "psutil": self.system, "win32ts": None,
             "win32process": Mock(GetWindowThreadProcessId=Mock(return_value=(5, 10))),
             "win32cred": self.vault, "config": SimpleNamespace(config=self.config),
             "src.utils.logger": SimpleNamespace(logger=self.logs),
@@ -672,11 +672,13 @@ class GameLoginTests(unittest.TestCase):
         with patch("src.automation.wizard_switch.enter_profile") as switch:
             self.assertTrue(enter._handle_fresh_startup().success)
             self.assertEqual(switch.call_args.args[1], enter.run_wizard)
+            self.assertFalse(switch.call_args.kwargs["already_playing"])
             self.detector.find_element.side_effect = [Mock()]
             switch.side_effect = RuntimeError("Unverified")
             result = enter.resume_game(enter.startup_session)
             self.assertFalse(result.success)
             self.assertEqual(switch.call_count, 2)
+            self.assertTrue(switch.call_args.kwargs["already_playing"])
         enter.click_element.assert_not_called()
         enter.wait_for_spellbook.assert_not_called()
 
