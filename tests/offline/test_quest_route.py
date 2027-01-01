@@ -250,6 +250,77 @@ class VisionTravelTests(unittest.TestCase):
             self.assertEqual(game.keys, expected)
             self.assertFalse(game.forward)
 
+    def test_normal_quest_aligns_with_attached_path_and_checks_again_before_walking(self):
+        from src.navigation import passage
+        from src.navigation.terrain import BLOCKED, PATH, STREET
+        # A wall to the left, street to the right and the avatar covering
+        # the middle of a path that bends ~18 degrees toward the objective.
+        votes = np.zeros((180, 430, 4), np.float32)
+        for y in range(50, 144):
+            center = 218 + round((140-y)*.5)
+            half = round(46*(y-40)/90)
+            votes[y, :center-half, BLOCKED] = 1
+            votes[y, center-half:center+half, PATH] = 1
+            votes[y, center+half:, STREET] = 1
+        votes[82:144, 199:231] = 0
+        steer = passage.lane_steering(votes)
+        self.assertGreater(steer, 15)
+        self.assertTrue(passage._lane_turn(votes, 35, steer))
+        self.assertTrue(passage._lane_turn(votes[:, ::-1], -35, -steer))
+        self.assertFalse(passage._lane_turn(votes, -35, steer))
+        self.assertFalse(passage._lane_turn(votes, -35, -steer))
+        wall = votes.copy()
+        wall[95:105, :] = np.eye(4)[BLOCKED]
+        self.assertFalse(passage._lane_turn(wall, 35, steer))
+        for after, expected in ((steer, ["d"]), (0, ["d", "w"])):
+            game = FakeGame()
+            with patch.object(passage, "_path_view", side_effect=[(votes, s) for s in (steer, steer, after, after)]), \
+                    patch.object(quest.read, "heading", return_value=35), \
+                    patch.object(passage.RollingRoute, "patrol_clear", side_effect=[True, False]):
+                self.assertTrue(passage.follow_path(game, quest.read.caption(game.frame()),
+                                                    game.frame(), 287, 10, lane_only=True))
+            self.assertEqual(game.keys, expected)
+            self.assertFalse(game.steering)
+            self.assertFalse(game.forward)
+
+        # The bend can also come into view mid-stride. Brake before
+        # turning and honor a new patrol on the far side of the bend.
+        game = FakeGame()
+        views = [(votes, s) for s in (0, 0, steer, steer, 0)]
+        with patch.object(passage, "_path_view", side_effect=views), \
+                patch.object(quest.read, "heading", return_value=35), \
+                patch.object(passage.RollingRoute, "observe", return_value=True), \
+                patch.object(passage.RollingRoute, "choose", return_value=(None, None)), \
+                patch.object(passage.RollingRoute, "patrol_clear", side_effect=[True, False]):
+            passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 287, 10, lane_only=True)
+        self.assertEqual(game.keys, ["w", "d"])
+        self.assertFalse(game.steering)
+        self.assertFalse(game.forward)
+
+    def test_normal_quest_rechecks_once_from_rest_after_motion_loss(self):
+        from src.navigation import passage
+        votes = np.zeros((180, 430, 4), np.float32)
+        for clear in (True, False):
+            game = FakeGame()
+            observations = []
+
+            def observe(route, frame, votes, angle, now, walking, **kwargs):
+                self.assertEqual(walking, game.forward)
+                observations.append((walking, route.grid, route.patrols))
+                return not walking
+
+            with patch.object(passage, "_path_view", return_value=(votes, 0)), \
+                    patch.object(quest.read, "heading", return_value=0), \
+                    patch.object(passage.RollingRoute, "observe", observe), \
+                    patch.object(passage.RollingRoute, "choose", return_value=(None, None)), \
+                    patch.object(passage.RollingRoute, "patrol_clear", side_effect=[True, clear]):
+                passage.follow_path(game, quest.read.caption(game.frame()), game.frame(), 287, 10, lane_only=True)
+            self.assertEqual([o[0] for o in observations], [False, True, False] + ([True] if clear else []))
+            self.assertIsNot(observations[0][1], observations[2][1])
+            self.assertIs(observations[0][2], observations[2][2])
+            self.assertEqual(game.keys, ["w", "w"] if clear else ["w"])
+            self.assertFalse(game.forward)
+
     def test_narrow_lane_waits_for_tracked_patrol_before_starting(self):
         from src.navigation import passage
         game = FakeGame()

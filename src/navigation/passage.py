@@ -7,6 +7,8 @@ import cv2 as cv
 import numpy as np
 
 from src import quest_vision as vision
+from src.navigation.arrow import free_rays, path_heading
+from src.navigation.camera import FloorCamera
 from src.navigation.engine import delta
 from src.navigation.local_map import FEET, FOCAL, HORIZON, LocalMap, Patrols, Plan, rotation
 from src.navigation.rolling import RollingRoute, Travel, _entry_margin, _free
@@ -983,6 +985,18 @@ def follow_shelter(game, caption, frame, distance, model, deadline):
     return sampled
 
 
+def _lane_turn(votes, angle, steer):
+    """Allow a stationary correction only onto a connected, goalward path."""
+    if (votes is None or angle is None or not 15 < abs(steer) <= 21
+            or abs(angle-steer) >= abs(angle) or floor_support(votes) < .5):
+        return False
+    # The screen-space fit can point across a wall or at a disconnected
+    # strip of paving. Require agreement in projected ground coordinates.
+    bearing = path_heading(votes, FloorCamera())
+    return (bearing is not None and abs(bearing-steer) <= 10
+            and free_rays(votes, np.array([steer, bearing]), 1.1).all())
+
+
 def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     """Follow a contiguous path without releasing forward at gentle bends."""
     angle = read.heading(frame)
@@ -994,8 +1008,11 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     open_start = direct is not None
     if open_start:
         steer = direct
-    if lane_only and (steer is None or abs(steer) > 15 or (votes is None and _near_patrol(frame))):
-        return False
+    if lane_only:
+        if steer is None or (votes is None and _near_patrol(frame)):
+            return False
+        if abs(steer) > 15 and (open_start or not _lane_turn(votes, angle, steer)):
+            return False
     if angle is not None and steer is None and 24 < abs(angle) < 90 and _grass(votes) < .55:
         # Arriving at the inside corner, the next span may be nearly
         # perpendicular to our view. Turn once on confirmed paving.
@@ -1010,7 +1027,7 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
         return False
     # Align before starting forward on a sharp bend. Accelerating while
     # still facing across the path can carry us into the street.
-    if abs(steer) > 15:
+    if not lane_only and abs(steer) > 15:
         game.hold("d" if steer > 0 else "a", abs(steer)/145)
         game.wait(.3)
     started = game.clock()
@@ -1020,6 +1037,8 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
     # Reacquire a flickering lane here before switching to a different
     # planner. The budget is per stretch of path, not per missed frame.
     retries = 2
+    recovered_motion = False
+    aligned = False
     route = RollingRoute()
     waiting = False
     logger.info("Quest following mapped path")
@@ -1067,14 +1086,27 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 # with a new estimated one every other frame.
                 if not route.observe(frame, votes, angle, now, walking, lane=not lane_only):
                     logger.info("Passage lane lost motion estimate")
-                    break
+                    if not lane_only or not walking or recovered_motion:
+                        break
+                    # Stop before surveying again. Discard the unregistered
+                    # ground map but keep recent patrols as a movement veto.
+                    keys.close()
+                    walking = False
+                    recovered_motion = True
+                    pending, previous = 0., None
+                    patrols = route.patrols
+                    route = RollingRoute()
+                    route.patrols = patrols
+                    game.wait(.22)
+                    last = game.clock()
+                    continue
                 boxes = {x: (y, label.shape[1], label.shape[0], False)
                          for x, y, label in route.labels}
             direct = _open_steer(frame, votes, angle, steer, model, boxes=boxes)
             # A lost lane is not permission to enter a street. Only a
             # run begun on open ground can continue on it. A confirmed
             # stretch of paving may still bridge a missing centerline.
-            if direct is not None and not open_start and floor_support(votes) < .6:
+            if direct is not None and not open_start and (aligned or floor_support(votes) < .6):
                 direct = None
             if steer is not None:
                 open_start = False
@@ -1082,7 +1114,9 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 if game.clock()-last > .5 or abs(direct) > 17:
                     break
                 steer = direct
-            if steer is None:
+            # Recheck a sharp lane correction from rest before turning.
+            sharp = lane_only and steer is not None and abs(steer) > 15
+            if steer is None or (sharp and walking):
                 keys.close()
                 walking = False
                 pending = 0.
@@ -1091,13 +1125,20 @@ def follow_path(game, caption, frame, distance, deadline, *, lane_only=False):
                 if not retries:
                     break
                 retries -= 1
-                game.wait(.08)
+                game.wait(.22 if sharp else .08)
                 last = game.clock()
                 continue
             if abs(delta(angle-steer)) > 70 and not (bend and _bend(votes, angle, steer)):
                 break
-            if lane_only and abs(steer) > 15:
-                break
+            if sharp:
+                if aligned or direct is not None or not _lane_turn(votes, angle, steer):
+                    break
+                aligned = True
+                logger.info("Passage realigning with path steer=%.1f", steer)
+                game.hold("d" if steer > 0 else "a", abs(steer)/145)
+                game.wait(.3)
+                last = game.clock()
+                continue
             if votes is not None:
                 # A lane fit can be more precise than the grid on narrow
                 # paths. Blend only nearby, supported corrections. Never
