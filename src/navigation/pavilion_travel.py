@@ -305,14 +305,17 @@ def _hatchery_landmark(frame):
 
 
 def _door_ahead(frame):
-    """Match the gold fanlight above the double doors at close range only."""
-    gold = cv.inRange(frame[:560, 1320:2120], (60, 146, 175), (220, 255, 255))
+    """Recognize a retry at the double doors with the arrow already gone."""
+    gold = cv.inRange(frame[:560, 960:2480], (60, 146, 175), (220, 255, 255))
     view = cv.resize(gold, None, fx=.25, fy=.25, interpolation=cv.INTER_AREA)
     door = PAVILION.masks["hatchery_door"]
-    for scale in (1., .9, 1.1, .8, 1.2, 1.35, 1.5):
+    for scale in (1., .9, 1.1, .8, 1.2, 1.35, 1.5, 1.65, 1.8, 1.95, 2.1):
         sample = cv.resize(door, None, fx=scale, fy=scale, interpolation=cv.INTER_LINEAR)
         match = _find(view, sample, .60)
-        if match and abs(match[0] - view.shape[1] / 2) <= 36 * scale:
+        # At the threshold the wizard can face one leaf of the double door
+        # with the center of the fanlight well to one side.
+        tolerance = (60 if scale >= 1.65 else 36) * scale
+        if match and abs(match[0] - view.shape[1] / 2) <= tolerance:
             return True
     return False
 
@@ -321,29 +324,14 @@ def _follow_hatchery_arrow(game, caption):
     """Use Quest Helper only as far as the first loading screen. Never interact."""
     deadline = game.clock() + 10
     lost = None
-    door_seen = None
-    crossing_until = None
 
-    def direction(frame):
-        nonlocal door_seen, crossing_until
+    def direction(frame, *, walking=False):
         if not quest_reader.same_caption(caption, quest_reader.caption(frame)):
-            door_seen = None
             return None
-        now = game.clock()
-        if crossing_until is not None:
-            if now >= crossing_until:
-                raise RuntimeError("Reached the Hatchery door but didn't see the Pavilion load.")
-            return 0
         angle = quest_reader.heading(frame, dim=True)
-        if angle is not None and abs(angle) > 14:
-            door_seen = None
-            return angle
-        if _door_ahead(frame):
-            door_seen = now
-        # The arch can move out of view just before the arrow disappears.
-        # Finish this one approach without releasing W or renewing the timer.
-        if angle is None and door_seen is not None and now - door_seen < .65:
-            crossing_until = now + 1.6
+        # Once aligned, keep W down on the last heading through the fade.
+        # Only starting from rest needs a visible arrow or verified door.
+        if angle is None and (walking or _door_ahead(frame)):
             return 0
         return angle
 
@@ -353,7 +341,7 @@ def _follow_hatchery_arrow(game, caption):
             return
         angle = direction(frame)
         if angle is None:
-            # Allow the door transition to start with all keys released.
+            # No verified heading yet, or the tracked objective changed.
             if lost is None:
                 lost = game.clock()
             if game.clock() - lost > 1.5:
@@ -371,12 +359,12 @@ def _follow_hatchery_arrow(game, caption):
                 frame = game.frame()
                 if not spellbook_scale(frame[1190:, 3160:]):
                     return
-                angle = direction(frame)
+                angle = direction(frame, walking=True)
                 if angle is None or abs(angle) > 25:
                     break
                 if abs(angle) > 8:
                     game.hold("d" if angle > 0 else "a", abs(angle) / 170)
-    raise RuntimeError("Didn't reach the Hatchery exit in time. Stopped walking.")
+    raise RuntimeError("Timed out leaving the Hatchery. Didn't see the Pavilion load.")
 
 
 def leave_hatchery(game, report):

@@ -472,10 +472,11 @@ Try **Preview only** first. You can also enter the Pavilion manually and retry.
 Friendly Players can land you inside the Hatchery. Its Pavilion map has no
 green player arrow. At 3440 × 1440 with normal UI scale, Train checks for
 Doctor Purreau or the Hatchery Scroll, then follows the yellow Quest Helper
-arrow until loading starts. If the arrow fades at the door, Train reads
-its dim outline. When the arrow vanishes with the double doors straight
-ahead, it continues forward for up to 1.6 seconds, releasing movement
-as soon as loading starts. Keep a quest outside the Hatchery tracked.
+arrow until loading starts. Once aligned, Train holds **W** through a
+complete arrow fade, even if the arch moves out of view. It releases **W**
+when loading starts. The exit attempt times out after 10 seconds. A retry
+at the door can start from the visible arch alone if the quest text is
+still present. Keep a quest outside the Hatchery tracked.
 Train tries this exit once and checks the outdoor map again before equipping
 a pet. You can retry from the open Pavilion map.
 

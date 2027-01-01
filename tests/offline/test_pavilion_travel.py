@@ -191,16 +191,59 @@ class HatcheryTests(unittest.TestCase):
         self.assertEqual(game.actions, ["m", "w"])
         self.assertFalse(game.walking)
 
-    def test_doorway_without_arrow_needs_loading_and_cannot_renew_forward(self):
+    def test_aligned_walk_holds_w_through_total_fade_without_ever_seeing_arch(self):
+        game = HatcheryGame()
+        game.opened, game.angle = False, 0
+        aligned = quest_arrow(game.hud.copy(), 0)
+        caption = travel.quest_reader.caption(aligned)
+        self.assertIsNone(travel.quest_reader.heading(game.hud, dim=True))
+        self.assertFalse(travel._door_ahead(game.hud))
+
+        def frame():
+            if not game.actions:
+                return aligned
+            self.assertTrue(game.walking)
+            return game.hud if game.time < 3 else game.loading
+
+        game.frame = frame
+        travel._follow_hatchery_arrow(game, caption)
+        self.assertEqual(game.actions, ["w"])
+        self.assertFalse(game.walking)
+        self.assertAlmostEqual(game.time, 3, delta=.08)
+
+    def test_retry_at_close_offset_door_without_visible_arrow(self):
+        game = HatcheryGame()
+        game.opened, game.angle = False, 0
+        scene = game.hud.copy()
+        # At the right leaf, the enlarged fanlight was centered around x=1316.
+        mask = cv.resize(travel.PAVILION.masks["hatchery_door"], None, fx=7.2, fy=7.2)
+        h, w = mask.shape
+        x, y = 1316-w//2, 246-h//2
+        scene[y:y+h, x:x+w][mask > 120] = (130, 200, 225)
+        self.assertTrue(travel._door_ahead(scene))
+        game.frame = lambda: scene if game.time < .4 else game.loading
+        travel._follow_hatchery_arrow(game, travel.quest_reader.caption(scene))
+        self.assertEqual(game.actions, ["w"])
+        self.assertFalse(game.walking)
+
+    def test_no_initial_arrow_or_door_never_starts_forward(self):
+        game = HatcheryGame()
+        game.opened, game.angle = False, 0
+        game.frame = lambda: game.hud
+        with self.assertRaisesRegex(RuntimeError, "exit arrow"):
+            travel._follow_hatchery_arrow(game, travel.quest_reader.caption(game.hud))
+        self.assertEqual(game.actions, [])
+
+    def test_doorway_without_loading_releases_w_at_overall_timeout(self):
         game = HatcheryGame()
         game.opened, game.angle = False, 0
         scene = self.doorway()
         game.frame = lambda: scene
-        with self.assertRaisesRegex(RuntimeError, "didn't see the Pavilion load"):
+        with self.assertRaisesRegex(RuntimeError, "Didn't see the Pavilion load"):
             travel._follow_hatchery_arrow(game, travel.quest_reader.caption(scene))
         self.assertFalse(game.walking)
         self.assertEqual(game.actions, ["w"])
-        self.assertLess(game.time, 2)
+        self.assertAlmostEqual(game.time, 10, delta=.08)
 
     def test_indoor_map_to_arrow_then_fresh_outdoor_marker_and_play_prompt(self):
         game = HatcheryGame()
@@ -242,7 +285,7 @@ class HatcheryTests(unittest.TestCase):
         self.assertFalse(travel.leave_hatchery(game, Mock()))
         self.assertFalse(game.actions)
 
-    def test_lost_arrow_and_interruption_release_forward(self):
+    def test_lost_caption_and_interruption_release_forward(self):
         for interrupted in (False, True):
             game = HatcheryGame()
             game.opened, game.angle = False, 0
