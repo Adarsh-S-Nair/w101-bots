@@ -479,8 +479,9 @@ as soon as loading starts. Keep a quest outside the Hatchery tracked.
 Train tries this exit once and checks the outdoor map again before equipping
 a pet. You can retry from the open Pavilion map.
 
-Outdoors, Train opens the map with **M** if needed, aims directly at Grumpy Gobblers
-and watches the player arrow while holding **W**. It steers as it walks.
+Outdoors, Train opens the map with **M** if needed. From the Hatchery patio
+it follows the stairs out onto the lawn before turning toward Grumpy Gobblers.
+It watches the player arrow while holding **W** and steers as it walks.
 If progress stalls, it tries a mapped path that leads away from the blockage
 or turns to one side, checks for movement and aims back at the tent.
 It remembers blocked directions during the run and stops if it runs out of

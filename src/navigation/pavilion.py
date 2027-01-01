@@ -53,7 +53,22 @@ GOBBLERS_TRAILS = {
     (791, 502): GOBBLERS, (1040, 410): GOBBLERS, (1059, 549): GOBBLERS,
     (915, 350): (901, 392),
 }
-GRUMPY_GOBBLERS = Destination("Grumpy Gobblers", PAVILION, GOBBLERS, gobblers_prompt, GOBBLERS_TRAILS)
+
+
+def _leave_hatchery_patio(point):
+    # The door opens at (855, 588) facing 237 degrees down the stairs.
+    # The east rail blocks a direct turn to Gobblers until we're on the lawn.
+    x, y = point
+    if 795 <= x <= 910 and 543 <= y <= 612:
+        # At the end of the rail a westward leg retraces the observed escape
+        # from (895, 574). Don't turn back into the rail after that leg.
+        stairs = ((833, 579),) if x > 865 else ()
+        return (*stairs, (803, 506))
+    return ()
+
+
+GRUMPY_GOBBLERS = Destination("Grumpy Gobblers", PAVILION, GOBBLERS, gobblers_prompt, GOBBLERS_TRAILS,
+                              departure=_leave_hatchery_patio)
 
 # Measured at the interaction banner, southwest of the map's building icon.
 KIOSK = (736, 627)

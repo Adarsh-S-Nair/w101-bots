@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 import math
 from types import MappingProxyType
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Optional
 
 import numpy as np
 
@@ -21,6 +21,7 @@ class Destination:
     point: Point
     arrived: Callable[[np.ndarray], bool]
     trails: Mapping[Point, Point] = field(default_factory=dict)
+    departure: Optional[Callable[[Point], tuple]] = None
 
     def __post_init__(self):
         edges = dict(self.trails)
@@ -264,12 +265,15 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
     box = _open_map(game, frame, destination.area, report)
     report("Finding your wizard…")
     current = _pose(game, box, initial=True)
-    path = [goal]
+    via = destination.departure(current.point) if destination.departure else ()
+    if any(not destination.area.contains(point) for point in via):
+        raise ValueError("Departure waypoints must stay inside the map.")
+    path = [*via, goal]
     deadline = game.clock() + 90
     turn_rate, speed = 150, None
     turned = False
     recovery = ObstacleRecovery(destination)
-    mode = "direct"
+    mode = "departure" if via else "direct"
     rejoining = False
     stalled = 0
     for _ in range(48):
@@ -278,7 +282,7 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
         # Keep the chosen escape direction until a walk confirms progress.
         shortcut = mode == "trail" and not rejoining
         _advance(path, current, shortcut=shortcut)
-        if mode == "bypass" and path[0] == goal:
+        if mode in ("departure", "bypass") and path[0] == goal:
             mode = "direct"
             report(f"Heading back toward the {name}…")
         target = path[0]
@@ -303,6 +307,7 @@ def navigate(game, destination: Destination, report=lambda message: None, trace=
         else:
             key = "w"
             report({"direct": f"Walking straight to the {name}…",
+                    "departure": "Clearing the approach before turning…",
                     "trail": "Following the mapped path…",
                     "bypass": "Moving around the obstacle…"}[mode])
             seconds, blocked = _walk(game, box, current, path, speed, turn_rate,

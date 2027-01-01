@@ -253,6 +253,22 @@ class NavigatorTests(unittest.TestCase):
         self.assertTrue(any(w["seconds"] > 3 for w in walks))
         self.assertEqual(game.keys[-1], "m")
 
+    def test_gobblers_leaves_stairs_before_turning_and_recovers_from_east_rail(self):
+        for start in (Pose(855, 588, 237), Pose(885, 570, 316), Pose(809, 570, 195)):
+            for speed in (54, 115, 160):
+                with self.subTest(start=start, speed=speed):
+                    game = SimulatedGame(start, speed=speed)
+                    legs = []
+                    self.run_route(game, destination=GRUMPY_GOBBLERS, trace=lambda **s: legs.append(s))
+                    if start.x == 855:
+                        self.assertEqual(game.keys[0], "w")
+                    if start.x == 885:
+                        self.assertLess(next(s["after"]["x"] for s in legs if s["key"] == "w"), start.x)
+                    direct = next(s for s in legs if s["target"] == GRUMPY_GOBBLERS.point)
+                    self.assertLess(direct["before"]["y"], 540)
+                    self.assertFalse(any(s["blocked"] for s in legs))
+                    self.assertEqual(game.keys[-1], "m")
+
     def test_hatchery_start_aims_straight_at_tent(self):
         game = SimulatedGame(Pose(784, 525, 295), speed=54)
         legs = []
