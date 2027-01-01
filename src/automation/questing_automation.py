@@ -1653,6 +1653,7 @@ def follow_quest(game, *, steps=None):
 class QuestingAutomation(AutomationBase):
     entry = None
     navigation_runs = None
+    learned_navigation = False
     report_book = None
 
     def execute(self):
@@ -1668,7 +1669,7 @@ class QuestingAutomation(AutomationBase):
             vision.bind(game)
             if self.navigation_runs is not None:
                 from src.automation.quest_trials import run_trials
-                run_trials(game, self.navigation_runs)
+                run_trials(game, self.navigation_runs, learned=self.learned_navigation)
                 return ActionResult.success_result("Verified quest talk prompt")
             start_questing(game, steps=steps)
             if steps and self.report_book and _world(game.frame()):

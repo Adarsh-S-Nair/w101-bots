@@ -81,10 +81,13 @@ def main():
     parser.add_argument("--enter-new", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--steps", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--navigation-runs", type=int, choices=range(1, 11), help=argparse.SUPPRESS)
+    parser.add_argument("--learned-navigation", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.run_wizard is not None and (not args.run_wizard or not args.desktop or args.quest_profile
                                        or args.type not in ("gardening", "questing")):
         parser.error("Invalid launcher wizard request.")
+    if args.learned_navigation and args.navigation_runs is None:
+        parser.error("--learned-navigation requires a movement trial")
     if args.navigation_runs is not None and (not args.quest_profile or args.enter_new or args.steps is not None):
         parser.error("Use tools.wizard navigate for movement tests.")
     if any((args.quest_profile is not None, args.quest_pid is not None, args.enter_new, args.steps is not None)):
@@ -170,6 +173,7 @@ def main():
                     return 1
         if args.quest_profile:
             bot.framework.custom_modules[0].navigation_runs = args.navigation_runs
+            bot.framework.custom_modules[0].learned_navigation = args.learned_navigation
             bot.framework.custom_modules[0].entry = (args.quest_profile, args.quest_pid,
                                                      args.enter_new, args.steps)
         if args.garden_quit:

@@ -1,5 +1,6 @@
 """Guarded movement to a verified talk prompt on an already tracked talk objective."""
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
 import json
 import zipfile
 
@@ -36,6 +37,7 @@ class Trial:
         self.distance = None
         self.current = None
         self.next_sample = 0
+        self.learned = False
 
     def capture(self):
         if self.current is None or self.index is not None:
@@ -131,7 +133,7 @@ class Trial:
                 self.capture()
             # Arrow steering reports its own ground and patrol decisions.
             # Don't race it with an extra depth pass during movement.
-            if not self.commands:
+            if not self.commands and not self.learned:
                 quest.vision.refresh_ground(frame)
         return frame
 
@@ -222,7 +224,71 @@ class Trial:
                 self.inputs.append((key, start, self.clock()))
 
 
-def run_trials(game, runs):
+def _follow_learned(game, objective):
+    """Only the network chooses actions. Guards can release keys or end a trial."""
+    from src.navigation.learned import LearnedNavigator
+
+    navigator = LearnedNavigator()
+    start = last_valid = next_read = game.clock()
+    progress_check = start + 3
+    pending = reference = None
+    stalls = 0
+    moving = False
+    # Release W before waiting for an outstanding OCR job, including on errors.
+    with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as keys:
+        while game.clock() < start + 240:
+            stamp = game.clock()
+            try:
+                frame = game.frame()
+            except RouteLost:
+                keys.close()
+                moving = False
+                if not game.check_transition:
+                    raise
+                continue
+            if read.prompt_open(frame):
+                keys.close()
+                return quest._verify_arrival(game, read.talk_target(frame, objective), objective)
+            if pending is not None and pending.done():
+                distance = pending.result()
+                pending = None
+                if distance is not None:
+                    game.progress(distance)
+                    if reference is None:
+                        reference = distance
+                    elif stamp >= progress_check:
+                        stalls = stalls + 1 if distance >= reference else 0
+                        if stalls >= game.stall_limit:
+                            raise RuntimeError("Quest learned navigation stalled")
+                        reference = distance
+                        progress_check = stamp + 3
+            if pending is None and stamp >= next_read:
+                pending = pool.submit(read.distance, frame)
+                next_read = stamp + .75
+            heading = read.heading(frame, dim=True)
+            if heading is not None:
+                forward, yaw = navigator.step(frame, stamp, heading, moving)
+            if heading is None or game.clock()-stamp > .4:
+                keys.close()
+                moving = False
+                if game.clock()-last_valid > 3:
+                    raise RuntimeError("Quest learned observation unavailable")
+                game.wait(.08)
+                continue
+            last_valid = game.clock()
+            if forward != moving:
+                if forward:
+                    keys.enter_context(game.pressed("w"))
+                else:
+                    keys.close()
+                moving = forward
+            if yaw:
+                game.hold("d" if yaw > 0 else "a", min(34.5, abs(yaw))/150)
+            game.wait(.05)
+    raise RuntimeError("Quest learned navigation timed out")
+
+
+def run_trials(game, runs, *, learned=False):
     """One route. The launcher count limits consecutive stalls during detours."""
     game.allowed_keys = ("w", "a", "d")
     frame = game.frame()
@@ -233,18 +299,23 @@ def run_trials(game, runs):
     if not (objective or "").startswith("talkto"):
         raise RuntimeError("Quest navigation needs talk objective")
     trial = Trial(game, caption)
-    model = load_model()
-    if model is None:
-        raise RuntimeError("Quest depth unavailable")
-    trial.ground_model = model
+    trial.learned = learned
+    if not learned:
+        model = load_model()
+        if model is None:
+            raise RuntimeError("Quest depth unavailable")
+        trial.ground_model = model
     trial.stall_limit = runs
-    logger.info("Quest movement test")
+    logger.info("Quest movement test learned=%s", learned)
     result = None
     try:
         with quest.vision.record_decisions(trial.decision):
             for leg in range(2):
                 try:
-                    result = quest._follow_objective(trial, caption, objective, stand_off=3)
+                    if learned:
+                        result = _follow_learned(trial, objective)
+                    else:
+                        result = quest._follow_objective(trial, caption, objective, stand_off=3)
                     break
                 except _ZoneChange:
                     if leg:

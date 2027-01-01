@@ -61,6 +61,16 @@ class CommandsTests(unittest.TestCase):
         self.window.toggle_run.assert_called_once_with(
             quest_options=("ice-adamiceblade", 12, False, None), navigation_runs=4)
 
+    def test_learned_policy_is_opt_in_and_only_for_navigation(self):
+        body = vars(parse(["navigate", "ice-adamiceblade", "--stall-limit", "3", "--learned"]))
+        with self.assertRaises(ValueError):
+            dispatch(self.window, dict(body, learned="true"))
+        with self.assertRaises(ValueError):
+            dispatch(self.window, dict(vars(parse(["quest", "ice-adamiceblade"])), learned=True))
+        self.assertEqual(dispatch(self.window, body)["job"], "Questing")
+        self.window.toggle_run.assert_called_once_with(
+            quest_options=("ice-adamiceblade", 12, False, None), navigation_runs=3, learned=True)
+
     def test_exit_uses_desktop_save_only_for_same_confirmed_client(self):
         from src.launcher_exit import ExitWorker
         from src.utils.game_session import detect_game

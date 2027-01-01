@@ -186,7 +186,8 @@ def dispatch(w, body):
         w.select("Home")
         w._start_creation(creation, session, stream=True)
     elif ((task == "quest" and set(body) == {"task", "profile", "steps", "enter_new"})
-          or (task == "navigate" and set(body) == {"task", "profile", "runs"})):
+          or (task == "navigate" and set(body) - {"learned"} == {"task", "profile", "runs"}
+              and type(body.get("learned", False)) is bool)):
         profile, steps, enter = body["profile"], body.get("steps"), body.get("enter_new", False)
         runs = body.get("runs")
         if task == "navigate" and (type(runs) is not int or not 1 <= runs <= 10):
@@ -213,7 +214,8 @@ def dispatch(w, body):
         w.select("Questing")
         options = (profile, session.pid, enter, steps)
         if task == "navigate":
-            w.toggle_run(quest_options=options, navigation_runs=runs)
+            w.toggle_run(quest_options=options, navigation_runs=runs,
+                         **({"learned": True} if body.get("learned") else {}))
         else:
             w.toggle_run(quest_options=options)
     else:

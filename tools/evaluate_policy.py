@@ -1,0 +1,68 @@
+"""Closed-loop camera trials. World geometry is only used for rendering and scoring."""
+import argparse
+from collections import Counter
+import math
+from multiprocessing import Pool
+
+import numpy as np
+
+from src.navigation.camera import FloorCamera
+from src.navigation.engine import delta
+from src.navigation.local_map import Patrols
+from src.navigation.policy import WALK, YAW, decide
+from tools.nav_sim.camera import render, sense
+from tools.nav_sim.trial import ARRIVAL, DT, bearing
+from tools.nav_sim.world import generate
+
+
+def run(args):
+    seed, layout, noise, direct = args
+    world = generate(seed, layout)
+    pos, yaw = world.start, world.yaw
+    rng = np.random.default_rng(seed+500)
+    patrols = Patrols()
+    for tick in range(140):
+        now = tick*DT
+        goal = bearing(np.subtract(world.goal, pos))
+        heading = delta(goal-yaw)
+        if direct:
+            turn, walk = heading, abs(heading) < 120
+        else:
+            ids = render(world, pos, yaw, now)
+            votes, observed = sense(ids, yaw, rng, noise)
+            patrols.update(observed, now)
+            # The simulator tracker uses fixed axes. Only the goal bearing
+            # and camera-relative patrols reach the network.
+            action, _, _ = decide(votes, FloorCamera(), heading, patrols.tracks, now,
+                                  track_heading=-yaw)
+            turn, walk = YAW[action], WALK[action]
+        turn = float(np.clip(turn, -115*DT, 115*DT))
+        theta = math.radians(yaw+turn/2)
+        yaw = delta(yaw+turn)
+        dx, dy = (DT*math.sin(theta), DT*math.cos(theta)) if walk else (0., 0.)
+        end = pos[0]+dx, pos[1]+dy
+        if any(p.clearance(pos, end, now, DT) <= 0 for p in world.patrols):
+            return "encounter"
+        if any(box.intersects(pos, end) for box in world.boxes):
+            return "collision"
+        if math.dist(end, world.goal) <= ARRIVAL:
+            return "arrived"
+        for track in patrols.tracks:
+            track.x -= dx
+            track.y -= dy
+        pos = end
+    return "timeout"
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", type=int, default=50)
+    parser.add_argument("--seed", type=int, default=8000)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--noise", type=float, default=.035)
+    args = parser.parse_args()
+    with Pool(args.workers) as pool:
+        for layout in ("crossings", "district"):
+            for direct in (True, False):
+                trials = [(args.seed+i, layout, args.noise, direct) for i in range(args.runs)]
+                print(layout, "arrow" if direct else "network", Counter(pool.map(run, trials)), flush=True)

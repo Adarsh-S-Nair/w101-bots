@@ -1240,7 +1240,7 @@ class Launcher(QWidget):
             return profiles.entries.get(profiles.active)
 
     def toggle_run(self, *, automatic=False, start_game=False, review_request=None, creation_request=None,
-                   quest_options=None, custom_only=False, stream=False, navigation_runs=None):
+                   quest_options=None, custom_only=False, stream=False, navigation_runs=None, learned=False):
         if self.bot in ("pets", "gear") or not self.debug.isHidden() or not self.history.isHidden():
             return
         if start_game != (self.bot == "home"):
@@ -1333,6 +1333,8 @@ class Launcher(QWidget):
                     command.extend(["--steps", str(steps)])
                 if navigation_runs is not None:
                     command.extend(["--navigation-runs", str(navigation_runs)])
+                    if learned:
+                        command.append("--learned-navigation")
             if self.early_run:
                 command.append("--retry-completed")
             # An unattended retry must never enable manual-only Quick Sell or Elder modes.

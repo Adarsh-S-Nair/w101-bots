@@ -1,0 +1,63 @@
+"""Frame-to-action inference for the movement-only policy trial."""
+from src import quest_vision
+from src.navigation import patrol_body, policy
+from src.navigation.arrow import _ranks, patrol_zone
+from src.navigation.camera import FloorEstimator
+from src.navigation.engine import delta
+from src.navigation.local_map import Patrols, rotation
+from src.navigation.rolling import Travel
+from src.navigation.terrain import forest, segment
+
+
+class LearnedNavigator:
+    def __init__(self):
+        # Load before any keys go down. No fallback to scripted steering.
+        policy.weights()
+        forest()
+        self.detector = patrol_body.contact_model()
+        if self.detector is None or not self.detector.isTrained():
+            raise RuntimeError("Quest patrol model unavailable")
+        self.estimator = FloorEstimator()
+        self.patrols = Patrols()
+        self.flow = self.heading = None
+
+    def step(self, frame, now, heading, moving):
+        camera = self.estimator.estimate(frame, now, moving)
+        votes = segment(frame, observe=False, learned_only=True)
+        if moving and self.flow is not None:
+            dt = now-self.patrols.last
+            change = delta(heading-self.heading)
+            step = self.flow.advance(frame)
+            if step is None or abs(change) > 10 or step > 1.6*dt+.07:
+                step = 1.4*dt
+            c, s = rotation(self.heading+change/2)
+            for track in self.patrols.tracks:
+                track.x += s*step
+                track.y -= c*step
+        else:
+            self.flow = Travel(frame)
+        self.heading = heading
+        observations, zones = [], []
+        c, s = rotation(heading)
+        for x, y, h, width in _ranks(frame):
+            # When the body is hidden or clipped, retain the conservative
+            # rank-only estimate. A detection miss never clears a hazard.
+            _, anchor, row, radius = patrol_zone(x, y, h, width, camera=camera)
+            patch = frame[y:y+520, x-120:x+120]
+            if patch.shape == (520, 240, 3):
+                bottom, confidence = patrol_body.body_edge(patch, self.detector)
+                if confidence >= .5:
+                    anchor = y+bottom
+                    row = max(anchor+24, camera.horizon+6.2*h)
+            lateral, forward = camera.ground(x, row)
+            observations.append((lateral*c-forward*s, lateral*s+forward*c, radius))
+            zones.append((x, anchor, row, radius))
+        self.patrols.update(observations, now)
+        action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now)
+        yaw, advance = float(policy.YAW[action]), bool(policy.WALK[action])
+        label = "Move" if advance else "Turn" if yaw else "Wait"
+        if excluded[scores.argmax()]:
+            label += " (collision veto)"
+        quest_vision.report(frame, "ML "+label, heading, yaw, patrols=self.patrols,
+                            zones=zones, camera=camera, ground=votes, running=moving)
+        return advance, yaw

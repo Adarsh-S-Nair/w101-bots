@@ -1,0 +1,127 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from src.automation import quest_trials as trials
+from src.navigation import patrol_body, policy
+from src.navigation.camera import FloorCamera
+from src.navigation.learned import LearnedNavigator
+from src.navigation.local_map import Track
+from tests.offline.test_questing import FakeGame
+from tools.train_policy import batch
+
+
+class PolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.votes = np.zeros((180, 430, 4), np.float32)
+
+    def choose(self, heading, *tracks):
+        return policy.decide(self.votes, FloorCamera(), heading, tracks, 0)
+
+    def test_contact_features_do_not_depend_on_species_colors(self):
+        patch = np.random.default_rng(21).integers(0, 256, (520, 240, 3), dtype=np.uint8)
+        first = patrol_body.contact_features(patch)
+        second = patrol_body.contact_features(patch[:, :, ::-1])
+        np.testing.assert_allclose(first, second)
+        self.assertEqual(first.shape[1], patrol_body.contact_model().getVarCount())
+
+    def test_model_steers_toward_open_goal(self):
+        self.assertEqual(self.choose(0)[0], 0)
+        for sign in [-1, 1]:
+            action, _, _ = self.choose(sign*45)
+            self.assertTrue(policy.WALK[action])
+            self.assertGreater(sign*policy.YAW[action], 0)
+
+    def test_mirrored_patrol_diverts_learned_scores_even_before_guard(self):
+        for sign in [-1, 1]:
+            action, unsafe, scores = self.choose(0, Track(sign*.55, 1.2, 0, radius=.86))
+            self.assertTrue(unsafe[0])
+            self.assertFalse(unsafe[action])
+            self.assertEqual(action, scores.argmax())
+            self.assertLess(sign*policy.YAW[action], 0)
+
+    def test_crossing_velocity_changes_the_decision(self):
+        track = Track(1.25, .88, 0, radius=.6)
+        self.assertEqual(self.choose(0, track)[0], 0)
+        track.vx = -1.5
+        action, unsafe, _ = self.choose(0, track)
+        self.assertTrue(unsafe[0])
+        self.assertFalse(unsafe[action])
+
+    def test_guard_overrides_unsafe_top_score(self):
+        scores = np.zeros(36)
+        scores[0] = 100
+        scores[27] = 1
+        with patch.object(policy, "predict", return_value=scores):
+            action, unsafe, _ = self.choose(0, Track(.2, .8, 0))
+        self.assertTrue(unsafe[policy.WALK].all())
+        self.assertFalse(policy.WALK[action])
+
+    def test_unseen_rollouts_reduce_early_contacts(self):
+        x, _, failed, progress = batch(np.random.default_rng(10101), 512)
+        predicted = policy.predict(x, policy.weights()).argmax(1)
+        first = failed[:, :, :4].any(axis=2)
+        rows = np.arange(len(x))
+        self.assertLess(first[rows, predicted].sum(), first[rows, progress.argmax(1)].sum() / 2)
+
+    def test_camera_to_action_with_shipped_models(self):
+        game = FakeGame()
+        navigator = LearnedNavigator()
+        with patch("src.navigation.learned._ranks", return_value=[(1000, 360, 26, 220)]), \
+                patch("src.navigation.terrain._bridge_deck", side_effect=AssertionError):
+            for now in [0, .3]:
+                moving, yaw = navigator.step(game.frame(), now, 10, now > 0)
+                self.assertIn(yaw, policy.YAW)
+                self.assertIsInstance(moving, bool)
+                self.assertTrue(navigator.patrols.tracks)
+
+
+class LearnedTrialTests(unittest.TestCase):
+    def test_continuous_forward_and_release_before_confirming_talk(self):
+        game = FakeGame()
+        # The raised caption first shifts, then settles as the prompt opens.
+        game.world[1065:1082, 1460:1920] = (0, 255, 255)
+
+        def speaker(*args):
+            self.assertFalse(game.forward)
+            return "target"
+
+        with patch.object(trials.quest, "_can_exit", return_value=True), \
+                patch.object(trials.quest, "_follow_objective", side_effect=AssertionError), \
+                patch.object(trials, "load_model", side_effect=AssertionError), \
+                patch.object(trials.read, "objective", return_value="talktotarget"), \
+                patch.object(trials.read, "prompt_open", side_effect=lambda f: game.now >= .09), \
+                patch.object(trials.read, "talk_target", side_effect=speaker) as verify, \
+                patch.object(trials.read, "heading", return_value=0), \
+                patch.object(trials.read, "distance", return_value=15), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
+            trials.run_trials(game, 1, learned=True)
+        self.assertEqual(step.call_count, 2)
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
+    def test_lost_arrow_releases_forward_and_expires(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        trial.stall_limit = 1
+        with patch.object(trials.read, "heading", side_effect=lambda *a, **kw: 0 if not game.now else None), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)), \
+                self.assertRaisesRegex(RuntimeError, "observation unavailable"):
+            trials._follow_learned(trial, "talktotarget")
+        self.assertFalse(game.forward)
+        self.assertEqual(game.keys, ["w"])
+
+    def test_interruption_unwinds_forward(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        trial.stall_limit = 1
+        with patch.object(trials.read, "heading", return_value=0), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(LearnedNavigator, "step", side_effect=[(True, 0), RuntimeError("stop")]), \
+                self.assertRaisesRegex(RuntimeError, "stop"):
+            trials._follow_learned(trial, "talktotarget")
+        self.assertFalse(game.forward)
+        self.assertEqual(game.keys, ["w"])

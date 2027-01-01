@@ -163,10 +163,10 @@ def _sleeve_overlap(frame, votes):
     return min(matches) > .08 and sum(matches) >= .55
 
 
-def segment(frame, *, observe=True):
+def segment(frame, *, observe=True, learned_only=False):
     # Several planners inspect one immutable game capture. Only reuse
     # its raw forest votes, never a decision or a previous frame.
-    if not frame.flags.writeable:
+    if not frame.flags.writeable and not learned_only:
         cached = getattr(_cache, "entry", None)
         if cached is not None and cached[0]() is frame:
             return cached[1]
@@ -179,7 +179,7 @@ def segment(frame, *, observe=True):
     scores = votes[1:].reshape(50, 215, -1).astype(np.float32)
     scores /= np.maximum(scores.sum(axis=2, keepdims=True), 1)
     _refine_paving(scores, feat)
-    deck = _bridge_deck(frame)
+    deck = None if learned_only else _bridge_deck(frame)
     if deck is not None:
         shift = .9 * scores[:, :, BLOCKED] * deck
         scores[:, :, BLOCKED] -= shift
@@ -199,7 +199,7 @@ def segment(frame, *, observe=True):
         # unknown so a previous side view still supplies the evidence.
         result[79:89, 193:237] = 0
         result[98:126, 193:237] = 0
-    if not frame.flags.writeable and observe:
+    if not frame.flags.writeable and observe and not learned_only:
         result.flags.writeable = False
         _cache.entry = weakref.ref(frame), result
     if observe:

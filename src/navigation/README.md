@@ -8,7 +8,76 @@ The navigator returns when it sees the destination's arrival indicator. It
 raises `RuntimeError` if it loses the game, cannot verify the map, runs out
 of recovery options or cannot confirm arrival. It never presses X.
 
-## Movement to a tracked objective
+## Experimental learned movement
+
+The launcher CLI can run the learned controller on a verified non-owner wizard
+with a tracked talk objective. Use the 3440×1440 HUD and a launcher running
+the updated code. The following command **moves the wizard**.
+
+```powershell
+venv/Scripts/python.exe -m tools.wizard navigate ice-adamiceblade --learned
+```
+
+This mode uses W, A and D. It releases movement at prompts, checks the talk
+target twice and never presses X. The usual identity, interruption and
+idle-on-failure guards apply. Normal Questing and ordinary navigation trials
+keep their existing controllers. The learned trial has no scripted route fallback.
+
+The policy scores 12 actions with three possible continuations each. At each
+observation it chooses the highest predicted return among eligible actions.
+Inputs describe relative goal direction, terrain along each trajectory and
+predicted separation from moving enemies. Training samples new goals,
+obstructions, patrol velocities and sensor noise. Each 2.4-second rollout earns
+progress toward its goal or a penalty for contact. No map names, waypoints,
+absolute positions or recorded steering decisions enter the network.
+
+This is a local controller. It has no long-term map for detours. It relies on
+the HUD arrow, rank-label proposals, terrain classifiers, ground projection,
+estimated pull distances and short-term tracking. A second forest estimates
+the visible lower edge beneath each rank using contrast relative to the sides
+and floor. Low-confidence or clipped crops retain a geometric range estimate.
+An imminent collision mask excludes forward actions over the first 0.6 seconds.
+An enemy with no visible rank can go undetected.
+
+### Offline checks
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+venv/Scripts/python.exe -m tools.train_policy --output candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 41000
+venv/Scripts/python.exe -m tools.replay_policy path/to/arrival.zip
+venv/Scripts/python.exe -m tools.train_patrol path/to/bodies.json --generic --output candidate.xml.gz
+venv/Scripts/python.exe -m tools.train_patrol path/to/bodies.json --generic --hold-out pirate
+```
+
+The two training commands can write candidates outside the shipped assets.
+The evaluation and replay commands load the shipped models. The simulator
+supplies noisy visible class masks and estimates contact positions from them.
+It skips the real rank and body detectors. Replay uses the saved goal bearing
+and actual camera motion because trial archives mask the HUD. Replay cannot
+show where different actions would have taken the wizard.
+
+On seeds 41000–41099 per layout with 0.035 noise, outcomes were as follows.
+
+| Layout | Controller | Arrived | Patrol encounter | Wall collision | Timed out |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Crossings | Direct goal | 31 | 33 | 36 | 0 |
+| Crossings | Learned | 48 | 7 | 2 | 43 |
+| District | Direct goal | 3 | 71 | 26 | 0 |
+| District | Learned | 79 | 4 | 10 | 7 |
+
+The local body manifest maps a 240×520 crop filename to
+`[split, species, lower_edge_y]`. Use `train` or `test`, keep encounters
+together, and use `hidden` with row zero for invisible bodies. The shipped
+forest used 216 visible and 44 hidden training crops. On separate reviewed
+crops, 84/100 visible estimates were accepted within 24 pixels and 2/7 hidden
+crops were falsely accepted. In development checks that excluded each species
+from training in turn, 27/38 fairies, 30/40 pirates and 16/22 Lost Souls
+were within 24 pixels. These checks informed feature selection. They measure
+localization after finding a label. To measure generalization, reserve entirely
+new areas and encounters before collecting training examples or tuning.
+
+## Default movement to a tracked objective
 
 Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
 on the local CPU. See the root README for installation. The installer

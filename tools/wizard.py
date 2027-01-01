@@ -27,6 +27,8 @@ def parse(argv=None):
     navigate = tasks.add_parser("navigate", allow_abbrev=False,
                                 help="Test movement only on a tracked talk objective")
     navigate.add_argument("profile", help="Exact active non-owner wizard key")
+    navigate.add_argument("--learned", action="store_true", default=argparse.SUPPRESS,
+                          help="Use the experimental learned movement policy")
     navigate.add_argument("--stall-limit", dest="runs", type=int, choices=range(1, 11), default=NAVIGATION_STALL_LIMIT,
                           help="Maximum consecutive walks without progress on a detour")
     args = parser.parse_args(argv)

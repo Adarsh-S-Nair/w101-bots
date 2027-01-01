@@ -7,6 +7,7 @@ import numpy as np
 
 
 MODEL = Path(__file__).resolve().parents[2] / "assets/navigation/patrol-body.xml.gz"
+CONTACT_MODEL = MODEL.with_name("contact.xml.gz")
 KINDS = ("hidden", "fairy", "pirate")
 OFFSETS = np.arange(84, 373, 8)
 
@@ -44,6 +45,36 @@ def locate(patch, forest):
     scores = cv.blur(scores, (1, 3))
     i, kind = np.unravel_index(scores.argmax(), scores.shape)
     return KINDS[kind+1], int(OFFSETS[i]), float(scores[i, kind])
+
+
+@lru_cache(maxsize=1)
+def contact_model():
+    return cv.ml.RTrees_load(str(CONTACT_MODEL))
+
+
+def contact_features(patch):
+    """Contrast across a possible ground contact, invariant to channel order."""
+    img = cv.resize(patch, (60, 130), interpolation=cv.INTER_AREA).astype(np.float32)
+    edge = cv.morphologyEx(img, cv.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).max(axis=2)
+    detail = np.abs(img - cv.blur(img, (11, 11))).max(axis=2)
+    vertical = np.abs(cv.Sobel(img, cv.CV_32F, 0, 1)).max(axis=2)
+    channels = np.stack((edge, detail, vertical), axis=-1)
+    y = np.rint(OFFSETS[:, None]*np.linspace(.50, 1.34, 36)/4).astype(int)
+    block = channels[y, 6:54].reshape(len(y), 9, 4, 6, 8, 3)
+    block = np.concatenate((block[:, :, :, :3], block[:, :, :, :2:-1]), axis=4)
+    mean = block.mean(axis=(2, 4))
+    peak = block.max(axis=(2, 4))
+    # Compare the candidate silhouette to its sides and to the floor below.
+    inputs = (mean, peak, mean-mean[:, :, :1], mean-mean[:, -2:].mean(axis=1, keepdims=True))
+    return np.concatenate(inputs, axis=-1).reshape(len(y), -1)
+
+
+def body_edge(patch, forest):
+    """Visible body vs background at each offset, independent of species."""
+    votes = forest.getVotes(contact_features(patch), 0)[1:]
+    scores = cv.blur(votes[:, 1] / votes.sum(axis=1), (1, 3)).ravel()
+    i = scores.argmax()
+    return int(OFFSETS[i]), float(scores[i])
 
 
 def _stacked_fairies(name):

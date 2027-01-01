@@ -6,15 +6,21 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from src.navigation.patrol_body import KINDS, MODEL, OFFSETS, features, locate
+from src.navigation.patrol_body import (CONTACT_MODEL, KINDS, MODEL, OFFSETS, body_edge,
+                                        contact_features, features, locate)
 
 
-def train(manifest, output):
+def train(manifest, output, *, generic=False, hold_out=None):
     rng = np.random.default_rng(71)
     cv.setRNGSeed(71)
-    groups = [[] for _ in KINDS]
+    groups = [[], []] if generic else [[] for _ in KINDS]
     test = []
-    for name, (split, kind, bottom) in json.loads(manifest.read_text()).items():
+    labels = json.loads(manifest.read_text())
+    if hold_out and hold_out not in {k for s, k, _ in labels.values() if s == "train"}:
+        raise ValueError("Unknown training species")
+    for name, (split, kind, bottom) in labels.items():
+        if split == "train" and kind == hold_out:
+            continue
         patch = cv.imread(str(manifest.parent / name))
         if patch is None or patch.shape != (520, 240, 3):
             raise ValueError(name)
@@ -30,16 +36,16 @@ def train(manifest, output):
             sample = cv.warpAffine(patch, transform, (240, 520), borderMode=cv.BORDER_REPLICATE)
             if trial:
                 sample = cv.convertScaleAbs(sample, alpha=rng.uniform(.8, 1.2), beta=rng.uniform(-10, 10))
-            data = features(sample)
+            data = contact_features(sample) if generic else features(sample)
             error = abs(OFFSETS-bottom*factor)
             if bottom:
-                groups[KINDS.index(kind)].extend(data[error <= max(10, bottom*.07)])
+                groups[1 if generic else KINDS.index(kind)].extend(data[error <= max(10, bottom*.07)])
             groups[0].extend(data[error >= max(28, bottom*.20)])
-    print("Samples", dict(zip(KINDS, map(len, groups))))
+    print("Samples", dict(zip(("background", "body") if generic else KINDS, map(len, groups))))
     n = min(map(len, groups[1:]))
     if n < 300 or len(groups[0]) < 4*n:
         raise ValueError("Need more labeled patrols")
-    sizes = [4*n, n, n]
+    sizes = [4*n, n] if generic else [4*n, n, n]
     x = np.concatenate([np.asarray(group)[rng.choice(len(group), size, replace=False)]
                         for group, size in zip(groups, sizes)])
     y = np.repeat(np.arange(len(groups), dtype=np.int32), sizes)
@@ -49,7 +55,8 @@ def train(manifest, output):
     forest.setTermCriteria((cv.TERM_CRITERIA_MAX_ITER, 32, 0))
     if not forest.train(x, cv.ml.ROW_SAMPLE, y):
         raise RuntimeError("Patrol training failed")
-    forest.save(str(output))
+    if output is not None:
+        forest.save(str(output))
     return forest, test
 
 
@@ -65,9 +72,25 @@ def evaluate(forest, test):
                   np.percentile(errors, (50, 90, 100)) if errors else "-")
 
 
+def evaluate_contacts(forest, test):
+    rows = [(kind, bottom, *body_edge(image, forest)) for image, kind, bottom in test]
+    for kind in sorted({r[0] for r in rows}):
+        group = [r for r in rows if r[0] == kind]
+        error = [abs(y-p) for _, y, p, confidence in group if confidence >= .5]
+        print(kind, "accepted", len(error), "/", len(group),
+              "within 24px", sum(e <= 24 for e in error) if kind != "hidden" else "-",
+              "median/p90/max pixels", np.percentile(error, [50, 90, 100]) if error and kind != "hidden" else "-")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("--output", type=Path, default=MODEL)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--generic", action="store_true", help="Learn body contacts without species classes")
+    parser.add_argument("--hold-out", help="Exclude one species from generic training for evaluation only")
     args = parser.parse_args()
-    evaluate(*train(args.manifest, args.output))
+    if args.hold_out and (not args.generic or args.output or args.hold_out == "hidden"):
+        parser.error("--hold-out requires --generic, a species name and no --output")
+    output = None if args.hold_out else args.output or (CONTACT_MODEL if args.generic else MODEL)
+    scorer = evaluate_contacts if args.generic else evaluate
+    scorer(*train(args.manifest, output, generic=args.generic, hold_out=args.hold_out))
