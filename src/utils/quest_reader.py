@@ -59,7 +59,10 @@ def journal_open(frame):
             for y in (375, 490, 603, 717, 829)):
         return False
     tabs = frame[308:855, 985:1055]
-    return cv2.countNonZero(cv2.inRange(tabs, (105, 35, 0), (255, 190, 100))) >= 4000
+    blue = cv2.inRange(tabs, (105, 35, 0), (255, 190, 100))
+    # Water and yellow windows in the Commons can satisfy both color
+    # counts. The journal tabs extend down to the last category.
+    return cv2.countNonZero(blue) >= 4000 and cv2.countNonZero(blue[-105:]) >= 100
 
 
 def journal(frame):
@@ -854,6 +857,16 @@ def distance(frame):
     """Read the fixed black label. Never accept a collapsed 11 as a single 1."""
     offset = 251 if prompt_open(frame) else 0
     patch = frame[1206-offset:1239-offset, 1665:1775]
+    # At zone gates the label can fade even with three digits left.
+    # Recover the full centered number before thresholding can isolate
+    # just the middle digit against the cobblestones.
+    if not offset and patch[:, :, 1].max() < 250 and heading(frame) is not None:
+        contrast = cv2.morphologyEx(patch[:, :, 1], cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
+        digits = _digits(cv2.inRange(contrast, 36, 255))
+        if digits and digits[1] == 3:
+            text = _read(digits[0], 7)
+            if text.isdecimal() and len(text) == digits[1] and text == _read(digits[0], 8):
+                return int(text)
     # The digits fade along with the arrow. Ignore shadows entering the crop.
     for ceiling in ((65, 65, 65), (95, 100, 142), (95, 95, 95)):
         digits = _digits(cv2.inRange(patch, (0,)*3, ceiling))

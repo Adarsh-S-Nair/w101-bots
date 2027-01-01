@@ -77,6 +77,29 @@ def _paving_probability(features):
     return (votes[1:, 1].astype(np.float32) / np.maximum(totals, 1)).reshape(features.shape[:2])
 
 
+def _bridge_deck(frame):
+    """Look for an extended run of parallel wood grain across the path."""
+    small = cv.resize(frame[384:1216], (860, 208), interpolation=cv.INTER_AREA)
+    b, g, r = cv.split(small.astype(np.float32))
+    gold = (r > g+14) & (g > b+15) & (r-b > 38)
+    if gold[96:156, 308:552].mean() < .08:
+        return None
+    # A patch of brown alone is not a floor. Check for sustained
+    # parallel ridges across the image, excluding vertical boards.
+    x = cv.Sobel(g, cv.CV_32F, 1, 0)
+    y = cv.Sobel(g, cv.CV_32F, 0, 1)
+    xx, yy, xy, wood = (cv.blur(z, (23, 21))[5:205:4, 1::4]
+                        for z in (x*x, y*y, x*y, gold.astype(np.float32)))
+    energy = xx+yy
+    parallel = (xx-yy)**2 + 4*xy**2 > (.70*energy)**2
+    planks = (wood > .48) & parallel & (energy > 4800) & (yy > .55*xx)
+    n, labels, stats, _ = cv.connectedComponentsWithStats(planks.astype(np.uint8))
+    near = np.bincount(labels[_NEAR].ravel(), minlength=n)
+    active = (near >= 100) & (stats[:, cv.CC_STAT_AREA] >= 400)
+    active[0] = False
+    return active[labels]
+
+
 def _refine_paving(scores, features):
     # Skip the full pass when even the unfiltered near votes can't qualify.
     if np.count_nonzero(_paving_probability(features[_NEAR]) > .55) < _MIN_PAVING:
@@ -156,6 +179,11 @@ def segment(frame, *, observe=True):
     scores = votes[1:].reshape(50, 215, -1).astype(np.float32)
     scores /= np.maximum(scores.sum(axis=2, keepdims=True), 1)
     _refine_paving(scores, feat)
+    deck = _bridge_deck(frame)
+    if deck is not None:
+        shift = .9 * scores[:, :, BLOCKED] * deck
+        scores[:, :, BLOCKED] -= shift
+        scores[:, :, STREET] += shift
     result = np.zeros((180, 430, len(CLASSES)), np.float32)
     result[50:150] = cv.resize(scores, (430, 100))
     # The hat narrows toward the horizon. Preserve the floor on

@@ -130,6 +130,17 @@ def _ranked(frame, *, wide=False):
         if not (48 < w < 1100 and 16 < h < 68 and 1 < w/h < 32):
             continue
         label = ink[y:y+h, x:x+w]
+        # Red shingle seams can form whole rows of apparent letters.
+        # Keep faint yellow ranks and text with a saturated red core.
+        if wide:
+            patch = scene[y:y+h, x:x+w]
+            if not np.any((label != 0) & ((patch[:, :, 1] < 65) | (patch[:, :, 1] >= 150)
+                                         | (patch[:, :, 2] > 215))):
+                continue
+            # A small, faded distant name cannot sit down by the robe.
+            # Sunlit stones can produce the same pale yellow fragments.
+            if y > 600 and y > 26*h and not np.any((label != 0) & (patch[:, :, 0] < 60)):
+                continue
         if wide and h >= 36 and w >= 2.7*h:
             # The broad red mask can merge an elite rank with a wisp
             # or the name above it. Keep the fallback out of target OCR.
@@ -162,6 +173,16 @@ def _ranked(frame, *, wide=False):
             continue
         rank = ink[y+h:y+2*h, x:x+w]
         if cv2.countNonZero(rank) >= .03*w*h:
+            # Gold scallops above a continuous molding can look like a
+            # name. A single stripe spanning the crop isn't rank text.
+            if w >= 4*h and letters <= 3:
+                parts = cv2.connectedComponentsWithStats(rank)[2][1:]
+                if len(parts) == 1 and parts[0, cv2.CC_STAT_WIDTH] >= .95*w:
+                    continue
+            # Christmas bulbs can form two tiny lobes with another
+            # light below. A single spot at one edge isn't a subtitle.
+            if letters == 2 and w < 2*h and np.count_nonzero(rank.any(axis=0)) < .5*h:
+                continue
             # A red wisp can break into two bright lobes above a second
             # streak. Only reject that compact shape with a pink glow
             # across both rows. Preserve short red names and partial ranks.

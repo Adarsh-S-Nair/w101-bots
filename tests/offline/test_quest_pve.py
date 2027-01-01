@@ -219,6 +219,29 @@ class StreetNavigation(unittest.TestCase):
         patch[patch[:, :, 0] > 0] = 0
         self.assertTrue(combat_reader.any_rank(image))
 
+    def test_faded_stones_near_feet_preserve_distant_and_saturated_ranks(self):
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        for y, color, expected in ((810, (87, 174, 217), False), (320, (87, 174, 217), True),
+                                   (810, (0, 180, 240), True), (320, (72, 80, 188), False)):
+            image.fill(0)
+            for x in range(1400, 1510, 18):
+                image[y:y+22, x:x+8] = color
+                image[y+26:y+36, x:x+6] = color
+            self.assertEqual(combat_reader.any_rank(image), expected)
+
+    def test_ornaments_and_molding_are_not_subtitles(self):
+        image = np.zeros((1440, 3440, 3), np.uint8)
+        gold = (0, 200, 255)
+        image[0:40, 1510:1535] = gold
+        image[0:40, 1550:1690] = gold
+        image[56:62, 1500:1700] = gold
+        image[417:449, 1560:1572] = gold
+        image[417:449, 1578:1592] = gold
+        image[458:470, 1587:1596] = gold
+        self.assertFalse(combat_reader.any_rank(image))
+        image[458:470, 1560:1574] = gold
+        self.assertTrue(combat_reader.any_rank(image))
+
     def test_red_name_and_elite_rank_joined_by_glow(self):
         # The red lettering and the smaller rank below the name merged
         # in the last approach frame before steering back into a fairy.

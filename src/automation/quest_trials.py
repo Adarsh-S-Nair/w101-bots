@@ -4,6 +4,7 @@ import json
 import zipfile
 
 import cv2
+import numpy as np
 
 from src.wizard_profiles import data_folder
 from src.automation import questing_automation as quest
@@ -11,6 +12,10 @@ from src.navigation.ground import load_model
 from src.navigation.passage import RouteLost
 from src.utils import quest_reader as read
 from src.utils.logger import logger
+
+
+class _ZoneChange(Exception):
+    """Unwind the movement context before inspecting a possible loading screen."""
 
 
 class Trial:
@@ -91,6 +96,12 @@ class Trial:
         stamp = self.clock()
         if not (quest._can_exit(frame) or
                 (read.prompt_open(frame) and quest._world(frame) and not quest.combat.choosing(frame))):
+            if (self.current is not None and self.commands and not self.prompt
+                    and frame.shape == self.current.shape
+                    and quest.spellbook_scale(frame[1190:, 3160:]) is None
+                    and not quest.combat.choosing(frame) and not read.dialogue_open(frame)
+                    and not quest.combat.any_rank(self.current)):
+                raise _ZoneChange
             logger.info("Navigation stopped outside unobstructed world view")
             raise RuntimeError("Quest navigation test interrupted")
         prompt = read.prompt_open(frame)
@@ -120,6 +131,70 @@ class Trial:
                 self.capture()
             quest.vision.refresh_ground(frame)
         return frame
+
+    def wait_for_world(self):
+        """Require two settled views of the same tracked quest after travel."""
+        deadline = self.clock() + 20
+        settled = 0
+        while self.clock() < deadline:
+            self.wait(.2)
+            frame = self.game.frame()
+            if quest.combat.choosing(frame) or read.dialogue_open(frame):
+                break
+            if not quest._world(frame):
+                settled = 0
+                continue
+            if not quest._can_exit(frame):
+                break
+            if (read.same_caption(self.caption, read.caption(frame))
+                    and read.heading(frame) is not None and read.distance(frame) is not None):
+                settled += 1
+                if settled == 2:
+                    self.current = None
+                    self.reported = self.distance = None
+                    self.check_transition = False
+                    logger.info("Navigation verified quest after zone change")
+                    return
+            else:
+                settled = 0
+        raise RuntimeError("Quest navigation test interrupted")
+
+    def enter_gate(self, frame, angle):
+        """Follow a fading, aligned arrow into a dark passage until HUD loss."""
+        if (self.prompt or (angle is not None and abs(angle) > 36)
+                or frame[1206:1239, 1665:1775, 1].max() >= 250 or quest.combat.any_rank(frame)):
+            return False
+        if angle is None:
+            # At the threshold even the digits disappear. Only finish a
+            # known approach through a single wide, dark tunnel opening.
+            if self.distance is None or not 95 <= self.distance <= 125:
+                return False
+            dark = (frame[380:560].max(axis=2) < 45).mean(axis=0) > .8
+            runs = cv2.connectedComponentsWithStats(dark[None, :].astype(np.uint8))[2][1:]
+            openings = [x+w/2 for x, _, w, _, _ in runs if 350 <= w <= 1450]
+            if len(openings) != 1 or abs(openings[0]-1720) > 640:
+                return False
+            angle = (openings[0]-1720)/20
+        center = 1720 + round(angle*20)
+        if (frame[380:560, center-160:center+160].max(axis=2) < 70).mean() < .80:
+            return False
+        if abs(angle) > 18:
+            # Face the opening before walking and verify it again.
+            self.hold("d" if angle > 0 else "a", abs(angle)/150)
+            self.wait(.15)
+            return True
+        logger.info("Navigation approaching zone gate")
+        end = self.clock() + 2.5
+        with self.pressed("w"):
+            if abs(angle) > 6:
+                self.hold("d" if angle > 0 else "a", abs(angle)/150)
+            while self.clock() < end:
+                self.wait(.05)
+                view = self.frame()
+                heading = read.heading(view, dim=True)
+                if self.prompt or quest.combat.any_rank(view) or (heading is not None and abs(heading) > 25):
+                    return True
+        raise RuntimeError("Quest route unverified")
 
     def hold(self, key, seconds):
         if key not in ("a", "d"):
@@ -164,7 +239,14 @@ def run_trials(game, runs):
     result = None
     try:
         with quest.vision.record_decisions(trial.decision):
-            result = quest._follow_objective(trial, caption, objective, stand_off=3)
+            for leg in range(2):
+                try:
+                    result = quest._follow_objective(trial, caption, objective, stand_off=3)
+                    break
+                except _ZoneChange:
+                    if leg:
+                        break
+                    trial.wait_for_world()
         if result != "arrived":
             raise RuntimeError("Quest navigation test interrupted")
     finally:

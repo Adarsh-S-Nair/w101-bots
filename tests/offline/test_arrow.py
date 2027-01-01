@@ -46,6 +46,96 @@ class ArrowTests(unittest.TestCase):
         self.votes[:, :, STREET] = 0
         self.assertIsNone(self.route.choose_turn(self.votes, 0, 0))
 
+    def test_facade_requires_stationary_look_at_visible_flank(self):
+        for side in (1, -1):
+            v = self.votes[:, ::side].copy()
+            v[:125, :267] = [1, 0, 0, 0]
+            v = v[:, ::side]
+            self.assertIsNone(self.route.choose_turn(v, side*32, 0, moving=True))
+            self.assertFalse(self.route.pivot)
+            self.assertIsNone(self.route.choose_turn(v, side*32, 0))
+            self.assertGreaterEqual(side*self.route.pivot, 50)
+            self.route.approaching = True
+            self.assertIsNone(self.route.choose_turn(v, side*32, 0))
+            self.assertFalse(self.route.pivot)
+            self.route.approaching = False
+
+    def test_only_open_flank_can_be_opposite_the_arrow(self):
+        for side in (1, -1):
+            v = self.votes.copy()
+            v[:125, :267] = [1, 0, 0, 0]
+            v[:, :216] = [1, 0, 0, 0]
+            heading = -17*side
+            self.assertIsNone(self.route.choose_turn(v[:, ::side], heading, 0))
+            self.assertGreater(side*self.route.pivot, 45)
+            self.assertLess(abs(heading-self.route.pivot), self.route.heading_limit)
+
+    def test_delayed_prompt_after_arrow_fades_requires_two_reads_and_no_input(self):
+        from src.automation.quest_trials import run_trials
+        game = FakeGame()
+        caption = quest.read.caption(game.frame())
+        with patch.object(quest.read, "objective", return_value="talktoceren"), \
+                patch.object(quest.read, "caption", return_value=caption), \
+                patch.object(quest.read, "distance", return_value=None), \
+                patch.object(quest.read, "prompt_open", side_effect=lambda _: game.now > 1.3), \
+                patch.object(quest.read, "talk_target", return_value="ceren") as prompt:
+            run_trials(game, 1)
+        self.assertEqual(prompt.call_count, 2)
+        self.assertFalse(game.keys)
+
+    def test_travel_releases_forward_then_requires_matching_world_views(self):
+        from src.automation.quest_trials import Trial, _ZoneChange
+        game = FakeGame()
+        world = game.frame()
+        trial = Trial(game, quest.read.caption(world))
+        trial.current = world
+        with patch.object(game, "frame", return_value=np.zeros_like(world)), \
+                self.assertRaises(_ZoneChange), trial.pressed("w"):
+            trial.frame()
+        self.assertFalse(game.forward)
+        with patch.object(quest.read, "heading", return_value=10), \
+                patch.object(quest.read, "distance", return_value=100):
+            trial.wait_for_world()
+        self.assertGreaterEqual(game.now, .4)
+        self.assertIsNone(trial.current)
+        with patch.object(quest.combat, "choosing", return_value=True), \
+                self.assertRaisesRegex(RuntimeError, "interrupted"):
+            trial.wait_for_world()
+        self.assertEqual(game.keys, ["w"])
+
+    def test_missing_gate_arrow_needs_recent_approach_and_unique_opening(self):
+        from src.automation.quest_trials import Trial
+        game = FakeGame()
+        world = game.frame()
+        trial = Trial(game, quest.read.caption(world))
+        world[380:560] = 120
+        world[380:560, 1810:2390] = 20
+        world[1206:1239, 1665:1775] = 160
+        self.assertFalse(trial.enter_gate(world, None))
+        trial.progress(110)
+        world[380:560, 1040:1540] = 20
+        self.assertFalse(trial.enter_gate(world, None))
+        world[380:560, 1040:1540] = 120
+        self.assertTrue(trial.enter_gate(world, None))
+        self.assertEqual(game.keys, ["d"])
+
+    def test_gate_requires_alignment_and_clear_approach_and_stops_on_loading(self):
+        from src.automation.quest_trials import Trial, _ZoneChange
+        game = FakeGame()
+        world = game.frame()
+        trial = Trial(game, quest.read.caption(world))
+        trial.current = world
+        world[1206:1239, 1665:1775] = 160
+        self.assertFalse(trial.enter_gate(world, 40))
+        self.assertTrue(trial.enter_gate(world, -27))
+        self.assertEqual(game.keys, ["a"])
+        with patch.object(quest.combat, "any_rank", return_value=True):
+            self.assertFalse(trial.enter_gate(world, 0))
+        with patch.object(game, "frame", return_value=np.zeros_like(world)), self.assertRaises(_ZoneChange):
+            trial.enter_gate(world, 0)
+        self.assertFalse(game.forward)
+        self.assertEqual(game.keys, ["a", "w"])
+
     def test_vertical_edges_recover_running_and_standing_pitch(self):
         self.assertIsNone(vanishing_horizon(None))
         for horizon in (210., 380.):

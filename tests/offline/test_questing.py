@@ -42,6 +42,21 @@ def book(kind, tracked=True, x=1410, y=275):
 
 
 class QuestVisionTests(unittest.TestCase):
+    def test_gate_distance_recovers_three_faded_digits_only_on_agreement(self):
+        frame = screen()
+        frame[1206:1239, 1665:1775] = (80, 175, 205)
+        cv2.putText(frame, "106", (1695, 1231), 0, .85, (75, 125, 130), 2)
+        with patch.object(read, "heading", return_value=-12), \
+                patch.object(read, "recognize", side_effect=["106", "106", "106", "108"]):
+            self.assertEqual(read.distance(frame), 106)
+            self.assertIsNone(read.distance(frame))
+
+    def test_pond_and_bright_windows_do_not_open_journal(self):
+        image = screen()
+        image[190:204, 2110:2240] = GOLD
+        image[360:690, 985:1055] = BLUE
+        self.assertFalse(read.journal_open(image))
+
     def test_two_stars_required_in_any_slot_and_marker_is_independent(self):
         for x in (1410, 1990):
             for y in (275, 780):

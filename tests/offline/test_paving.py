@@ -7,6 +7,18 @@ from src.navigation.arrow import ArrowRoute
 
 
 class PavingTests(unittest.TestCase):
+    def test_bridge_requires_broad_crosswise_grain(self):
+        frame = np.full((1440, 3440, 3), (45, 95, 170), np.uint8)
+        self.assertFalse(terrain._bridge_deck(frame).any())
+        frame[:, ::16] = (95, 165, 220)
+        self.assertFalse(terrain._bridge_deck(frame).any())
+        frame[:] = (45, 95, 170)
+        for y in range(600, 1190, 24):
+            frame[y:y+12, 1860:2940] = (95, 165, 220)
+        deck = terrain._bridge_deck(frame)
+        self.assertTrue(deck[32, 135])
+        self.assertFalse(deck[:, :110].any())
+
     def test_detached_and_distant_stone_does_not_open_a_route(self):
         p = np.zeros((50, 215), np.float32)
         p[:16] = 1

@@ -147,6 +147,38 @@ def free_rays(votes, turns, distance, camera=FloorCamera()):
     return _free_paths(votes, np.sin(t)*step, np.cos(t)*step, camera)
 
 
+def _look_around_wall(votes, camera, heading):
+    """Pick a view along a visible flank. This never authorizes a step."""
+    # At a facade the normal first-stride test correctly fails in every
+    # direction. Inspect the floor to either side independently of that
+    # forward footprint. Discount isolated gaps between solid objects.
+    angles = np.arange(-90, 91, 5)
+    angles = angles[np.abs(angles) >= 45]
+    theta = np.radians(angles[:, None])
+    reach = np.linspace(.25, .95, 9)
+    x, y = camera.pixel(np.sin(theta)*reach, np.cos(theta)*reach)
+    ground = cv.blur(votes[:, :, 1:].sum(axis=2), (9, 5))
+    strip = ground[np.rint(y/8).astype(int), np.rint(x/8).astype(int)]
+    valid = (strip[:, :4].mean(axis=1) > .48) & (strip[:, 4:].mean(axis=1) > .44)
+    # Look down the middle of a gap, not at the first ray that just
+    # grazes the corner. A lone sliver of floor isn't a detour.
+    valid = cv.erode(valid.reshape(2, -1).astype(np.uint8), np.ones((1, 3), np.uint8),
+                     borderType=cv.BORDER_CONSTANT, borderValue=0).ravel().astype(bool)
+    valid &= np.abs(angles-heading) <= 110
+    score = np.abs(angles-heading) + .8*(90-np.abs(angles)) - 55*strip.mean(axis=1)
+    if valid.any():
+        # A useful flank can lie just behind the goal's perpendicular.
+        # Keep the goal in the forward half so orientation won't undo the look.
+        angle = angles[np.argmin(np.where(valid, score, np.inf))]
+        return float(np.clip(angle, heading-82, heading+82))
+    # A nearby wall can obscure the first part of a lateral exit. Turn
+    # to inspect the visible far end, then check the first stride anew.
+    side = np.sign(heading)
+    if abs(heading) >= 15 and np.max(strip[angles*side >= 55, -3:].mean(axis=1)) > .57:
+        return float(side*max(65, abs(heading)))
+    return 0.
+
+
 def _free_paths(votes, lateral, ahead, camera):
     # Keep the avatar mask unknown. Require observed ground alongside
     # the mask, and reject obstacles in the actual direction of travel.
@@ -540,9 +572,12 @@ class ArrowRoute(Route):
         limit = self.pulse_limit*self.yaw_rate
         sweep = turns[abs(turns) < limit+self.resolution]
         clear = free_rays(votes, sweep, stride, self.camera)
+        terrain_turn_blocked = not clear[sweep*heading > 0].all()
         for i, angle in enumerate(sweep):
             clear[i] &= self._clearance(heading-angle, stride, now) > 0
         if not clear[len(sweep)//2]:
+            if not moving and not self.approaching and self.street.field is None:
+                self.pivot = _look_around_wall(votes, self.camera, heading)
             return None
         pulses = np.clip(turns*self.gain, -limit, limit)
         left = max(sweep[~clear & (sweep < 0)], default=-np.inf)
@@ -566,7 +601,16 @@ class ArrowRoute(Route):
                 if best is None or cost < best[0]:
                     best = cost, float(turns[i])
             if best is not None:
+                # The narrow strip hidden behind the wizard may be the
+                # only feasible ray. Don't drive straight past a corner
+                # when we need a large turn and can't steer into it.
+                if (not moving and not self.approaching and self.street.field is None
+                        and terrain_turn_blocked and lane is None and abs(heading) >= 28 and abs(best[1]) <= 8):
+                    self.pivot = float(heading)
+                    return None
                 return best[1]
+        if not moving and not self.approaching and self.street.field is None:
+            self.pivot = _look_around_wall(votes, self.camera, heading)
 
     def steer(self, frame, now, heading, *, hunt_distance=None, moving=True):
         self.pivot = 0.

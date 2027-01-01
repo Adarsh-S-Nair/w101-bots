@@ -976,6 +976,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
     hybrid = stand_off and mapped_path
     arrow = ArrowRoute() if stand_off and isinstance(model, DepthModel) else None
     pivot_distance = None
+    walked_since_pivot = False
     orient_start = hybrid
     rejoined_at = inspected_at = None
     mapped_at = None
@@ -1068,12 +1069,19 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         blocked = tracker and not prompt and tracker.blocked
         if stand_off:
             distance = read.distance(frame)
+            if (hybrid and not prompt and hasattr(game, "enter_gate")
+                    and ((distance is not None and distance >= 70)
+                         or (95 <= (game.distance or 0) <= 125 and (distance or 0) <= 6))
+                    and game.enter_gate(frame, read.heading(frame, dim=True))):
+                continue
             if distance is None:
                 # The quest arrow can fade before the talk prompt appears.
-                # Stay still and let the next frame verify the actual NPC.
-                if near >= 3:
-                    raise RuntimeError("Quest navigation test interrupted")
-                near += 1
+                # Allow the same settle time as a lost heading, even on
+                # fast machines. Only the verified prompt ends the run.
+                if missing_since is None:
+                    missing_since = game.clock()
+                if game.clock()-missing_since >= 3:
+                    raise RuntimeError("Quest arrow lost")
                 game.wait(.18)
                 continue
             game.progress(distance)
@@ -1124,6 +1132,10 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             suspect_distance = distance
             game.wait(.10)
             continue
+        if arrow is not None and suspect_distance is not None:
+            # The second matching reading becomes the new baseline even
+            # when we have to wait or pivot before the next walking leg.
+            last_distance = distance
         suspect_distance = None
         if game.clock() >= deadline:
             break
@@ -1143,6 +1155,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         # stand-off. Changing planners mid-approach can trigger a crossing
         # search even on the last few steps of a clear lawn.
         if arrow is not None and not prompt:
+            # Re-arm only after a walking leg and measured progress.
+            if pivot_distance is not None and walked_since_pivot and distance <= pivot_distance-4:
+                pivot_distance = None
             arrow.update_detour(game.clock())
             arrow.approaching = distance <= 15
             if distance <= 6:
@@ -1171,6 +1186,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 # One look per stall. Never alternate left and right in place.
                 if fresh and distance > 6 and arrow.pivot and pivot_distance is None:
                     pivot_distance = distance
+                    walked_since_pivot = False
                     last_pivot = arrow.pivot
                     logger.info("Quest arrow turning in place %.1f for a fresh view", last_pivot)
                     game.hold("d" if last_pivot > 0 else "a", abs(last_pivot)/arrow.yaw_rate)
@@ -1187,10 +1203,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             arrow.bend = steer
             logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
             _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow)
-            # Distance can still fall while the camera settles after W
-            # comes up. Only re-arm the pivot after an actual walking leg.
-            if pivot_distance is not None and distance <= pivot_distance-4:
-                pivot_distance = None
+            walked_since_pivot = True
             last_distance = distance
             game.wait(.10)
             continue
