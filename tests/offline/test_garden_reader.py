@@ -306,6 +306,9 @@ class GardenRunTests(unittest.TestCase):
         recovery = patch("src.automation.garden_elder.interrupted_harvest", return_value=False)
         self.pending = recovery.start()
         self.addCleanup(recovery.stop)
+        scan_retry = patch("src.automation.garden_mature.pending_final_scan", return_value=False)
+        self.scan_retry = scan_retry.start()
+        self.addCleanup(scan_retry.stop)
         refresh = patch("src.automation.garden_snacks.refresh_snacks")
         self.snacks = refresh.start()
         self.addCleanup(refresh.stop)
@@ -802,6 +805,27 @@ class GardenRunTests(unittest.TestCase):
         self.bot.handle_plant_needs.assert_called_once()
         self.env["save_reading"].assert_called_once_with(sample)
         self.env["close_gardening_menu"].assert_called_once()
+
+    @patch("src.automation.garden_mature.harvest_mature")
+    def test_scan_retry_goes_to_plot_and_saves_without_repeating_care_or_harvest(self, harvest):
+        self.scan_retry.return_value = True
+        tracker = self.bot.execution_tracker = Mock()
+        tracker.start_execution.return_value = {"execution_id": "retry"}
+        ok = ActionResult.success_result("ok")
+        self.bot.navigate_to_garden = Mock(return_value=ok)
+        self.bot.check_couch_potatoes_ready = Mock(return_value=ok)
+        self.bot.check_plant_needs = Mock()
+        self.bot.handle_plant_needs = Mock()
+        self.env["hovered_plant"].return_value = parse_tooltip(SAMPLE)
+        self.assertTrue(self.bot.execute().success)
+        self.bot.navigate_to_garden.assert_called_once()
+        self.bot.check_couch_potatoes_ready.assert_called_once()
+        self.bot.check_plant_needs.assert_not_called()
+        self.bot.handle_plant_needs.assert_not_called()
+        harvest.assert_not_called()
+        self.bot._navigate_house_front_and_back_to_garden.assert_not_called()
+        self.env["save_reading"].assert_called_once()
+        tracker.update_plant_status.assert_called_once()
 
     @patch("src.automation.garden_mature.harvest_mature", return_value=(7, True))
     def test_regular_harvest_after_care_returns_for_scan_without_replant(self, harvest):

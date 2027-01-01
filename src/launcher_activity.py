@@ -126,6 +126,7 @@ STEPS = {
     "Garden view changed. Rechecking plant needs": ("garden.resample", "Waiting for the garden view to settle"),
     "Checking for regular Couch Potatoes harvest": ("garden.mature", "Checking for a Mature harvest"),
     "Collecting regular Couch Potatoes across the plot": ("garden.collect", "Checking the plot perimeter"),
+    "Resuming final garden scan": ("garden.resume_scan", "Resuming the final plant check"),
     "Waiting for garden spell animation": ("garden.animation", "Waiting for the spell animation to finish"),
     "Checking garden responsiveness": ("garden.lag", "Waiting for the garden to respond"),
     "Previewing Elder route without harvesting": ("garden.walk_start", "Testing the plot perimeter · No harvesting"),

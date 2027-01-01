@@ -90,6 +90,18 @@ class GardenRideTests(unittest.TestCase):
         self.assertGreaterEqual(self.now, .48 + .55)
         self.move.assert_not_called()
 
+    def test_deck_check_uses_alternate_controls_only_when_book_is_missing(self):
+        frame = self.game.frame.return_value = np.zeros((1440, 3440, 3), np.uint8)
+        with patch.object(garden, "travel_state", return_value="loading") as state, \
+                patch.object(garden, "farm_controls", return_value=False) as controls:
+            with self.assertRaises(garden.GardenRouteError):
+                garden.view(self.game)
+            controls.return_value = True
+            self.assertIs(garden.view(self.game), frame)
+            state.return_value = "ready"
+            with self.assertRaises(garden.GardenRouteError):
+                garden.view(self.game)
+
     def test_no_departure_from_unknown_spawn_or_without_calibration(self):
         with self.assertRaisesRegex(RuntimeError, "Calibrate"):
             garden.ride(self.game, None, Mock())

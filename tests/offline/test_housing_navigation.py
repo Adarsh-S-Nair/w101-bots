@@ -100,6 +100,37 @@ class HousingTests(unittest.TestCase):
         self.assertFalse(self.nav.execute().success)
         self.assertEqual(self.click.call_count, 2)
 
+    def test_covered_book_requires_two_consecutive_gate_views_before_the_walk(self):
+        self.misses = {"spellbook": 500}
+        frame = Mock(window=1, area=(0, 0, 3440, 1440))
+        self.observe.return_value = ("focused", frame)
+        with patch.object(self.nav, "_farm_entrance", side_effect=[True, False, True, True]):
+            self.assertTrue(self.nav.execute().success)
+        self.assertEqual(self.scans.count("spellbook"), 4)
+        self.assertAlmostEqual(self.now, 3 * .12 + 1.5)
+        self.assertEqual(self.click.call_count, 2)
+
+    def test_hidden_book_needs_both_farm_markers_and_current_client(self):
+        import numpy as np
+        from src.utils.garden_reentry import _icon
+        hud = np.zeros((1440, 3440, 3), np.uint8)
+        frame = Mock(window=1, area=(0, 0, 3440, 1440))
+        frame.capture.side_effect = lambda rect: hud[rect[1]:rect[1]+rect[3], rect[0]:rect[0]+rect[2]]
+        frame.current.return_value = True
+        icon = _icon("place_object", 1)
+        hud[1061:1061+len(icon), 3310:3310+icon.shape[1]] = icon
+        hud[295:465, 2050:2120] = hud[430:510, 2200:2385] = (0, 0, 175)
+        hud[350:410, 2260:2380] = (50, 50, 50)
+        with patch("src.utils.energy_reader.energy_patch") as orbs:
+            self.assertFalse(self.nav._farm_entrance(frame))
+            hud[1185:1295, 1460:2030] = (135, 187, 225)
+            self.assertTrue(self.nav._farm_entrance(frame))
+            frame.current.return_value = False
+            self.assertFalse(self.nav._farm_entrance(frame))
+            frame.current.return_value = True
+            orbs.return_value = None
+            self.assertFalse(self.nav._farm_entrance(frame))
+
     def test_interrupted_click_is_never_replayed(self):
         self.click.side_effect = RuntimeError("Pointer moved unexpectedly")
         self.assertFalse(self.nav.execute().success)

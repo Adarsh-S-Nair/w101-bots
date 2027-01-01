@@ -1,11 +1,14 @@
 """Collect regular Couch Potato drops after care, with Gardening closed."""
+from datetime import datetime, timedelta
 import logging
 import time
 
 import cv2
 import numpy as np
 
+from src.activity_timeline import _rows, _stamp
 from src.automation.garden_backpack import harvest_space
+from src.garden_auto import local_folder
 from src.utils.game_capture import GameFrame
 from src.utils.garden_cursor import guarded_cursor
 from src.utils.garden_harvest import mature_prompt
@@ -16,6 +19,43 @@ from src.utils.mouse import stroke_timer
 
 
 log = logging.getLogger("w101_bot")
+
+
+def pending_final_scan(config):
+    """Resume only a recent, finished perimeter with no subsequent plant reading."""
+    actions = config.get("garden_actions", {})
+    if not (config.get("plot_plant_type") == "couch_potatoes" and actions.get("enabled")
+            and actions.get("mature_harvest") is True):
+        return False
+    folder = local_folder()  # scoped to the verified wizard
+    now = time.time()
+    today = datetime.fromtimestamp(now).date()
+    collecting = swept = None
+    pending = False
+    for day in (today - timedelta(days=1), today):
+        for row in _rows(folder / f"{day}.jsonl"):
+            code, run = row.get("code"), row.get("run")
+            if code in ("garden.check_needs", "garden.cast", "garden.mature", "garden.collect",
+                        "garden.harvest", "garden.replant", "garden.plant_all_step",
+                        "garden.scan.saved", "scan.result") or row.get("fresh_scan") is True:
+                collecting = swept = None
+                pending = False
+            if not isinstance(run, str) or not run:
+                continue
+            if code == "garden.collect":
+                collecting = run
+            elif code == "garden.mature_attempts" and run == collecting:
+                # Zero X presses is also a completed sweep. Never infer one
+                # from a cast, a single stop or a partial walk.
+                try:
+                    if 0 <= now - _stamp(row) <= 3600:
+                        swept = run
+                except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                    continue
+            elif code == "run.end" and run == swept:
+                pending = row.get("fresh_scan") is False
+                collecting = swept = None
+    return pending
 
 
 def _route(legs):

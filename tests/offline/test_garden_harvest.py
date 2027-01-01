@@ -14,6 +14,51 @@ from src.launcher_activity import parse_event
 
 
 class RegularHarvestTests(unittest.TestCase):
+    @patch.object(mature, "local_folder")
+    @patch.object(mature, "time")
+    def test_pending_scan_requires_recent_completed_sweep_for_this_wizard(self, clock, folder):
+        import json
+        from datetime import datetime
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        config = {"plot_plant_type": "couch_potatoes",
+                  "garden_actions": {"enabled": True, "mature_harvest": True}}
+        now = datetime(2027, 1, 1, 0, 5).timestamp()
+        clock.time.return_value = now
+        with TemporaryDirectory() as tmp:
+            folder.return_value = Path(tmp)
+
+            def record(code, run="failed", ago=0, **fields):
+                stamp = datetime.fromtimestamp(now - ago)
+                with (Path(tmp) / f"{stamp.date()}.jsonl").open("a") as stream:
+                    stream.write(json.dumps(dict(code=code, run=run, time=stamp.isoformat(), **fields)) + "\n")
+
+            record("garden.collect", ago=380)
+            record("garden.mature_attempts", run="different", ago=360)
+            record("run.end", ago=345, fresh_scan=False)
+            self.assertFalse(mature.pending_final_scan(config))
+            record("garden.collect", ago=330)
+            record("garden.mature_attempts", ago=310)
+            record("screen.timeout")
+            record("run.end", fresh_scan=False)
+            record("run.start", "retry")
+            self.assertTrue(mature.pending_final_scan(config))
+            with patch.object(mature, "local_folder", return_value=Path(tmp) / "another"):
+                self.assertFalse(mature.pending_final_scan(config))
+            clock.time.return_value = now + 3600
+            self.assertFalse(mature.pending_final_scan(config))
+            clock.time.return_value = now
+            record("garden.scan.saved", "retry")
+            self.assertFalse(mature.pending_final_scan(config))
+            record("garden.collect", "next")
+            record("garden.mature_attempts", "next")
+            record("run.end", "next", fresh_scan=True)
+            self.assertFalse(mature.pending_final_scan(config))
+            record("garden.collect", "partial")
+            record("run.end", "partial", fresh_scan=False)
+            self.assertFalse(mature.pending_final_scan(config))
+
     @patch("win32gui.GetForegroundWindow")
     @patch.object(mature, "GameFrame")
     @patch.object(mature, "travel_state")

@@ -171,6 +171,7 @@ class GardeningAutomation(AutomationBase):
                 logger.info("Elder walk complete prompts=%d stops=%d", hits, stops)
                 return pause_for_review("elder_walk", "Elder route preview complete")
             from src.automation.garden_elder import interrupted_harvest
+            from src.automation.garden_mature import harvest_mature, pending_final_scan
             remaining = None
             recovery = None
             if (actions.get("enabled") is True and actions.get("elder_harvest") is True
@@ -234,6 +235,8 @@ class GardeningAutomation(AutomationBase):
                     return pause_for_review("replant", "Could not verify replanting")
                 actions_performed.append("replant")
                 logger.info("Elder replant verified")
+            elif pending_final_scan(self.garden_config):
+                logger.info("Resuming final garden scan after completed regular harvest")
             else:
                 # Not ready: check for needs and handle them if present
                 logger.info("Couch potatoes not ready. Checking for plant needs...")
@@ -248,7 +251,6 @@ class GardeningAutomation(AutomationBase):
                     if handle_result.success:
                         if (handle_result.data or {}).get("casts"):
                             actions_performed.append("needs_handling")
-                        from src.automation.garden_mature import harvest_mature
                         attempts, moved = harvest_mature(client, self.garden_config)
                         if attempts:
                             actions_performed.append("mature_harvest")

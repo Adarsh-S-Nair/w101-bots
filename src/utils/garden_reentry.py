@@ -54,6 +54,14 @@ def travel_state(frame):
     return "ready" if _visible(frame, "go_home", scale) else "cooldown"
 
 
+def housing_hud_visible(housing, orbs):
+    """Recognize the house controls and orb cluster away from desktop toasts."""
+    from src.utils.energy_reader import energy_patch
+
+    return (housing is not None and orbs is not None and _visible(housing, "place_object", 1)
+            and energy_patch(orbs) is not None)
+
+
 def _state(view):
     x, y, w, h = view.area
     view.check()

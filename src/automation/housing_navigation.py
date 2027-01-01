@@ -453,33 +453,45 @@ class HousingNavigationAutomation(AutomationBase):
             logger.error(f"Failed to wait for spellbook to disappear: {e}")
             return ActionResult.failure_result("Failed to wait for spellbook to disappear", error=e)
     
+    def _farm_entrance(self, frame):
+        """Confirm actual arrival before starting a timed walk with the book hidden."""
+        if self.house_type != "red_barn_farm" or frame is None or frame.area[2:] != (3440, 1440):
+            return False
+        from src.navigation.garden import entrance, farm_controls
+        return farm_controls(frame) and entrance(frame) and frame.current()
+
     def wait_for_spellbook_reappear(self, timeout: float = 30.0) -> ActionResult:
-        """Wait for spellbook to reappear (indicates successful navigation to house)"""
+        """Wait for the world HUD, even when a toast covers the spellbook."""
         try:
             logger.info("Waiting for spellbook to reappear...")
-            
-            # Define search criteria for spellbook
-            spellbook_criteria = ElementSearchCriteria(
-                name="spellbook",
-                element_type=ElementType.BUTTON,
-                template_path=config.get_game_template_path(AssetPaths.GameTemplates.SPELLBOOK),
-                confidence_threshold=0.8,
-                detection_methods=[DetectionMethod.TEMPLATE],
-                metadata={"description": "Spellbook button that should reappear when navigation is complete"}
-            )
-            
-            # Wait for spellbook to reappear
-            result = self.wait_for_element(spellbook_criteria, timeout=timeout, check_interval=.12)
+            book = self._button("spellbook", AssetPaths.GameTemplates.SPELLBOOK)
+            previous = None
+
+            def ready():
+                nonlocal previous
+                last, previous = previous, None
+                if self.ui_detector.find_element(book, silent=True):
+                    return True
+                status, frame = observe_window()
+                if status == "focused" and self._farm_entrance(frame):
+                    previous = (frame.window, frame.area)
+                    if last == previous:
+                        logger.info("Verified farm HUD and World Gate twice without spellbook")
+                        return True
+                return False
+
+            result = self.wait_for_condition(ready, timeout=timeout, check_interval=.12,
+                                             condition_name="Housing HUD")
             
             if result.success:
                 # The HUD returns while the teleport still locks the wizard in
                 # place. Do not spend part of the timed walk during that lock.
-                logger.info("Spellbook visible. Allowing 1.5s for the teleport animation.")
+                logger.info("Housing HUD visible. Allowing 1.5s for the teleport animation.")
                 time.sleep(1.5)
-                return ActionResult.success_result("Spellbook reappeared - navigation to house completed successfully")
+                return ActionResult.success_result("Housing HUD visible - navigation to house completed successfully")
             else:
-                logger.warning("Spellbook did not reappear within timeout")
-                return ActionResult.failure_result("Spellbook did not reappear within timeout - navigation may have failed")
+                logger.warning("Housing HUD did not reappear within timeout")
+                return ActionResult.failure_result("Could not verify the housing HUD after travel")
             
         except Exception as e:
             logger.error(f"Failed to wait for spellbook to reappear: {e}")

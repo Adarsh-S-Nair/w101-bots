@@ -6,7 +6,7 @@ import cv2 as cv
 import numpy as np
 
 from src.utils.game_capture import GameFrame
-from src.utils.garden_reentry import travel_state
+from src.utils.garden_reentry import housing_hud_visible, travel_state
 from src.utils.mouse import stroke_timer
 from src.navigation.game import NavigationGame
 from src.garden_auto import local_folder
@@ -162,23 +162,42 @@ def ride_from_entrance(report, *, wait=None):
     return ride(_farm_game(report, wait), reference, report)
 
 
+def _region(frame, x, y, w, h):
+    """Use the same farm landmarks on full screenshots and guarded live crops."""
+    if isinstance(frame, np.ndarray):
+        return frame[y:y+h, x:x+w]
+    return frame.capture((x, y, w, h))
+
+
+def farm_controls(frame):
+    return housing_hud_visible(_region(frame, 3260, 1010, 180, 200),
+                               _region(frame, 0, 1140, 340, 300))
+
+
 def view(game):
     frame = game.frame()
-    if frame.shape[:2] != (1440, 3440) or travel_state(frame[960:, 2293:]) != "house":
-        raise GardenRouteError("Expected the 3440x1440 farm with Gardening closed.")
-    return frame
+    if frame.shape[:2] == (1440, 3440):
+        state = travel_state(frame[960:, 2293:])
+        if state == "house" or (state == "loading" and farm_controls(frame)):
+            return frame
+    raise GardenRouteError("Expected the 3440x1440 farm with Gardening closed.")
 
 
 def entrance(frame):
     # Silo, barn and the World Gate prompt at the normal mounted spawn.
-    def fraction(x, y, w, h, low, high):
-        hsv = cv.cvtColor(frame[y:y+h, x:x+w], cv.COLOR_BGR2HSV)
-        return cv.countNonZero(cv.inRange(hsv, low, high)) / (w*h)
+    barn = _region(frame, 2050, 295, 335, 215)
+    prompt = _region(frame, 1460, 1185, 570, 110)
+    if barn is None or prompt is None:
+        return False
 
-    return (fraction(2050, 295, 70, 170, (0, 155, 70), (9, 255, 225)) > .70 and
-            fraction(2200, 430, 185, 80, (0, 155, 70), (9, 255, 225)) > .60 and
-            fraction(2260, 350, 120, 60, (0, 0, 20), (179, 70, 90)) > .80 and
-            fraction(1460, 1185, 570, 110, (8, 40, 130), (26, 160, 255)) > .60)
+    def fraction(region, low, high):
+        hsv = cv.cvtColor(region, cv.COLOR_BGR2HSV)
+        return cv.countNonZero(cv.inRange(hsv, low, high)) / (region.shape[0]*region.shape[1])
+
+    return (fraction(barn[:170, :70], (0, 155, 70), (9, 255, 225)) > .70 and
+            fraction(barn[135:215, 150:335], (0, 155, 70), (9, 255, 225)) > .60 and
+            fraction(barn[55:115, 210:330], (0, 0, 20), (179, 70, 90)) > .80 and
+            fraction(prompt, (8, 40, 130), (26, 160, 255)) > .60)
 
 
 def move(game, key, duration):
