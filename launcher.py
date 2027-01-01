@@ -608,10 +608,17 @@ class Launcher(QWidget):
         self.reveal()
         self.game_monitor.show_result("Character review", worker.message, level, timeout=12000)
 
+    def home_exit_session(self):
+        # Shift+Tab pauses the observer. Bind the request to the original
+        # client, then let the worker verify the live world after focus returns.
+        if self.overlay.active:
+            return GameSession("client", self.overlay.game[1]) if self.overlay.game else None
+        return self.observer.world_session
+
     def save_exit(self):
-        session = self.observer.world_session
+        session = self.home_exit_session()
         if (self.bot != "home" or self.process or self.pets.library.worker or self.debug.worker
-                or (self.wizards and self.wizards.blocker)
+                or (self.wizards and self.wizards.exit_blocker)
                 or self.closing or self.reloading or not self.energy.path or not session or detect_game() != session):
             self.refresh_game()
             return
@@ -622,8 +629,9 @@ class Launcher(QWidget):
             return
         if self.repairs and source == "home":
             self.repairs.started()
+        save_profile = self.wizards.run_target if source == "home" and self.wizards and not quit_profile else None
         self.process = ExitWorker(self.energy, expected_session=session, recovered=recovered,
-                                  quit_profile=quit_profile)
+                                  quit_profile=quit_profile, save_profile=save_profile)
         self.exit_source = source
         self.process.step.connect(self.exit_step)
         self.process.finished.connect(self.exit_finished)

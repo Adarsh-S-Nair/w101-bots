@@ -127,7 +127,7 @@ class DesktopTests(unittest.TestCase):
                 patch("src.desktop.disposable_wizard", return_value=target), \
                 patch("launcher.start_process") as launch, patch.object(w, "_start_review") as review, \
                 patch("src.launcher_monitor.exclude_from_capture", return_value=True):
-            w.wizards.blocker = w.wizards.run_blocker = ""
+            w.wizards.blocker = w.wizards.run_blocker = w.wizards.exit_blocker = ""
             w.wizards.profiles.active = target.key
             w.wizards.snapshot.return_value = {}
             w.wizards.wallet.return_value = {}
@@ -1177,6 +1177,30 @@ class DesktopTests(unittest.TestCase):
             hud.return_value = None
             self.assertIsNone(_observe(observer.world)[2])
 
+    def test_overlay_exit_survives_expired_hud_but_only_targets_original_client(self):
+        from PySide6.QtCore import QRect
+        from src.utils.game_session import GameSession
+        w = self.window
+        w.energy.start(w.pets.library.path.parent)
+        w.dashboard.rows["Questing"].session_changed("client")
+        session = GameSession("client", 33)
+        w.observer.world = (session, time.monotonic() - 31)
+        home = self.bridge.snapshot()["home"]
+        self.assertFalse(home["canExit"])
+        self.assertIn("Shift + Tab", home["exitBlock"])
+        w.overlay.open((42, 33), QRect(0, 0, 1200, 780), minimized=True)
+        self.assertTrue(self.bridge.snapshot()["home"]["canExit"])
+        with patch("launcher.detect_game", return_value=GameSession("client", 44)) as client, \
+                patch.object(w.game_monitor, "present"), patch("src.launcher_exit.ExitWorker.start") as start:
+            self.command("saveExit")
+            start.assert_not_called()
+            client.return_value = session
+            self.command("saveExit")
+            self.command("saveExit")
+            start.assert_called_once()
+            self.assertFalse(w.overlay.active)
+            self.assertEqual(w.process.expected_session, session)
+
     def test_save_exit_persists_before_quit_and_blocks_duplicate_launch(self):
         from src.utils.character_stats import Balances
         from src.utils.game_session import GameSession
@@ -1186,7 +1210,8 @@ class DesktopTests(unittest.TestCase):
         reading = Balances(150, 255, 12345, 500000, 6150, 5000)
         saved = []
 
-        def simulate(game, save, report, *, rate):
+        def simulate(game, save, report, *, rate, profile):
+            self.assertIsNone(profile)
             self.assertEqual(rate, w.energy.state.rate)
             save(reading, 243)
             saved.append(Balances.load(folder))
@@ -1220,7 +1245,8 @@ class DesktopTests(unittest.TestCase):
         reading = Balances(150, 261, 12345, 500000, 6150, 5000, Backpack(168, 180))
         session = GameSession("client", 42)
         w.pets.library.train_result = dict(level="success", title="Trained", detail="1 run")
-        def simulate(game, save, report, *, rate):
+        def simulate(game, save, report, *, rate, profile):
+            self.assertIsNone(profile)
             self.assertEqual(rate, w.energy.state.rate)
             report("Equipping energy gear with Ctrl+3…")
             save(reading, 243)

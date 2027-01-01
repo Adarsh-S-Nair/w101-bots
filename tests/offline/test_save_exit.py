@@ -142,6 +142,23 @@ class SaveExitTests(unittest.TestCase):
     def run_exit(self):
         leave.save_and_exit(self.game, self.actions.save, Mock())
 
+    def test_unconfirmed_profile_is_verified_before_gear_and_again_before_save(self):
+        leave.BOOK.locate.side_effect = [None, None, True, None, None]
+        with patch.object(leave, "book_matches", return_value=True) as matches:
+            leave.save_and_exit(self.game, self.actions.save, Mock(), profile="fire-adamraven")
+        self.assertEqual([c.args[1] for c in matches.call_args_list], ["fire-adamraven"] * 2)
+        self.assertEqual([c.args[1] for c in self.actions.press.call_args_list], ["C", "C", "3", "C", "C"])
+        self.actions.save.assert_called_once()
+
+    def test_wrong_wizard_stops_before_gear_save_or_quit(self):
+        leave.BOOK.locate.side_effect = [None, True]
+        with patch.object(leave, "book_matches", return_value=False), \
+                self.assertRaisesRegex(RuntimeError, "selected wizard"):
+            leave.save_and_exit(self.game, self.actions.save, Mock(), profile="fire-adamraven")
+        self.actions.press.assert_called_once_with(self.game, "C")
+        self.actions.save.assert_not_called()
+        self.actions.quit.assert_not_called()
+
     def test_order_and_initially_open_book(self):
         leave.BOOK.locate.side_effect = [True, None, None]
         self.run_exit()

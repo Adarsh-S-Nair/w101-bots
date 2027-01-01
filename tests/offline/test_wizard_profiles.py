@@ -1,5 +1,6 @@
 """Offline wizard switching and Character book regressions. No desktop input."""
 import os
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
@@ -350,8 +351,14 @@ class WizardTests(unittest.TestCase):
             w.observer.identity = ("focused", 7)
             monitor = w.wizards
             monitor.focus(GameSession("client", 7))
+            w.dashboard.rows["Questing"].session_changed("client")
+            w.observer.world = (monitor.session, time.monotonic())
+            self.assertTrue(monitor.blocker)
+            self.assertTrue(desktop.snapshot()["home"]["canExit"])
             monitor.receive(("selection", ("selection", 1), self.ice, None), 1)
             monitor.receive(("world", None, None, None), 2)
+            self.assertFalse(desktop.snapshot()["home"]["canExit"])
+            self.assertIn(self.ice.name, desktop.snapshot()["home"]["exitBlock"])
             state = phone.state()
             self.assertEqual(state["profiles"]["active"], self.fire.key)
             self.assertEqual(state["profiles"]["detected"], self.ice.key)

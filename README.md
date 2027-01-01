@@ -196,10 +196,14 @@ unverified results, partial work or a Git problem.
 Every game exit uses the same sequence, including scheduled Gardening and
 completed training batches. For a manual exit, close chat and other menus
 with one wizard in the world, then click **Save & exit** on **Home**.
-The desktop and phone show this action once the observer sees the health,
-mana and energy orbs in a single foreground game. Keep Energy or Pets
-monitoring on. You have 30 seconds to switch to the launcher after the
-last sighting. Bring the game forward again if the action disappears.
+On desktop, look beside **Recent activity**. The button stays visible while
+the game is open. The **Shift + Tab** overlay can start the check even
+when the last orb reading has expired or the wizard still needs to sync.
+The launcher checks the live game after returning focus. When wizard identity
+is required, it checks the Character book against the selected profile before
+changing gear and again before saving. A mismatch leaves the game open.
+Outside the overlay, the desktop and phone require a visible energy orb
+within the last 30 seconds. Bring the game forward to refresh it.
 Leave the mouse still. The launcher equips the Gardening set and its saved
 pet with **Ctrl+3**, releases Ctrl, checks backpack space with **B** on
 the calibrated 3440 × 1440 layout, then opens character stats

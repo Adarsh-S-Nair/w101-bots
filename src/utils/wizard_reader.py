@@ -73,9 +73,9 @@ def _book_fields(header):
             _yellow(header[111:156, 210:642]), _yellow(header[201:245, 246:640]))
 
 
-def book_matches(frame):
+def book_matches(frame, expected=None):
     """Verify identity on the actual Save & Exit frame before committing balances."""
-    expected = os.getenv(EXPECTED_ENV)
+    expected = expected or os.getenv(EXPECTED_ENV)
     if not expected:
         return True
     height, width = frame.shape[:2]

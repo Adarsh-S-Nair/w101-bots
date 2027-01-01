@@ -470,7 +470,8 @@ small {
 .homeFooter:has(.deleteWizard + button) .activityLink time {
   display: none;
 }
-.exitBar .deleteWizard {
+.exitBar .deleteWizard,
+.exitBar .saveExit {
   height: 36px;
   margin-left: 12px;
   padding: 0 14px 0 31px;
@@ -479,6 +480,22 @@ small {
     Georgia,
     serif;
   white-space: nowrap;
+}
+.exitBar .saveExit {
+  border-radius: 20px;
+  padding: 0 17px 0 34px;
+}
+.saveExit svg {
+  position: absolute;
+  left: -14px;
+  width: 42px;
+  color: #fff7a3;
+  filter: drop-shadow(0 2px 2px #28070b99);
+  pointer-events: none;
+}
+.exitBar .saveExit:disabled {
+  opacity: 0.75;
+  cursor: help;
 }
 .deleteWizard img {
   position: absolute;

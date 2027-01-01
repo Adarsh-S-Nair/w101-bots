@@ -71,7 +71,7 @@ def _check_backpack(game):
     return verified
 
 
-def _confirmed_balances(game, rate=600):
+def _confirmed_balances(game, rate=600, profile=None):
     previous = None
     for attempt in range(6):
         game.wait(.2)
@@ -81,7 +81,7 @@ def _confirmed_balances(game, rate=600):
             balances, seconds = reading
             before, old_seconds = previous
             if replace(before, seen=balances.seen) == balances:
-                if not book_matches(frame):
+                if not book_matches(frame, profile):
                     raise RuntimeError("Wizard changed. Open C to sync your profile before saving.")
                 if balances.energy == balances.cap:
                     return balances, None
@@ -129,7 +129,7 @@ def _click_control(game, action, timeout):
     pyautogui.click(button="left", _pause=False)
 
 
-def save_and_exit(game, save, report, *, rate=600):
+def save_and_exit(game, save, report, *, rate=600, profile=None):
     if garden_menu_open(game.session, game.area):
         raise RuntimeError("Gardening is still open.")
     if locate_control(game, "exit"):
@@ -139,6 +139,23 @@ def save_and_exit(game, save, report, *, rate=600):
         raise RuntimeError("Enter the world with the energy orb and spellbook visible.")
     if backpack_open(frame):
         _close_book(game, "B")
+        frame = game.frame()
+    if profile:
+        # The overlay may open before passive identification. Check the
+        # Character page before Ctrl+3, then verify it again with the balances.
+        report("Verifying the selected wizard…")
+        if not BOOK.locate(frame):
+            _press(game, "C")
+            for _ in range(10):
+                game.wait(.18)
+                frame = game.frame()
+                if BOOK.locate(frame):
+                    break
+            else:
+                raise RuntimeError("Couldn’t open the Character book. Wizard101 left open.")
+        if not book_matches(frame, profile):
+            raise RuntimeError("Couldn’t verify the selected wizard. Check the profile on Home.")
+        _close_book(game)
     elif BOOK.locate(frame):
         _close_book(game)
     report("Equipping energy gear with Ctrl+3…")
@@ -150,7 +167,7 @@ def save_and_exit(game, save, report, *, rate=600):
         bag = _check_backpack(game)
     _press(game, "C")
     report("Checking energy, refill timer, gold and Crowns…")
-    balances, seconds = _confirmed_balances(game, rate)
+    balances, seconds = _confirmed_balances(game, rate, profile)
     if bag is not None:
         balances = replace(balances, backpack=bag)
     game.wait(0)
@@ -207,12 +224,13 @@ class ExitWorker(QThread):
     step = Signal(str)
     reading = Signal(object, object)
 
-    def __init__(self, energy, *, expected_session=None, recovered=False, quit_profile=None):
+    def __init__(self, energy, *, expected_session=None, recovered=False, quit_profile=None, save_profile=None):
         super().__init__()
         self.energy = energy
         self.expected_session = expected_session
         self.recovered = recovered
         self.quit_profile = quit_profile
+        self.save_profile = save_profile
         self.saved = False
         self.backpack_alert = ""
         self.error = ""
@@ -270,7 +288,7 @@ class ExitWorker(QThread):
                     raise RuntimeError("Return to the world before Save & Exit.")
                 if remembered_client() != game.session:
                     raise RuntimeError("The saved Wizard101 session changed. Skipped Save & Exit.")
-            save_and_exit(game, self._save, self.step.emit, rate=self.energy.state.rate)
+            save_and_exit(game, self._save, self.step.emit, rate=self.energy.state.rate, profile=self.save_profile)
         except OcrUnavailable:
             self.error = "Check your Tesseract installation and retry."
         except RuntimeError as exc:

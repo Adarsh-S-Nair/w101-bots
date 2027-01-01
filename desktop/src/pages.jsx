@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, LogOut, BookOpen, Crown, Clock, Navigation } from 'lucide-react'
-import { Emblem } from './emblems'
+import { ChevronLeft, ChevronRight, BookOpen, Crown, Clock, Navigation } from 'lucide-react'
+import { Emblem, ExitDoor } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { send } from './bridge'
 import { Energy } from './energy'
@@ -75,9 +75,9 @@ function HomeActions({ home, data }) {
   const wizard = home.profiles?.wizards.find(
     (item) => item.id === home.profiles.active && item.id === data.deletableWizard,
   )
-  if (!wizard && !home.canExit) return null
+  if (!wizard && !home.canExit && !home.exitBlock) return null
   const hint =
-    'Equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101'
+    'Verify the wizard, equip Ctrl+3, check backpack space, save energy, the refill timer, gold and Crowns, then close Wizard101.'
   return (
     <div className="exitBar">
       {wizard && (
@@ -90,9 +90,15 @@ function HomeActions({ home, data }) {
           Delete wizard
         </button>
       )}
-      {home.canExit && (
-        <button aria-description={hint} onClick={() => send('saveExit')}>
-          Save &amp; Exit <LogOut size={16} aria-hidden="true" />
+      {(home.canExit || home.exitBlock) && (
+        <button
+          className="primary saveExit"
+          disabled={!home.canExit}
+          aria-description={home.exitBlock || hint}
+          onClick={() => send('saveExit')}
+        >
+          <ExitDoor />
+          Save &amp; Exit
         </button>
       )}
       {wizard && data.deletionToken && (
@@ -104,7 +110,7 @@ function HomeActions({ home, data }) {
 
 function Home({ home, data }) {
   const createDialog = useRef(null)
-  const canCreate = !home.canExit && ['closed', 'launcher', 'client'].includes(home.Questing?.session)
+  const canCreate = !home.inWorld && ['closed', 'launcher', 'client'].includes(home.Questing?.session)
   const [energy, showEnergy] = useState(false)
   const [activity, showActivity] = useState(false)
   if (activity) return <Timeline home={home} back={() => showActivity(false)} />
@@ -127,7 +133,11 @@ function Home({ home, data }) {
         go={nav}
         open={() => showEnergy(true)}
         queue={home.playAll}
-        startGame={['closed', 'launcher'].includes(home.Questing?.session) && (() => send('startGame'))}
+        startGame={
+          !home.canExit &&
+          ['closed', 'launcher'].includes(home.Questing?.session) &&
+          (() => send('startGame'))
+        }
         run={() => send('playAll', home.playAll?.petStep?.id)}
       />
       {canCreate && <NewWizard dialog={createDialog} />}

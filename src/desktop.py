@@ -177,13 +177,17 @@ def home_action(w, name, energy):
 
 
 def home_state(w):
+    client = w.overlay.active or w.dashboard.rows["Questing"].session == "client"
+    blocked = w.wizards.exit_blocker if w.wizards else ""
+    if client and not blocked and not w.home_exit_session():
+        blocked = "Return to the world with your energy orb visible, then open the overlay with Shift + Tab."
     result = {"energy": w.energy.snapshot(),
-              "canExit": w.dashboard.rows["Questing"].session == "client" and w.observer.world_session is not None,
+              "canExit": client and not blocked,
+              "exitBlock": blocked if client else "",
+              "inWorld": client and w.observer.world_session is not None and not (w.wizards and w.wizards.blocker),
               "lastExit": w.energy.wallet()}
     if getattr(w, "wizards", None):
         result["profiles"] = w.wizards.snapshot()
-        if w.wizards.blocker:
-            result["canExit"] = False
         result["lastExit"] = w.wizards.wallet()
     result["playAll"] = play_plan(w, result["energy"], w.recent)
     for name, row in w.dashboard.rows.items():

@@ -46,6 +46,11 @@ class WizardMonitor(QObject):
     def run_blocker(self):
         return "" if self.run_target else self.blocker
 
+    @property
+    def exit_blocker(self):
+        # Save & Exit can read the book itself, but never switches wizards.
+        return self.blocker if self.detected else self.run_blocker
+
     def snapshot(self):
         return dict(self.profiles.snapshot(), status=self.status, detected=self.detected,
                     canSwitch=self.can_switch())

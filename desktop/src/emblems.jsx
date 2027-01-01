@@ -2,6 +2,31 @@ import React from 'react'
 import { Medallion } from './currency'
 import { Spark } from './ui'
 
+export function ExitDoor() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <defs>
+        <linearGradient id="exitBrass" x2="0.25" y2="1">
+          <stop stopColor="#fff6ac" />
+          <stop offset=".44" stopColor="#f3ac39" />
+          <stop offset=".8" stopColor="#ae5414" />
+          <stop offset="1" stopColor="#ffce55" />
+        </linearGradient>
+      </defs>
+      <g stroke="#452017" strokeWidth="2.5" strokeLinejoin="round">
+        <path d="M7 55V26a21 21 0 0 1 42 0v29Z" fill="url(#exitBrass)" />
+        <path d="M13 53V26a15 15 0 0 1 30 0v27Z" fill="#251655" />
+        <path d="M13 26Q13 14 29 11V60L13 54Z" fill="#8f4dbe" />
+        <path d="M17 25Q17 19 25 16V54L17 51Z" fill="#542387" stroke="#e59836" strokeWidth="1.6" />
+        <circle cx="24" cy="37" r="3.1" fill="#ffdf60" strokeWidth="1.5" />
+        <path d="M31 33H46L44 24L62 39L44 54L46 45H31Z" fill="#ffbe21" />
+        <path d="M33 35H49L47 30L57 39H33Z" fill="#fff994" stroke="none" />
+      </g>
+      <Spark x={12} y={13} size={1.15} />
+    </svg>
+  )
+}
+
 function Book({ compact }) {
   return (
     <g stroke="#401c16" strokeWidth="2.6">
