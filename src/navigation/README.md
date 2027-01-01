@@ -170,6 +170,107 @@ At 0.3 seconds the linear fit was better (0.167 versus 0.192). These
 measurements use known identities, so they exclude detection and matching
 errors.
 
+## Learned rollout controller (offline only)
+
+`--rollout` selects an experimental controller in the evaluator and archive
+replay. The launcher and live commands are unchanged. This is a hybrid
+model-based policy. A neural network forecasts patrol positions and uncertainty.
+Monotonic regression estimates contact cost from forecast separation,
+uncertainty and wall distance. The same learned return model ranks 1,080
+candidate trajectories at each observation, using 12 initial controls and
+90 continuations per control. The policy sees no absolute position, seed,
+layout label, patrol identity from the simulator, or prewritten route.
+
+The motion primitives, camera projection, history association, local grid,
+reward definition, and emergency collision mask are engineered. Bellman
+backups over the learned wall costs estimate progress around obstructions.
+The planner estimates range by triangulating relative bearings across the
+odometry history. Only the simulator supplies exact ego motion. Archived
+camera replay estimates travel from the images and uses the target as its
+heading reference, so it cannot reproduce the simulator's range precision.
+Replay can check detection and tracking, but cannot score different actions.
+
+Training first fits per-step risk and a linear return on 393,216 sampled
+rollouts. Two rounds of cross-entropy search optimize the coefficients using
+whole simulated episodes. The first uses 720 trials on 72 procedural worlds.
+The second uses 1,400 trials on 140 denser worlds. Ten policies see each
+world, with new seeds in each generation. The fitting tool constructs its
+own worlds. Evaluation geometry stays out of training. An independent
+forecast network then trains on 524,288 histories with observation gaps,
+perspective noise and direction changes. The chosen history lifetime is
+3.3 seconds. An extra crowded-world search regressed on validation before
+the association change (117/150 arrivals compared with 129/150), so the
+shipped coefficients come from the second round.
+
+To reproduce the weights, use a clean checkout. These commands overwrite
+the two experimental assets. Training uses CPU PyTorch 2.8 and NumPy.
+The route fitter reads the preceding rollout checkpoint at startup. Each
+command is a fresh process. Inference requires no PyTorch.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+python -m tools.train_rollout
+venv/Scripts/python.exe -m tools.fit_routes --output assets/navigation/rollout.npz
+venv/Scripts/python.exe -m tools.fit_routes --dense --runs 28 --rounds 5 --seed 610000 --output assets/navigation/rollout.npz
+python -m tools.train_coverage --output assets/navigation/coverage.npz
+```
+
+To compare the frozen models, use the same camera seeds and noise for each.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 931000 --layouts crossings district slalom gallery --temporal
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 931000 --layouts crossings district slalom gallery --rollout
+venv/Scripts/python.exe -m tools.evaluate_motion --seed 931000 --rollout
+venv/Scripts/python.exe -m tools.replay_policy path/to/interrupted.zip --rollout --trace
+```
+
+Development used seeds 157200–157239 and model selection used 733300–733349
+on crossings, district and slalom. The first benchmark on 890000–890099
+included the previously unseen gallery. It rotates the travel axis and places
+looping patrols around two islands. That candidate reached 341/400 goals,
+including 100/100 in gallery but only 54/100 in slalom. A recorded encounter
+then exposed identity switches after a noisy depth reading. The final version
+uses the previous network for association and the new network for future
+positions. It reached 128/150 validation goals. We retained the original
+learned risk scales after alternative calibrations regressed on validation.
+The comparison below uses fresh seeds 931000–931099 on all four layouts.
+The synthetic sensor provides noisy visible class masks. These results do
+not measure transfer to new Wizard101 maps or the accuracy of in-game mob detection.
+
+| Layout | Model | Arrived | Encounter | Collision | Timeout |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Crossings | Temporal | 78 | 10 | 3 | 9 |
+| Crossings | Rollout | 87 | 9 | 1 | 3 |
+| District | Temporal | 64 | 7 | 7 | 22 |
+| District | Rollout | 93 | 2 | 4 | 1 |
+| Slalom | Temporal | 23 | 14 | 13 | 50 |
+| Slalom | Rollout | 53 | 12 | 15 | 20 |
+| Gallery | Temporal | 76 | 19 | 5 | 0 |
+| Gallery | Rollout | 93 | 2 | 2 | 3 |
+
+Total immediate turn reversals dropped from 1,498 to 327. Steps facing
+away from the target rose from 218 to 2,309, including 1,399 in slalom.
+Those steps include necessary detours as well as backtracking. The slalom
+wall collisions and timeouts remain a limitation.
+
+A follow-up experiment trained eight candidates per generation on 72 new
+worlds with offset openings, variable spacing, reverse travel and patrols.
+This was motivated by the slalom failure. The resulting candidate reached
+120/150 validation goals and was discarded. The shipped weights and test
+results above are unchanged. To repeat this comparison independently, use
+a temporary checkpoint.
+
+```powershell
+venv/Scripts/python.exe -m tools.train_detours --output candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 50 --seed 733300 --layouts crossings district slalom --checkpoint candidate.npz
+```
+
+At twice the nominal sensor noise (`--noise .07 --seed 979000 --runs 50`
+per layout), the selected policy reached 41 crossings, 45 district goals,
+22 slalom goals and 49 gallery goals. The higher-noise run used different
+worlds, so it is a stress test. It cannot isolate the effect of noise.
+
 ## Default movement to a tracked objective
 
 Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)

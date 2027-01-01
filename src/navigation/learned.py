@@ -11,14 +11,20 @@ from src.navigation.terrain import forest, segment
 
 
 class LearnedNavigator:
-    def __init__(self, *, residual=None, temporal=False):
+    def __init__(self, *, residual=None, temporal=False, rollout=False):
+        if temporal and rollout:
+            raise ValueError("Choose one learned policy")
         self.residual = residual
         self.planner = None
         # Load before any keys go down. No fallback to scripted steering.
-        if temporal:
+        if temporal or rollout:
             if residual is not None:
                 raise ValueError("Residual belongs to base policy")
-            self.planner = Planner()
+            if rollout:
+                from src.navigation.rollout import RolloutPlanner
+                self.planner = RolloutPlanner()
+            else:
+                self.planner = Planner()
         else:
             policy.weights()
         forest()
@@ -26,7 +32,7 @@ class LearnedNavigator:
         if self.detector is None or not self.detector.isTrained():
             raise RuntimeError("Quest patrol model unavailable")
         self.estimator = FloorEstimator()
-        self.patrols = self.planner.tracker if temporal else Patrols()
+        self.patrols = self.planner.tracker if self.planner else Patrols()
         self.flow = self.heading = None
         self.last = None
 
@@ -34,7 +40,7 @@ class LearnedNavigator:
         if self.planner and self.last is not None and not 0 <= now-self.last <= TRACK_TTL:
             # Odometry can't align two views across a discontinuity.
             self.estimator = FloorEstimator()
-            self.planner = Planner()
+            self.planner = type(self.planner)()
             self.patrols = self.planner.tracker
             self.flow = None
         camera = self.estimator.estimate(frame, now, moving)
@@ -81,7 +87,7 @@ class LearnedNavigator:
         label = "Move" if advance else "Turn" if yaw else "Wait"
         if excluded[scores.argmax()]:
             label += " (collision veto)"
-        prefix = "Temporal " if self.planner else "ML "
+        prefix = self.planner.label if self.planner else "ML "
         quest_vision.report(frame, prefix+label, heading, yaw, patrols=None if self.planner else self.patrols,
                             zones=zones, camera=camera, ground=votes, running=moving)
         return advance, yaw

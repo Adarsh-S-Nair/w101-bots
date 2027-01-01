@@ -70,24 +70,26 @@ class Track:
 
 class Tracker:
     """Associate unordered observations to persistent, independently moving tracks."""
-    def __init__(self, params):
+    def __init__(self, params, *, lifetime=TRACK_TTL):
         self.params = params
+        self.lifetime = lifetime
+        self.projection = params
         self.tracks = []
         self.next_id = 0
 
-    def predict(self, now, times):
+    def predict(self, now, times, *, association=False):
         samples = np.zeros((len(self.tracks), HISTORY, 4), np.float32)
         for i, track in enumerate(self.tracks):
             # Times stay small even when the system monotonic clock is large.
             for j, (x, y, stamp, valid) in enumerate(track.samples):
                 samples[i, j] = (x, y, stamp-now, valid)
-        return forecast(samples, times[None]-samples[:, :1, 2], self.params)
+        return forecast(samples, times[None]-samples[:, :1, 2], self.params if association else self.projection)
 
     def update(self, observations, now, origin=(0., 0.)):
-        self.tracks = [t for t in self.tracks if 0 <= now-t.last <= TRACK_TTL]
+        self.tracks = [t for t in self.tracks if 0 <= now-t.last <= self.lifetime]
         matched = {}
         if self.tracks and len(observations):
-            centers, sigma = self.predict(now, np.zeros(1, np.float32))
+            centers, sigma = self.predict(now, np.zeros(1, np.float32), association=True)
             # Gaussian negative log likelihood. The observation error grows
             # with depth. Reject outliers and never reuse a detection twice.
             xy = np.asarray(observations)[:, :2]
@@ -153,7 +155,7 @@ class SpatialMemory:
         self.seen = np.full_like(self.blocked, -np.inf, dtype=np.float64)
         self.trail = deque(maxlen=24)
 
-    def observe(self, position, yaw, now, camera, votes):
+    def update(self, position, yaw, now, camera, votes):
         center = np.rint(position/CELL).astype(int)
         dx, dy = (self.center-center).clip(-len(GRID), len(GRID))
         if dx or dy:
@@ -179,14 +181,17 @@ class SpatialMemory:
         visible = samples.sum(1) > 0
         self.blocked[y[visible], x[visible]] = samples[visible, BLOCKED]
         self.seen[y[visible], x[visible]] = now
-        probes = np.rint((rotate(PROBES, yaw)+relative)/CELL).astype(int)+CENTER
-        index = probes[..., 1], probes[..., 0]
-        walls = np.where(now-self.seen[index] <= 6, self.blocked[index], 0).max(2)
-
         while self.trail and now-self.trail[0][0] > 12:
             self.trail.popleft()
         if not self.trail or np.linalg.norm(self.trail[-1][1]-position) > .35:
             self.trail.append((now, position.copy()))
+        return relative
+
+    def observe(self, position, yaw, now, camera, votes):
+        relative = self.update(position, yaw, now, camera, votes)
+        probes = np.rint((rotate(PROBES, yaw)+relative)/CELL).astype(int)+CENTER
+        index = probes[..., 1], probes[..., 0]
+        walls = np.where(now-self.seen[index] <= 6, self.blocked[index], 0).max(2)
         visits = np.zeros(PATHS.shape[:2], np.float32)
         if len(self.trail) > 1:
             trail = rotate(np.stack([p for _, p in self.trail])-position, -yaw)
@@ -198,6 +203,8 @@ class SpatialMemory:
 
 class Planner:
     """Replan on every observation. The network ranks all legal actions."""
+    label = "Temporal "
+
     def __init__(self):
         motion, self.value = weights()
         self.tracker = Tracker(motion)

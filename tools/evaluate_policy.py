@@ -13,6 +13,7 @@ from src.navigation.engine import delta
 from src.navigation.local_map import Patrols
 from src.navigation.policy import WALK, YAW, decide
 from src.navigation.temporal import Planner
+from src.navigation.rollout import RolloutPlanner, weights as rollout_weights
 from tools.nav_sim.camera import render, sense
 from tools.nav_sim.trial import ARRIVAL, DT, bearing
 from tools.nav_sim.world import Box, Patrol, World, generate
@@ -39,13 +40,46 @@ def slalom(seed):
                  rng.uniform(3.4, 5.6), rng.uniform(.965, 1.035))
 
 
-def run(args, *, residual=None, temporal=False):
+def gallery(seed):
+    """Held-out east/west hall with islands and patrols following perimeter loops."""
+    rng = random.Random(seed)
+    side = rng.uniform(4.3, 5.4)
+    boxes = [Box(-8, -side-1, 8, -side, 2), Box(-8, side, 8, side+1, 2),
+             Box(-8, -side, -7, side, 2), Box(7, -side, 8, side, 2)]
+    patrols = []
+    for x in (-2.7, 2.7):
+        y = rng.uniform(-1.4, 1.4)
+        w, h = rng.uniform(.4, 1.), rng.uniform(.6, 1.3)
+        boxes.append(Box(x-w, y-h, x+w, y+h, rng.uniform(1., 2.)))
+        route = ((x-w-1, y), (x-w, y-h-1), (x+w, y-h-1), (x+w+1, y),
+                 (x+w, y+h+1), (x-w, y+h+1))
+        if rng.random() < .5:
+            route = route[::-1]
+        patrols.append(Patrol(y, w, rng.uniform(.34, .85), rng.uniform(0, 13),
+                              rng.uniform(.67, .94), route))
+    sign = rng.choice((-1, 1))
+    start = (-sign*5.9, rng.uniform(-3, 3))
+    goal = (sign*5.9, rng.uniform(-3, 3))
+    return World(start, goal, (), tuple(boxes), tuple(patrols), sign*90+rng.uniform(-60, 60),
+                 rng.uniform(3.5, 5.7), rng.uniform(.965, 1.035))
+
+
+def run(args, *, residual=None, temporal=False, rollout=False, world=None,
+        coefficients=None, extended=True, checkpoint=None):
     seed, layout, noise, direct = args
-    world = slalom(seed) if layout == "slalom" else generate(seed, layout)
+    if world is None:
+        custom = {"slalom": slalom, "gallery": gallery}
+        world = custom[layout](seed) if layout in custom else generate(seed, layout)
     pos, yaw = world.start, world.yaw
     rng = np.random.default_rng(seed+500)
     patrols = Patrols()
-    planner = Planner() if temporal and not direct else None
+    planner = None
+    if not direct and (temporal or rollout):
+        planner = RolloutPlanner(extended=extended) if rollout else Planner()
+        if rollout and checkpoint is not None:
+            planner.wall, planner.patrol, planner.reward = checkpoint
+        if rollout and coefficients is not None:
+            planner.reward = coefficients
     previous = reversals = away = 0
     for tick in range(140):
         now = tick*DT
@@ -100,21 +134,27 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=8000)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--noise", type=float, default=.035)
-    parser.add_argument("--layouts", nargs="+", choices=("crossings", "district", "slalom"),
+    parser.add_argument("--layouts", nargs="+", choices=("crossings", "district", "slalom", "gallery"),
                         default=("crossings", "district"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--residual", type=load_residual, help="Apply an offline candidate from tools.tune_policy")
     mode.add_argument("--temporal", action="store_true", help="Evaluate the temporal planner")
+    mode.add_argument("--rollout", action="store_true", help="Evaluate learned step risks and returns")
+    mode.add_argument("--checkpoint", type=rollout_weights, help="Evaluate a candidate rollout npz")
     args = parser.parse_args()
     with Pool(args.workers) as pool:
         for layout in args.layouts:
             for direct in (True, False):
                 trials = [(args.seed+i, layout, args.noise, direct) for i in range(args.runs)]
-                worker = partial(run, residual=args.residual, temporal=args.temporal)
+                rollout = args.rollout or args.checkpoint is not None
+                worker = partial(run, residual=args.residual, temporal=args.temporal,
+                                 rollout=rollout, checkpoint=args.checkpoint)
                 outcomes, reversals, away, steps = zip(*pool.map(worker, trials))
                 label = "base" if args.residual is None else "candidate"
                 if args.temporal:
                     label = "temporal"
+                if rollout:
+                    label = "rollout"
                 print(layout, "arrow" if direct else label, Counter(outcomes),
                       "reversals", sum(reversals), "walking away", sum(away),
                       "steps", sum(steps), flush=True)

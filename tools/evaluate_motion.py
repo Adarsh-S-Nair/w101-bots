@@ -6,7 +6,7 @@ import numpy as np
 from src.navigation.temporal import HISTORY, forecast, weights
 
 
-def evaluate(seed, count):
+def evaluate(seed, count, *, rollout=False):
     rng = np.random.default_rng(seed)
     times = np.array([.3, .9, 1.8, 3.6], np.float32)
     periods = rng.uniform(5., 17., (count, 1))
@@ -29,7 +29,12 @@ def evaluate(seed, count):
     samples = np.concatenate((observed, stamp[..., None], np.ones_like(stamp[..., None])), axis=-1)
     horizons = np.broadcast_to(times, (count, len(times)))
     truth = at(horizons)
-    mean, sigma = forecast(samples.astype(np.float32), horizons, weights()[0])
+    if rollout:
+        from src.navigation.rollout import coverage
+        params = coverage()
+    else:
+        params = weights()[0]
+    mean, sigma = forecast(samples.astype(np.float32), horizons, params)
     # Least squares straight-line extrapolation on the four most recent views.
     t = stamp[:, :4, None]
     centered = t-t.mean(1, keepdims=True)
@@ -43,7 +48,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=141000)
     parser.add_argument("--count", type=int, default=4096)
+    parser.add_argument("--rollout", action="store_true")
     args = parser.parse_args()
     print("seconds  last_seen  linear  learned  within_2_sigma")
-    for row in evaluate(args.seed, args.count):
+    for row in evaluate(args.seed, args.count, rollout=args.rollout):
         print(" ".join(f"{x:8.3f}" for x in row))
