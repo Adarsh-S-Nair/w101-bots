@@ -1280,9 +1280,17 @@ or inside 1.0×. The **Preview radius** defaults to 75% of the original estimate
 Try 50%, 60%, 75%, 90% or 100% to compare. The choice affects both the circles
 and the simulated decisions for this session. It never changes automatic Questing.
 
+Watch a moving patrol for a few seconds. After at least three consistent sightings,
+the overlay shades the observed route **orange**, widened by the selected pull
+radius. Repeated passes increase the preference for going around. The preview
+can still cross orange ground when there is no better route. A live collision
+prediction takes priority. The local map follows the camera and remembers up
+to 18 seconds of sightings. It resets on loss of tracking or game focus, on a
+radius change, or when you turn the overlay off. No map is saved to disk.
+
 The banner shows what the preview would do. With a readable quest arrow it
 uses that bearing and nearby paths. Otherwise it previews walking forward.
-The projected line is green for clear, amber for a close pass and ends in red
+The projected line is green for clear, amber for a close pass or patrol territory and ends in red
 at a predicted pull. Dashes keep it visible behind your wizard. A distant
 crossing warns without stopping the next clear step. **Check ground** means
 there is no confirmed open stride. Short gold arrows show a patrol's estimated

@@ -2650,6 +2650,22 @@ class DesktopTests(unittest.TestCase):
             self.window.vision.refresh()
             self.assertIsNone(vision._current)
 
+    def test_patrol_territory_survives_missing_labels_and_clips_to_visible_ground(self):
+        from src import launcher_vision as vision
+        image = vision.QImage(3440, 1440, vision.QImage.Format_ARGB32)
+        image.fill(0)
+        sample = dict(manual=True, camera=(370, 1100), zones=[],
+                      path_floor=[[[800, 500], [1400, 500], [1400, 900], [800, 900]]],
+                      territory=[[[600, 500], [1400, 500], [1400, 900], [600, 900]],
+                                 [[880, 600], [980, 600], [980, 800], [880, 800]]],
+                      figures=[[[1180, 600], [1230, 600], [1230, 800], [1180, 800]]])
+        with vision.QPainter(image) as painter:
+            vision._draw(painter, sample)
+        amber = image.pixelColor(1050, 700)
+        self.assertGreater(amber.red(), amber.green())
+        for x in (700, 920, 1200):
+            self.assertEqual(image.pixelColor(x, 700).alpha(), 0)
+
     def test_manual_path_warns_even_when_avatar_blocks_the_floor(self):
         from src import launcher_vision as vision
         image = vision.QImage(3440, 1440, vision.QImage.Format_ARGB32)

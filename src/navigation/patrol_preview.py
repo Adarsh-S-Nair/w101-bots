@@ -7,6 +7,7 @@ import numpy as np
 from src.navigation.arrow import _free_paths, path_heading
 from src.navigation.camera import steering_arc
 from src.navigation.local_map import FOCAL, Patrols
+from src.navigation.patrol_territory import Territory
 from src.navigation.terrain import BLOCKED
 
 
@@ -41,27 +42,31 @@ def _register(previous, current, camera):
 class PatrolMotion:
     def __init__(self):
         self.history = Patrols()
+        self.territory = Territory()
         self.previous = None
 
     def measure(self, frame, votes, camera, zones, now, moving):
         history = self.history
-        if not zones:
+        if not zones and not self.territory.trails:
             history.tracks.clear()
             self.previous = None
             return []
         small = cv.cvtColor(cv.resize(frame[:1200], (860, 300), interpolation=cv.INTER_AREA),
                             cv.COLOR_BGR2GRAY)
-        if self.previous is not None and 0 < now-history.last < .45:
+        if self.previous is not None and 0 < now-history.last < .65:
             transform = _register(self.previous, small, camera)
             if transform is not None:
                 rotation, offset = transform
+                self.territory.align(rotation, offset)
                 for t in history.tracks:
                     t.x, t.y = rotation @ [t.x, t.y] + offset
                     t.vx, t.vy = rotation @ [t.vx, t.vy]
-            elif moving:
+            elif moving or abs(camera.horizon-self.previous[2].horizon) > 15:
                 history.tracks.clear()
+                self.territory.clear()
         else:
             history.tracks.clear()
+            self.territory.clear()
         # Only follow texture on visible floor, away from the player and HUD.
         floor = votes[:150].sum(axis=2) - votes[:150, :, BLOCKED]
         mask = cv.resize((floor > .6).astype(np.uint8), (860, 300), interpolation=cv.INTER_NEAREST)
@@ -70,13 +75,14 @@ class PatrolMotion:
         points = cv.goodFeaturesToTrack(small, 150, .015, 12, mask=mask)
         self.previous = small, points, camera
         tracks = history.update([(*camera.ground(x, y), radius) for x, y, _, radius in zones], now)
+        self.territory.observe(tracks, now)
         # Smoothing applies only to velocity. The rings and preview always
         # use precisely the same current contact, including during a turn.
         return [(float(t.vx), float(t.vy)) if t.count >= 3 and math.hypot(t.vx, t.vy) > .09
                 else (0., 0.) for t in tracks]
 
 
-def preview(votes, camera, zones, velocities, heading, moving):
+def preview(votes, camera, zones, velocities, heading, moving, territory=None):
     """Score possible turns, then draw only the chosen stride. A distant
     intercept can bias a turn but cannot veto the entire clear approach."""
     if heading is not None and abs(heading) > 80:
@@ -114,6 +120,17 @@ def preview(votes, camera, zones, velocities, heading, moving):
     valid = clear[:, near].all(axis=1) & (gap[:, near].min(axis=1) > 1.)
     cost = abs(turns-preferred) + 28*np.maximum(0., 1.32-gap[:, near].min(axis=1))
     cost += 16*np.clip(1.2-gap.min(axis=1), 0., 1.) + 12*(1.-clear.mean(axis=1))
+    # A learned route is a preference, never a stop condition. Keep the
+    # time-matched live collision checks above even on a familiar crossing.
+    exposure = None
+    if territory is not None and territory.field is not None:
+        exposure = territory.sample(side, forward)*clear
+        # A path ending at a wall must not earn credit for the unobserved
+        # portion beyond it. Prefer a full alternative when one exists.
+        penalty = 48*exposure.mean(axis=1) + 14*exposure.max(axis=1)
+        if np.any(valid & clear[:, -1]):
+            penalty[~clear[:, -1]] = penalty.max()
+        cost += penalty
     if valid.any():
         i = int(np.argmin(np.where(valid, cost, np.inf)))
         action = "Turn left" if turns[i] < 0 else "Turn right" if turns[i] > 0 else "Continue"
@@ -125,10 +142,11 @@ def preview(votes, camera, zones, velocities, heading, moving):
         action = "Stop"
     px, py = camera.pixel(side[i], forward[i])
     path = []
-    for u, v, distance, open_floor in zip(px, py, gap[i], clear[i]):
+    for j, (u, v, distance, open_floor) in enumerate(zip(px, py, gap[i], clear[i])):
         if not open_floor:
             break
-        path.append((float(u), float(v), 2 if distance <= 1 else 1 if distance < 1.32 else 0))
+        crossing = exposure is not None and exposure[i, j] > .35
+        path.append((float(u), float(v), 2 if distance <= 1 else 1 if crossing or distance < 1.32 else 0))
         if distance <= 1:
             if action != "Stop":
                 action += " · crossing ahead"

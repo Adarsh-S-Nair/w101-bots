@@ -225,9 +225,31 @@ def _draw_prediction(p, sample, camera):
         p.restore()
 
 
+def _draw_territory(p, sample):
+    """One amber ground layer, preserving clear gaps inside a patrol loop."""
+    patch = QPainterPath()
+    for contour in sample["territory"]:
+        points = [QPointF(*point) for point in contour]
+        patch.moveTo((points[-1]+points[0])*.5)
+        for a, b in zip(points, points[1:]+points[:1]):
+            patch.quadTo(a, (a+b)*.5)
+        patch.closeSubpath()
+    p.save()
+    _clip_ground(p, {"floor": sample["path_floor"], "figures": sample.get("figures", [])})
+    p.fillPath(patch, QColor(255, 126, 17, 76))
+    p.setPen(QPen(QColor(82, 34, 5, 160), 7))
+    p.drawPath(patch)
+    p.setPen(QPen(QColor("#ff9b40"), 3.5))
+    p.drawPath(patch)
+    p.restore()
+
+
 def _draw_patrols(p, sample):
-    """Individual fixed-radius rings, without the planner's merged safety margin."""
+    """Show immediate contacts over the longer-lived territory."""
     camera = FloorCamera(*sample["camera"])
+    mapped = bool(sample.get("territory"))
+    if mapped:
+        _draw_territory(p, sample)
     labels = []
     p.save()
     _clip_ground(p, sample)
@@ -236,13 +258,16 @@ def _draw_patrols(p, sample):
         distance = hypot(lateral, ahead)/radius
         color = _pull_color(distance)
         rim = _footprint(camera, x, y, radius)
-        tint = QColor(color)
-        tint.setAlpha(42 if distance <= 1 else 16)
-        p.setBrush(tint)
-        p.setPen(QPen(QColor(42, 18, 5, 165), 7))
-        p.drawPolygon(rim)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(color, 3.5))
+        if mapped and distance > 1.5:
+            p.setPen(QPen(QColor(255, 232, 170, 190), 2, Qt.DashLine))
+        else:
+            tint = QColor(color)
+            tint.setAlpha(65 if distance <= 1 else 16)
+            p.setBrush(tint)
+            p.setPen(QPen(QColor(42, 18, 5, 165), 7))
+            p.drawPolygon(rim)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(color, 3.5))
         p.drawPolygon(rim)
         # The projected center is under the feet, not the midpoint of the
         # bounding rectangle. A concentric inner ring and ticks show depth.
@@ -299,7 +324,9 @@ def _draw_patrols(p, sample):
     status = f"Patrols  ·  {len(labels)}" if labels else "Patrols  ·  None detected"
     if sample.get("decision"):
         source = "Quest" if sample["has_arrow"] else "Forward"
-        status = f"{source} preview  ·  {sample['decision']}     |     {status}     |     Radius  {sample['percent']}%"
+        layer = "Orange · patrol area" if mapped else "Learning patrols"
+        status = (f"{source} preview  ·  {sample['decision']}     |     {status}     |     "
+                  f"{layer}     |     Radius  {sample['percent']}%")
     width = p.fontMetrics().horizontalAdvance(status)+46
     badge = QRectF(1720-width/2, 26, width, 44)
     p.setBrush(QColor(25, 17, 10, 218))
