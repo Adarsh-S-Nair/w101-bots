@@ -1273,20 +1273,23 @@ For manual testing, turn on **Patrol Overlay** on the desktop Questing page.
 Return to the game (Shift+Tab from the in-game launcher) and move normally.
 This click-through view only reads the screen. It needs no tracked quest and
 never steers, clicks or starts a bot. Use 3440 × 1440 at normal interface scale.
-Each ring is centered on a detected patrol's estimated ground position. The
-number measures your distance in modeled pull radii. **1.0×** is the estimated
-edge, **2.0×** is twice that distance. Gold turns orange below 1.5× and red at
-or inside 1.0×. The **Preview radius** defaults to 75% of the original estimate.
-Try 50%, 60%, 75%, 90% or 100% to compare. The choice affects both the circles
-and the simulated decisions for this session. It never changes automatic Questing.
 
-Watch a moving patrol for a few seconds. After at least three consistent sightings,
-the overlay shades the observed route **orange**, widened by the selected pull
-radius. Repeated passes increase the preference for going around. The preview
-can still cross orange ground when there is no better route. A live collision
-prediction takes priority. The local map follows the camera and remembers up
-to 18 seconds of sightings. It resets on loss of tracking or game focus, on a
-radius change, or when you turn the overlay off. No map is saved to disk.
+**Orange ground** marks the estimated patrol area to avoid. A sighting shades
+the nearby stretch of connected road, path or grass under the mob, including
+the gaps between patrols on that surface. Walls and changes of terrain limit
+the shading. The preview prefers a clear detour but can still suggest crossing
+when there is no better route. A predicted imminent pull takes priority.
+
+After at least three consistent sightings of a moving patrol, its area can
+stay marked for up to 18 seconds even if the mob leaves view. The local map
+follows the camera and resets on loss of tracking or game focus, on a radius
+change, or when you turn the overlay off. No map is saved to disk.
+
+Distance labels measure modeled pull radii. **1.0×** is the estimated edge,
+**2.0×** is twice that distance. Gold turns orange below 1.5× and red at or
+inside 1.0×. **Preview radius** defaults to 75% of the original estimate.
+It adjusts distance labels and live collision predictions. Terrain determines
+the orange area's size. These settings never change automatic Questing.
 
 The banner shows what the preview would do. With a readable quest arrow it
 uses that bearing and nearby paths. Otherwise it previews walking forward.

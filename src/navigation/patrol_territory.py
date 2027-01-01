@@ -5,6 +5,7 @@ import cv2 as cv
 import numpy as np
 
 from src.navigation.local_map import FOCAL, Track
+from src.navigation.terrain import BLOCKED
 
 
 # Camera-to-wizard distances. Reproject the original observations, never an
@@ -12,6 +13,86 @@ from src.navigation.local_map import FOCAL, Track
 SCALE = 20
 CENTER = 160
 LIFETIME = 18.
+AXIS = (np.arange(2*CENTER+1, dtype=np.float32)-CENTER)/SCALE
+SIDE, FORWARD = np.meshgrid(AXIS, AXIS)
+
+
+def _surfaces(votes, camera):
+    """Label contiguous stretches of the same terrain on the ground plane."""
+    x, y = camera.pixel(SIDE, FORWARD)
+    # Carry the first classified row to the horizon, as in the floor overlay.
+    scores = cv.remap(cv.blur(votes, (5, 5)), x/8, np.maximum(52., y/8), cv.INTER_LINEAR)
+    known = scores.sum(axis=2)
+    terrain = scores[:, :, 1:].argmax(axis=2).astype(np.uint8)+1
+    terrain[(scores[:, :, BLOCKED] > .48*known) | (known < .25)] = 0
+    terrain[(FORWARD < -.15) | (y < max(388, camera.horizon+60)) | (x < 0) | (x >= 3440)] = 0
+    # A hat or robe can divide a single road in two. Only join matching
+    # surfaces across the avatar's unknown cells, never through a wall.
+    for row in np.flatnonzero((known[:, CENTER] < .25) & (AXIS >= 0)):
+        visible = np.flatnonzero(known[row] >= .25)
+        mid = np.searchsorted(visible, CENTER)
+        if 0 < mid < len(visible):
+            a, b = visible[mid-1:mid+1]
+            if b-a <= SCALE and terrain[row, a] == terrain[row, b]:
+                terrain[row, a:b] = terrain[row, a]
+    return terrain
+
+
+def _region(terrain, seeds):
+    """Expand across the occupied surface, bounded by walls, borders and
+    local travel distance. Separate sightings on the same road share a region."""
+    field = np.zeros(terrain.shape, np.float32)
+    for kind, anchors in seeds.items():
+        # Ignore small classification speckles without bridging narrow walls.
+        surface = cv.morphologyEx((terrain == kind).astype(np.uint8), cv.MORPH_OPEN,
+                                  np.ones((3, 3), np.uint8))
+        # Downsample conservatively so a thin separator can't disappear.
+        coarse = cv.erode(surface, np.ones((3, 3), np.uint8))[::2, ::2]
+        reach = np.zeros(coarse.shape, np.float32)
+        for x, y, weight in anchors:
+            # Snap to one nearby interior cell. A mob standing beside a
+            # divider cannot seed territory on both sides of it.
+            u, v = x//2, y//2
+            left, top = max(0, u-4), max(0, v-4)
+            rows, cols = np.nonzero(coarse[top:v+5, left:u+5])
+            if not len(rows):
+                continue
+            rows += top
+            cols += left
+            idx = np.argmin((2*rows-y)**2+(2*cols-x)**2)
+            r, c = rows[idx], cols[idx]
+            reach[r, c] = max(reach[r, c], weight)
+        for _ in range(5*SCALE//2):
+            reach = cv.dilate(reach, None)*coarse
+        expanded = cv.resize(reach, terrain.shape[::-1], interpolation=cv.INTER_LINEAR)
+        occupied = expanded*surface
+        # Wings and particle effects often carve a notch into both edges
+        # of an otherwise continuous band. Repair it only between reached
+        # cells of this surface, leaving adjacent paths and grass untouched.
+        # Close each connected patch independently so two occupied roads
+        # cannot fill the divider between them.
+        _, labels, stats, _ = cv.connectedComponentsWithStats((occupied > 0).astype(np.uint8))
+        kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (19, 15))
+        for label, (x, y, w, h, _) in enumerate(stats[1:], 1):
+            box = np.s_[y:y+h, x:x+w]
+            patch = occupied[box]*(labels[box] == label)
+            padded = cv.copyMakeBorder(patch, 7, 7, 9, 9, cv.BORDER_CONSTANT)
+            closed = cv.morphologyEx(padded, cv.MORPH_CLOSE, kernel)[7:-7, 9:-9]
+            repair = (terrain[box] == BLOCKED) | (terrain[box] == kind)
+            np.maximum(occupied[box], closed, out=occupied[box], where=repair)
+        field = np.maximum(field, occupied)
+    # A mob's body, shadow and particles can look like a small island of
+    # other terrain. Fill enclosed speckles only after growing the region,
+    # so a wall or an unoccupied parallel road doesn't become a seed.
+    _, labels, stats, _ = cv.connectedComponentsWithStats((field < .01).astype(np.uint8))
+    holes = ((stats[:, cv.CC_STAT_AREA] < SCALE*SCALE)
+             & (stats[:, cv.CC_STAT_WIDTH] < 2*SCALE)
+             & (stats[:, cv.CC_STAT_HEIGHT] < 2*SCALE))
+    holes[0] = False
+    if holes.any():
+        field[holes[labels]] = field.max()
+    # Soften the inside edge without leaking risk onto an adjacent path.
+    return np.minimum(field, cv.GaussianBlur(field, (9, 9), 2.))
 
 
 @dataclass
@@ -35,7 +116,7 @@ class Territory:
             xy = trail.points[:, :2]
             xy[:] = xy @ rotation.T + offset
 
-    def observe(self, tracks, now):
+    def observe(self, tracks, now, camera, votes):
         """Keep distinct tracks separate, even when their nameplates cross."""
         for key, trail in list(self.trails.items()):
             points = trail.points
@@ -45,8 +126,7 @@ class Territory:
             else:
                 trail.points = points[keep]
         for track in tracks:
-            # Keep a strong reference until expiry. A nearby new detection
-            # cannot inherit an old track's identity or draw a bridge to it.
+            # A new detection must not inherit another track's identity.
             key = id(track)
             point = np.array([[track.x, track.y, now]])
             trail = self.trails.get(key)
@@ -61,31 +141,39 @@ class Territory:
                 # Don't learn a route from a flashing label or an idle
                 # figure jittering in place. Live pull checks still apply.
                 trail.confirmed = delta[2] >= .25 and np.linalg.norm(delta[:2]) >= .18
-        self._rasterize(now)
+        self._rasterize(now, camera, votes, {id(t) for t in tracks})
 
-    def _rasterize(self, now):
+    def _rasterize(self, now, camera, votes, live):
         self.field = None
         visits = []
-        for trail in self.trails.values():
-            if not trail.confirmed:
+        for key, trail in self.trails.items():
+            # Live contacts mark a common surface immediately. Only a
+            # confirmed moving track can keep it marked after disappearing.
+            if not trail.confirmed and key not in live:
                 continue
-            radius = round(trail.track.radius*SCALE)
             coords = np.rint(trail.points[:, :2]*SCALE+CENTER).astype(np.int32)
-            visits.extend((stamp, tuple(center), radius) for center, stamp in zip(coords, trail.points[:, 2]))
+            duration = trail.points[-1, 2]-trail.points[0, 2]
+            confidence = .75+.25*min(1., duration/3.)
+            visits.extend((stamp, x, y, confidence) for (x, y), stamp in zip(coords, trail.points[:, 2]))
         if not visits:
             return
-        # Paint individual pull disks, never a convex hull across unvisited
-        # ground. First and last visits measure sustained or repeated use
-        # without counting high frame rates or overlapping names as evidence.
-        visits.sort()
-        last = np.zeros((2*CENTER+1, 2*CENTER+1), np.float32)
-        first = np.zeros_like(last)
-        for stamp, center, radius in visits:
-            cv.circle(last, center, radius, LIFETIME+stamp-now, -1)
-        for stamp, center, radius in reversed(visits):
-            cv.circle(first, center, radius, LIFETIME+stamp-now, -1)
-        confidence = .75 + .25*np.minimum(1., (last-first)/3.)
-        self.field = cv.GaussianBlur(confidence*np.minimum(1., last/7.), (5, 5), 1.)
+        terrain = _surfaces(votes, camera)
+        seeds = {}
+        # Sample a small patch around each contact. Bodies and shadows can
+        # be classified as obstacles. Anchor to the prevailing ground nearby.
+        for stamp, x, y, weight in visits:
+            if not (0 <= x < len(AXIS) and 0 <= y < len(AXIS)):
+                continue
+            box = np.s_[max(0, y-6):y+7, max(0, x-6):x+7]
+            patch = terrain[box]
+            counts = np.bincount(patch.ravel(), minlength=4)
+            kind = int(counts[1:].argmax()+1)
+            if counts[kind] < 12:
+                continue
+            strength = weight*min(1., (LIFETIME+stamp-now)/7.)
+            seeds.setdefault(kind, []).append((x, y, strength))
+        if seeds:
+            self.field = _region(terrain, seeds)
 
     def sample(self, side, forward):
         """Risk along each proposed path in the same space as the display."""

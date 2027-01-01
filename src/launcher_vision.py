@@ -256,27 +256,6 @@ def _draw_patrols(p, sample):
     for x, y, _, radius in sample["zones"]:
         lateral, ahead = camera.ground(x, y)
         distance = hypot(lateral, ahead)/radius
-        color = _pull_color(distance)
-        rim = _footprint(camera, x, y, radius)
-        if mapped and distance > 1.5:
-            p.setPen(QPen(QColor(255, 232, 170, 190), 2, Qt.DashLine))
-        else:
-            tint = QColor(color)
-            tint.setAlpha(65 if distance <= 1 else 16)
-            p.setBrush(tint)
-            p.setPen(QPen(QColor(42, 18, 5, 165), 7))
-            p.drawPolygon(rim)
-            p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(color, 3.5))
-        p.drawPolygon(rim)
-        # The projected center is under the feet, not the midpoint of the
-        # bounding rectangle. A concentric inner ring and ticks show depth.
-        p.setPen(QPen(QColor("#fff2c7"), 2.5))
-        p.drawPolygon(_footprint(camera, x, y, .13*radius))
-        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            end = camera.pixel(lateral+radius*dx, ahead+radius*dy)
-            start = camera.pixel(lateral+.9*radius*dx, ahead+.9*radius*dy)
-            p.drawLine(QPointF(*start), QPointF(*end))
         labels.append((distance, x, y))
     for (x, y, _, _), (vx, vy) in zip(sample["zones"], sample.get("velocities", ())):
         lateral, ahead = camera.ground(x, y)
@@ -324,7 +303,7 @@ def _draw_patrols(p, sample):
     status = f"Patrols  ·  {len(labels)}" if labels else "Patrols  ·  None detected"
     if sample.get("decision"):
         source = "Quest" if sample["has_arrow"] else "Forward"
-        layer = "Orange · patrol area" if mapped else "Learning patrols"
+        layer = "Avoid orange ground" if mapped else "Scanning for patrol areas"
         status = (f"{source} preview  ·  {sample['decision']}     |     {status}     |     "
                   f"{layer}     |     Radius  {sample['percent']}%")
     width = p.fontMetrics().horizontalAdvance(status)+46

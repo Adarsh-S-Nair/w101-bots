@@ -2636,7 +2636,9 @@ class DesktopTests(unittest.TestCase):
         from src.navigation.camera import FloorCamera
         from src.navigation.local_map import PATROL_RADIUS
         camera = FloorCamera()
+        ground = [[[1200, 400], [2240, 400], [2240, 1000], [1200, 1000]]]
         sample = dict(manual=True, at=10., client=[15, 42], camera=(camera.horizon, camera.feet),
+                      territory=ground, path_floor=ground,
                       zones=[(1720, 700, 700, PATROL_RADIUS)],
                       figures=[[[1660, 540], [1780, 540], [1780, 685], [1660, 685]]])
         image = vision.QImage(3440, 1440, vision.QImage.Format_ARGB32)
@@ -2646,6 +2648,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(image.pixelColor(1720, 665).alpha(), 0)
         self.assertGreater(image.pixelColor(1800, 665).alpha(), 0)
         self.assertGreater(image.pixelColor(1720, 700).alpha(), 0)
+        sample["territory"] = []
+        image.fill(0)
+        with vision.QPainter(image) as painter:
+            vision._draw(painter, sample)
+        self.assertEqual(image.pixelColor(1800, 665).alpha(), 0)
         with patch.object(vision, "_current", sample), patch.object(vision.time, "monotonic", return_value=10.5):
             self.window.vision.refresh()
             self.assertIsNone(vision._current)

@@ -10,7 +10,7 @@ from src.navigation.camera import FloorCamera
 from src.navigation.local_map import Track
 from src.navigation.patrol_preview import PatrolMotion, preview
 from src.navigation.patrol_territory import Territory
-from src.navigation.terrain import BLOCKED, STREET
+from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
 
 
 class PatrolViewTests(unittest.TestCase):
@@ -98,12 +98,13 @@ class PreviewTests(unittest.TestCase):
         with patch("src.navigation.patrol_preview._register", return_value=(np.eye(2), [-.1, 0.])):
             for i in range(4):
                 self.assertEqual(measure(i*.2, 1.-i*.1), (0., 0.))
-            self.assertIsNone(motion.territory.field)
+            self.assertFalse(any(t.confirmed for t in motion.territory.trails.values()))
             self.assertGreater(measure(.8, .75)[0], .09)
             self.assertEqual(measure(2., .8), (0., 0.))
 
     def test_territory_moves_with_floor_when_label_drops_and_resets_on_bad_alignment(self):
         motion = PatrolMotion()
+        self.votes[:, 211:219] = np.eye(4)[BLOCKED]
         frame = np.zeros((1440, 3440, 3), np.uint8)
         with patch("src.navigation.patrol_preview._register", return_value=(np.eye(2), [0., 0.])) as register:
             for i in range(5):
@@ -113,6 +114,7 @@ class PreviewTests(unittest.TestCase):
             self.assertTrue(area.contours(self.camera))
             register.return_value = (np.array([[0., -1.], [1., 0.]]), [.25, .1])
             motion.measure(frame, self.votes, self.camera, [], 1., True)
+            np.testing.assert_allclose(next(iter(area.trails.values())).points[0, :2], [-1.75, .6])
             sampled = area.sample(np.array([[.5, -1.75]]), np.array([[2., .6]]))
             self.assertEqual(sampled[0, 0], 0.)
             self.assertGreater(sampled[0, 1], .5)
@@ -121,41 +123,65 @@ class PreviewTests(unittest.TestCase):
             self.assertFalse(area.trails)
             self.assertIsNone(area.field)
 
-    def test_territory_steers_around_repeated_sightings_but_allows_crossing(self):
-        for side, expected in ((.75, "Turn left"), (-.75, "Turn right"), (0., "Continue")):
+    def test_shared_surface_marks_the_gap_outside_both_pull_radii(self):
+        for surface in (STREET, GRASS):
+            self.votes[:] = np.eye(4)[surface]
             area = Territory()
-            track = Track(side, 1., 0., radius=.77)
-            for i in range(10):
-                track.y = 1.+.15*i
-                area.observe([track], i*.2)
+            tracks = [Track(x, 2., 0., radius=.5) for x in (-1.4, 1.4)]
+            area.observe(tracks, 0., self.camera, self.votes)
+            self.assertEqual(len(area.contours(self.camera)), 1)
+            side = np.linspace(-1.4, 1.4, 30)[None, :]
+            self.assertGreater(area.sample(side, np.full_like(side, 2.)).min(), .5)
             action, path = preview(self.votes, self.camera, [], [], 0., True, area)
-            self.assertEqual(action, expected)
-            self.assertEqual(max(p[2] for p in path), int(side == 0))
+            self.assertEqual(action, "Continue")
+            self.assertEqual(max(p[2] for p in path), 1)
             u, v = self.camera.pixel(0., 1.2)
             live = preview(self.votes, self.camera, [(u, v, v, .77)], [(0., 0.)], 0., True, area)
             self.assertEqual(live[0], "Stop")
+            area.observe([], .2, self.camera, self.votes)
+            self.assertIsNone(area.field)
 
-    def test_separate_routes_reinforce_only_visited_ground_then_expire(self):
+    def test_preview_prefers_adjacent_clear_path(self):
+        self.votes[:, :210] = np.eye(4)[PATH]
+        area = Territory()
+        area.observe([Track(1., 2., 0., radius=.5)], 0., self.camera, self.votes)
+        risk = area.sample(np.array([[-1., 1.]]), np.array([[2., 2.]]))
+        self.assertEqual(risk[0, 0], 0.)
+        self.assertGreater(risk[0, 1], .5)
+        self.assertEqual(preview(self.votes, self.camera, [], [], 12., True)[0], "Turn right")
+        self.assertEqual(preview(self.votes, self.camera, [], [], 12., True, area)[0], "Turn left")
+
+    def test_wall_separates_occupied_roads(self):
+        self.votes[:, 207:224] = np.eye(4)[BLOCKED]
+        area = Territory()
+        tracks = [Track(x, 2., 0., radius=.5) for x in (-1., 1.)]
+        side = np.array([[-1., 0., 1.]])
+        area.observe(tracks[:1], 0., self.camera, self.votes)
+        self.assertEqual(area.sample(side, np.full_like(side, 2.))[0, 2], 0.)
+        area.observe(tracks, .2, self.camera, self.votes)
+        self.assertEqual(len(area.contours(self.camera)), 2)
+        self.assertLess(area.sample(side, np.full_like(side, 2.))[0, 1], .35)
+
+    def test_separate_roads_reinforce_independently_then_expire(self):
+        self.votes[:, 206:224] = np.eye(4)[PATH]
         area = Territory()
         tracks = [Track(x, 2., 0., radius=.55) for x in (-1., 1.)]
         for i in range(3):
             for track in tracks:
                 track.y += .15
-            area.observe(tracks, i*.2)
-            if i < 2:
-                self.assertIsNone(area.field)
+            area.observe(tracks, i*.2, self.camera, self.votes)
         side = np.array([[-1., 0., 1.]])
         ahead = np.full_like(side, 2.3)
         initial = area.sample(side, ahead)
         self.assertEqual(initial[0, 1], 0.)
         self.assertGreater(initial[0, 0], .5)
-        area.observe([tracks[0]], 4.)
+        area.observe([tracks[0]], 4., self.camera, self.votes)
         repeated = area.sample(side, ahead)
         self.assertGreater(repeated[0, 0], initial[0, 0])
         self.assertEqual(repeated[0, 2], initial[0, 2])
-        area.observe([], 15.)
+        area.observe([], 15., self.camera, self.votes)
         self.assertLess(area.sample(side, ahead)[0, 2], initial[0, 2])
-        area.observe([], 23.)
+        area.observe([], 23., self.camera, self.votes)
         self.assertFalse(area.trails)
         self.assertFalse(area.contours(self.camera))
 

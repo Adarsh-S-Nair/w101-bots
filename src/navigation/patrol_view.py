@@ -158,11 +158,9 @@ class PatrolView:
         territory = self.tracker.territory
         action, path = preview(votes, camera, zones, velocities, aim, moving, territory)
         patches = territory.contours(camera)
-        floor = _visible_ground(votes, camera, frame, zones) if zones else []
-        # The path must also be visible on clear ground outside the rings.
-        path_floor = _visible_ground(votes, camera, frame) if path or patches else []
+        floor = _visible_ground(votes, camera, frame) if path or patches or zones else []
         return dict(manual=True, at=now, camera=(camera.horizon, camera.feet),
                     territory=patches,
-                    decision=action, path=path, path_floor=path_floor, velocities=velocities,
+                    decision=action, path=path, path_floor=floor, velocities=velocities,
                     percent=self.percent, has_arrow=aim is not None,
                     zones=zones, figures=figures, floor=floor)

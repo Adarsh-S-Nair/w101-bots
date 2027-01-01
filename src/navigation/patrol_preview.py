@@ -75,8 +75,8 @@ class PatrolMotion:
         points = cv.goodFeaturesToTrack(small, 150, .015, 12, mask=mask)
         self.previous = small, points, camera
         tracks = history.update([(*camera.ground(x, y), radius) for x, y, _, radius in zones], now)
-        self.territory.observe(tracks, now)
-        # Smoothing applies only to velocity. The rings and preview always
+        self.territory.observe(tracks, now, camera, votes)
+        # Smoothing applies only to velocity. The labels and preview always
         # use precisely the same current contact, including during a turn.
         return [(float(t.vx), float(t.vy)) if t.count >= 3 and math.hypot(t.vx, t.vy) > .09
                 else (0., 0.) for t in tracks]
