@@ -3,7 +3,7 @@ import json
 import time
 from math import hypot, radians, tan, tau
 
-from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
@@ -14,7 +14,12 @@ from src.navigation.local_map import STEERING_RESERVE
 # Published by the Qt thread, read only by the paired phone preview thread.
 _current = None
 LIFETIME = 1.25
+MANUAL_LIFETIME = .45
 REVEAL = .16
+
+
+def _lifetime(sample):
+    return MANUAL_LIFETIME if sample.get("manual") else LIFETIME
 
 
 def _opacity(age):
@@ -121,9 +126,7 @@ def _footprint(camera, x, anchor, radius, sweep=(0., 0.)):
     return QPolygonF([QPointF(u, v) for u, v in zip(px, py)])
 
 
-def _draw_ground(p, sample):
-    camera = FloorCamera(*sample.get("camera", ()))
-    p.save()
+def _clip_ground(p, sample):
     if "floor" in sample:
         clip = QPainterPath()
         for contour in sample["floor"]:
@@ -141,6 +144,12 @@ def _draw_ground(p, sample):
             cutout.closeSubpath()
             visible = visible.subtracted(cutout)
         p.setClipPath(visible, Qt.IntersectClip)
+
+
+def _draw_ground(p, sample):
+    camera = FloorCamera(*sample.get("camera", ()))
+    p.save()
+    _clip_ground(p, sample)
     # Merge intersecting ground footprints before painting. The reserve
     # should never draw stripes across another patrol or stack opacity.
     core, buffer, near = QPainterPath(), QPainterPath(), QPainterPath()
@@ -177,13 +186,79 @@ def _draw_ground(p, sample):
     p.restore()
 
 
+def _pull_color(distance):
+    return QColor("#ff5447" if distance <= 1 else "#ff993b" if distance < 1.5 else "#ffd472")
+
+
+def _draw_patrols(p, sample):
+    """Individual fixed-radius rings, without the planner's merged safety margin."""
+    camera = FloorCamera(*sample["camera"])
+    labels = []
+    p.save()
+    _clip_ground(p, sample)
+    for x, y, _, radius in sample["zones"]:
+        lateral, ahead = camera.ground(x, y)
+        distance = hypot(lateral, ahead)/radius
+        color = _pull_color(distance)
+        rim = _footprint(camera, x, y, radius)
+        tint = QColor(color)
+        tint.setAlpha(48 if distance <= 1 else 23)
+        p.setBrush(tint)
+        p.setPen(QPen(QColor(42, 18, 5, 165), 7))
+        p.drawPolygon(rim)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(color, 3.5))
+        p.drawPolygon(rim)
+        # The projected center is under the feet, not the midpoint of the
+        # bounding rectangle. A concentric inner ring and ticks show depth.
+        p.setPen(QPen(QColor("#fff2c7"), 2.5))
+        p.drawPolygon(_footprint(camera, x, y, .13*radius))
+        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            end = camera.pixel(lateral+radius*dx, ahead+radius*dy)
+            start = camera.pixel(lateral+.9*radius*dx, ahead+.9*radius*dy)
+            p.drawLine(QPointF(*start), QPointF(*end))
+        labels.append((distance, x, y))
+    p.restore()
+
+    font = p.font()
+    font.setPixelSize(22)
+    font.setBold(True)
+    p.setFont(font)
+    used = []
+    for distance, x, y in sorted(labels):
+        color = _pull_color(distance)
+        rect = QRectF(min(3344, max(6, x-45)), y+27, 90, 36)
+        while any(other.intersects(rect) for other in used):
+            rect.translate(0, 41)
+        if rect.bottom() > 1290:
+            continue
+        used.append(rect)
+        p.setPen(QPen(color, 2))
+        p.drawLine(QPointF(x, y+6), QPointF(rect.center().x(), rect.top()))
+        p.setBrush(QColor(24, 16, 10, 225))
+        p.drawRoundedRect(rect, 17, 17)
+        p.setPen(QColor("#fff7dc"))
+        p.drawText(rect, Qt.AlignCenter, f"{distance:.1f}×")
+    status = f"Patrols  ·  {len(labels)}     |     1.0×  est. pull edge" if labels else "Patrols  ·  None detected"
+    width = p.fontMetrics().horizontalAdvance(status)+46
+    badge = QRectF(1720-width/2, 26, width, 44)
+    p.setBrush(QColor(25, 17, 10, 218))
+    p.setPen(QPen(QColor("#d69b46"), 2))
+    p.drawRoundedRect(badge, 22, 22)
+    p.setPen(QColor("#ffe5ae"))
+    p.drawText(badge, Qt.AlignCenter, status)
+
+
 def _draw(p, sample, previous=None, progress=1.):
     points = _line(sample)
-    if not points and not sample.get("zones"):
+    if not points and not sample.get("zones") and not sample.get("manual"):
         return
     p.setRenderHint(QPainter.Antialiasing)
     p.scale(p.device().width()/3440, p.device().height()/1440)
     p.setBrush(Qt.NoBrush)
+    if sample.get("manual"):
+        _draw_patrols(p, sample)
+        return
     if sample.get("zones"):
         _draw_ground(p, sample)
     if not points:
@@ -199,7 +274,7 @@ def decorate_preview(pixels, frame):
     """Paint on the resized phone copy, never on an input to the model."""
     sample = _current
     if (sample and sample["client"] == [frame.window, frame.session.pid]
-            and time.monotonic()-sample["at"] < LIFETIME):
+            and time.monotonic()-sample["at"] < _lifetime(sample)):
         h, w = pixels.shape[:2]
         image = QImage(pixels.data, w, h, pixels.strides[0], QImage.Format_BGR888)
         with QPainter(image) as painter:
@@ -227,10 +302,15 @@ class QuestVision(QWidget):
         _current = None
 
     def receive(self, line):
+        try:
+            self.present(json.loads(line))
+        except (ValueError, TypeError):
+            self.dismiss()
+
+    def present(self, sample):
         global _current
         try:
-            sample = json.loads(line)
-            if not 0 <= time.monotonic()-sample["at"] < LIFETIME:
+            if not 0 <= time.monotonic()-sample["at"] < _lifetime(sample):
                 return
             if _current and _current["client"] == sample["client"]:
                 # A depth pass can finish late. Two decisions may share
@@ -255,11 +335,11 @@ class QuestVision(QWidget):
 
     def refresh(self):
         import win32gui
-        if (not _current or time.monotonic()-_current["at"] >= LIFETIME
+        if (not _current or time.monotonic()-_current["at"] >= _lifetime(_current)
                 or win32gui.GetForegroundWindow() != _current["client"][0]):
             self.dismiss()
             return
-        if not _line(_current) and not _current.get("zones"):
+        if not _current.get("manual") and not _line(_current) and not _current.get("zones"):
             # Keep the timestamp so a late worker cannot revive an old route.
             self.hide()
             return

@@ -1178,9 +1178,13 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
 }
 .questNavigate {
   display: grid;
-  gap: 5px;
+  grid-template-columns: 2fr 3fr;
+  gap: 6px 10px;
   text-align: center;
   padding-top: 8px;
+}
+.questNavigate small {
+  grid-column: 1 / -1;
 }
 .questNavigate:last-child {
   padding-bottom: 16px;
@@ -1194,6 +1198,13 @@ button:enabled:is(:hover, :focus-visible) .rimSweep {
 }
 .questNavigate .primary:enabled:is(:hover, :focus-visible) {
   --button-face: linear-gradient(#469bbb, #236584 55%, #17446b);
+}
+.questNavigate .patrolToggle {
+  --button-face: linear-gradient(#735597, #513379 55%, #36234f);
+  padding: 0 6px;
+}
+.questNavigate .patrolToggle[aria-pressed='true'] {
+  --button-face: linear-gradient(#32836f, #1a604d 55%, #103b34);
 }
 .primary:enabled:is(:hover, :focus-visible) {
   --button-face: linear-gradient(#ce4050, #a41836 55%, #84132a);

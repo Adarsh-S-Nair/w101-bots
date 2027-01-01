@@ -116,6 +116,74 @@ class QuestHelper(QObject):
         return 3.
 
 
+class PatrolMonitor(QObject):
+    """Opt-in desktop preview. Only the observer worker reads game pixels."""
+    changed = Signal()
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.enabled = self.painting = False
+        self.reader = None
+        self.issue = ""
+
+    def configure(self, enabled):
+        if self.enabled != enabled:
+            self.enabled = enabled
+            self.reset()
+            self.changed.emit()
+
+    def reset(self, status="checking"):
+        self.reader = None
+        if self.painting:
+            self.window.vision.dismiss()
+            self.painting = False
+        if not self.enabled:
+            self.issue = ""
+
+    def sample(self, frame):
+        if frame.height != 1440 or frame.width not in (3439, 3440):
+            return None, None, "Use 3440 × 1440 with normal interface scale."
+        from src.navigation.patrol_view import PatrolView
+        from src.utils import combat_reader, quest_reader
+        from src.utils.game_capture import capture_client
+        from src.utils.garden_reentry import spellbook_scale
+
+        if not frame.current():
+            return None, None, ""
+        # Direct client capture excludes the click-through overlay itself.
+        now = time.monotonic()
+        # Pack the strided BGR view once for all the OpenCV readers.
+        image = capture_client(frame.window, (0, 0, frame.width, frame.height)).copy()
+        if (not frame.current() or spellbook_scale(image[1190:, 3160:]) != 1
+                or combat_reader.choosing(image) or quest_reader.journal_open(image)
+                or quest_reader.dialogue_open(image)):
+            return None, None, ""
+        reader = self.reader or PatrolView()
+        sample = reader.measure(image, now)
+        if not frame.current():
+            return None, None, ""
+        sample["client"] = [frame.window, frame.session.pid]
+        return reader, sample, ""
+
+    def receive(self, result, stamp):
+        if not self.enabled:
+            return .35
+        reader, sample, self.issue = result
+        if sample is None:
+            self.reset()
+            return .35
+        self.reader = reader
+        self.painting = True
+        self.window.vision.present(sample)
+        return .01
+
+    def failed(self, error):
+        self.reset()
+        self.issue = "Patrol view unavailable. Retrying…"
+        return 1.
+
+
 class GameObserver(QObject):
     finished = Signal(object)
     window_changed = Signal(str)
@@ -155,6 +223,9 @@ class GameObserver(QObject):
                                          or window.widget_preview.isVisible())
 
         self.quest = QuestHelper(window)
+        self.patrols = PatrolMonitor(window)
+        self.subscribe(self.patrols, lambda: not (window.process or lib.worker or window.debug.worker
+                                                  or window.play_all.active))
         # The live caption belongs to the visible client, even before
         # the Character book has identified the wizard. Never save it.
         if self.wizards:
@@ -281,7 +352,8 @@ class GameObserver(QObject):
             for reader in self.readers:
                 if reader.monitor.enabled:
                     reader.reset(status)
-                    reader.due = time.monotonic() + delay
+                    retry = .25 if reader.monitor is self.patrols and status == "background" else delay
+                    reader.due = time.monotonic() + retry
             return
         for reader in self._ready():
             reader.discard = False

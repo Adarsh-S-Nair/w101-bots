@@ -2631,6 +2631,46 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(refreshed["ready"], 1000)
             self.assertEqual(LEXIE.xp, 10)
 
+    def test_manual_patrol_overlay_draws_floor_behind_body_and_expires(self):
+        from src import launcher_vision as vision
+        from src.navigation.camera import FloorCamera
+        from src.navigation.local_map import PATROL_RADIUS
+        camera = FloorCamera()
+        sample = dict(manual=True, at=10., client=[15, 42], camera=(camera.horizon, camera.feet),
+                      zones=[(1720, 700, 700, PATROL_RADIUS)],
+                      figures=[[[1660, 540], [1780, 540], [1780, 685], [1660, 685]]])
+        image = vision.QImage(3440, 1440, vision.QImage.Format_ARGB32)
+        image.fill(0)
+        with vision.QPainter(image) as painter:
+            vision._draw(painter, sample)
+        self.assertEqual(image.pixelColor(1720, 665).alpha(), 0)
+        self.assertGreater(image.pixelColor(1800, 665).alpha(), 0)
+        self.assertGreater(image.pixelColor(1720, 700).alpha(), 0)
+        with patch.object(vision, "_current", sample), patch.object(vision.time, "monotonic", return_value=10.5):
+            self.window.vision.refresh()
+            self.assertIsNone(vision._current)
+
+    def test_patrol_overlay_is_view_only_and_scoped_to_questing(self):
+        w = self.window
+        with patch("launcher.save_settings"), patch("launcher.start_process") as launch, \
+                patch("src.desktop.start_navigation") as navigate, patch.object(w.vision, "dismiss") as hide:
+            self.command("select", "Questing")
+            self.command("patrolOverlay", "true")
+            self.assertFalse(self.bridge.snapshot()["patrolOverlay"])
+            self.command("patrolOverlay", True)
+            self.assertTrue(self.bridge.snapshot()["patrolOverlay"])
+            w.observer.patrols.painting = True
+            self.command("patrolOverlay", False)
+            hide.assert_called_once()
+            self.assertFalse(w.observer.patrols.enabled)
+            self.command("patrolOverlay", True)
+            self.command("select", "Home")
+            self.assertFalse(w.observer.patrols.enabled)
+            self.command("patrolOverlay", True)
+            self.assertFalse(w.observer.patrols.enabled)
+            launch.assert_not_called()
+            navigate.assert_not_called()
+
     def test_questing_launches_a_separate_worker_and_never_starts_play_all(self):
         w = self.window
         with patch("launcher.save_settings"), patch("launcher.start_process") as launch, \

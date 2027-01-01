@@ -884,6 +884,8 @@ class Launcher(QWidget):
     def select(self, name, *, preserve_run=False):
         if name not in SECTIONS or self.pets.library.worker:
             return
+        if name != "Questing":
+            self.observer.patrols.configure(False)
         if self.bar.menu.isChecked():
             self.toggle_sidebar(False)
         self.overview_timer.stop()
@@ -1057,6 +1059,7 @@ class Launcher(QWidget):
             self.show_auto()
             return
         busy = (self.process or self.pets.library.worker or self.closing or self.reloading or self.overlay.active
+                or self.observer.patrols.enabled
                 or not self.account.isHidden() or not self.debug.isHidden()
                 or QApplication.activeModalWidget() is not None)
         blocker = "busy" if busy else desktop_blocker()
@@ -1354,6 +1357,7 @@ class Launcher(QWidget):
 
     def lock(self, busy):
         if busy:
+            self.observer.patrols.configure(False)
             self.overlay.leave()
         self.history_button.setVisible(self.bot == "trivia" and not busy)
         self.debug_button.setVisible(not busy and self.bot == "gardening")

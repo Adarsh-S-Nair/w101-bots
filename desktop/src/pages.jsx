@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, BookOpen, Crown, Clock, Navigation } from 'lucide-react'
+import { ChevronLeft, ChevronRight, BookOpen, Crown, Clock, Navigation, Radar } from 'lucide-react'
 import { Emblem, ExitDoor } from './emblems'
 import { nav, fmt, date, prettyTime, Countdown, Ring, Dial, Section, Log, Launch } from './ui'
 import { send } from './bridge'
@@ -296,14 +296,24 @@ function Questing({ data }) {
       </div>
       <div className="questNavigate">
         <button
+          className="primary patrolToggle"
+          aria-pressed={!!data.patrolOverlay}
+          title="See estimated pull ranges while you move the wizard yourself"
+          onClick={() => send('patrolOverlay', !data.patrolOverlay)}
+        >
+          <Radar size={18} /> {data.patrolOverlay ? 'Hide Patrol Overlay' : 'Patrol Overlay'}
+        </button>
+        <button
           className="primary"
           disabled={!!data.navigationBlock || !data.wizardId}
           onClick={() => send('navigate', data.wizardId)}
         >
           <Navigation size={17} /> Navigate to Quest Destination
         </button>
-        <small>
-          {data.navigationBlock || 'Verifies your wizard and stops before talking to the quest NPC.'}
+        <small aria-live="polite">
+          {data.patrolOverlay
+            ? data.patrolIssue || 'Return to the game and move freely. 1.0× marks the estimated pull edge.'
+            : data.navigationBlock || 'Patrol Overlay is view only. Navigation stops before talking to the NPC.'}
         </small>
       </div>
       <Launch data={data} hint={data.hint} />

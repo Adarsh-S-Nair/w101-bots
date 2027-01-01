@@ -1269,6 +1269,17 @@ The page reads the visible Quest Helper line while the game has focus. It keeps
 that text for up to 30 seconds when you switch to the launcher. Return to the
 game with the helper visible to refresh it.
 
+For manual testing, turn on **Patrol Overlay** on the desktop Questing page.
+Return to the game (Shift+Tab from the in-game launcher) and move normally.
+This click-through view only reads the screen. It needs no tracked quest and
+never steers, clicks or starts a bot. Use 3440 × 1440 at normal interface scale.
+Each ring is centered on a detected patrol's estimated ground position. The
+number measures your distance in modeled pull radii. **1.0×** is the estimated
+edge, **2.0×** is twice that distance. Gold turns orange below 1.5× and red at
+or inside 1.0×. Crowds, motion and occlusion can hide patrols or shift estimates.
+The overlay pauses when the game loses focus. Use **Hide Patrol Overlay**,
+leave the Questing page or start a task to turn it off.
+
 Choose **Navigate to Quest Destination** for a tracked **Talk To** objective on
 the selected non-owner wizard. Navigation checks the Character book twice before
 moving and stops at the matching prompt. It can open the book itself. A different
