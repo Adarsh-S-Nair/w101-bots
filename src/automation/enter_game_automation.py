@@ -2,6 +2,7 @@
 Enter game automation module
 Handles entering the game from any state (fresh startup or already running)
 """
+import os
 import time
 import cv2
 import numpy as np
@@ -13,6 +14,7 @@ from src.core.element import BoundingBox, ElementSearchCriteria, ElementType, De
 from src.utils.game_session import detect_game, game_area
 from src.utils.game_ownership import remember_client
 from src.utils.wizard_reader import selected_wizard_matches
+from src.wizard_profiles import EXPECTED_ENV
 from src.utils.crown_shop import ShopBlocked, dismiss_crown_shop
 from src.utils.logger import logger
 from src.constants import AssetPaths
@@ -201,6 +203,9 @@ class EnterGameAutomation(AutomationBase):
         started = time.monotonic()
         session = None
         taps = 0
+        # A Space queued during a fade can press Play on the highlighted
+        # wizard before the profile check. Only advance a verified title once.
+        guarded_selection = self.selection_only or bool(self.run_wizard or os.getenv(EXPECTED_ENV))
         while time.monotonic() - started < timeout:
             self.check_cancel()
             tick = time.monotonic()
@@ -217,8 +222,7 @@ class EnterGameAutomation(AutomationBase):
                     continue
                 session = candidate
                 self.startup_session = session
-                # Only advance a recognized title when the user will choose the wizard.
-                skip_until = 0 if self.selection_only else tick + 30.0
+                skip_until = 0 if guarded_selection else tick + 30.0
                 logger.info("Skipping Wizard101 intro screens")
             else:
                 area = game_area(session)
@@ -246,7 +250,7 @@ class EnterGameAutomation(AutomationBase):
                 logger.info("Play button detected - clicking it (%.1fs after launch, %d Space taps)",
                             time.monotonic() - started, taps)
                 return self.click_element(button)
-            if state == "advance" and (not self.selection_only or not taps):
+            if state == "advance" and (not guarded_selection or not taps):
                 pyautogui.press("space")
                 taps += 1
             time.sleep(max(0, 0.45 - (time.monotonic() - tick)))

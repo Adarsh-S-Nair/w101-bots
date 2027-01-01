@@ -77,6 +77,37 @@ class SwitchTests(unittest.TestCase):
             switch._identify(self.game)
         self.game.book.assert_not_called()
 
+    def test_loading_at_handoff_waits_without_input_for_world_or_classroom(self):
+        loading = np.zeros((1440, 3440, 3), dtype=np.uint8)
+        for screen in ("world", "classroom"):
+            with self.subTest(screen=screen):
+                self.game.reset_mock()
+                ready = loading.copy()
+                self.game.frame.side_effect = [loading, loading, ready]
+                with patch.object(switch, "_selection", side_effect=lambda f: f is ready and screen == "classroom"), \
+                        patch.object(switch, "_world", side_effect=lambda f: f is ready and screen == "world"):
+                    self.assertEqual(switch._await_entry(self.game), screen == "classroom")
+                self.assertEqual(self.game.wait.call_count, 2)
+                self.game.book.assert_not_called()
+                self.game.click.assert_not_called()
+                self.game.quit_to_selection.assert_not_called()
+
+    def test_loading_timeout_never_attempts_identity_or_input(self):
+        with patch.object(switch, "time", Mock(monotonic=Mock(side_effect=[0, 0, 61]))), \
+                patch.object(switch, "_selection", return_value=False), \
+                patch.object(switch, "_world", return_value=False), \
+                patch.object(switch.pve_reader, "book_open", return_value=False), \
+                patch.object(switch.combat_reader, "choosing", return_value=False), \
+                patch.object(switch.quest_reader, "dialogue_open", return_value=False), \
+                patch.object(switch, "shop_header", return_value=(False, None)), \
+                patch.object(switch, "_identify") as identify, \
+                self.assertRaisesRegex(RuntimeError, "Timed out"):
+            self.game.frame.return_value = np.zeros((1, 1, 3), dtype=np.uint8)
+            switch._switch(self.game, self.fire, Mock(), Mock())
+        identify.assert_not_called()
+        self.game.book.assert_not_called()
+        self.game.click.assert_not_called()
+
     def try_seats(self, page, change=False, another_page=False):
         # The frame is a small stand-in for the banner, including a second
         # read after hovering over Play. Click only if the guard accepts it.

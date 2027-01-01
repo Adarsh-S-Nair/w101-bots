@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from src.utils import combat_reader, pve_reader, quest_reader
-from src.utils.crown_shop import dismiss_crown_shop
+from src.utils.crown_shop import dismiss_crown_shop, shop_header
 from src.utils.focused_game import FocusedGame
 from src.utils.game_session import detect_game
 from src.utils.garden_cursor import guarded_cursor
@@ -160,11 +160,34 @@ def _identify(game):
     return wizard, check
 
 
+def _await_entry(game):
+    """Reacquire the classroom or world after the launcher's initial marker."""
+    # A loading screen can replace Play while the session and cursor guards
+    # initialize. Missing classroom labels alone do not imply a loaded world.
+    deadline = time.monotonic() + 60
+    waiting = False
+    while time.monotonic() < deadline:
+        frame = game.frame()
+        if _selection(frame):
+            return True
+        if _world(frame) or pve_reader.book_open(frame):
+            return False
+        if combat_reader.choosing(frame) or quest_reader.dialogue_open(frame):
+            raise RuntimeError("Return to the world outside combat and dialogue.")
+        if shop_header(frame[:frame.shape[0]//5])[0]:
+            return False  # The guarded shop handler checks the close button.
+        if not waiting:
+            game.report("Waiting for character selection or world")
+            waiting = True
+        game.wait(.25)
+    raise RuntimeError("Timed out waiting for character selection or the world to load.")
+
+
 def _switch(game, target, check_cancel, report_book):
     if game.area[2:] != (3440, 1440):
         raise RuntimeError("Wizard switching requires 3440 x 1440 at normal interface scale.")
     for attempt in range(2):
-        entering = _selection(game.frame())
+        entering = _await_entry(game)
         if entering:
             _pick(game, target)
             _ready(game, _world, 60)

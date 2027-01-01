@@ -91,6 +91,7 @@ STEPS = {
     "Wizard101 launcher already signed in": ("game.signed_in", "Already signed in. Waiting for Play"),
     "Continuing from Wizard101 title screen": ("game.title", "Continuing from the title screen"),
     "Verifying launcher wizard": ("game.identity", "Checking the Character book"),
+    "Waiting for character selection or world": ("game.loading_wizard", "Waiting for character selection or the world to load"),
     "Returning to character selection": ("game.switch", "Returning to character selection"),
     "Finding launcher wizard": ("game.choose", "Finding the selected wizard"),
     "Launcher wizard verified": ("game.verified", "Wizard verified"),

@@ -680,6 +680,35 @@ class GameLoginTests(unittest.TestCase):
         enter.click_element.assert_not_called()
         enter.wait_for_spellbook.assert_not_called()
 
+    def test_profile_start_never_taps_through_fading_character_selection(self):
+        for intro in [(None, None), (None, "title_screen", "title_screen", None)]:
+            with self.subTest(intro=intro):
+                self.gui.press.reset_mock()
+                enter = self.fresh_game(*intro, "play_button")
+                enter.run_wizard = "fire-adamraven"
+                with patch("src.automation.wizard_switch.enter_profile") as switch:
+                    result = enter.execute()
+                self.assertTrue(result.success, result.error)
+                switch.assert_called_once()
+                self.assertEqual(switch.call_args.args[1], enter.run_wizard)
+                enter.click_element.assert_not_called()
+                if "title_screen" in intro:
+                    self.gui.press.assert_called_once_with("space")
+                else:
+                    self.gui.press.assert_not_called()
+
+    def test_identity_only_start_does_not_advance_into_a_mismatched_wizard(self):
+        import os
+        from src.wizard_profiles import EXPECTED_ENV
+        enter = self.fresh_game(None, "play_button")
+        with patch.dict(os.environ, {EXPECTED_ENV: "fire-adamraven"}), \
+                patch("src.automation.enter_game_automation.selected_wizard_matches", return_value=False) as check:
+            result = enter.execute()
+        self.assertFalse(result.success)
+        check.assert_called_once_with(enter.startup_session)
+        self.gui.press.assert_not_called()
+        enter.click_element.assert_not_called()
+
     def test_pet_startup_verifies_profile_even_with_an_open_client(self):
         import os
         from threading import Event
