@@ -9,6 +9,7 @@ import numpy as np
 
 
 MODEL = Path(__file__).resolve().parents[2] / "assets/navigation/terrain.xml.gz"
+PAVING_MODEL = MODEL.with_name("paving.xml.gz")
 BLOCKED, STREET, PATH, GRASS = range(4)
 CLASSES = ("blocked", "street", "path", "grass")
 AVATAR_MASK = ((67, 74, 208, 222), (74, 82, 204, 226), (82, 144, 199, 231))
@@ -33,12 +34,60 @@ def features(view, *, ground_only=False):
     return np.concatenate([a[1::2, 1::2] for a in parts], axis=2)
 
 
-@lru_cache(maxsize=1)
-def forest():
-    tree = cv.ml.RTrees_load(str(MODEL))
+def _load_model(path):
+    tree = cv.ml.RTrees_load(str(path))
     if tree is None or not tree.isTrained() or tree.getVarCount() != 17:
         raise RuntimeError("Quest terrain unavailable")
     return tree
+
+
+@lru_cache(maxsize=1)
+def forest():
+    return _load_model(MODEL)
+
+
+@lru_cache(maxsize=1)
+def _paving_forest():
+    return _load_model(PAVING_MODEL)
+
+
+# 16px cells in the ground crop. Demand a single connected patch with
+# at least 80 cells beside the wizard, not scattered stone-like speckles.
+_NEAR = np.s_[23:39, 77:138]
+_MIN_PAVING = 80
+
+
+def _paving_support(probability):
+    """Accept only coherent patches that extend alongside the wizard."""
+    # One sample spans 16 client pixels. Exclude the robe from both the
+    # vote and the connectivity test, so it can't join unrelated patches.
+    probability[16:47, 99:116] = 0
+    paving = (probability > .55) & (cv.blur(probability, (9, 7)) > .60)
+    n, labels = cv.connectedComponents(paving.astype(np.uint8))
+    counts = np.bincount(labels[_NEAR].ravel(), minlength=n)
+    counts[0] = 0
+    return probability * (counts[labels] >= _MIN_PAVING)
+
+
+def _paving_probability(features):
+    votes = _paving_forest().getVotes(features.reshape(-1, features.shape[-1]), 0)
+    if not np.array_equal(votes[0], (0, 1)):
+        raise RuntimeError("Quest paving model unavailable")
+    totals = votes[1:].sum(axis=1, dtype=np.float32)
+    return (votes[1:, 1].astype(np.float32) / np.maximum(totals, 1)).reshape(features.shape[:2])
+
+
+def _refine_paving(scores, features):
+    # Skip the full pass when even the unfiltered near votes can't qualify.
+    if np.count_nonzero(_paving_probability(features[_NEAR]) > .55) < _MIN_PAVING:
+        return
+    # The base model mistakes the dark seams and bright stones of the
+    # Commons mosaic for vertical structures. Only redistribute blocked
+    # votes. Keep existing path/grass evidence and obstacle holes intact.
+    support = _paving_support(_paving_probability(features))
+    correction = scores[:, :, BLOCKED] * support
+    scores[:, :, BLOCKED] -= correction
+    scores[:, :, STREET] += correction
 
 
 def path_shoulder(votes):
@@ -106,6 +155,7 @@ def segment(frame, *, observe=True):
         raise RuntimeError("Quest terrain unavailable")
     scores = votes[1:].reshape(50, 215, -1).astype(np.float32)
     scores /= np.maximum(scores.sum(axis=2, keepdims=True), 1)
+    _refine_paving(scores, feat)
     result = np.zeros((180, 430, len(CLASSES)), np.float32)
     result[50:150] = cv.resize(scores, (430, 100))
     # The hat narrows toward the horizon. Preserve the floor on

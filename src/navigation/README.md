@@ -159,6 +159,24 @@ Training balances all four classes. Promote a reviewed candidate by
 replacing `assets/navigation/terrain.xml.gz` before starting a new worker.
 There is no automatic retraining from completed or interrupted runs.
 
+### Commons paving
+
+The base forest often votes blocked on patterned cobblestones. A second
+forest in `assets/navigation/paving.xml.gz` shares its 17 texture features.
+It shifts a fraction of blocked votes to street only where a connected
+patch of confident paving extends beside the wizard. Isolated matches,
+the avatar and holes in the patch provide no extra floor evidence. Steering
+and patrol checks still run on the resulting terrain.
+
+To refit it, copy `assets/navigation/paving.json` to a local capture folder.
+The initial set uses one 1720×720 Commons plaza review frame (`mosaic.jpg`)
+and two 3440×1440 Unicorn Way views (`barricade.png` and `sidewalk.png`).
+Label mosaic stones as `paving` and other surfaces as `other`. Unlabeled
+pixels are ignored. Run
+`python -m tools.train_terrain --paving <folder>/paving.json --output <candidate.xml.gz>`.
+Check separate streets, walls and obstacles before promoting a candidate.
+Repeated stationary views test consistency but count as one scene.
+
 ### Boundary tracking
 
 The controller samples local material on each side of the wizard to
