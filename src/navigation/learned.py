@@ -6,38 +6,55 @@ from src.navigation.camera import FloorEstimator
 from src.navigation.engine import delta
 from src.navigation.local_map import Patrols, rotation
 from src.navigation.rolling import Travel
+from src.navigation.temporal import Planner, TRACK_TTL
 from src.navigation.terrain import forest, segment
 
 
 class LearnedNavigator:
-    def __init__(self, *, residual=None):
+    def __init__(self, *, residual=None, temporal=False):
         self.residual = residual
+        self.planner = None
         # Load before any keys go down. No fallback to scripted steering.
-        policy.weights()
+        if temporal:
+            if residual is not None:
+                raise ValueError("Residual belongs to base policy")
+            self.planner = Planner()
+        else:
+            policy.weights()
         forest()
         self.detector = patrol_body.contact_model()
         if self.detector is None or not self.detector.isTrained():
             raise RuntimeError("Quest patrol model unavailable")
         self.estimator = FloorEstimator()
-        self.patrols = Patrols()
+        self.patrols = self.planner.tracker if temporal else Patrols()
         self.flow = self.heading = None
+        self.last = None
 
     def step(self, frame, now, heading, moving, *, previous_turn=0):
+        if self.planner and self.last is not None and not 0 <= now-self.last <= TRACK_TTL:
+            # Odometry can't align two views across a discontinuity.
+            self.estimator = FloorEstimator()
+            self.planner = Planner()
+            self.patrols = self.planner.tracker
+            self.flow = None
         camera = self.estimator.estimate(frame, now, moving)
         votes = segment(frame, observe=False, learned_only=True)
         if moving and self.flow is not None:
-            dt = now-self.patrols.last
+            dt = now-self.last
             change = delta(heading-self.heading)
             step = self.flow.advance(frame)
             if step is None or abs(change) > 10 or step > 1.6*dt+.07:
                 step = 1.4*dt
             c, s = rotation(self.heading+change/2)
-            for track in self.patrols.tracks:
-                track.x += s*step
-                track.y -= c*step
+            if self.planner:
+                self.planner.position += (-s*step, c*step)
+            else:
+                for track in self.patrols.tracks:
+                    track.x += s*step
+                    track.y -= c*step
         else:
             self.flow = Travel(frame)
-        self.heading = heading
+        self.heading, self.last = heading, now
         observations, zones = [], []
         c, s = rotation(heading)
         for x, y, h, width in _ranks(frame):
@@ -53,13 +70,18 @@ class LearnedNavigator:
             lateral, forward = camera.ground(x, row)
             observations.append((lateral*c-forward*s, lateral*s+forward*c, radius))
             zones.append((x, anchor, row, radius))
-        self.patrols.update(observations, now)
-        action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now,
-                                                 previous_turn=previous_turn, residual=self.residual)
+        if self.planner:
+            action, excluded, scores = self.planner.decide(
+                votes, camera, heading, -heading, observations, now, previous_turn)
+        else:
+            self.patrols.update(observations, now)
+            action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now,
+                                                     previous_turn=previous_turn, residual=self.residual)
         yaw, advance = float(policy.YAW[action]), bool(policy.WALK[action])
         label = "Move" if advance else "Turn" if yaw else "Wait"
         if excluded[scores.argmax()]:
             label += " (collision veto)"
-        quest_vision.report(frame, "ML "+label, heading, yaw, patrols=self.patrols,
+        prefix = "Temporal " if self.planner else "ML "
+        quest_vision.report(frame, prefix+label, heading, yaw, patrols=None if self.planner else self.patrols,
                             zones=zones, camera=camera, ground=votes, running=moving)
         return advance, yaw

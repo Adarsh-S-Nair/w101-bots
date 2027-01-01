@@ -12,8 +12,8 @@ from src.navigation.learned import LearnedNavigator
 from tools.evaluate_policy import load_residual
 
 
-def replay(path, limit=None, *, residual=None):
-    navigator = LearnedNavigator(residual=residual)
+def replay(path, limit=None, *, residual=None, temporal=False, trace=False):
+    navigator = LearnedNavigator(residual=residual, temporal=temporal)
     counts = Counter()
     with zipfile.ZipFile(path) as archive:
         run = json.loads(archive.read("run.json"))
@@ -34,6 +34,9 @@ def replay(path, limit=None, *, residual=None):
                 last = run["views"][i-1][1]
                 previous = next((sign for at, sign in reversed(turns) if last <= at < stamp), 0)
             advance, yaw = navigator.step(frame, stamp, heading, moving, previous_turn=previous)
+            if trace:
+                ids = navigator.planner.ids if temporal else None
+                print(i, "move" if advance else "pivot" if yaw else "wait", yaw, "track IDs", ids)
             counts["reversals"] += int(previous*yaw < 0)
             counts["walking_away"] += int(advance and abs(heading) > 90)
             counts["move" if advance else "pivot" if yaw else "wait"] += 1
@@ -48,7 +51,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archives", nargs="+", type=Path)
     parser.add_argument("--limit", type=int)
-    parser.add_argument("--residual", type=load_residual)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--residual", type=load_residual)
+    mode.add_argument("--temporal", action="store_true")
+    parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     for path in args.archives:
-        print(path.name, replay(path, args.limit, residual=args.residual), flush=True)
+        print(path.name, replay(path, args.limit, residual=args.residual,
+                                temporal=args.temporal, trace=args.trace), flush=True)

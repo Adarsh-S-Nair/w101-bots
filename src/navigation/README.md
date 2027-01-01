@@ -99,6 +99,77 @@ were within 24 pixels. These checks informed feature selection. They measure
 localization after finding a label. To measure generalization, reserve entirely
 new areas and encounters before collecting training examples or tuning.
 
+## Temporal navigation experiment (offline only)
+
+Use `--temporal` with the evaluator or saved-camera replay. The launcher and
+the live `--learned` trial still use their existing controllers.
+
+- A motion network estimates each patrol's future center and uncertainty
+  from up to eight timestamped sightings. Association uses prediction error
+  and uncertainty to match each observation at most once. A track survives
+  up to 2.4 seconds without a new sighting.
+- A rolling local grid remembers blocked terrain for up to six seconds.
+  A separate trail stores up to 24 positions for up to 12 seconds. Revisits
+  affect predicted returns and never prohibit backtracking.
+- A second network scores 180 trajectories over 4.5 seconds. Inputs include
+  relative progress, turn history, blocked terrain, predicted separation,
+  forecast uncertainty and revisits. Only the first control is selected
+  before the next observation. Projection, association, motion primitives,
+  training rewards and the 0.6-second emergency collision veto are engineered.
+  The learned values rank the remaining options. There are no scripted
+  detours, map or species identifiers, absolute coordinates or waypoint lists.
+
+Training generates noisy motion histories and randomized scenes independently
+of the simulator. Labels come from simulated progress, contact, near misses,
+repeated visits and control changes. No recorded directions or game footage
+train these two networks. The pre-existing vision models are unchanged.
+Training used CPU PyTorch 2.8.0 and NumPy 1.26. Inference uses NumPy.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+python -m tools.train_temporal --seed 501
+venv/Scripts/python.exe -m tools.evaluate_motion --seed 249000
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 380000 --layouts crossings district slalom
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 380000 --layouts crossings district slalom --temporal
+venv/Scripts/python.exe -m tools.replay_policy path/to/interrupted.zip --temporal --trace
+```
+
+The training command replaces `assets/navigation/temporal.npz`. Supply
+`--output candidate.npz` to keep the shipped weights. Replay prints proposed
+controls and track IDs on the original sequence. It cannot simulate what
+would have happened after a different turn. The route benchmark uses exact
+ego motion and noisy simulated class masks. It cannot establish performance
+on unseen game maps or measure real camera drift.
+
+The final training pass used 393,216 histories and 1,179,648 candidate
+trajectories from 24,576 scenes. The following runs used fresh seeds
+380000–380099 per layout, after model selection on other seeds. Each pair
+uses the same start, goal, geometry and patrols. The three layout families
+were examined during development. Slalom adds alternating opaque barriers
+and diagonal patrols. None of the layout generators supply training data.
+
+| Layout | Controller | Arrived | Encounter | Collision | Timed out |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Crossings | Base | 48 | 9 | 4 | 39 |
+| Crossings | Temporal | 79 | 11 | 2 | 8 |
+| District | Base | 70 | 6 | 10 | 14 |
+| District | Temporal | 64 | 7 | 6 | 23 |
+| Slalom | Base | 20 | 39 | 3 | 38 |
+| Slalom | Temporal | 24 | 18 | 12 | 46 |
+
+Immediate turn reversals fell from 2,403 to 1,367. Forward steps facing
+more than 90 degrees away from the goal rose from 112 to 249. Fewer turns
+alone do not imply better routes. The encounter reduction came from slalom,
+where wall collisions and timeouts rose. District arrivals regressed.
+Keep the experiment offline pending broader validation.
+
+On 4,096 synthetic elliptical patrols with timing gaps and position noise
+(seed 249000), mean position error at 0.9 seconds was 0.376 walking units
+versus 0.400 for a four-view linear fit and 0.523 for the last sighting.
+At 0.3 seconds the linear fit was better (0.167 versus 0.192). These
+measurements use known identities, so they exclude detection and matching
+errors.
+
 ## Default movement to a tracked objective
 
 Normal Questing with the model installed and the launcher command `navigate` use [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small)
