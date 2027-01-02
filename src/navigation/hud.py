@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 
+from src.navigation import clearance
 from src.navigation.engine import delta
 from src.navigation.horizon import BACK, DURATION, LIVE_PATH, LIVE_WALK, Horizon, MODEL as HORIZON_MODEL
 from src.navigation.temporal import SpatialMemory, rotate
@@ -14,7 +15,8 @@ UNITS = 10/1.4
 BASE = HORIZON_MODEL.with_name("hud.npz")
 MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 LIVE = HORIZON_MODEL.with_name("hud_live.npz")
-LIVE_SIZES = (23, 27, 29, 32, 33)
+CLEARANCE_SIZE = 34+clearance.SIZE
+LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE)
 # The 125 continuations for a given first input share its initial velocity.
 _FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
 _VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
@@ -52,7 +54,7 @@ def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
     if (params.ndim != 1 or len(params) not in (12, 15, *LIVE_SIZES) or not np.isfinite(params).all()
-            or (params[:8] <= 0).any() or (params[10:] <= 0).any()):
+            or (params[:8] <= 0).any() or (params[10:34] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
     return params
@@ -131,6 +133,7 @@ class HudPlanner(Horizon):
         self.extras = params[8:]
         self.boundary = params[29:32] if len(params) >= 32 else None
         self.passing = params[32] if len(params) >= 33 else None
+        self.contact = params[33:] if len(params) == CLEARANCE_SIZE else None
         self.pose = HudPose()
         self.turn_history = 0.
         self.recent_reverse = 0.
@@ -185,6 +188,9 @@ class HudPlanner(Horizon):
                     projected = centers[:, -1:]-origin-rotate(_VELOCITY*_LOOKAHEAD, yaw+lead)
                     sweep = np.concatenate((relative[:, :1], projected), axis=1)
                     scores -= self.passing*closing_risk(sweep, radii)**2
+        if self.contact is not None:
+            contact = clearance.risk(votes, camera, lead, self.running, self.contact[1:])
+            scores -= self.contact[0]*contact**2
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid progress scores")
         return int(scores.argmax()), excluded, scores

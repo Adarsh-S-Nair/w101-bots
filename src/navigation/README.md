@@ -33,12 +33,18 @@ navigator reads this file once. Running routes keep their loaded weights.
 The launcher logs the first ten hex digits of SHA-256 over the little-endian
 float32 weights. A change to the planner code alone does not change that ID.
 
-The 33 weights include costs for reversing, moving away from the objective,
+The first 33 weights include costs for reversing, moving away from the objective,
 and approaching patrols, including recently observed ones outside the
 camera. The planner estimates boundaries from supported obstacle contacts
 and scores nearby visible ground separately from collision risk. A paved
 path has neutral cost. Forecasting a sustained movement helps distinguish
 passing a patrol at constant separation from closing in on one.
+The same checkpoint includes a neural network that scores the chance
+of hitting a wall with each forward input, plus a learned cost for that
+prediction. It uses the current obstacle votes even if the local map
+has drifted. Travel still depends on key timing, so the planner can
+overestimate movement when the wizard is stuck.
+
 These are estimates. The planner can miss enemies, misjudge walls or get
 pulled into a fight. For training and comparisons see
 [the live simulator](../../tools/nav_sim/README.md#boundary-and-patrol-training).

@@ -37,6 +37,39 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(second.model_id, hud.model_id(params))
             self.assertNotEqual(first.planner.params[4], second.planner.params[4])
 
+    def test_live_contact_model_recognizes_occluded_wall_on_unmarked_ground(self):
+        from src.navigation.camera import FloorCamera
+        from src.navigation import clearance
+        from src.navigation.horizon import LIVE_WALK
+        from tools.nav_sim.camera import render, sense
+        from tools.nav_sim.world import Box, World
+
+        model = weights(LIVE)
+        self.assertEqual(len(model), hud.CLEARANCE_SIZE)
+        wall = Box(-3., .18, 3., .5, .41)
+        for boxes, blocked in [((wall,), True), ((), False)]:
+            world = World((0., 0.), (2., 0.), (), boxes, (), 0., 4., 1.)
+            votes, _ = sense(render(world, world.start, 0., 0.), 0., np.random.default_rng(0), 0.)
+            votes[:, 199:231] = 0.
+            risk = clearance.risk(votes, FloorCamera(), 0., False, model[34:])
+            np.testing.assert_array_equal(risk[~LIVE_WALK], 0.)
+            self.assertEqual(bool(risk[0] > .5), blocked)
+
+    def test_contact_cost_fit_preserves_signed_network_and_prior_controller(self):
+        base = weights(LIVE)
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [Result("arrived", 9., 0., 0., 0, 0., 0., 1., 0.)]*64
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"contact.npz"
+            train(pool, base[:33], 379, 8, 1, output, contact=base[34:])
+            model = weights(output)
+        np.testing.assert_array_equal(model[:33], base[:33])
+        np.testing.assert_array_equal(model[34:], base[34:])
+        self.assertTrue((model[34:] < 0.).any())
+        layouts = {job[1] for job in pool.map.call_args.args[1]}
+        self.assertIn("varied-facing", layouts)
+        self.assertFalse({"wall", "flush"} & layouts)
+
     def test_edge_evidence_is_geometric_and_ignores_unknown_ground(self):
         from src.navigation.horizon import boundary_cost, surfaces
         votes = np.zeros((40, 40, 4), np.float32)
@@ -314,6 +347,8 @@ class NavigationTests(unittest.TestCase):
                 navigator.step(frame, stamp, .371+11*i, bool(i), previous_turn=-12,
                                reading=(stamp-.25, 200-i))
         self.assertEqual([s["reset"] for s, _ in trial.observations], [True, False, False, True])
+        for sample, _ in trial.observations:
+            self.assertEqual(sample["params"] is not None, sample["reset"])
         with tempfile.TemporaryDirectory() as folder, patch.object(quest_trials, "data_folder",
                                                                   return_value=Path(folder)):
             trial.review(False)

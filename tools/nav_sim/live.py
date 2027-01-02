@@ -20,7 +20,7 @@ from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
 LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade", "parallel", "rear",
-           "unmarked", "pack", "intercept")
+           "unmarked", "pack", "intercept", "wall", "flush")
 
 
 def frontage(seed):
@@ -229,7 +229,17 @@ def episode(job, *, bank=None):
     appearance = np.random.default_rng(seed+821)
     unmarked = layout == "unmarked" or (varied and appearance.random() < .5)
     seams = layout == "pack" or (varied and not unmarked and appearance.random() < .65)
-    if layout == "sweep":
+    if layout in ("facing", "wall", "flush"):
+        # A side route may begin facing the boundary. Training uses uneven
+        # building fronts. Evaluation uses a continuous wall beside a patrol.
+        world = flank(seed) if layout == "facing" else curb_trial(seed, rear=False)
+        sign = math.copysign(1., world.start[0]-world.district.center(world.start[1]))
+        world = replace(world, yaw=sign*90.+appearance.uniform(-32., 32.))
+        if layout == "flush":
+            # The avatar is already against a wall at the first observation.
+            start = sign*(world.boxes[1].left-appearance.uniform(.125, .22)), 0.
+            world = replace(world, start=start)
+    elif layout == "sweep":
         world = sweep(seed)
     elif layout == "flank":
         world = flank(seed)

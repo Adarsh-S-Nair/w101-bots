@@ -118,7 +118,7 @@ class LearnedNavigator:
                     previous=float(previous_turn), travel=float(travel), reading=reading,
                     camera=[float(camera.horizon), float(camera.feet)],
                     contacts=np.asarray(observations).tolist(), action=int(action), scores=scores.tolist(),
-                    params=np.r_[self.planner.params, self.planner.extras].tolist()))
+                    params=np.r_[self.planner.params, self.planner.extras].tolist() if reset else None))
         elif self.planner:
             action, excluded, scores = self.planner.decide(
                 votes, camera, heading, -heading, observations, now, previous_turn)

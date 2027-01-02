@@ -395,3 +395,51 @@ remaining. Staggered-wall arrivals fell from 32 to 31 and gallery
 arrivals from 34 to 32. These trials simulate imperfect observations
 and variable latency. They cannot establish performance on game pixels
 in a new zone or prove that a route along any boundary is safe.
+
+## Forward contact prediction
+
+When W is held against an obstacle the pose estimator can propagate the
+wizard through it. The planner can also miss the base of a low wall
+behind the avatar. The new model adds a separate view of the current
+frame to score the risk of a forward pulse. It samples a projected
+18 by 10 grid of obstacle votes, appends the proposed displacement,
+camera lag angle and running state, and feeds them to a 24-unit ReLU
+network. Ground type, quest bearing and absolute position are absent.
+A learned cost scales squared contact probability. Turning, waiting
+and retreat are still scored by the existing planner.
+
+The checkpoint contains 33 previous controller weights, the new cost
+and 4,465 signed network parameters. Archive replay saves a full copy
+on each reset and reuses it for subsequent samples. Use passing.npz
+from the previous section (commit 2b76fb2) and the same terrain archives.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_clearance --seed 86930000 --scenes 8000 --output contact-net.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --contact contact-net.npz --model passing.npz --seed 88755000 --runs 24 --rounds 3 --output contact-pass.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --model contact-pass.npz --seed 91056000 --runs 32 --evaluate wall flush parallel pack intercept gallery slalom district --recordings validation.zip
+~~~
+
+The simulator supplies contact labels by intersecting each proposed
+segment with the expanded obstacle footprint. The network detected
+83.1% of contacts with 13.5% false positives at a 0.5 threshold on
+1,500 separate scenes with corners. Steering uses the continuous score.
+
+The first comparison reused the 40 seeds per layout starting at 77134000
+above and added wall and flush. Both start facing a wall beside a patrol.
+Flush starts within 0.125 to 0.22 camera baselines of the wall. The
+second comparison used 32 new seeds per layout, as in the command above.
+
+| Simulation | Model | Arrivals | Wall hits | Encounters |
+| --- | --- | ---: | ---: | ---: |
+| 14 layouts | cf1018671a | 479/560 | 49 | 32 |
+| 14 layouts | b44948e914 | 515/560 | 12 | 33 |
+| 8 layouts | cf1018671a | 202/256 | 39 | 15 |
+| 8 layouts | b44948e914 | 233/256 | 4 | 19 |
+
+The flush subset improved from 22 to 71 arrivals across 72 starts.
+On the second set, intercept encounters increased from 13 to 17.
+The simulator ends an episode on wall contact. It does not reproduce
+sliding or prolonged contact. On the 85 fixed observations starting
+at sample 71 in the recorded wall stall, forward choices fell from
+81 to 1, with 44 pivots and 40 waits. Replay cannot show the next
+view after a different action or establish that the wizard got free.

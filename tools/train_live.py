@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.navigation.hud import LIVE, LIVE_SIZES, progress_features, weights
+from src.navigation.hud import CLEARANCE_SIZE, LIVE, LIVE_SIZES, progress_features, weights
 from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
 from tools.nav_sim.live import LAYOUTS, episode
 from tools.nav_sim.recorded import textures
@@ -118,7 +118,8 @@ def evaluate(pool, params, seed, runs, layouts):
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
-          pace=False, steady=False, progress=False, decisive=False, boundary=False, passing=False, recordings=()):
+          pace=False, steady=False, progress=False, decisive=False, boundary=False, passing=False,
+          contact=None, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -130,7 +131,13 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread *= .55
     if len(model) > 23:
         spread = np.r_[spread, np.zeros(len(model)-23)]
-    if passing:
+    if contact is not None:
+        if len(model) != 33 or contact.shape != (CLEARANCE_SIZE-34,) or not np.isfinite(contact).all():
+            raise ValueError("Need a passing checkpoint and trained contact network")
+        start = np.r_[start, 10., contact]
+        spread = np.zeros(len(start))
+        spread[33] = 1.
+    elif passing:
         if len(model) not in (32, 33):
             raise ValueError("Passing training needs a boundary checkpoint")
         if len(model) == 32:
@@ -205,18 +212,20 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread[12:14] = .9
     mean = start.astype(float)
     mean[:8] = np.log(mean[:8])
-    mean[10:] = np.log(mean[10:])
+    # The neural network after the cost vector contains signed, frozen weights.
+    mean[10:34] = np.log(mean[10:34])
 
     def decode(x):
-        params = np.exp(x).astype(np.float32)
-        params[8:10] = x[8:10]
+        params = x.astype(np.float32)
+        params[:8] = np.exp(x[:8])
+        params[10:34] = np.exp(x[10:34])
         params[15] = min(params[15], 1.)
         return params
 
     score = side_utility if sides or joint else utility
     if steady or pace:
         score = steady_utility if steady else pace_utility
-    if boundary or passing:
+    if boundary or passing or contact is not None:
         score = boundary_utility
     if decisive:
         score = decisive_utility
@@ -229,7 +238,10 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         clips = pool.map(progress_clip, [(p, frozen) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        if passing and len(model) == 33:
+        if contact is not None:
+            layouts = ("varied-facing", "varied-frontage", "varied-training", "varied-facing",
+                       "varied-flank", "varied-sweep", "crowded", "varied-training")
+        elif passing and len(model) == 33:
             layouts = ("varied-frontage", "varied-sweep", "varied-training", "varied-flank",
                        "crowded", "varied-training", "varied-sweep", "varied-frontage")
         elif passing:
@@ -277,6 +289,7 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--contact", type=Path, help="Fit the cost of predicted forward contact")
     mode.add_argument("--passing", action="store_true", help="Fit continued motion risk near moving patrols")
     mode.add_argument("--boundary", action="store_true", help="Fit geometric edge and group passing costs")
     mode.add_argument("--decisive", action="store_true", help="Learn swept patrol clearance and forward commitment")
@@ -290,6 +303,10 @@ if __name__ == "__main__":
     if not args.evaluate and not args.output:
         parser.error("Training requires --output")
     bank = textures(args.recordings, args.seed) if args.recordings else None
+    contact = None
+    if args.contact:
+        with np.load(args.contact, allow_pickle=False) as data:
+            contact = data["params"]
     with Pool(args.workers, initializer=init_worker, initargs=(bank,)) as pool:
         model = weights(args.model)
         if args.evaluate:
@@ -298,4 +315,5 @@ if __name__ == "__main__":
             train(pool, model, args.seed, args.runs, args.rounds, args.output,
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
                   recordings=args.recordings, progress=args.progress, decisive=args.decisive,
-                  boundary=args.boundary, passing=args.passing)
+                  boundary=args.boundary, passing=args.passing,
+                  contact=contact)
