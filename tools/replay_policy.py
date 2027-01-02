@@ -11,13 +11,14 @@ import numpy as np
 
 from src.navigation.learned import LearnedNavigator
 from src.navigation.camera import FloorCamera
-from src.navigation.hud import HudPlanner
-from src.navigation.horizon import BACK_SPEED
+from src.navigation.hud import HudPlanner, weights
+from src.navigation.horizon import BACK, BACK_SPEED, LIVE_WALK
+from src.navigation.temporal import CENTER
 from tools.evaluate_policy import load_residual
 
 
-def verify(path):
-    """Re-execute every recorded input, even if a visual report was skipped."""
+def policy_steps(path, params=None):
+    """Keep recorded sensors, camera motion and executed keys fixed."""
     planner = None
     with zipfile.ZipFile(path) as archive:
         samples = json.loads(archive.read("run.json")).get("policy")
@@ -25,7 +26,7 @@ def verify(path):
             raise ValueError("No lossless policy inputs. Legacy JPEG replay is approximate.")
         for i, s in enumerate(samples):
             if s["reset"]:
-                planner = HudPlanner(np.asarray(s["params"], np.float32))
+                planner = HudPlanner(np.asarray(s["params"], np.float32) if params is None else params)
             if planner is None:
                 raise ValueError("Missing initial policy state")
             raw = zlib.decompress(archive.read(s["votes"]))
@@ -34,9 +35,47 @@ def verify(path):
             action, _, scores = planner.observe(
                 votes, FloorCamera(*s["camera"]), s["heading"], s["contacts"],
                 s["now"], s["previous"], s["travel"], s["reading"])
-            if action != s["action"] or not np.allclose(scores, s["scores"], rtol=1e-6, atol=1e-6):
-                raise ValueError(f"Policy mismatch at observation {i}, view {s['view']}")
-    return len(samples)
+            yield i, s, action, scores, planner
+
+
+def verify(path):
+    """Re-execute every recorded input, even if a visual report was skipped."""
+    for i, s, action, scores, _ in policy_steps(path):
+        if action != s["action"] or not np.allclose(scores, s["scores"], rtol=1e-6, atol=1e-6):
+            raise ValueError(f"Policy mismatch at observation {i}, view {s['view']}")
+    return i+1
+
+
+def compare(path, params):
+    """Measure action sensitivity and estimated ground on the *recorded* route only."""
+    if len(params) != 23:
+        raise ValueError("Comparison needs a live checkpoint")
+    neutral = params.copy()
+    neutral[12:14] = params[12:14].mean()
+    report = Counter()
+    last = None
+    for actual, ablated in zip(policy_steps(path, params), policy_steps(path, neutral)):
+        _, s, action, _, planner = actual
+        report["observations"] += 1
+        report["changed_from_recording"] += int(action != s["action"])
+        report["affected_by_terrain_preference"] += int(action != ablated[2])
+        if last is not None and not s["reset"]:
+            dt = s["now"]-last
+            report["recorded_seconds"] += dt
+            report["recorded_no_travel_seconds"] += dt*(s["travel"] == 0)
+            # The avatar occludes the feet. Use the last observations of
+            # this position, counting stale/absent evidence as unknown.
+            mem = planner.memory
+            if s["now"]-mem.seen[CENTER, CENTER] <= 6.:
+                road, path_vote = mem.floor[CENTER, CENTER]
+                report["estimated_street_seconds"] += float(road)*dt
+                report["estimated_sidewalk_seconds"] += float(path_vote)*dt
+            else:
+                report["unknown_ground_seconds"] += dt
+        last = s["now"]
+        report["forward_choices"] += int(LIVE_WALK[action])
+        report["retreat_choices"] += int(action == BACK)
+    return {k: round(v, 2) for k, v in report.items()}
 
 
 def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, horizon=False, hud=False, trace=False):
@@ -103,9 +142,13 @@ if __name__ == "__main__":
     mode.add_argument("--horizon", action="store_true")
     mode.add_argument("--hud", action="store_true")
     mode.add_argument("--verify", action="store_true", help="Require recorded actions and scores to reproduce")
+    mode.add_argument("--compare", type=Path, help="Compare a live model with equal street/sidewalk costs")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     for path in args.archives:
+        if args.compare:
+            print(path.name, compare(path, weights(args.compare)))
+            continue
         if args.verify:
             print(path.name, verify(path), "verified")
             continue

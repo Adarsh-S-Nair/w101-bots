@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,9 +13,10 @@ from src.navigation import nameplates
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIVE_PATH
 from src.navigation.hud import LIVE, weights
 from src.navigation.learned import LearnedNavigator
-from tools.nav_sim.live import episode
-from tools.replay_policy import verify
-from tools.train_live import utility
+from src.navigation.terrain import PATH, STREET
+from tools.nav_sim.live import Result, episode, promenade
+from tools.replay_policy import compare, verify
+from tools.train_live import side_utility, train, utility
 from tests.offline.test_questing import FakeGame
 
 
@@ -86,6 +88,11 @@ class NavigationTests(unittest.TestCase):
             trial.review(False)
             path = Path(folder)/"navigation"/"interrupted.zip"
             self.assertEqual(verify(path), 4)
+            summary = compare(path, weights(LIVE))
+            self.assertEqual(summary["changed_from_recording"], 0)
+            self.assertEqual(summary["observations"], 4)
+            self.assertAlmostEqual(summary["recorded_seconds"], .83)
+            self.assertEqual(summary["affected_by_terrain_preference"], 0)
             trial.observations[1][0]["scores"][0] += 10.
             trial.review(False)
             with self.assertRaisesRegex(ValueError, "observation 1"):
@@ -111,3 +118,37 @@ class NavigationTests(unittest.TestCase):
                 row = episode(job)
                 self.assertEqual(episode(job), row)
                 self.assertTrue(np.isfinite(utility(row)))
+
+    def test_connected_sidewalk_benchmark(self):
+        for seed in range(25):
+            world = promenade(seed)
+            x, y = np.linspace(world.start, world.goal, 101).T
+            edge = world.district.center(y)+x
+            self.assertTrue((world.floor(edge, y) == PATH).all())
+            self.assertIn(STREET, world.floor(x, y))
+        row = episode((21, "promenade", weights(LIVE)))
+        self.assertLessEqual(row.paved_distance, row.travel)
+        self.assertLessEqual(row.street+row.sidewalk, row.elapsed+1e-6)
+
+    def test_reward_for_sidewalk_distance_not_waiting(self):
+        success = Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0., 0, 5., 10.)
+        self.assertGreater(side_utility(success), side_utility(replace(success, paved_distance=0.)))
+        self.assertGreater(side_utility(success), side_utility(replace(success, entries=2)))
+        self.assertAlmostEqual(side_utility(success), side_utility(replace(success, sidewalk=8.)))
+        self.assertGreater(side_utility(success), side_utility(replace(success, outcome="encounter")))
+
+    def test_side_training_freezes_nonterrain_weights_and_pairs_scenarios(self):
+        base = weights(LIVE)
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [Result("arrived", 1., 0., 0., 0, 0., 0., 1., 0.)]*16
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"learned.npz"
+            train(pool, base, 300, 2, 2, output, sides=True)
+            model = weights(output)
+            mask = np.ones(23, bool)
+            mask[12:14] = False
+            np.testing.assert_array_equal(model[mask], base[mask])
+        for k, call in enumerate(pool.map.call_args_list):
+            jobs = call.args[1]
+            self.assertEqual([s for s, _, _ in jobs], [300+2*k, 301+2*k]*8)
+            self.assertEqual({layout for _, layout, _ in jobs}, {"avenue"})

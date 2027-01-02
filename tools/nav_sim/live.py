@@ -1,5 +1,5 @@
 """Timing and visibility stress tests. Only sensor observations reach the planner."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 import numpy as np
@@ -13,11 +13,11 @@ from tools.evaluate_policy import HudSensor, gallery, slalom
 from tools.fit_routes import training_world
 from tools.nav_sim.camera import render, sense
 from tools.nav_sim.trial import ARRIVAL, DT, bearing
-from tools.nav_sim.world import generate
+from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
-LAYOUTS = ("crossings", "district", "slalom", "gallery")
+LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade")
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,66 @@ class Result:
     stationary: float
     progress: float
     exposure: float
+    entries: int = 0
+    paved_distance: float = 0.
+    travel: float = 0.
+
+
+def avenue(seed):
+    """Street training includes wider boulevards and starts on the verge."""
+    world = street_world(seed)
+    rng = np.random.default_rng(seed+557)
+    if rng.random() < .5:
+        return world
+    extra = rng.uniform(.3, 1.8)
+    street = replace(world.district, width=world.district.width+extra)
+
+    def widen(point):
+        x, y = point
+        return x+math.copysign(extra, x-street.center(y)), y
+
+    def shift(box):
+        dx = math.copysign(extra, (box.left+box.right)/2-street.center((box.bottom+box.top)/2))
+        return replace(box, left=box.left+dx, right=box.right+dx)
+
+    return replace(world, district=street, boxes=tuple(map(shift, world.boxes)),
+                   start=widen(world.start), goal=widen(world.goal))
+
+
+@dataclass(frozen=True)
+class Promenade:
+    length: float
+    width: float
+    bulge: float
+
+    def center(self, y):
+        return self.bulge*4*y*(self.length-y)/self.length**2
+
+    def edge(self, x, y):
+        return np.abs(x-self.center(y))-self.width
+
+
+def promenade(seed):
+    """Held-out curved streets. A connected sidewalk always reaches the goal."""
+    rng = np.random.default_rng(seed)
+    length = rng.uniform(10., 16.)
+    side = rng.choice((-1, 1))
+    street = Promenade(length, rng.uniform(1.6, 3.), side*rng.uniform(.9, 2.8))
+    start, goal = [(side*(street.width+rng.uniform(.2, .6)), y) for y in (0., length)]
+    if rng.random() < .5:
+        start, goal = goal, start
+    yaw = (0 if start[1] == 0 else 180)+rng.uniform(-65., 65.)
+    w = street.width+abs(street.bulge)+2.
+    walls = (Box(-w-1, -2, -w, length+2, 2.), Box(w, -2, w+1, length+2, 2.))
+    mobs = []
+    for _ in range(rng.integers(1, 5)):
+        lane = rng.uniform(-.6, .6)
+        points = [(street.center(y)+lane, y) for y in np.linspace(1., length-1, 9)]
+        route = tuple(points+points[-2:0:-1])
+        mobs.append(Patrol(0., 0., rng.uniform(.25, .85), rng.uniform(0., 2*length),
+                           rng.uniform(.68, .97), route))
+    return World(start, goal, (), walls, tuple(mobs), yaw,
+                 rng.uniform(3.5, 5.5), rng.uniform(.95, 1.05), street)
 
 
 def advance(pos, yaw, distance):
@@ -40,7 +100,11 @@ def advance(pos, yaw, distance):
 
 def episode(job):
     seed, layout, params = job
-    if layout == "training":
+    if layout == "avenue":
+        world = avenue(seed)
+    elif layout == "promenade":
+        world = promenade(seed)
+    elif layout == "training":
         if seed % 5 == 1:
             world = training_world(seed, dense=bool(seed % 2))
         else:
@@ -66,6 +130,9 @@ def episode(job):
     moving = False
     outcome = "timeout"
     closest = math.inf
+    entries = 0
+    paved_distance = travel_distance = 0.
+    on_road = world.floor(*map(np.asarray, pos)) == STREET
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
     for _ in range(140):
         ids = render(world, pos, camera_yaw, now)
@@ -106,7 +173,12 @@ def episode(job):
             facing = direction+(180 if forward < 0 else 0)
             away += duration*(forward and abs(delta(bearing(np.subtract(world.goal, pos))-facing)) > 90)
             stationary += duration*(not forward)
-            surface = world.floor(np.asarray(pos[0]), np.asarray(pos[1]))
+            midpoint = advance(pos, direction, length*.5)
+            surface = world.floor(*map(np.asarray, midpoint))
+            entries += int(surface == STREET and not on_road)
+            on_road = surface == STREET
+            travel_distance += abs(length)
+            paved_distance += abs(length)*(surface == PATH)
             street += duration*(surface == STREET)
             sidewalk += duration*(surface == PATH)
             gap = min((p.clearance(pos, end, now, duration) for p in world.patrols), default=math.inf)
@@ -128,4 +200,4 @@ def episode(job):
         camera_yaw = delta(yaw-turn*gain*lag+rng.normal(0., 3.5))
     progress = 1.-math.dist(pos, world.goal)/math.dist(world.start, world.goal)
     return Result(outcome, now, street, sidewalk, switches, away, stationary, progress,
-                  math.exp(-max(0., closest)/.35))
+                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance)
