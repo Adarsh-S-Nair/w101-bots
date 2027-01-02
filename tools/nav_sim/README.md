@@ -711,3 +711,62 @@ localized 84 within 24 pixels. At the same confidence threshold the
 multi-scale detector accepted one of seven hidden crops, down from two.
 A 180-pixel outlier remained. These results measure image-space
 localization. Actual game distances still require calibration.
+
+### Hard example replay results
+
+The next study started from 081d4c04a5. It used seed 365810000,
+five cycles, six rounds per cycle, 24 fresh maps per round, and
+`--mine --check-runs 40`. It used the same separate recording sets
+as the preceding study. Of 6,948 training trials, 468 replayed a
+map from the previous round. The first cycle won its paired development
+comparison. None of the subsequent four candidates beat it.
+The resulting offline model is `assets/navigation/hud_journey_mined.npz`
+(e56f063ee2). The launcher continues to load 65ff64cdc9.
+
+Both models ran with stress enabled on seeds 365813024 through
+365813063. Rates are descriptive. Marked and bare variants share
+geometry, and 40 trials per layout leave substantial sampling error.
+The gate requires at least 37 arrivals per row.
+
+| Measure | Launcher | Offline candidate |
+| --- | ---: | ---: |
+| Arrivals | 909/960 | 897/960 |
+| Arrivals without wall contact | 660 | 657 |
+| Encounters | 50 | 63 |
+| Layouts above 90% | 18/24 | 16/24 |
+| Mean stops per run | 4.21 | 3.00 |
+| Mean turn reversals | 11.69 | 11.03 |
+| Mean fraction moving forward | 85.9% | 88.3% |
+| Mean winding loss | 0.152 | 0.088 |
+| Mean distance lost in simulator units | 0.774 | 0.205 |
+
+Metrics include incomplete runs. Early encounters can reduce totals such as
+stops and turns. The intercept stress test deliberately lets a patrol
+reach the edge. Loop street variants keep their physical outer strips safe.
+
+| Layout | Launcher arrivals | Candidate arrivals | Launcher pulls | Candidate pulls |
+| --- | ---: | ---: | ---: | ---: |
+| crossings | 37 | 38 | 3 | 2 |
+| district | 36 | 37 | 4 | 3 |
+| slalom | 36 | 35 | 4 | 5 |
+| gallery | 39 | 36 | 1 | 4 |
+| promenade | 40 | 40 | 0 | 0 |
+| parallel | 40 | 40 | 0 | 0 |
+| rear | 36 | 40 | 4 | 0 |
+| unmarked | 40 | 40 | 0 | 0 |
+| pack | 39 | 40 | 1 | 0 |
+| intercept | 26 | 26 | 14 | 14 |
+| wall | 40 | 40 | 0 | 0 |
+| flush | 40 | 40 | 0 | 0 |
+| boulevard | 40 | 40 | 0 | 0 |
+| boulevard-bare | 40 | 40 | 0 | 0 |
+| dogleg | 40 | 40 | 0 | 0 |
+| dogleg-bare | 39 | 40 | 1 | 0 |
+| switchback | 40 | 39 | 0 | 1 |
+| switchback-bare | 40 | 38 | 0 | 2 |
+| mews | 40 | 36 | 0 | 4 |
+| mews-bare | 35 | 35 | 5 | 5 |
+| terraces | 37 | 36 | 2 | 4 |
+| terraces-bare | 32 | 32 | 8 | 8 |
+| gardens | 40 | 39 | 0 | 1 |
+| gardens-bare | 37 | 30 | 3 | 10 |
