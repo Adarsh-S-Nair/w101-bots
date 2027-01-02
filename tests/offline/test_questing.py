@@ -210,6 +210,9 @@ class QuestVisionTests(unittest.TestCase):
         event = parse_event("[W101:ERROR:bot_framework:189] Custom module QuestingAutomation failed: "
                             "Quest route unverified")
         self.assertEqual((event.level, event.code), ("error", "quest.route_unknown"))
+        self.assertEqual(parse_event("Quest movement policy=hud_live").code, "quest.learned")
+        self.assertEqual(parse_event("Quest tracker could not confirm the original objective").code,
+                         "quest.tracker_lost")
         self.assertEqual(parse_event("Quest movement test finished").code, "quest.navigation_end")
         self.assertEqual(parse_event("Quest movement remaining=62").code, "quest.distance")
         self.assertIsNone(parse_event("Quest movement remaining=62 samples=private"))

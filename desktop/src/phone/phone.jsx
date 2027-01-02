@@ -1146,7 +1146,7 @@ function Screen({ page, ...props }) {
         >
           <CompassArrow size={19} /> Navigate to Quest Destination
         </button>
-        <small>{d.navigationBlock || 'Verifies your wizard and stops before talking to the quest NPC.'}</small>
+        <small>{d.navigationBlock || 'ML navigation stops at the Talk To NPC. Start Questing also talks and continues.'}</small>
         <Run disabled={locked || !!d.wizardBlock} onClick={() => launchQuest(ask)}>
           Start Questing
         </Run>

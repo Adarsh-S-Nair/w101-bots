@@ -91,6 +91,53 @@ class PolicyTests(unittest.TestCase):
 
 
 class LearnedTrialTests(unittest.TestCase):
+    def test_only_full_questing_interacts_after_learned_arrival(self):
+        quest = trials.quest
+        for full in (False, True):
+            game = FakeGame()
+            game.allowed_keys = quest.QuestGame.allowed_keys
+            prompt = talk_prompt()
+            prompt[:, 3160:] = game.world[:, 3160:]
+            with self.subTest(full=full), patch.object(game, "frame", return_value=prompt), \
+                    patch.object(quest, "choose_realm"), patch.object(quest, "load_model"), \
+                    patch.object(quest, "prepare"), patch.object(quest, "_conversation") as dialogue, \
+                    patch.object(quest, "_next_objective", return_value=(None, None)), \
+                    patch.object(quest, "_follow_objective", side_effect=AssertionError), \
+                    patch.object(trials.read, "objective", return_value="talktozeke"), \
+                    patch.object(trials.read, "unrelated_prompt", return_value=False), \
+                    patch.object(trials.read, "talk_target", return_value="zeke"), \
+                    patch.object(trials.read, "heading", return_value=None), \
+                    patch.object(trials.read, "distance", return_value=None), \
+                    patch("src.navigation.learned.LearnedNavigator") as navigator:
+                if full:
+                    quest.start_questing(game, steps=1)
+                    dialogue.assert_called_once_with(game, "zeke")
+                    self.assertEqual(game.keys, ["x"])
+                    self.assertEqual(game.allowed_keys, quest.QuestGame.allowed_keys)
+                else:
+                    trials.run_trials(game, 8, learned=True)
+                    dialogue.assert_not_called()
+                    self.assertEqual(game.keys, [])
+                    self.assertNotIn("x", game.allowed_keys)
+                navigator.assert_called_once_with(hud=True)
+
+    def test_full_quest_handoff_rejects_a_changed_speaker_and_restores_keys(self):
+        game = FakeGame()
+        game.allowed_keys = trials.quest.QuestGame.allowed_keys
+
+        def arrive(trial, objective):
+            self.assertNotIn("x", game.allowed_keys)
+            trial.arrival_speaker = "zeke"
+            return "arrived"
+
+        with patch.object(trials, "_follow_learned", side_effect=arrive), \
+                patch.object(trials.read, "objective", return_value="talktozeke"), \
+                patch.object(trials.read, "talk_target", return_value="another"), \
+                self.assertRaisesRegex(RuntimeError, "talk unverified"):
+            trials.follow_talk(game, trials.read.caption(game.frame()), "talktozeke")
+        self.assertEqual(game.allowed_keys, trials.quest.QuestGame.allowed_keys)
+        self.assertFalse(game.keys)
+
     def test_tracker_moves_before_reagent_prompt_and_drops_before_it_closes(self):
         game = FakeGame()
         normal = game.frame().copy()

@@ -1624,10 +1624,10 @@ def start_questing(game, *, steps=None):
         raise RuntimeError("Quest world unavailable")
     game.ground_model = load_model()
     choose_realm(game, _world)
-    follow_quest(game, steps=steps)
+    follow_quest(game, steps=steps, learned_talk=True)
 
 
-def follow_quest(game, *, steps=None):
+def follow_quest(game, *, steps=None, learned_talk=False):
     if game.area[2:] not in ((3439, 1440), (3440, 1440)):
         raise RuntimeError("Quest resolution unsupported")
     frame = _start(game)
@@ -1646,7 +1646,11 @@ def follow_quest(game, *, steps=None):
         game.battle = prepare(game, objective)
         if objective.startswith("defeat") and not game.battle:
             raise RuntimeError("Quest enemy unsupported")
-        reason = _follow_objective(game, caption, objective)
+        if learned_talk and objective.startswith("talkto"):
+            from src.automation.quest_trials import follow_talk
+            reason = follow_talk(game, caption, objective)
+        else:
+            reason = _follow_objective(game, caption, objective)
         caption, objective = _next_objective(game, caption, objective, reason)
         if steps is not None:
             steps -= 1

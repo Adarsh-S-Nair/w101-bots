@@ -1307,21 +1307,21 @@ the selected non-owner wizard. Navigation checks the Character book twice before
 moving and stops at the matching prompt. It can open the book itself. A different
 detected wizard blocks the run.
 
-The movement test checks the road beneath patrols before turning off a path.
-It remembers the path direction briefly during camera turns and can wait on
-the edge if the only route leads through occupied ground. It can still steer
-away from an imminent pull. The overlay draws rings for visible bodies or
-measured movement. A label alone can still trigger caution. Street rings
-are clipped at a distinct path unless a nearby or approaching mob threatens it.
+Both buttons use the live learned movement model (`assets/navigation/hud_live.npz`)
+for **Talk To** objectives. The model uses the Quest Helper arrow, recent movement,
+terrain and patrol observations. The status panel identifies the live ML model.
+For a movement-only demo, use **Navigate to Quest Destination**. It verifies
+the matching prompt, closes the last gap until the arrow disappears and stops
+without pressing **X**. If the helper briefly disappears during a prompt change,
+movement pauses for up to two seconds while the same objective is verified.
 
 Choose **Start Questing** for normal quest progress
 including interactions. If the launcher needs to identify the wizard for full
 Questing, open the Character book with **C** first.
 Play All skips Questing. Use the English game at 3440 × 1440 with the original interface scale.
 
-The bot holds forward and steers with the arrow, pausing for sharp turns. For a matching
-**Talk To** prompt it aims for about 2 meters when facing the NPC, checks the name again,
-then presses **X**. It can also resume from an open conversation. It presses **Space** once
+After reaching a **Talk To** target, full Questing checks the objective and
+speaker again before pressing **X**. It can also resume from an open conversation. It presses **Space** once
 per recognized dialogue page, including a standard Accept button. After dialogue, arrival or a
 zone change it waits for Quest Helper, confirms the objective on two frames and keeps going.
 There is no quest count or overall time limit. Press **F8** to stop.
@@ -1414,14 +1414,14 @@ its changes on the next objective. **F8** stops input immediately. After an inte
 restart Questing on the same wizard to resume or restore from the saved toggle record.
 If the layout or wizard changed, check the item row before continuing.
 
-With the optional depth model installed, Questing follows visible ground
+For other objectives, Questing can use the optional depth model to follow ground
 boundaries and checks for a clear route back to the side after combat.
 It can turn in place to reacquire the boundary. Open crossings require
 multiple clear views. If an edge or crossing cannot be verified, movement
 stops. This is experimental. A bank can be an obstacle within the map,
 and moving or hidden enemies can still pull the wizard into a duel.
-Without the model, normal Questing retains the older paving and colour
-reader. The movement-only trials below always require the model.
+Without the depth model, those objectives retain the older paving and colour
+reader. Learned Talk To navigation runs independently of the depth model.
 
 In combat it requires a single matching enemy. It reads the hand and pips again
 each round and confirms the
@@ -1490,20 +1490,24 @@ With one open 3440 x 1440 client, use these examples individually.
 .\venv\Scripts\python.exe -m tools.wizard status
 .\venv\Scripts\python.exe -m tools.wizard create Ice Adam Ice Blade --style A
 .\venv\Scripts\python.exe -m tools.wizard quest ice-adamiceblade --steps 4
-.\venv\Scripts\python.exe -m tools.wizard navigate ice-adamiceblade
+.\venv\Scripts\python.exe -m tools.wizard navigate ice-adamiceblade --learned
 ~~~
 
 Use `navigate` with a tracked talk objective for a single movement-only run.
 The launcher verifies the active non-owner wizard via the character book.
-Only forward and turn keys are then enabled. Install the optional vision
-runtime and the checksum-verified model once before using this command.
+Use `--learned` to match the launcher buttons. This permits forward, turns
+and brief backward steps with a four-minute limit per leg. Press **F8** to stop.
+The movement-only worker never initiates dialogue, switches realms or fights.
+
+Omitting `--learned` selects the older depth trial. For that trial, install
+the optional vision runtime and checksum-verified depth model once.
 
 ```powershell
 .\venv\Scripts\python.exe -m pip install -r requirements-navigation.txt
 .\venv\Scripts\python.exe -m tools.quest_depth
 ```
 
-The test uses the Questing controller to follow terrain boundaries with
+The older trial follows terrain boundaries with
 depth and locally sampled ground appearance. A crossing needs a visible
 landing and repeated clear observations without detected enemies. Forward
 motion continues while the route stays clear and the distance decreases.

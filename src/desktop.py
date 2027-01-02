@@ -443,10 +443,10 @@ class Bridge(QObject):
             elif action == "patrolRadius" and w.bot == "questing":
                 w.observer.patrols.set_radius(arg)
             elif action == "navigate" and w.bot == "questing" and isinstance(arg, str):
-                if w.overlay.active:
-                    w.overlay.leave()
+                # Keep the overlay visible for errors. lock(True) closes
+                # it only once the selected wizard and client pass preflight.
                 try:
-                    start_navigation(w, arg)
+                    start_navigation(w, arg, from_overlay=w.overlay.active)
                 except ValueError as exc:
                     w.status_text(str(exc), "error")
             elif (action == "run" and arg == w.bot and w.bot in ("trivia", "gardening", "questing")

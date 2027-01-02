@@ -97,22 +97,21 @@ def navigation_blocker(w):
     reason = navigation_identity_blocker(monitor, monitor.profiles.active)
     if reason:
         return reason
-    # Shift+Tab pauses the passive observer. Dispatch still checks the
-    # game process again after leaving the overlay.
-    if w.observer.kind != "client" and not w.overlay.active:
-        return "Enter the world in one Wizard101 client."
+    # Passive observation can pause during a focus change. Use the live
+    # client check in dispatch at click time, even with a stale observer.
     if not monitor.can_switch():
         return "Finish the current task first."
     return ""
 
 
-def start_navigation(w, profile):
+def start_navigation(w, profile, *, from_overlay=False):
     # Bind to the profile displayed when the button was clicked. Dispatch
     # checks the current selection and client again before starting.
-    return dispatch(w, dict(task="navigate", profile=profile, runs=NAVIGATION_STALL_LIMIT))
+    return dispatch(w, dict(task="navigate", profile=profile, runs=NAVIGATION_STALL_LIMIT, learned=True),
+                    from_overlay=from_overlay)
 
 
-def dispatch(w, body):
+def dispatch(w, body, *, from_overlay=False):
     from src.companion_controls import blocked, current_job
     from src.automation.wizard_creation import CreationRequest
     from src.utils.game_session import detect_game
@@ -136,7 +135,7 @@ def dispatch(w, body):
                     vision=bool(job and getattr(w, "vision", None) and w.vision.isVisible()))
     if job:
         raise ValueError(f"{job} is already running.")
-    reason = blocked(w)
+    reason = blocked(w, from_overlay=from_overlay)
     if reason or not w.wizards.can_switch():
         raise ValueError(reason or "Launcher is busy.")
     task = body.get("task")
@@ -197,6 +196,8 @@ def dispatch(w, body):
         session = detect_game()
         if session.kind != "client":
             raise ValueError("Open one Wizard101 client.")
+        if from_overlay and (not w.overlay.active or w.overlay.game[1] != session.pid):
+            raise ValueError("Wizard101 session changed. Reopen the overlay.")
         monitor = w.wizards
         profiles = monitor.profiles
         if not isinstance(profile, str) or not profiles.owner or profile == profiles.owner:

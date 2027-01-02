@@ -145,6 +145,7 @@ class WizardTests(unittest.TestCase):
             fire = Balances(12, 130, 8200, 525000, 90, 1000)
             monitor.receive(("book", ("book", 1), self.fire, (fire, 90)), 1000)
             w.energy.record_backpack(Backpack(23, 80), 1001)
+            reader_types = [type(r.monitor) for r in w.observer.readers]
             old_watch = w.pets.library.watch
             w.gear.draft = {"sets": []}
             monitor.receive(("selection", ("selection", 2), self.ice, None), 1002)
@@ -201,7 +202,8 @@ class WizardTests(unittest.TestCase):
             self.assertEqual(monitor.wallet()["gold"], 8200)
             self.assertEqual(monitor.wallet()["crowns"], 85)
             self.assertEqual(data_folder(), account_folder())
-            self.assertEqual(len(w.observer.readers), 6)
+            self.assertCountEqual([type(r.monitor) for r in w.observer.readers], reader_types)
+            self.assertIn(w.observer.patrols, [r.monitor for r in w.observer.readers])
             w.process = Mock()
             monitor.select(self.ice.key)
             self.assertEqual(self.profiles.active, self.fire.key)
@@ -262,13 +264,29 @@ class WizardTests(unittest.TestCase):
             bridge.command("navigate", json.dumps(self.ice.key))
             launch.assert_not_called()
             w.wizards.detected = None
+            w.observer.identity = None  # stale observation after switching windows
+            self.assertFalse(bridge.snapshot()["navigationBlock"])
+            from PySide6.QtCore import QRect
+            w.overlay.open((42, 7), QRect(0, 0, 1200, 780), minimized=True)
             with patch.object(w.game_monitor, "present", return_value=False):
+                with patch("src.utils.game_session.detect_game", return_value=GameSession("closed")):
+                    bridge.command("navigate", json.dumps(self.ice.key))
+                self.assertIn("Open one Wizard101", bridge.snapshot()["status"][0])
+                self.assertTrue(w.overlay.active)
+                with patch("src.utils.game_session.detect_game", return_value=GameSession("client", 8)):
+                    bridge.command("navigate", json.dumps(self.ice.key))
+                self.assertTrue(w.overlay.active)
+                self.assertIn("session changed", bridge.snapshot()["status"][0])
+                launch.assert_not_called()
                 bridge.command("navigate", json.dumps(self.ice.key))
+                self.assertFalse(w.overlay.active)
             launch.assert_called_once()
             command = launch.call_args.args[0]
             self.assertEqual(command[command.index("--quest-profile")+1], self.ice.key)
             self.assertEqual(command[command.index("--quest-pid")+1], "7")
             self.assertIn("--navigation-runs", command)
+            self.assertIn("--learned-navigation", command)
+            self.assertIn("--custom-only", command)
             w.monitor.stop()
             w.process = None
 

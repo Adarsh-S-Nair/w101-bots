@@ -325,10 +325,10 @@ function Questing({ data }) {
           </div>
         )}
         <small aria-live="polite">
-          {data.patrolOverlay
-            ? data.patrolIssue || 'View only. 100% is the original estimate. Return to the game to test.'
-            : data.navigationBlock ||
-              'Patrol Overlay is view only. Navigation stops before talking to the NPC.'}
+          {data.navigationBlock ||
+            (data.patrolOverlay
+              ? data.patrolIssue || 'View only. Return to the game to test the overlay.'
+              : 'ML navigation stops at the tracked Talk To NPC. Start Questing also talks and continues.')}
         </small>
       </div>
       <Launch data={data} hint={data.hint} />

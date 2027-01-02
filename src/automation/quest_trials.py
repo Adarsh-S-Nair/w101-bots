@@ -45,6 +45,8 @@ class Trial:
         self.current = self.index = None
         self.next_sample = 0
         self.learned = False
+        self.full_quest = False
+        self.arrival_speaker = None
         self.hud_reading = None
         self.observations = []
         self.walk_start = None
@@ -153,6 +155,9 @@ class Trial:
         frame = self.game.frame()
         stamp = self.clock()
         if not quest._can_exit(frame, allow_prompt=True):
+            if self.full_quest and (read.dialogue_open(frame) or quest.combat.choosing(frame)):
+                # Hand back to the normal quest loop with movement released.
+                raise _ZoneChange
             if (self.current is not None and self.commands and not self.prompt
                     and frame.shape == self.current.shape
                     and quest.spellbook_scale(frame[1190:, 3160:]) is None
@@ -373,6 +378,7 @@ def _follow_learned(game, objective):
                             raise
                         finished = False
                     if finished:
+                        game.arrival_speaker = speaker
                         logger.info("Navigation verified %s and cleared tracker arrow", speaker)
                         return "arrived"
                     candidate = None
@@ -432,6 +438,34 @@ def _follow_learned(game, objective):
             previous_turn = yaw
             game.wait(.05)
     raise RuntimeError("Quest learned navigation timed out")
+
+
+def follow_talk(game, caption, objective):
+    """Full questing owns dialogue and zone handoff. The planner can only move."""
+    trial = Trial(game, caption)
+    trial.learned = trial.full_quest = True
+    trial.stall_limit = 8
+    saved = game.allowed_keys
+    game.allowed_keys = ("w", "a", "d", "s")
+    arrived = False
+    try:
+        with quest.vision.record_decisions(trial.decision):
+            try:
+                arrived = _follow_learned(trial, objective) == "arrived"
+            except _ZoneChange:
+                return "loading"
+    finally:
+        game.allowed_keys = saved
+        trial.review(arrived)
+    # Movement has stopped. Revalidate the speaker and quest on a fresh
+    # frame, then let the normal dialogue handler do its own final check.
+    frame = game.frame()
+    if (not arrived or not trial.arrival_speaker or not quest._can_exit(frame, allow_prompt=True)
+            or read.objective(read.caption(frame)) != objective
+            or read.talk_target(frame, objective) != trial.arrival_speaker):
+        raise RuntimeError("Quest talk unverified")
+    quest._talk(game, frame, objective, trial.arrival_speaker)
+    return "talked"
 
 
 def run_trials(game, runs, *, learned=False):
