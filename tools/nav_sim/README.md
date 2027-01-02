@@ -229,3 +229,43 @@ gave these results on fresh seeds starting at 20793000 across seven layouts.
 
 The live weights were retained. Optimizing switches globally can discourage
 a necessary correction at a corner or when a patrol changes direction.
+
+### Retreat and forward progress
+
+`--progress` freezes the 23 existing parameters and learns four additional
+action costs. These measure reverse input, repeating a retreat, staying
+stationary or reversing after recent backward travel, and velocity projected
+onto the tracked objective. The reverse history decays with a two-second time
+constant. It uses signed travel between observations, so a suggested retreat
+that never ran adds no history. A new planner starts with no recent motion.
+The base patrol and wall costs still score every alternative, including escape.
+
+For training, supply a 23-parameter checkpoint to start a fit or a 27-parameter
+one to continue it. The fitter caches the original policy scores on training
+recordings and re-evaluates the four costs for each candidate. It also scores
+closed-loop episodes with moving patrols, including time lost walking away,
+standing still and backing up. Keep the evaluation archives separate.
+
+```powershell
+venv/Scripts/python.exe -m tools.train_live --progress --model base.npz --seed 21430000 --runs 30 --rounds 4 --output progress.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.replay_policy --compare progress.npz validation.zip
+```
+
+The selected checkpoint combines the 23 weights from the pace experiment
+with the four progress weights fitted on the previous live model. During
+calibration we multiplied the latter by `[0.04, 1, 1, 0.04]` in feature order.
+This keeps most of the cost on repeated retreats and leaves the first escape
+available. The unscaled fit increased patrol contacts.
+
+We compared candidates on seven layouts with 80 seeds each starting at
+17635000 and 60 each starting at 23410000. These are model selection results.
+
+| Model | Arrivals / 980 | Patrol contacts | Wall contacts | Mean backsteps |
+| --- | ---: | ---: | ---: | ---: |
+| Previous live | 881 | 52 | 47 | 2.83 |
+| Pace with retreat history | 886 | 51 | 43 | 1.47 |
+
+On the recorded 595-decision arrival, reverse choices fell from 158 to 43
+and forward choices rose from 322 to 410. Pivots and waits rose from 115
+to 142. This replay uses the original travel history and cannot predict
+how long a new route will take.

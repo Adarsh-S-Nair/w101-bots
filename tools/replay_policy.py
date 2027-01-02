@@ -11,7 +11,7 @@ import numpy as np
 
 from src.navigation.learned import LearnedNavigator
 from src.navigation.camera import FloorCamera
-from src.navigation.hud import HudPlanner, weights
+from src.navigation.hud import LIVE_SIZES, HudPlanner, weights
 from src.navigation.horizon import BACK, BACK_SPEED, LIVE_WALK, LIVE_YAW
 from src.navigation.temporal import CENTER
 from tools.evaluate_policy import load_residual
@@ -48,7 +48,7 @@ def verify(path):
 
 def compare(path, params):
     """Measure action sensitivity and estimated ground on the *recorded* route only."""
-    if len(params) != 23:
+    if len(params) not in LIVE_SIZES:
         raise ValueError("Comparison needs a live checkpoint")
     neutral = params.copy()
     neutral[12:14] = params[12:14].mean()

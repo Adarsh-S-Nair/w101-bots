@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from src.navigation.engine import delta
-from src.navigation.horizon import Horizon, MODEL as HORIZON_MODEL
+from src.navigation.horizon import BACK, DURATION, LIVE_PATH, LIVE_WALK, Horizon, MODEL as HORIZON_MODEL
 from src.navigation.temporal import SpatialMemory, rotate
 
 # Approximate on-foot calibration: 10 tracker units/s, 1.4 camera baselines/s.
@@ -14,13 +14,25 @@ UNITS = 10/1.4
 BASE = HORIZON_MODEL.with_name("hud.npz")
 MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 LIVE = HORIZON_MODEL.with_name("hud_live.npz")
+LIVE_SIZES = (23, 27)
+# The 125 continuations for a given first input share its initial velocity.
+_FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
+_VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
+_BACK = np.arange(len(LIVE_WALK)) == BACK
+
+
+def progress_features(heading, recent_reverse):
+    """One row per first action. All features use observable HUD or key history."""
+    angle = math.radians(heading)
+    along = _VELOCITY @ np.array([math.sin(angle), math.cos(angle)], np.float32)
+    return np.column_stack((_BACK, _BACK*recent_reverse, (~LIVE_WALK)*recent_reverse, -along)).astype(np.float32)
 
 
 @lru_cache(maxsize=2)
 def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
-    if (params.shape not in ((12,), (15,), (23,)) or not np.isfinite(params).all()
+    if (params.ndim != 1 or len(params) not in (12, 15, *LIVE_SIZES) or not np.isfinite(params).all()
             or (params[:8] <= 0).any() or (params[10:] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -95,6 +107,7 @@ class HudPlanner(Horizon):
         self.extras = params[8:]
         self.pose = HudPose()
         self.turn_history = 0.
+        self.recent_reverse = 0.
         self.running = False
         self.lead = 0.
         if len(params) >= 15:
@@ -104,8 +117,12 @@ class HudPlanner(Horizon):
         # Summarize recently executed turns, including intervening straight steps.
         self.turn_history = .55*self.turn_history + .45*max(-34.5, min(34.5, previous_turn))
         lead = 0.
-        if len(self.extras) == 15:
+        if len(self.extras) >= 15:
             lead = self.extras[7]*max(-34.5, min(34.5, previous_turn))
+        if self.pose.last is not None:
+            # Use actual signed travel so an unexecuted command incurs no cost.
+            self.recent_reverse *= math.exp(-max(0., now-self.pose.last)/2.)
+            self.recent_reverse += float(travel < 0)
         self.position += self.pose.update(now, heading, travel, reading, (self.lead+lead)/2)
         self.lead = lead
         yaw = self.pose.yaw
@@ -114,6 +131,13 @@ class HudPlanner(Horizon):
             local = np.asarray(contacts, np.float32)
             xy = rotate(local[:, :2], yaw)
             observations = [(x, y, r) for (x, y), r in zip(xy, local[:, 2])]
-        return self.decide(votes, camera, heading, yaw, observations, now, previous_turn,
-                           depth=self.pose.distance, progress=self.pose.rate, extras=self.extras,
-                           turn_history=self.turn_history)
+        result = self.decide(votes, camera, heading, yaw, observations, now, previous_turn,
+                             depth=self.pose.distance, progress=self.pose.rate, extras=self.extras[:15],
+                             turn_history=self.turn_history)
+        if len(self.extras) <= 15:
+            return result
+        _, excluded, scores = result
+        scores = scores-progress_features(heading-lead, self.recent_reverse) @ self.extras[15:]
+        if not np.isfinite(scores).all():
+            raise RuntimeError("Invalid progress scores")
+        return int(scores.argmax()), excluded, scores

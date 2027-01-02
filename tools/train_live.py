@@ -6,7 +6,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.navigation.hud import LIVE, weights
+from src.navigation.hud import LIVE, LIVE_SIZES, progress_features, weights
+from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
 from tools.nav_sim.live import LAYOUTS, episode
 from tools.nav_sim.recorded import textures
 
@@ -50,9 +51,34 @@ def steady_utility(row):
     return pace_utility(row)-1.35*row.switches-1.5*row.backsteps-1.2*row.away
 
 
+def progress_utility(row):
+    if row.outcome != "arrived":
+        return side_utility(row)-90
+    return pace_utility(row)-1.6*row.backsteps-1.8*row.away-.9*row.stationary
+
+
+def progress_clip(job):
+    """Cache the frozen planner's scores and motion features once per archive."""
+    from tools.replay_policy import policy_steps
+    path, base = job
+    rows = []
+    for _, sample, _, scores, planner in policy_steps(path, base):
+        features = progress_features(sample["heading"]-planner.lead, planner.recent_reverse)
+        # Reward progress over both retreating and repeatedly turning in place.
+        loss = (features[:, 0] + features[:, 1] + (~LIVE_WALK)*.8
+                + .25*features[:, 3] + .4*(sample["previous"]*LIVE_YAW < 0))
+        rows.append((scores, features, loss))
+    return tuple(map(np.stack, zip(*rows)))
+
+
+def progress_loss(clip, params):
+    scores, features, loss = clip
+    actions = (scores-features @ params[23:]).argmax(1)
+    return loss[np.arange(len(actions)), actions].mean()
+
+
 def replay_motion(job):
     """Measure command churn on fixed training observations, never infer arrival."""
-    from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
     from tools.replay_policy import policy_steps
 
     archive, params = job
@@ -76,37 +102,45 @@ def evaluate(pool, params, seed, runs, layouts):
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
-          pace=False, steady=False, recordings=()):
+          pace=False, steady=False, progress=False, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
-    if len(start) != 23:
+    if len(start) not in LIVE_SIZES:
         raise ValueError("Need terrain or live policy")
     spread = np.array([.45, .42, .22, .24, .62, .52, .65, .5, .16, .08,
                        .28, .10, .26, .22, .65, .12, .75, .7, .85, .85, .85, .9, .9])
-    if len(model) == 23:
+    if len(model) in LIVE_SIZES:
         spread *= .55
-    if steady:
-        if len(model) != 23:
+    if len(model) == 27:
+        spread = np.r_[spread, np.zeros(4)]
+    if progress:
+        if len(model) not in LIVE_SIZES:
+            raise ValueError("Progress training needs a live checkpoint")
+        if len(model) == 23:
+            start = np.r_[start, .15, .6, .3, .1]
+        spread = np.r_[np.zeros(23), 1.15, 1.1, 1., 1.]
+    elif steady:
+        if len(model) not in LIVE_SIZES:
             raise ValueError("Steady training needs a live checkpoint")
         # Fit effort, reversals, progress response, turn memory and alignment.
         spread[:] = 0.
         spread[[4, 5, 6, 8, 9, 14, 16, 17]] = [1.55, 1.5, 1.55, .22, .15, 1.2, .65, .9]
     elif pace:
-        if len(model) != 23:
+        if len(model) not in LIVE_SIZES:
             raise ValueError("Pace training needs a live checkpoint")
         # Only turn effort, non-forward motion, reversal, history and curvature.
         # Freeze perception, clearance, relative terrain and patrol costs.
         spread[:] = 0.
         spread[[4, 5, 6, 14, 17]] = [.8, 1.4, .75, .75, .8]
     elif joint:
-        if len(model) != 23:
+        if len(model) not in LIVE_SIZES:
             raise ValueError("Joint training needs a live checkpoint")
         # Wall cost and decay, street and sidewalk traversal costs.
         spread[:] = 0.
         spread[[0, 2, 12, 13]] = [.72, .50, .47, .47]
     elif sides:
-        if len(model) != 23:
+        if len(model) not in LIVE_SIZES:
             raise ValueError("Side training needs a live checkpoint")
         # Refit only the two traversal costs, with symmetric exploration.
         spread[:] = 0.
@@ -124,14 +158,20 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
     score = side_utility if sides or joint else utility
     if steady or pace:
         score = steady_utility if steady else pace_utility
+    if progress:
+        score = progress_utility
+        clips = pool.map(progress_clip, [(p, model[:23]) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        layouts = ("frontage", "avenue", "frontage", "training") if joint or pace or steady else (
+        layouts = ("frontage", "avenue", "frontage", "training") if joint or pace or steady or progress else (
             "avenue" if sides else "training",)
         jobs = [(seed+k*runs+j, layouts[j % len(layouts)], decode(p))
                 for p in population for j in range(runs)]
         rows = pool.map(simulate, jobs, chunksize=1)
         scores = np.array(list(map(score, rows))).reshape(len(population), runs)
+        if progress and clips:
+            penalty = [[progress_loss(clip, decode(p)) for clip in clips] for p in population]
+            scores -= 32*np.mean(penalty, axis=1, keepdims=True)
         if steady and recordings:
             # Each run gets equal weight regardless of recording length.
             clips = [(path, decode(p)) for p in population for path in recordings]
@@ -158,8 +198,9 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--progress", action="store_true", help="Fit retreat history and projected progress costs")
     parser.add_argument("--recordings", nargs="+", type=Path,
-                        help="Sample terrain noise and, with --steady, score actions on recorded observations")
+                        help="Sample terrain noise and, with --steady or --progress, score recorded observations")
     parser.add_argument("--evaluate", nargs="+", choices=LAYOUTS+("training", "avenue", "frontage"))
     args = parser.parse_args()
     if min(args.rounds, args.runs, args.workers) < 1:
@@ -174,4 +215,4 @@ if __name__ == "__main__":
         else:
             train(pool, model, args.seed, args.runs, args.rounds, args.output,
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
-                  recordings=args.recordings)
+                  recordings=args.recordings, progress=args.progress)

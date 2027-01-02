@@ -13,17 +13,54 @@ import numpy as np
 from src.automation import quest_trials
 from src.navigation import nameplates
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIVE_PATH
-from src.navigation.hud import LIVE, weights
+from src.navigation.hud import LIVE, HudPlanner, progress_features, weights
 from src.navigation.learned import LearnedNavigator
 from src.navigation.terrain import PATH, STREET
 from tools.nav_sim.live import Result, episode, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
-from tools.train_live import pace_utility, replay_motion, side_utility, steady_utility, train, utility
+from tools.train_live import (pace_utility, progress_loss, progress_utility, replay_motion,
+                              side_utility, steady_utility, train, utility)
 from tests.offline.test_questing import FakeGame
 
 
 class NavigationTests(unittest.TestCase):
+    def test_reverse_history_uses_signed_motion_and_allows_emergency_escape(self):
+        planner = HudPlanner(np.r_[weights(LIVE)[:23], .1, .7, .3, .1])
+        scores = np.full(BACK+1, -5., np.float32)
+        scores[0], scores[BACK] = 0., .6
+
+        def observe(now, travel):
+            return planner.observe(None, None, 0., [], now, 0., travel, None)[0]
+
+        with patch.object(planner, "decide", return_value=(BACK, np.zeros_like(scores, bool), scores)):
+            self.assertEqual(observe(0., 0.), BACK)
+            self.assertEqual(observe(.3, 0.), BACK)
+            self.assertEqual(observe(.6, -.1), 0)
+            self.assertEqual(observe(6., .1), BACK)
+            scores[BACK] = 50.
+            self.assertEqual(observe(6.3, -.1), BACK)
+        self.assertLess(progress_features(0., 0.)[0, 3], progress_features(180., 0.)[0, 3])
+
+    def test_progress_fit_preserves_base_and_prices_reverse_above_forward(self):
+        base = weights(LIVE)[:23]
+        success = Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0.)
+        self.assertGreater(progress_utility(success), progress_utility(replace(success, backsteps=3)))
+        self.assertGreater(progress_utility(success), progress_utility(replace(success, away=1.)))
+        pool = unittest.mock.Mock()
+        pool.map.side_effect = [[], [success]*32]
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"progress.npz"
+            train(pool, base, 600, 4, 1, output, progress=True)
+            model = weights(output)
+        np.testing.assert_array_equal(model[:23], base)
+        self.assertEqual(model.shape, (27,))
+        self.assertTrue((model[23:] > 0).all())
+        scores = np.zeros((1, BACK+1), np.float32)
+        scores[0, BACK] = .01
+        features = progress_features(0., 2.)[None]
+        self.assertEqual(progress_loss((scores, features, scores), model), 0.)
+
     def test_parallel_perception_uses_same_frame_and_propagates_failures(self):
         frame = np.zeros((1440, 3440, 3), np.uint8)
         frame.flags.writeable = False
@@ -258,7 +295,7 @@ class NavigationTests(unittest.TestCase):
             output = Path(folder)/"learned.npz"
             train(pool, base, 300, 2, 2, output, sides=True)
             model = weights(output)
-            mask = np.ones(23, bool)
+            mask = np.ones_like(base, bool)
             mask[12:14] = False
             np.testing.assert_array_equal(model[mask], base[mask])
         for k, call in enumerate(pool.map.call_args_list):

@@ -97,7 +97,7 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
     patrols = Patrols()
     planner = None
     if not direct and hud is not None:
-        if len(hud) == 23:
+        if len(hud) >= 23:
             raise ValueError("The live checkpoint requires variable timing. Use tools.train_live --evaluate.")
         planner = HudPlanner(hud)
         sensor = HudSensor(seed)
