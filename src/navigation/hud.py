@@ -14,10 +14,11 @@ UNITS = 10/1.4
 BASE = HORIZON_MODEL.with_name("hud.npz")
 MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 LIVE = HORIZON_MODEL.with_name("hud_live.npz")
-LIVE_SIZES = (23, 27)
+LIVE_SIZES = (23, 27, 29)
 # The 125 continuations for a given first input share its initial velocity.
 _FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
 _VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
+_TIMES = np.r_[np.float32(.14), .14+DURATION[_FIRST, 0]]
 _BACK = np.arange(len(LIVE_WALK)) == BACK
 
 
@@ -26,6 +27,22 @@ def progress_features(heading, recent_reverse):
     angle = math.radians(heading)
     along = _VELOCITY @ np.array([math.sin(angle), math.cos(angle)], np.float32)
     return np.column_stack((_BACK, _BACK*recent_reverse, (~LIVE_WALK)*recent_reverse, -along)).astype(np.float32)
+
+
+def closing_risk(relative, radii):
+    """Additional proximity at the closest point on each relative motion segment.
+
+    Rows are patrols and columns are the delay endpoint and one endpoint per
+    action. A parallel pass and an escape never increase this feature.
+    """
+    start = relative[:, :1]
+    step = relative[:, 1:]-start
+    t = np.clip(-(start*step).sum(-1)/np.maximum((step*step).sum(-1), 1e-9), 0., 1.)
+    closest = start+t[..., None]*step
+    scale = np.square(radii[:, None])
+    before = np.exp(-(start*start).sum(-1)/scale)
+    after = np.exp(-(closest*closest).sum(-1)/scale)
+    return np.maximum(0., after-before).max(0)
 
 
 @lru_cache(maxsize=2)
@@ -137,7 +154,20 @@ class HudPlanner(Horizon):
         if len(self.extras) <= 15:
             return result
         _, excluded, scores = result
-        scores = scores-progress_features(heading-lead, self.recent_reverse) @ self.extras[15:]
+        features = progress_features(heading-lead, self.recent_reverse)
+        scores = scores-features @ self.extras[15:19]
+        if len(self.extras) == 21:
+            # Penalize moving away from the objective even if the key is W.
+            scores -= self.extras[20]*np.maximum(0., features[:, 3])
+            if self.tracker.tracks:
+                # Include tracks outside the camera. Project both participants
+                # through the input delay before comparing possible movements.
+                centers, _ = self.tracker.predict(now, _TIMES)
+                origin = self.position+rotate(np.array([0., .14*1.4*self.running], np.float32), yaw+lead)
+                relative = centers-origin
+                relative[:, 1:] -= rotate(LIVE_PATH[_FIRST, 0], yaw+lead)
+                radii = np.array([t.radius for t in self.tracker.tracks], np.float32)
+                scores -= self.extras[19]*closing_risk(relative, radii)
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid progress scores")
         return int(scores.argmax()), excluded, scores

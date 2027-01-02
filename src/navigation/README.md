@@ -18,13 +18,20 @@ the updated code. The following command **moves the wizard**.
 venv/Scripts/python.exe -m tools.wizard navigate ice-adamiceblade --learned
 ```
 
-This mode uses W, A and D. It releases movement at prompts, checks the talk
-target twice and never presses X. The usual identity, interruption and
+The learned trial uses W, A and D and can briefly retreat with S.
+It continues past unrelated prompts, checks the talk target twice
+and never presses X. The usual identity, interruption and
 idle-on-failure guards apply. Normal Questing and ordinary navigation trials
 keep their existing controllers. The learned trial has no scripted route fallback.
 
-The experimental `--learned` flag uses the HUD controller below.
-Its predecessors remain available for offline comparisons.
+The experimental `--learned` flag loads `assets/navigation/hud_live.npz`.
+The current 29 weights include separate costs for reversing and moving away
+from the objective. The planner also scores changes in separation during
+the next movement, including patrols recently seen outside the current view.
+This uses estimated camera motion and patrol forecasts. It cannot observe
+an unseen enemy or guarantee clearance. For training and comparisons see
+[the live simulator](../../tools/nav_sim/README.md#forward-motion-and-patrol-clearance).
+Earlier checkpoints remain available for offline comparisons.
 
 The base policy scores 12 actions with three possible continuations each. At each
 observation it chooses the highest predicted return among eligible actions.

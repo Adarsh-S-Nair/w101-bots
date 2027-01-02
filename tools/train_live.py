@@ -57,6 +57,14 @@ def progress_utility(row):
     return pace_utility(row)-1.6*row.backsteps-1.8*row.away-.9*row.stationary
 
 
+def decisive_utility(row):
+    """Rank safe journeys by forward commitment, time and path quality."""
+    if row.outcome != "arrived":
+        return side_utility(row)-150
+    return (pace_utility(row)-5*row.backsteps-3*row.away-1.7*row.stationary
+            -1.1*row.switches-1.5*row.entries-.5*row.street)
+
+
 def progress_clip(job):
     """Cache the frozen planner's scores and motion features once per archive."""
     from tools.replay_policy import policy_steps
@@ -73,7 +81,7 @@ def progress_clip(job):
 
 def progress_loss(clip, params):
     scores, features, loss = clip
-    actions = (scores-features @ params[23:]).argmax(1)
+    actions = (scores-features @ params[23:27]).argmax(1)
     return loss[np.arange(len(actions)), actions].mean()
 
 
@@ -102,7 +110,7 @@ def evaluate(pool, params, seed, runs, layouts):
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
-          pace=False, steady=False, progress=False, recordings=()):
+          pace=False, steady=False, progress=False, decisive=False, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -112,14 +120,30 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
                        .28, .10, .26, .22, .65, .12, .75, .7, .85, .85, .85, .9, .9])
     if len(model) in LIVE_SIZES:
         spread *= .55
-    if len(model) == 27:
-        spread = np.r_[spread, np.zeros(4)]
-    if progress:
+    if len(model) > 23:
+        spread = np.r_[spread, np.zeros(len(model)-23)]
+    if decisive:
+        if len(model) not in (27, 29):
+            raise ValueError("Decisive training needs a progress checkpoint")
+        if len(model) == 27:
+            # Search from a stronger retreat cost and lower camera-facing bias.
+            start = np.r_[start, 6., .5]
+            start[[19, 23, 26]] = [.18, 5., .055]
+        spread = np.zeros(len(start))
+        # Fit turning, visibility, proximity, retreat and goal-relative motion.
+        spread[[4, 5, 6, 14, 19, 21, 23, 24, 25, 26, 27, 28]] = [
+            .65, .8, .75, .65, 1., .65, .9, .8, .8, .8, 1., 1.]
+        if len(model) == 29:
+            # A second fit can trade off the motion costs against wall
+            # clearance and peak passing risk on more obstructed routes.
+            spread[[0, 2, 22]] = [.55, .32, .5]
+    elif progress:
         if len(model) not in LIVE_SIZES:
             raise ValueError("Progress training needs a live checkpoint")
         if len(model) == 23:
             start = np.r_[start, .15, .6, .3, .1]
-        spread = np.r_[np.zeros(23), 1.15, 1.1, 1., 1.]
+        spread = np.zeros(len(start))
+        spread[23:27] = [1.15, 1.1, 1., 1.]
     elif steady:
         if len(model) not in LIVE_SIZES:
             raise ValueError("Steady training needs a live checkpoint")
@@ -158,13 +182,23 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
     score = side_utility if sides or joint else utility
     if steady or pace:
         score = steady_utility if steady else pace_utility
+    if decisive:
+        score = decisive_utility
     if progress:
         score = progress_utility
-        clips = pool.map(progress_clip, [(p, model[:23]) for p in recordings or ()])
+        # Preserve swept clearance and lost progress when refitting the
+        # four earlier features. Add their contribution once per candidate.
+        frozen = model.copy()
+        frozen[23:27] = 0.
+        clips = pool.map(progress_clip, [(p, frozen) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        layouts = ("frontage", "avenue", "frontage", "training") if joint or pace or steady or progress else (
-            "avenue" if sides else "training",)
+        if decisive and len(model) == 29:
+            layouts = ("training", "frontage", "training", "avenue", "training", "crowded")
+        elif joint or pace or steady or progress or decisive:
+            layouts = ("frontage", "avenue", "frontage", "training")
+        else:
+            layouts = ("avenue" if sides else "training",)
         jobs = [(seed+k*runs+j, layouts[j % len(layouts)], decode(p))
                 for p in population for j in range(runs)]
         rows = pool.map(simulate, jobs, chunksize=1)
@@ -198,6 +232,7 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--decisive", action="store_true", help="Learn swept patrol clearance and forward commitment")
     mode.add_argument("--progress", action="store_true", help="Fit retreat history and projected progress costs")
     parser.add_argument("--recordings", nargs="+", type=Path,
                         help="Sample terrain noise and, with --steady or --progress, score recorded observations")
@@ -215,4 +250,4 @@ if __name__ == "__main__":
         else:
             train(pool, model, args.seed, args.runs, args.rounds, args.output,
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
-                  recordings=args.recordings, progress=args.progress)
+                  recordings=args.recordings, progress=args.progress, decisive=args.decisive)

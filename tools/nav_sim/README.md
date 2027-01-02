@@ -269,3 +269,62 @@ On the recorded 595-decision arrival, reverse choices fell from 158 to 43
 and forward choices rose from 322 to 410. Pivots and waits rose from 115
 to 142. This replay uses the original travel history and cannot predict
 how long a new route will take.
+
+### Forward motion and patrol clearance
+
+`--decisive` fits steering, retreat, proximity and camera-facing costs on
+randomized routes with an optional bank of terrain noise from older recordings.
+The two additional weights measure estimated velocity away from the arrow
+(including while W is held) and the increase in proximity at the closest
+point along a relative motion segment. The segment starts after the modeled
+input delay. Every candidate uses the same tracked patrols, including
+recently occluded ones. Only closing the gap adds this extra cost. Parallel
+motion still incurs the original planner's contact and terrain costs.
+
+The first fit starts from the 27-weight checkpoint in f82269b. It initializes
+the search with a higher reverse cost and a smaller cost for looking away
+from patrols. A second fit from 29 weights includes tighter obstacle layouts
+and varies wall clearance and peak exposure as well. Both use eight candidates
+per generation. Keep the archives used for training separate from validation.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_live --decisive --model previous.npz --seed 29055000 --runs 32 --rounds 5 --output first.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --decisive --model first.npz --seed 33673000 --runs 36 --rounds 4 --output second.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --model first.npz --seed 37192000 --runs 50 --evaluate frontage promenade district avenue crossings slalom gallery parallel rear --recordings validation.zip
+~~~
+
+The `parallel` benchmark puts a patrol in the street beside a clear sidewalk.
+The `rear` benchmark starts the wizard facing an approaching patrol with the
+goal behind the wizard. Turning toward the goal takes the patrol out of view.
+Both are evaluation-only. Simulated terrain votes and detections cannot
+measure how well raw image recognition transfers to a new world.
+
+We selected the first fit for patrol avoidance. This table combines 55
+worlds per layout starting at 32061500 with 50 starting at 37192000.
+Every candidate saw the same 945 evaluation worlds. These are selection
+results, so reserve new seeds and new game areas for independent checks.
+
+| Checkpoint | Arrivals | Encounters | Wall collisions | Reverse pulses |
+| --- | ---: | ---: | ---: | ---: |
+| Previous live | 838 | 43 | 64 | 1420 |
+| First fit (selected) | 843 | 38 | 64 | 71 |
+| Second fit | 831 | 39 | 75 | 30 |
+| Average of the fits | 841 | 42 | 62 | 48 |
+| Average of first and previous, zero padding the new terms | 850 | 40 | 55 | 100 |
+
+Parallel arrivals increased from 102 to 105 with zero reverse pulses.
+Rear pursuit encounters fell from 24 to 7. Across the original seven
+layouts arrivals decreased from 674 to 647 out of 735, including a drop
+from 92 to 79 out of 105 on staggered walls. Mean time moving away from
+the objective fell from 0.67 to 0.27 seconds across all layouts. On the
+74 observations before the duel circle appeared in the interrupted
+recording, reverse choices fell from 13 to 4, but stationary choices
+increased from 19 to 29. Replaying fixed observations cannot establish
+whether a different action would have prevented that duel.
+
+After selection, the two live checkpoints were compared on 30 new seeds per
+layout starting at 44076000. Reverse pulses fell from 512 to 36, encounters
+from 14 to 13 and arrivals from 236 to 234 of 270. Wall collisions increased
+from 20 to 23. The selected fit finished all 30 parallel routes without
+reversing. Rear pursuit arrivals rose from 19 to 24, while staggered-wall
+arrivals fell from 22 to 16.

@@ -13,18 +13,99 @@ import numpy as np
 from src.automation import quest_trials
 from src.navigation import nameplates
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIVE_PATH
-from src.navigation.hud import LIVE, HudPlanner, progress_features, weights
+from src.navigation.hud import LIVE, HudPlanner, closing_risk, progress_features, weights
 from src.navigation.learned import LearnedNavigator
 from src.navigation.terrain import PATH, STREET
-from tools.nav_sim.live import Result, episode, frontage, promenade
+from tools.nav_sim.live import Result, curb_trial, episode, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
-from tools.train_live import (pace_utility, progress_loss, progress_utility, replay_motion,
-                              side_utility, steady_utility, train, utility)
+from tools.train_live import (decisive_utility, pace_utility, progress_loss, progress_utility,
+                              replay_motion, side_utility, steady_utility, train, utility)
 from tests.offline.test_questing import FakeGame
 
 
 class NavigationTests(unittest.TestCase):
+    def test_closing_risk_checks_entire_sweep_and_tracks_behind(self):
+        # Equal endpoint ranges can hide a crossing. A lateral pass at fixed
+        # separation, or moving away, should add no closing cost.
+        side = np.array([[[1., 0.], [1., 0.], [1., -1.], [-1., 0.]]])
+        rear = np.array([[[0., -1.], [0., -.25], [0., -1.5], [0., -1.]]])
+        parallel, escape, crossing = closing_risk(side, np.ones(1))
+        self.assertEqual((parallel, escape), (0., 0.))
+        self.assertGreater(crossing, .6)
+        merged = closing_risk(np.concatenate((side, rear)), np.ones(2))
+        self.assertGreater(merged[0], .5)
+        np.testing.assert_allclose(merged[1:], [0., crossing])
+
+    def test_decisive_planner_penalizes_forward_motion_away_from_goal(self):
+        params = np.r_[weights(LIVE)[:23], .1, 1., .3, .05, 2., 1.]
+        scores = np.full(BACK+1, -5., np.float32)
+        scores[0], scores[9] = .5, 0.
+
+        def action(heading):
+            planner = HudPlanner(params)
+            with patch.object(planner, "decide", return_value=(0, np.zeros_like(scores, bool), scores)):
+                return planner.observe(None, None, heading, [], 0., 0., 0., None)[0]
+
+        self.assertEqual(action(0.), 0)
+        self.assertEqual(action(180.), 9)
+
+    def test_unseen_pursuit_affects_actions_until_track_expires(self):
+        from src.navigation.camera import FloorCamera
+        planner = HudPlanner(np.r_[weights(LIVE)[:27], 6., .4])
+        clear = np.zeros((180, 430, 4), np.float32)
+        camera = FloorCamera()
+        planner.observe(clear, camera, 0., [(0., 1.6, 1.)], 0., 0., 0., None)
+        # Turn around, no new detections. The remembered patrol is behind.
+        with patch("src.navigation.hud.closing_risk", wraps=closing_risk) as risk:
+            planner.observe(clear, camera, 180., [], .4, 0., 0., None)
+            relative = risk.call_args.args[0]
+            self.assertGreater(relative[0, 0, 1], 0.)
+            self.assertGreater(np.linalg.norm(relative[0, 1]), np.linalg.norm(relative[0, BACK+1]))
+            risk.reset_mock()
+            planner.observe(clear, camera, 180., [], 4., 0., 0., None)
+            risk.assert_not_called()
+
+    def test_progress_refit_retains_new_clearance_features(self):
+        base = np.r_[weights(LIVE)[:27], 6., .4]
+        pool = unittest.mock.Mock()
+        pool.map.side_effect = [[], [Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0.)]*32]
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"progress.npz"
+            train(pool, base, 700, 4, 1, output, progress=True, recordings=["clip"])
+            model = weights(output)
+        frozen = pool.map.call_args_list[0].args[1][0][1]
+        np.testing.assert_array_equal(frozen[23:27], np.zeros(4))
+        np.testing.assert_array_equal(model[27:], base[27:])
+        np.testing.assert_array_equal(frozen[27:], base[27:])
+
+    def test_decisive_fit_preserves_wall_and_contact_costs(self):
+        base = weights(LIVE)[:27]
+        success = Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0.)
+        for change in (dict(backsteps=1), dict(away=.5), dict(stationary=.5),
+                       dict(switches=1), dict(outcome="encounter")):
+            self.assertGreater(decisive_utility(success), decisive_utility(replace(success, **change)))
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [success]*32
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"decisive.npz"
+            train(pool, base, 600, 4, 1, output, decisive=True)
+            model = weights(output)
+        self.assertEqual(model.shape, (29,))
+        np.testing.assert_array_equal(model[:4], base[:4])
+        np.testing.assert_array_equal(model[10:14], base[10:14])
+        self.assertFalse({"parallel", "rear"} & {j[1] for j in pool.map.call_args.args[1]})
+
+    def test_curb_benchmarks_separate_parallel_passing_from_pursuit(self):
+        for seed in range(20):
+            world = curb_trial(seed, rear=False)
+            patrol, = world.patrols
+            self.assertGreater(patrol.clearance(world.start, world.goal, 0., 10.), 0.)
+            world = curb_trial(seed, rear=True)
+            patrol, = world.patrols
+            self.assertLess(patrol.at(0.)[1], world.start[1])
+            self.assertLess(patrol.clearance(world.start, world.start, 0., 10.), 0.)
+
     def test_reverse_history_uses_signed_motion_and_allows_emergency_escape(self):
         planner = HudPlanner(np.r_[weights(LIVE)[:23], .1, .7, .3, .1])
         scores = np.full(BACK+1, -5., np.float32)
@@ -148,7 +229,13 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(summary["changed_from_recording"], 0)
             self.assertEqual(summary["observations"], 4)
             self.assertAlmostEqual(summary["recorded_seconds"], .83)
-            self.assertEqual(summary["affected_by_terrain_preference"], 0)
+            # The live model may use paving on these frames. The measured
+            # sensitivity must match a replay with equal street/path weights.
+            neutral = weights(LIVE).copy()
+            neutral[12:14] = neutral[12:14].mean()
+            ablated = compare(path, neutral)
+            self.assertEqual(summary["affected_by_terrain_preference"], ablated["changed_from_recording"])
+            self.assertEqual(ablated["affected_by_terrain_preference"], 0)
             trial.observations[1][0]["scores"][0] += 10.
             trial.review(False)
             with self.assertRaisesRegex(ValueError, "observation 1"):

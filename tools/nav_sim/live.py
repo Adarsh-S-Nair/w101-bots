@@ -18,7 +18,7 @@ from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
-LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade")
+LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade", "parallel", "rear")
 
 
 def frontage(seed):
@@ -121,6 +121,31 @@ def promenade(seed):
                  rng.uniform(3.5, 5.5), rng.uniform(.95, 1.05), street)
 
 
+def curb_trial(seed, *, rear):
+    """Held-out sidewalk beside a parallel patrol or turning away from pursuit."""
+    rng = np.random.default_rng(seed+773)
+    length = rng.uniform(8., 13.)
+    width = rng.uniform(1.6, 3.1)
+    side = rng.choice((-1, 1))
+    x = side*(width+rng.uniform(.3, .5))
+    wall = width+rng.uniform(.95, 1.4)
+    walls = (Box(-wall-1, -6., -wall, length+2., 2.), Box(wall, -6., wall+1, length+2., 2.))
+    radius = rng.uniform(.72, .95)
+    if rear:
+        # The patrol is visible during the initial turn and then leaves view.
+        lane = x-side*rng.uniform(.18, .6)
+        route = ((lane, -rng.uniform(2.6, 4.)), (lane, length+1.))
+        yaw = 180+rng.uniform(-30., 30.)
+    else:
+        # Following the curb directly is safe throughout the parallel pass.
+        lane = x-side*(radius+rng.uniform(.18, .7))
+        route = ((lane, rng.uniform(2., 4.)), (lane, length+1.), (lane, -1.))
+        yaw = rng.uniform(-30., 30.)
+    patrol = Patrol(0., 0., rng.uniform(.45, .93), 0., radius, route)
+    return World((x, 0.), (x, length), (), walls, (patrol,), yaw,
+                 rng.uniform(4., 5.5), rng.uniform(.96, 1.04), Promenade(length, width, 0.))
+
+
 def advance(pos, yaw, distance):
     theta = math.radians(yaw)
     return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
@@ -134,6 +159,10 @@ def episode(job, *, bank=None):
         world = avenue(seed)
     elif layout == "promenade":
         world = promenade(seed)
+    elif layout in ("parallel", "rear"):
+        world = curb_trial(seed, rear=layout == "rear")
+    elif layout == "crowded":
+        world = training_world(seed, crowded=True)
     elif layout == "training":
         if seed % 5 == 1:
             world = training_world(seed, dense=bool(seed % 2))
