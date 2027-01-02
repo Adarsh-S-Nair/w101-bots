@@ -17,7 +17,7 @@ INITIAL = np.array([5., 4., 1.75, 1.55, .05, .04, .02, .006])
 
 def evaluate(job):
     seed, params = job
-    hud = len(params) == 12
+    hud = len(params) in (12, 15)
     world = corridor(seed) if seed % 4 else training_world(seed, dense=bool(seed % 8))
     rng = np.random.default_rng(seed+53)
     trial = (seed, None, rng.uniform(.015, .065), False)

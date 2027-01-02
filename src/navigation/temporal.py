@@ -6,7 +6,7 @@ import math
 import numpy as np
 
 from src.navigation.policy import MODEL, WALK, YAW
-from src.navigation.terrain import BLOCKED
+from src.navigation.terrain import BLOCKED, PATH, STREET
 
 
 WEIGHTS = MODEL.with_name("temporal.npz")
@@ -149,8 +149,9 @@ PROBES = PATHS[:, :, None, :] + np.array([[-.15, 0], [0., 0], [.15, 0]], np.floa
 
 class SpatialMemory:
     """A bounded patch around the moving camera. Visits are observations, not obstacles."""
-    def __init__(self):
+    def __init__(self, *, terrain=False):
         self.center = np.zeros(2, int)
+        self.floor = np.zeros((*GRID.shape[:2], 2), np.float32) if terrain else None
         self.blocked = np.zeros(GRID.shape[:2], np.float32)
         self.seen = np.full_like(self.blocked, -np.inf, dtype=np.float64)
         self.trail = deque(maxlen=24)
@@ -160,6 +161,8 @@ class SpatialMemory:
         dx, dy = (self.center-center).clip(-len(GRID), len(GRID))
         if dx or dy:
             self.center = center
+            if self.floor is not None:
+                self.floor = np.roll(self.floor, (dy, dx), (0, 1))
             self.blocked = np.roll(self.blocked, (dy, dx), (0, 1))
             self.seen = np.roll(self.seen, (dy, dx), (0, 1))
             if dx > 0:
@@ -180,6 +183,8 @@ class SpatialMemory:
         samples = votes[row[y, x], col[y, x]]
         visible = samples.sum(1) > 0
         self.blocked[y[visible], x[visible]] = samples[visible, BLOCKED]
+        if self.floor is not None:
+            self.floor[y[visible], x[visible]] = samples[visible][:, [STREET, PATH]]
         self.seen[y[visible], x[visible]] = now
         while self.trail and now-self.trail[0][0] > 12:
             self.trail.popleft()

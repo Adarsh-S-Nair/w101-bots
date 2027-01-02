@@ -8,11 +8,14 @@ import numpy as np
 
 from src.automation import quest_trials as trials
 from src.navigation.camera import FloorCamera
-from src.navigation.hud import HudPlanner, HudPose, UNITS, weights
+from src.navigation.hud import BASE, HudPlanner, HudPose, UNITS, weights
 from src.navigation.learned import LearnedNavigator
+from src.navigation.policy import YAW
+from src.navigation.terrain import PATH, STREET
 from tests.offline.test_questing import FakeGame
 from tools.evaluate_policy import HudSensor, run
 from tools.train_horizon import evaluate
+from tools.train_sidewalks import episode, utility
 
 
 class HudTests(unittest.TestCase):
@@ -129,6 +132,45 @@ class HudTests(unittest.TestCase):
                 patch("tools.evaluate_policy.gallery", side_effect=AssertionError):
             for seed in (2012, 2013):
                 self.assertEqual(evaluate((seed, weights())), evaluate((seed, weights())))
+
+    def test_terrain_preference_follows_the_observed_side(self):
+        # Identical free space and objective. Mirror only the surface classes.
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[:, :215, PATH] = 1.
+        votes[:, 215:, STREET] = 1.
+        for side in (-1, 1):
+            view = votes if side == -1 else votes[:, ::-1]
+            planner = HudPlanner()
+            action, _, scores = planner.observe(view, FloorCamera(), 0., [], 0., 0, 0., None)
+            self.assertGreater(scores[1 if side < 0 else 2], scores[2 if side < 0 else 1])
+            self.assertGreaterEqual(YAW[action]*side, 0)
+            self.assertEqual(action, scores.argmax())
+
+    def test_previous_model_remains_available(self):
+        self.assertIsNone(HudPlanner(weights(BASE)).memory.floor)
+        self.assertIsNotNone(HudPlanner().memory.floor)
+        self.assertFalse(np.shares_memory(weights(BASE), weights()))
+
+    def test_surface_memory_reprojects_and_expires(self):
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[:, :, STREET] = 1.
+        planner = HudPlanner()
+        memory = planner.memory
+        memory.update(np.zeros(2), 0., 0., FloorCamera(), votes)
+        y, x = np.argwhere(memory.floor[..., 0] > 0)[-1]
+        memory.update(np.array([.2, 0]), 0., .3, FloorCamera(), votes*0)
+        self.assertEqual(memory.floor[y, x-2, 0], 1.)
+        memory.update(np.array([12., 0]), 0., .6, FloorCamera(), votes*0)
+        self.assertFalse(np.isfinite(memory.seen).any())
+
+    def test_side_training_is_reproducible_and_independent(self):
+        with patch("tools.train_sidewalks.generate", side_effect=AssertionError):
+            for seed in (380, 381):
+                job = (seed, weights(), None)
+                self.assertEqual(episode(job), episode(job))
+        success = ("arrived", 50, 5, 40, 2, 1, 3)
+        self.assertGreater(utility(success), utility(("arrived", 50, 45, 0, 10, 6, 3)))
+        self.assertGreater(utility(success), utility(("encounter", 10, 0, 10, 0, 0, 0)))
 
     def test_checkpoint_validation(self):
         with tempfile.TemporaryDirectory() as folder:

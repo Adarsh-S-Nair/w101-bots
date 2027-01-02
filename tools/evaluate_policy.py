@@ -87,7 +87,7 @@ class HudSensor:
 
 
 def run(args, *, residual=None, temporal=False, rollout=False, world=None,
-        coefficients=None, extended=True, checkpoint=None, horizon=None, hud=None):
+        coefficients=None, extended=True, checkpoint=None, horizon=None, hud=None, trace=None):
     seed, layout, noise, direct = args
     if world is None:
         custom = {"slalom": slalom, "gallery": gallery}
@@ -137,6 +137,8 @@ def run(args, *, residual=None, temporal=False, rollout=False, world=None,
         yaw = delta(yaw+turn)
         dx, dy = (DT*math.sin(theta), DT*math.cos(theta)) if walk else (0., 0.)
         end = pos[0]+dx, pos[1]+dy
+        if trace is not None:
+            trace.append((end, turn, walk))
         if any(p.clearance(pos, end, now, DT) <= 0 for p in world.patrols):
             return "encounter", reversals, away, tick+1
         if any(box.intersects(pos, end) for box in world.boxes):

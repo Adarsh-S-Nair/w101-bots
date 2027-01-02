@@ -81,24 +81,37 @@ class Horizon(RolloutPlanner):
         self.params = weights() if params is None else np.asarray(params, np.float32)
 
     def decide(self, votes, camera, heading, yaw, observations, now, previous_turn=0, *,
-               depth=None, progress=0., extras=None):
+               depth=None, progress=0., extras=None, turn_history=0.):
         wall_gain, mob_gain, wp, mp, rotation, idle, change, revisit = self.params
         if extras is not None:
-            gain, rate, uncertainty_scale, radius_scale = extras
+            gain, rate, uncertainty_scale, radius_scale = extras[:4]
         obs = [(x+self.position[0], y+self.position[1], r) for x, y, r in observations]
         self.ids = self.tracker.update(obs, now, self.position)
         offset = self.memory.update(self.position, yaw, now, camera, surfaces(votes))
         contact = (self.memory.blocked >= .5) & (now-self.memory.seen <= 10.)
         distance = cv.distanceTransform((~contact).astype(np.uint8), cv.DIST_L2, 5)*CELL
         wall = wall_gain*(self.wall[bin_distance(distance)]/1.35)**wp
+        terrain = None
+        if self.memory.floor is not None:
+            # Expected traversal cost relative to neutral ground. Smooth the
+            # projected probabilities across the avatar footprint. Unseen
+            # cells have zero adjustment, including newly rolled borders.
+            observed = (now-self.memory.seen <= 6.) & ~contact
+            evidence = self.memory.floor @ (extras[4:6]-1)
+            terrain = cv.GaussianBlur(evidence*observed, (11, 11), 2.)
         goal_angle = np.radians(heading+yaw)
         if depth is None:
             depth = self.bearings.estimate(self.position, goal_angle)
         goal = np.array([np.sin(goal_angle), np.cos(goal_angle)], np.float32)*max(.35, depth)
-        future, terminal = spatial_value(goal, offset, wall[::2, ::2])
+        coarse = wall[::2, ::2]
+        if terrain is not None:
+            coarse = coarse+S*terrain[::2, ::2]
+        future, terminal = spatial_value(goal, offset, coarse)
         probes = rotate(PATH, yaw)+offset
         index = (probes/CELL+CENTER).astype(np.float32)
         local = cv.remap(wall, index, None, cv.INTER_LINEAR)
+        if terrain is not None:
+            local += DT*cv.remap(terrain, index, None, cv.INTER_LINEAR)
         collision = cv.remap(distance, index[:, :2], None, cv.INTER_NEAREST) <= .15
         if self.tracker.tracks:
             center, uncertainty = self.tracker.predict(now, TIMES)
@@ -118,7 +131,7 @@ class Horizon(RolloutPlanner):
             local += risk
             # Back up one risk map per time slice to the end of the sampled paths.
             for hazard in later[::-1]:
-                future = backup(future+hazard+wall[::2, ::2], S)
+                future = backup(future+hazard+coarse, S)
                 np.copyto(future, terminal, where=terminal < S)
         continuation = cv.remap(future, index[:, -1:, :]*.5, None, cv.INTER_LINEAR)[:, 0]
         length = np.hypot(probes[..., 0]-offset[0]-goal[0], probes[..., 1]-offset[1]-goal[1])
@@ -130,6 +143,8 @@ class Horizon(RolloutPlanner):
                 costs += revisit*np.exp(-((probes[..., 0]-x)**2+(probes[..., 1]-y)**2)/.25)
         loss = (costs*active).sum(1)+continuation*(length.min(1) > .32)
         loss += change*(TURN[:, 0]*previous_turn < 0)
+        if self.memory.floor is not None:
+            loss += extras[6]*np.maximum(0., -TURN[:, 0]*turn_history/34.5**2)
         if extras is not None:
             # Correct the continuation value using the observed progress rate.
             loss += (gain+rate*progress)*(length[:, -1]-depth)

@@ -19,7 +19,8 @@ def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, ho
         run = json.loads(archive.read("run.json"))
         decisions = dict(run["decisions"])
         walks = [(a, b) for key, a, b in run["inputs"] if key == "w"]
-        turns = [(a, -1 if key == "a" else 1) for key, a, b in run["inputs"] if key in ("a", "d")]
+        turns = [(a, min(34.5, 150*(b-a))*(-1 if key == "a" else 1))
+                 for key, a, b in run["inputs"] if key in ("a", "d")]
         last_distance = last_read = None
         for i, (name, stamp, distance, _) in enumerate(run["views"]):
             # Trial captures mask the HUD. Recover only the relative goal
@@ -33,7 +34,7 @@ def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, ho
             previous = 0
             if i:
                 last = run["views"][i-1][1]
-                previous = next((sign for at, sign in reversed(turns) if last <= at < stamp), 0)
+                previous = next((turn for at, turn in reversed(turns) if last <= at < stamp), 0)
             reading = None
             if hud and distance is not None:
                 # Older archives store the last displayed distance on every view.

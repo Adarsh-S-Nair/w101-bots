@@ -7,18 +7,19 @@ import numpy as np
 
 from src.navigation.engine import delta
 from src.navigation.horizon import Horizon, MODEL as HORIZON_MODEL
-from src.navigation.temporal import rotate
+from src.navigation.temporal import SpatialMemory, rotate
 
 # Approximate on-foot calibration: 10 tracker units/s, 1.4 camera baselines/s.
 UNITS = 10/1.4
-MODEL = HORIZON_MODEL.with_name("hud.npz")
+BASE = HORIZON_MODEL.with_name("hud.npz")
+MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 
 
 @lru_cache(maxsize=2)
 def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
-    if (params.shape != (12,) or not np.isfinite(params).all()
+    if (params.shape not in ((12,), (15,)) or not np.isfinite(params).all()
             or (params[:8] <= 0).any() or (params[10:] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -92,8 +93,13 @@ class HudPlanner(Horizon):
         super().__init__(params[:8])
         self.extras = params[8:]
         self.pose = HudPose()
+        self.turn_history = 0.
+        if len(params) == 15:
+            self.memory = SpatialMemory(terrain=True)
 
     def observe(self, votes, camera, heading, contacts, now, previous_turn, travel, reading):
+        # Summarize recently executed turns, including intervening straight steps.
+        self.turn_history = .55*self.turn_history + .45*max(-34.5, min(34.5, previous_turn))
         self.position += self.pose.update(now, heading, travel, reading)
         yaw = self.pose.yaw
         observations = []
@@ -102,4 +108,5 @@ class HudPlanner(Horizon):
             xy = rotate(local[:, :2], yaw)
             observations = [(x, y, r) for (x, y), r in zip(xy, local[:, 2])]
         return self.decide(votes, camera, heading, yaw, observations, now, previous_turn,
-                           depth=self.pose.distance, progress=self.pose.rate, extras=self.extras)
+                           depth=self.pose.distance, progress=self.pose.rate, extras=self.extras,
+                           turn_history=self.turn_history)

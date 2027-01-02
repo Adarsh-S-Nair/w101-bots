@@ -338,8 +338,10 @@ commands on recorded frames only. It cannot validate a changed route.
 
 ## HUD controller
 
-The experimental movement-only command selects this policy with `--learned`.
-For offline evaluation or replay select `--hud`. Both call the same
+The experimental movement-only command selects the terrain-aware version
+below with `--learned`. For offline evaluation or replay select `--hud`.
+Use `--hud assets/navigation/hud.npz` in the evaluator to run the original
+HUD checkpoint. Both versions call the same
 `HudPlanner.observe` method with terrain votes, a floor camera, local
 patrol detections, arrow bearing, previous turn, estimated travel and
 newly completed distance samples. The policy receives no world coordinates,
@@ -384,7 +386,7 @@ venv/Scripts/python.exe -m tools.evaluate_policy --runs 100 --seed 4850000 --noi
 venv/Scripts/python.exe -m tools.replay_policy path/to/interrupted.zip --hud --trace
 ```
 
-After development on seeds starting at 345000, the frozen model was
+After development on seeds starting at 345000, the original HUD model was
 tested on 300 new seeds per layout with noise .035. A separate batch
 used 100 different seeds per layout at .07. The two batches differ in
 both seed and noise, so they cannot isolate the effect of noise.
@@ -401,6 +403,62 @@ collision. Real-camera replay still shows substantial disagreement with
 the arrow. In a 53-frame archived stall, 15 proposed forward steps faced
 more than 90 degrees away. Some may be detours. These are proposals on
 the recorded trajectory and give no closed-loop success estimate in game.
+
+### Learning a preference for sidewalks
+
+The original HUD model only used terrain to identify obstructions. The
+current model retains street and sidewalk classifier probabilities in a
+rolling grid. Evidence expires after six seconds. The planner smooths the
+probabilities over the character footprint and applies learned costs to
+both the sampled movements and the longer-term route estimate. It can
+cross a road, leave a blocked sidewalk or head toward a goal in the street.
+No rule chooses left or right. The model also scores changes of direction
+against recent turns, including turns separated by straight movement.
+
+Training starts from `hud.npz` with equal terrain costs. It fits street
+and sidewalk costs relative to grass, two existing turning costs and one
+additional cost for reversing a recent turn. Eight candidates share a
+batch of 24 new worlds in each of five rounds. The worlds include winding
+avenues with random obstacles, patrol directions, starts and destinations,
+plus narrow corridors with no sidewalk. The training objective rewards
+arrival and favors less time in the street and fewer direction changes.
+Only the scorer sees the ground truth under each step. The policy gets
+the visible surface estimates. Unknown ground has neutral cost.
+
+To train a separate candidate and compare with the original HUD checkpoint,
+run the following commands.
+
+```powershell
+$env:OPENBLAS_NUM_THREADS = "1"
+venv/Scripts/python.exe -m tools.train_sidewalks --output candidate.npz
+venv/Scripts/python.exe -m tools.train_sidewalks --compare district --runs 200 --seed 5610000 --output candidate.npz
+venv/Scripts/python.exe -m tools.evaluate_policy --runs 200 --seed 5610000 --layouts crossings slalom gallery --hud candidate.npz
+```
+
+The first training objective favored grass on development routes starting
+at seed 5330000. Giving sidewalk time more weight in the training objective
+improved sidewalk use. The following comparison used 200 fresh district
+seeds after fixing the weights. Ground shares count every 0.3-second tick,
+including stationary turns. Immediate reversals count consecutive opposite
+turns. Total switches also count changes separated by straight steps.
+
+| District metric | Original HUD | With terrain |
+| --- | ---: | ---: |
+| Arrivals | 198/200 | 199/200 |
+| Patrol encounters | 1 | 0 |
+| Wall collisions | 1 | 1 |
+| Time on street | 45.9% | 19.1% |
+| Time on sidewalk | 35.1% | 69.2% |
+| Immediate reversals | 449 | 304 |
+| Total switches | 1,973 | 2,248 |
+| Total ticks | 10,606 | 11,623 |
+
+The same checkpoint reached 198/200 crossings, 195/200 staggered-wall
+goals and 199/200 gallery goals on the other three layouts.
+The terrain preference increased travel time and did not eliminate
+zigzagging. The encounter counts are too small to infer a reliable change
+in combat risk. Replaying the 62 recorded decisions from a failed live
+trial still produced 11 forward proposals facing away from the arrow.
 
 ## Default movement to a tracked objective
 
