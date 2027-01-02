@@ -255,6 +255,37 @@ class Trial:
                 self.inputs.append((key, start, self.clock()))
 
 
+def _finish_straight(game, frame, speaker, objective):
+    """Close the last gap after two matching talk reads, without using X."""
+    title = read.prompt_title_ink(frame)
+    # Limit the final hold to about one talk range on foot. Release on
+    # the first missing arrow, before any slow OCR or confirmation wait.
+    deadline = game.clock() + 1.2
+    with ExitStack() as keys:
+        walking = False
+        while True:
+            if not read.prompt_open(frame) or read.prompt_title_ink(frame) != title:
+                return False
+            heading = read.heading(frame, dim=True)
+            if heading is None:
+                keys.close()
+                walking = False
+                game.wait(.08)
+                frame = game.frame()
+                if read.talk_target(frame, objective) != speaker:
+                    return False
+                if read.heading(frame, dim=True) is None:
+                    return True
+                continue
+            if game.clock() >= deadline or abs(heading) >= 90 or quest._exit_hazard(frame):
+                raise RuntimeError("Quest final approach unverified")
+            if not walking:
+                keys.enter_context(game.pressed("w"))
+                walking = True
+            game.wait(.035)
+            frame = game.frame()
+
+
 def _follow_learned(game, objective):
     """The learned HUD controller chooses actions within the trial guards."""
     from src.navigation.learned import LearnedNavigator
@@ -295,8 +326,11 @@ def _follow_learned(game, objective):
                 speaker = read.talk_target(frame, objective)
             if speaker:
                 if speaker == candidate:
-                    logger.info("Navigation verified talk prompt for %s", speaker)
-                    return "arrived"
+                    if _finish_straight(game, frame, speaker, objective):
+                        logger.info("Navigation verified %s and cleared tracker arrow", speaker)
+                        return "arrived"
+                    candidate = None
+                    continue
                 candidate = speaker
                 game.wait(.14)
                 continue

@@ -91,6 +91,35 @@ class PolicyTests(unittest.TestCase):
 
 
 class LearnedTrialTests(unittest.TestCase):
+    def test_finish_holds_only_forward_until_dim_arrow_disappears(self):
+        game = FakeGame()
+        prompt = talk_prompt()
+        with patch.object(game, "frame", return_value=prompt), \
+                patch.object(trials.quest, "_exit_hazard", return_value=False), \
+                patch.object(trials.read, "heading", side_effect=[0, 4, -3, None, None]) as heading, \
+                patch.object(trials.read, "talk_target", return_value="target"):
+            self.assertTrue(trials._finish_straight(game, prompt, "target", "talktotarget"))
+        self.assertTrue(all(c.kwargs["dim"] for c in heading.call_args_list))
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
+    def test_finish_releases_on_changed_prompt_or_hazard_and_bounds_stuck_arrow(self):
+        prompt = talk_prompt()
+        for stop in ("lost", "hazard", "timeout"):
+            game = FakeGame()
+            with self.subTest(stop=stop), \
+                    patch.object(game, "frame", return_value=game.world if stop == "lost" else prompt), \
+                    patch.object(trials.read, "heading", return_value=0), \
+                    patch.object(trials.quest, "_exit_hazard", side_effect=lambda _: stop == "hazard" and game.forward):
+                if stop == "lost":
+                    self.assertFalse(trials._finish_straight(game, prompt, "target", "talktotarget"))
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "final approach"):
+                        trials._finish_straight(game, prompt, "target", "talktotarget")
+                self.assertEqual(game.keys, ["w"])
+                self.assertFalse(game.forward)
+                self.assertLess(game.now, 1.3)
+
     def test_passes_unrelated_scroll_swaps_without_releasing_forward(self):
         game = FakeGame()
         raised = talk_prompt()
@@ -108,11 +137,12 @@ class LearnedTrialTests(unittest.TestCase):
         with patch.object(game, "frame", return_value=raised), \
                 patch.object(trials.read, "_prompt_text", side_effect=names), \
                 patch.object(trials.read, "talk_target", side_effect=confirm) as verify, \
+                patch.object(trials.read, "heading", side_effect=[0]*4+[None, None]), \
                 patch.object(trials.read, "distance", return_value=4), \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             result = trials._follow_learned(trial, "talktocerennightchantinunicornway")
         self.assertEqual(result, "arrived")
-        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(verify.call_count, 3)
         self.assertEqual(step.call_count, 4)
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)
@@ -123,7 +153,8 @@ class LearnedTrialTests(unittest.TestCase):
         trial.stall_limit = 1
         with patch.object(trial, "frame", return_value=talk_prompt()), \
                 patch.object(trials.read, "_prompt_text", return_value="target"), \
-                patch.object(trials.read, "talk_target", side_effect=["target", None, "target", "target"]), \
+                patch.object(trials.read, "talk_target", side_effect=["target", None, "target", "target", "target"]), \
+                patch.object(trials.read, "heading", side_effect=[0, None, None]), \
                 patch.object(trials.read, "distance", return_value=None), \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             self.assertEqual(trials._follow_learned(trial, "talktotarget"), "arrived")
@@ -191,14 +222,14 @@ class LearnedTrialTests(unittest.TestCase):
                 patch.object(trials.read, "objective", return_value="talktotarget"), \
                 patch.object(trials.read, "prompt_open", side_effect=lambda f: game.now >= .09), \
                 patch.object(trials.read, "talk_target", side_effect=speaker) as verify, \
-                patch.object(trials.read, "heading", return_value=0), \
+                patch.object(trials.read, "heading", side_effect=[0, 0, None, None]), \
                 patch.object(trials.read, "distance", return_value=15), \
                 patch("src.navigation.learned.LearnedNavigator", wraps=LearnedNavigator) as factory, \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             trials.run_trials(game, 1, learned=True)
         factory.assert_called_once_with(hud=True)
         self.assertEqual(step.call_count, 2)
-        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(verify.call_count, 3)
         self.assertEqual(game.keys, ["w"])
         self.assertFalse(game.forward)
 
