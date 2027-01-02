@@ -7,14 +7,14 @@ import numpy as np
 
 from src.navigation.camera import FloorCamera
 from src.navigation.engine import delta
-from src.navigation.hud import HudPlanner
+from src.navigation.hud import HudPlanner, UNITS
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, LIVE_WALK, LIVE_YAW
 from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
 from tools.evaluate_policy import HudSensor, gallery, slalom
 from tools.fit_routes import training_world
 from tools.nav_sim.camera import render, sense
 from tools.nav_sim.recorded import apply_textures
-from tools.nav_sim.streets import STREETS, street as patrol_street
+from tools.nav_sim.streets import ADVANCED, STREETS, street as patrol_street
 from tools.nav_sim.trial import ARRIVAL, DT, bearing
 from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
@@ -225,10 +225,61 @@ def advance(pos, yaw, distance):
     return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
 
 
+def faded_tracker(angle, distance, now, raised):
+    """Render the last few units of a synthetic HUD through the live reader."""
+    from src.utils.quest_reader import heading
+
+    # A nearby non-target scroll may lift the tracker during the approach.
+    # Distance OCR remains simulated independently by HudSensor.
+    frame = np.zeros((1310, 1880, 3), np.uint8)
+    top = 889 if raised else 1140
+    patch = frame[top:top+170, 1560:]
+    patch[:] = (78, 143, 103)
+    a = math.radians(angle)
+    points = []
+    for x, y in ((0, 100), (76, 24), (37, 24), (48, -120), (-48, -120), (-37, 24), (-76, 24)):
+        right, ahead = x*math.cos(a)+y*math.sin(a), y*math.cos(a)-x*math.sin(a)
+        scale = 1/(1+.00155*ahead)
+        points.append((round(160+scale*right), round(80+4*math.sin(5*now)-.47*scale*ahead)))
+    face = patch.copy()
+    cv.fillPoly(face, [np.array(points, np.int32)], (45, 232, 255))
+    cv.putText(face, str(round(distance)), (151, 91), 0, .85, (0, 0, 0), 2)
+    opacity = min(1., distance/15)
+    cv.addWeighted(face, opacity, patch, 1-opacity, 0, dst=patch)
+    return heading(frame, dim=True, raised=raised)
+
+
+def uncertain_contacts(contacts, rng):
+    """Stress range errors and duplicate proposals from the same nameplate.
+
+    These are perturbations of visible contacts, never hidden world actors.
+    A vertical foot error affects both lateral offset and depth along a ray.
+    """
+    result = []
+    for x, y, radius in contacts:
+        # A merged rank or an occluded body can put the projected foot
+        # hundreds of pixels below the visible figure. Include that tail
+        # separately from ordinary jitter. Rates are stress-test settings.
+        draw = rng.random()
+        if draw < .055:
+            scale = rng.uniform(.28, .58)
+        elif draw < .22:
+            scale = rng.uniform(.58, 1.28)
+        else:
+            scale = rng.normal(1., .045)
+        x, y = x*scale, (y+1)*scale-1
+        result.append((x, y, radius))
+        if rng.random() < .12:
+            result.append((x+rng.normal(0, .045), y+rng.normal(0, .065), radius))
+    return result
+
+
 def episode(job, *, bank=None, record=None):
     seed, layout, params = job
     varied = layout.startswith("varied-")
     layout = layout.removeprefix("varied-")
+    advanced = layout.removesuffix("-bare") in ADVANCED
+    clutter = np.random.default_rng(seed+645)
     appearance = np.random.default_rng(seed+821)
     unmarked = layout == "unmarked" or layout.endswith("-bare") or (varied and appearance.random() < .5)
     seams = layout == "pack" or (varied and not unmarked and appearance.random() < .65)
@@ -283,6 +334,7 @@ def episode(job, *, bank=None, record=None):
     miss = rng.uniform(.08, .32)
     blind = False
     previous = last_sign = switches = 0
+    last_valid = 0.
     now = stride = street = sidewalk = away = stationary = pitch = forward_time = 0.
     moving = False
     outcome = "timeout"
@@ -291,7 +343,8 @@ def episode(job, *, bank=None, record=None):
     paved_distance = travel_distance = 0.
     on_road = world.floor(*map(np.asarray, pos)) == STREET
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
-    for _ in range(240 if layout in STREETS else 140):
+    limit = 480 if advanced else 240 if layout in STREETS else 140
+    for _ in range(limit):
         ids = render(world, pos, camera_yaw, now)
         if unmarked or seams:
             floor_variation(ids, unmarked, seams)
@@ -305,26 +358,48 @@ def episode(job, *, bank=None, record=None):
         # Short shared detection outages and individual missed/merged labels.
         blind = rng.random() < (.43 if blind else .035)
         contacts = [] if blind else [(x, y, r) for x, y, r in contacts if noise.random() >= miss]
+        if advanced:
+            contacts = uncertain_contacts(contacts, clutter)
         pitch = .75*pitch+rng.normal(0., 6.)
         camera = FloorCamera(FloorCamera().horizon+pitch)
         heading = delta(bearing(np.subtract(world.goal, pos))-camera_yaw)
-        angle, travel, reading = sensor.sample(now, heading, math.dist(world.goal, pos), stride != 0, .055)
-        planner.running = moving
-        action, _, _ = planner.observe(votes, camera, angle, contacts, now, previous,
-                                        travel*stride/DT, reading)
-        turn = float(np.clip(LIVE_YAW[action], -34.5, 34.5))
-        walk = bool(LIVE_WALK[action])
+        distance = math.dist(world.goal, pos)
+        angle, travel, reading = sensor.sample(now, heading, distance, stride != 0, .055)
+        remaining = distance*UNITS
+        if advanced and remaining < 10:
+            angle = faded_tracker(angle, remaining, now, (seed % 2 == 0 and remaining > 5))
+        if angle is None:
+            # Missing HUD observations release movement. Never substitute
+            # a perfect bearing from the map when the reader misses.
+            action, turn, walk = None, 0., False
+            if now-last_valid > 3:
+                outcome = "timeout"
+                break
+        else:
+            last_valid = now
+            planner.running = moving
+            # Live navigation integrates actual key durations. Keep the
+            # legacy flow noise on older benchmarks for comparability.
+            signed_travel = stride if advanced else travel*stride/DT
+            action, _, _ = planner.observe(votes, camera, angle, contacts, now, previous,
+                                           signed_travel, reading)
+            turn = float(np.clip(LIVE_YAW[action], -34.5, 34.5))
+            walk = bool(LIVE_WALK[action])
         if record is not None:
-            record(world, now, pos, camera_yaw, ids, action)
+            record(world, now, pos, camera_yaw, ids, action, angle, contacts, votes)
         stops += int(moving and not walk)
         latency = rng.uniform(.12, .19)
+        if advanced:
+            # Occasional slow camera samples while the prior key is held.
+            latency += clutter.uniform(.05, .18) if clutter.random() < .16 else 0.
         interval = latency+rng.uniform(.078, .12)+abs(turn)/150
         switches += int(last_sign*turn < 0)
         if turn:
             last_sign = turn
         # W stays in its old state during inference. Check both segments
         # (including stationary time) against continuously moving patrols.
-        stride = 0.
+        if action is not None:
+            stride = 0.
         segments = [(latency, moving, yaw)]
         if action == BACK:
             backsteps += 1

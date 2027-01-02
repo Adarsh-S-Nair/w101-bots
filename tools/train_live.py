@@ -331,7 +331,7 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
             population[1:5, -4:] = draws[np.argsort(losses)[:4]]
             print("replay best", losses.min(), "median", np.median(losses), flush=True)
         if drive:
-            layouts = ("varied-boulevard", "varied-boulevard", "varied-facing", "varied-boulevard",
+            layouts = ("varied-boulevard", "varied-mews", "varied-facing", "varied-boulevard",
                        "varied-flank", "varied-boulevard", "varied-sweep", "varied-frontage")
         elif continuity:
             layouts = ("varied-sweep", "varied-frontage", "varied-training", "crowded",
@@ -347,7 +347,7 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
                        "varied-flank", "varied-training", "varied-sweep", "varied-avenue")
         elif boundary and len(model) == DRIVE_SIZE:
             layouts = ("boulevard-bare", "varied-facing", "boulevard-bare", "varied-boulevard",
-                       "varied-sweep", "boulevard-bare", "varied-flank", "boulevard-bare")
+                       "varied-sweep", "boulevard-bare", "varied-flank", "mews-bare")
         elif boundary:
             layouts = ("varied-flank", "varied-training", "varied-frontage", "varied-avenue",
                        "varied-flank", "crowded", "varied-training")

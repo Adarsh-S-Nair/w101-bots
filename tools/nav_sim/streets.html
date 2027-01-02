@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patrol loops · Navigation lab</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse at top,#413023,transparent 68%),#140f0e;color:#fff0cf;font:15px system-ui}
+main{max-width:1230px;padding:26px;margin:auto}
+header,footer,.row,.stats{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font:700 36px Georgia;margin:5px 0}
+small,h2{font:700 12px system-ui;text-transform:uppercase;letter-spacing:1.6px;color:#eec17f;margin:0}
+button,select{font:600 14px system-ui;padding:9px 15px;background:#32231b;color:#ffdfac;border:1px solid #886036;border-radius:20px;cursor:pointer}
+button:hover,select:hover{border-color:#ffe09d}
+#play{background:linear-gradient(#ad2942,#72152c);border:2px solid #efb857;color:#fff2bb;min-width:95px}
+.stats,aside,article,footer{border:1px solid #644830;background:#241b17;border-radius:16px;padding:16px}
+.stats{margin:14px 0;font-variant-numeric:tabular-nums}
+strong{color:#ffe096}
+.panels{display:grid;grid-template-columns:1.7fr 1fr;gap:16px}
+article,aside{min-width:0}
+canvas,img{display:block;width:100%;border-radius:9px;margin:12px 0;background:#223531}
+canvas{aspect-ratio:1.26}
+img{image-rendering:pixelated}
+#camera{aspect-ratio:430/180}
+#terrain{aspect-ratio:430/100}
+p{font-size:13px;color:#d3c3af;line-height:1.5;margin:8px 0 0}
+.key{margin:14px 0 20px;border-block:1px solid #554032;padding:15px 0;font-variant-numeric:tabular-nums}
+#keys{font:bold 22px monospace;color:#83e3fa}
+footer{margin-top:16px;position:sticky;bottom:6px;box-shadow:0 5px 26px #10090770}
+input{accent-color:#f7c65e;flex:1;min-width:70px}
+output{font-variant-numeric:tabular-nums}
+@media(max-width:760px){.panels{grid-template-columns:1fr}main{padding:12px}footer{padding:10px}h1{font-size:30px}}
+</style>
+<main>
+<header><div><small id="meta"></small><h1 id="title"></h1></div>
+<select id="mode" aria-label="Street markings"></select></header>
+<div class="stats" id="stats"></div>
+<div class="panels">
+<article><div class="row"><h2>Patrol routes</h2><button id="zoom">Follow wizard</button></div>
+<canvas width="1260" height="1000" id="map" aria-label="Route and patrol loops"></canvas>
+<p><b style="color:#76e7ff">Blue</b> tracks the wizard. <b style="color:#ff9289">Red</b> shows simulated pull zones.
+<b style="color:#fff">White diamonds</b> show where the planner was told mobs were. The gold arrow points toward the objective.</p>
+<p>Map markings stay visible for comparison. Only the simulated camera changes between runs.</p></article>
+<aside><h2>Simulated camera</h2>
+<img id="camera" alt="Visible classes before noise and missed detections">
+<p>Blue marks the wizard and red marks visible mobs. Walls and the wizard can block the view.</p>
+<div class="row key"><span id="keys"></span><span id="arrow"></span><span id="hits"></span></div>
+<h2>Terrain seen by the planner</h2>
+<img id="terrain" alt="Most likely surface for each camera sample after noise">
+<p>Gold path · brown road · green grass · slate obstacle · dark unknown</p>
+<p>The planner receives noisy surface votes, patrol estimates and tracker readings. It has no access to the overhead map or future movements.</p>
+</aside></div>
+<footer><button id="play">Play</button><input id="slider" aria-label="Decision" type="range" min="0" value="0">
+<output id="clock"></output><select id="speed" aria-label="Playback speed"><option value=".5">½×</option><option selected value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select></footer>
+</main>
+<script>
+const data=/*DATA*/, w=data.world, $=id=>document.getElementById(id);
+const ctx=$('map').getContext('2d'), mode=$('mode'), slider=$('slider'), art=new Image();
+let timer, frames, follow=false;
+$('meta').textContent='Navigation lab  /  Seed '+data.seed+'  /  Model '+data.model;
+$('title').textContent='Patrol loops · '+data.layout[0].toUpperCase()+data.layout.slice(1);
+for(const name of Object.keys(data.modes)) mode.add(new Option(name.endsWith('-bare')?'No visible sidewalk':'Visible sidewalk',name));
+function dot([x,y],r,color){
+  ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
+}
+function line(points,color,width){
+  ctx.beginPath();for(const p of points)ctx.lineTo(...p);
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
+}
+function draw(){
+  const n=+slider.value, f=frames[n], [x,y]=f.pos, a=f.yaw*Math.PI/180;
+  $('clock').value=f.time.toFixed(1)+' / '+frames.at(-1).time.toFixed(1)+' s';
+  $('camera').src='data:image/png;base64,'+f.camera;
+  $('terrain').hidden=!f.terrain;
+  $('terrain').style.visibility=f.terrain?'visible':'hidden';
+  if(f.terrain)$('terrain').src='data:image/png;base64,'+f.terrain;
+  $('keys').textContent=f.keys;
+  $('hits').textContent=f.terrain?f.contacts.length+' contacts':'';
+  $('arrow').textContent=f.heading==null?'':'Tracker '+Math.round(f.heading)+'°';
+  const [ox,oy,width,height]=w.extent;
+  const scale=follow?69:Math.min(1260/width,1000/height), unit=23/scale;
+  ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#223531';ctx.fillRect(0,0,1260,1000);
+  ctx.setTransform(scale,0,0,-scale,630-scale*(follow?x:ox+width/2),500+scale*(follow?y:oy+height/2));
+  if(art.naturalWidth)ctx.drawImage(art,ox,oy,width,height);
+  ctx.setLineDash([.2,.12]);
+  for(const loop of w.loops)line([...loop,loop[0]],'#632230',.09);
+  ctx.setLineDash([]);
+  for(const [i,p] of f.patrols.entries()){
+    dot(p,w.patrols[i].radius,'#e70d3250');dot(p,.17+.1*unit,'#6d1321');dot(p,.11+.08*unit,'#ff7063');
+    line([p,f.ahead[i]],'#fff3ce',.04+.04*unit);
+  }
+  const [gx,gy]=w.goal;
+  dot(w.goal,.43*unit,'#4b2c12');dot(w.goal,.32*unit,'#ffda6c');
+  line([w.goal,[gx,gy+1.25*unit]],'#ffefb2',.1*unit);
+  line([[gx,gy+1.1*unit],[gx+.74*unit,gy+.96*unit],[gx,gy+.77*unit]],'#ffc638',.25*unit);
+  const trail=frames.slice(0,n+1).map(v=>v.pos);
+  line(trail,'#153447',.29*unit);line(trail,'#6fe4ff',.15*unit);
+  for(const [right,forward] of f.contacts){
+    const u=x+right*Math.cos(a)+forward*Math.sin(a),v=y+forward*Math.cos(a)-right*Math.sin(a);
+    const r=.15+.16*unit, shape=[[u-r,v],[u,v+r],[u+r,v],[u,v-r],[u-r,v]];
+    line(shape,'#281414',.15*unit);line(shape,'white',.075*unit);
+  }
+  ctx.save();ctx.translate(x,y);ctx.rotate(-a);
+  dot([0,0],unit*.51,'#112c40');dot([0,0],unit*.37,'#62dfff');
+  line([[0,0],[0,.75*unit]],'white',unit*.13);
+  if(f.heading!=null){
+    ctx.rotate(-f.heading*Math.PI/180);
+    line([[-.27*unit,.96*unit],[0,1.26*unit],[.27*unit,.96*unit]],'#ffe04c',.19*unit);
+  }
+  ctx.restore();
+}
+function pause(){clearTimeout(timer);timer=null;$('play').textContent='Play'}
+function reset(){
+  pause();
+  const batch=data.modes[mode.value], r=batch.result;
+  frames=batch.frames;slider.max=frames.length-1;slider.value=0;
+  $('stats').innerHTML='<strong>'+r.outcome.toUpperCase()+'</strong><span>'+r.seconds+
+    ' s</span><span>'+r.forward+'% W held</span><span>'+r.side+'% on edge</span><span>'+
+    r.stops+' stops</span><span>'+r.backsteps+' retreats</span><span>'+r.switches+' turn reversals</span>';
+  draw();
+}
+mode.onchange=reset;slider.oninput=()=>{pause();draw()};
+$('zoom').onclick=()=>{follow=!follow;$('zoom').textContent=follow?'Whole map':'Follow wizard';draw()};
+$('play').onclick=()=>{
+  if(timer){pause();return}
+  if(+slider.value===+slider.max){slider.value=0;draw()}
+  $('play').textContent='Pause';
+  function next(){
+    const i=+slider.value;
+    if(i>=+slider.max){pause();return}
+    timer=setTimeout(()=>{slider.stepUp();draw();next()},1000*(frames[i+1].time-frames[i].time)/+$('speed').value);
+  }
+  next();
+};
+reset();art.onload=draw;art.src='data:image/jpeg;base64,'+data.ground;
+</script>
+</html>

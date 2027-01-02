@@ -16,7 +16,7 @@ class NavigationSimulatorTests(unittest.TestCase):
         from tools.nav_sim.streets import street
         from src.navigation.terrain import PATH
         greens = set()
-        for family in ("boulevard", "dogleg", "switchback"):
+        for family in ("boulevard", "dogleg", "switchback", "terraces", "gardens", "mews"):
             for seed in range(10):
                 world = street(seed, family)
                 greens.add(bool(world.greens))
@@ -36,7 +36,7 @@ class NavigationSimulatorTests(unittest.TestCase):
         from tools.nav_sim.live import floor_variation
         from tools.nav_sim.streets import street
         from src.navigation.terrain import PATH
-        for family in ("dogleg", "switchback"):
+        for family in ("dogleg", "switchback", "terraces", "gardens", "mews"):
             a, b = street(324, family), street(324, family+"-bare")
             self.assertEqual((a.start, a.goal, a.boxes, a.patrols), (b.start, b.goal, b.boxes, b.patrols))
             ids = camera.render(a, a.start, a.yaw, 0.)
@@ -45,6 +45,30 @@ class NavigationSimulatorTests(unittest.TestCase):
             self.assertNotIn(PATH, ids)
             self.assertNotIn(STREET, ids)
             self.assertEqual(b.floor(*b.start), PATH)
+
+    def test_long_streets_start_next_to_a_patrol_and_clear_of_solids(self):
+        from tools.nav_sim.streets import ADVANCED, street
+        for family in ADVANCED:
+            for seed in range(16):
+                world = street(seed, family)
+                self.assertGreaterEqual(len(world.spine), 5)
+                for point in (world.start, world.goal):
+                    self.assertFalse(any(b.intersects(point, point) for b in world.boxes))
+                mob = world.patrols[0]
+                gap = np.linalg.norm(np.subtract(mob.at(0), world.start))-mob.radius
+                self.assertGreater(gap, 0.)
+                self.assertLess(gap, 3.)
+
+    def test_faded_final_observations_and_duplicated_contacts(self):
+        from tools.nav_sim.live import faded_tracker, uncertain_contacts
+        for raised in (False, True):
+            for angle in (-128, -31, 0, 28, 96):
+                self.assertAlmostEqual(faded_tracker(angle, 4, 1.4, raised), angle, delta=5.)
+        rng = np.random.default_rng(53)
+        self.assertEqual(uncertain_contacts([], rng), [])
+        contacts = uncertain_contacts([(1., 2., .8)]*100, rng)
+        self.assertGreater(len(contacts), 100)
+        self.assertTrue(all(r == .8 for _, _, r in contacts))
 
     def test_patrol_routes_stay_on_cobbles_and_clear_scenery(self):
         for seed in range(16):
@@ -126,11 +150,17 @@ class NavigationSimulatorTests(unittest.TestCase):
             path = Path(directory)/"street.html"
             replay.write_street(path, 147810000, "dogleg", weights(LIVE))
             data, _ = json.JSONDecoder().raw_decode(path.read_text(encoding="utf8").split("const data=", 1)[1])
+        from src.navigation.hud import model_id
+        self.assertEqual(data["model"], model_id(weights(LIVE)))
         self.assertEqual(set(data["modes"]), {"dogleg", "dogleg-bare"})
         self.assertEqual(len(data["world"]["loops"]), 2)
         for run in data["modes"].values():
             self.assertAlmostEqual(run["frames"][-1]["time"], run["result"]["seconds"], delta=.051)
             self.assertEqual(run["frames"][-1]["keys"], "Finished")
+            first = run["frames"][0]
+            self.assertIsNotNone(first["heading"])
+            self.assertTrue(first["terrain"])
+            self.assertIsInstance(first["contacts"], list)
             self.assertLessEqual(run["result"]["forward"], 100.)
 
     def test_replay_preserves_result_and_final_pose(self):

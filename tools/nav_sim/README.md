@@ -545,3 +545,46 @@ reproduce every camera angle, real HUD interruption or visual error.
 On the reserved recording, 313 of 564 decisions selected W, up from
 232. Turn reversals fell from 121 to 75. Replay preserves the original
 view sequence, so this cannot establish a live completion rate.
+
+## Long streets and noisy patrol ranges
+
+The live launcher and the street trials both call HudPlanner.observe.
+The replay command loads the launcher checkpoint by default and embeds
+its ID and both trajectories. Regenerate the HTML after changing weights.
+The gold strip, red circles and dashed loops are inspection aids. Only
+observations go to the planner. White diamonds show individual detections
+before temporal tracking. The terrain panel shows the highest vote per
+pixel in the sampled band.
+
+Mews is included in drive and boundary fitting. Terraces and gardens
+are held out. Each new district has four to eight blocks, staggered
+facades, public squares, side courts and a start alongside a moving
+group. The bare twin keeps the geometry and hides road and path labels.
+The advanced trials use signed key durations and occasional slow frames.
+Near the goal a synthetic translucent arrow passes through the live heading
+reader. The simulator supplies the HUD slot, approximates distance OCR
+and scores arrival geometrically. It does not run NPC verification.
+
+Camera frames are synthetic class IDs. Recorded textures perturb the
+terrain votes. The detector stress test includes duplicated observations
+and occasional severe range errors along the same line of sight. The
+error frequencies are experimental and do not measure the game's detector.
+The simulator still underproduces live retreats. Use saved gameplay to
+check predicted foot positions before changing avoidance penalties.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.nav_sim.replay --layout terraces --seed 173140000 --output streets.html --recordings validation.zip
+venv/Scripts/python.exe -m tools.nav_sim.replay --layout gardens --seed 173140000 --output gardens.html --recordings validation.zip
+venv/Scripts/python.exe -m tools.train_live --evaluate terraces terraces-bare gardens gardens-bare --runs 20 --seed 183450000 --workers 10 --recordings validation.zip
+~~~
+
+With checkpoint 65ff64cdc9 and terrain samples from the local
+hud-live-20270101-194129.zip recording, 61 of 80 runs arrived.
+The 40 maps each ran with and without visible edges.
+
+| Layout | Arrivals | Wall hits | Encounters | Mean outer travel |
+| --- | ---: | ---: | ---: | ---: |
+| Terraces | 15/20 | 4 | 1 | 98.9% |
+| Terraces bare | 16/20 | 3 | 1 | 68.3% |
+| Gardens | 16/20 | 4 | 0 | 99.7% |
+| Gardens bare | 14/20 | 1 | 5 | 81.2% |

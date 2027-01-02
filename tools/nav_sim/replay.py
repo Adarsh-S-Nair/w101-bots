@@ -52,45 +52,46 @@ def write_street(path, seed, layout, params, *, bank=None):
     from src.navigation.hud import model_id
     from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
     from .live import episode
-    from .streets import RESOLUTION, street
+    from .atlas import district_map
+    from .streets import HELD_OUT, RESOLUTION, street
 
-    if layout not in ("dogleg", "switchback"):
+    if layout not in HELD_OUT:
         raise ValueError("Choose a held-out street family")
     world = street(seed, layout)
-    ground = PALETTE[world.tiles]
-    # Walls enclose the street. Hide unreachable ground beyond the facades.
+    ground = district_map(world, seed)
     ox, oy = world.origin
-    for b in world.boxes:
-        left, right = [round((x-ox)*RESOLUTION) for x in (b.left, b.right)]
-        bottom, top = [round((y-oy)*RESOLUTION) for y in (b.bottom, b.top)]
-        ground[bottom:top, left:right] = PALETTE[0]
-    cv.floodFill(ground, None, (0, 0), (24, 34, 47))
-    height, width = np.array(ground.shape[:2])/RESOLUTION
+    height, width = np.array(world.tiles.shape)/RESOLUTION
     model = model_id(params)
     track = dict(goal=world.goal, extent=[ox, oy, width, height],
                  patrols=[dict(radius=p.radius) for p in world.patrols],
                  loops=list(dict.fromkeys(p.route for p in world.patrols)))
     data = dict(world=track, modes={}, model=model, seed=seed, layout=layout,
-                ground=b64encode(cv.imencode(".png", ground[:, :, ::-1])[1]).decode("ascii"))
+                ground=b64encode(cv.imencode(".jpg", ground[:, :, ::-1])[1]).decode("ascii"))
     for name in (layout, layout+"-bare"):
         frames = []
 
-        def record(w, now, pos, yaw, ids, action):
-            keys = "Finished"
+        def record(w, now, pos, yaw, ids, action, heading=None, contacts=(), votes=None):
+            keys = "Finished" if votes is None else "Tracker hidden"
+            terrain = None
+            if votes is not None:
+                observed = votes.argmax(axis=-1).astype(np.uint8)
+                observed[~votes.any(axis=-1)] = 4
+                terrain = snapshot(observed[50:150])
             if action is not None:
                 turn = LIVE_YAW[action]
                 keys = ("S" if action == BACK else "W" if LIVE_WALK[action] else "")
                 keys += "A" if turn < 0 else "D" if turn > 0 else ""
             frames.append(dict(pos=pos, yaw=yaw, time=now, camera=snapshot(ids), keys=keys or "Wait",
+                               heading=heading, contacts=contacts, terrain=terrain,
                                ahead=[p.at(now+.55) for p in w.patrols],
                                patrols=[p.at(now) for p in w.patrols]))
 
         r = episode((seed, name, params), bank=bank, record=record)
         data["modes"][name] = dict(frames=frames, result=dict(
-            outcome=r.outcome, seconds=round(r.elapsed, 1), stops=r.stops, switches=r.switches,
+            outcome=r.outcome, seconds=round(r.elapsed, 1), stops=r.stops, switches=r.switches, backsteps=r.backsteps,
             forward=round(100*r.forward_time/r.elapsed, 1),
             side=round(100*r.paved_distance/max(r.travel, 1e-6), 1)))
-    template = Path(__file__).with_name("replay.html").read_text(encoding="utf8")
+    template = Path(__file__).with_name("streets.html").read_text(encoding="utf8")
     path.write_text(template.replace("/*DATA*/", json.dumps(data, allow_nan=False)), encoding="utf8")
 
 
@@ -98,9 +99,10 @@ if __name__ == "__main__":
     import argparse
     from src.navigation.hud import LIVE, weights
     from .recorded import textures
+    from .streets import HELD_OUT
 
     parser = argparse.ArgumentParser(description="Replay one street with and without surface markings.")
-    parser.add_argument("--layout", choices=("dogleg", "switchback"), default="switchback")
+    parser.add_argument("--layout", choices=HELD_OUT, default="switchback")
     parser.add_argument("--seed", type=int, default=147810000)
     parser.add_argument("--model", type=Path, default=LIVE)
     parser.add_argument("--output", type=Path, required=True)

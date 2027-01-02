@@ -145,7 +145,9 @@ class NavigationTests(unittest.TestCase):
         np.testing.assert_array_equal(new[:-4], model[:-4])
         layouts = {job[1] for job in pool.map.call_args.args[1]}
         self.assertIn("varied-boulevard", layouts)
-        self.assertFalse({"switchback", "dogleg"} & layouts)
+        self.assertIn("varied-mews", layouts)
+        self.assertFalse({"switchback", "dogleg", "gardens", "terraces"} &
+                         {name.removeprefix("varied-") for name in layouts})
 
     def test_edge_evidence_is_geometric_and_ignores_unknown_ground(self):
         from src.navigation.horizon import boundary_cost, surfaces
