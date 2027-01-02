@@ -402,11 +402,13 @@ def dialogue_action(frame, speaker=None, cache=None):
         return forward[0]
 
 
-def caption(frame):
+def caption(frame, *, raised=None):
     """Only the yellow Quest Helper line, above the XP bar."""
     # The carpet and other scenery can also be gold. Keep the centered line
     # of bright lettering and discard disconnected patches outside the words.
-    offset = 251 if prompt_open(frame) else 0
+    if raised is None:
+        raised = prompt_open(frame)
+    offset = 251 if raised else 0
     return caption_mask(frame[1312-offset:1349-offset, 1080:2360])
 
 
@@ -752,9 +754,10 @@ def _paving(patch, *, near):
     return candidates
 
 
-def heading(frame, *, dim=False):
+def heading(frame, *, dim=False, raised=None):
     """Clockwise degrees from straight ahead, or None for a partial/hidden arrow."""
-    raised = prompt_open(frame)
+    if raised is None:
+        raised = prompt_open(frame)
     offset = 251 if raised else 0
     patch = frame[1140-offset:1310-offset, 1560:1880]
     if patch.shape[:2] != (170, 320):
@@ -894,14 +897,16 @@ def distance_ink(frame):
             return count, ink.shape, ink.tobytes()
 
 
-def distance(frame):
+def distance(frame, *, raised=None):
     """Read the fixed black label. Never accept a collapsed 11 as a single 1."""
-    offset = 251 if prompt_open(frame) else 0
+    if raised is None:
+        raised = prompt_open(frame)
+    offset = 251 if raised else 0
     patch = frame[1206-offset:1239-offset, 1665:1775]
     # At zone gates the label can fade even with three digits left.
     # Recover the full centered number before thresholding can isolate
     # just the middle digit against the cobblestones.
-    if not offset and patch[:, :, 1].max() < 250 and heading(frame) is not None:
+    if not offset and patch[:, :, 1].max() < 250 and heading(frame, raised=raised) is not None:
         contrast = cv2.morphologyEx(patch[:, :, 1], cv2.MORPH_BLACKHAT, np.ones((11, 11), np.uint8))
         digits = _digits(cv2.inRange(contrast, 36, 255))
         if digits and digits[1] == 3:
@@ -923,7 +928,7 @@ def distance(frame):
     # On a fading arrow the ground shows through the black digits.
     # Recover local dark strokes only with a recognizable arrow and
     # two agreeing single-digit reads. Never infer a missing distance.
-    if heading(frame) is not None:
+    if heading(frame, raised=raised) is not None:
         contrast = cv2.morphologyEx(patch[:, :, 1], cv2.MORPH_BLACKHAT, np.ones((9, 9), np.uint8))
         digits = _digits(cv2.inRange(contrast, 40, 255))
         if digits and digits[1] == 1:

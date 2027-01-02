@@ -32,6 +32,8 @@ class Trial:
         self.clock = game.clock
         self.prompt = None
         self.check_transition = False
+        self.caption_misses = 0
+        self.tracker_raised = None
         self.commands = []
         self.reported = None
         self.samples = []
@@ -135,18 +137,34 @@ class Trial:
             logger.info("Navigation stopped outside unobstructed world view")
             raise RuntimeError("Quest navigation test interrupted")
         prompt = read.prompt_open(frame)
-        if not read.same_caption(self.caption, read.caption(frame)):
+        current = read.caption(frame)
+        self.tracker_raised = None
+        matches = read.same_caption(self.caption, current)
+        if self.learned and not matches:
+            # The helper and the X glyph can animate on different frames.
+            # Only follow a displaced arrow if the same objective moved with it.
+            alternate = read.caption(frame, raised=not prompt)
+            if read.same_caption(self.caption, alternate):
+                self.tracker_raised = not prompt
+                matches = True
+            elif self.caption_misses < 3:
+                self.caption_misses += 1
+                self.check_transition = True
+                raise RouteLost("Quest helper settling")
+        if not matches:
             # The helper text moves when a talk prompt changes. Release
             # movement first. Only accept a settled frame of the same quest.
             if not self.check_transition and self.prompt is not None and prompt != self.prompt:
                 self.check_transition = True
                 raise RouteLost("Quest prompt changed during movement")
             expected = read.objective(self.caption) if self.check_transition else None
-            current = read.caption(frame)
             if not expected or read.objective(current) != expected:
                 logger.info("Navigation stopped on changed quest caption")
+                if self.learned:
+                    raise RuntimeError("Quest tracker could not confirm the original objective")
                 raise RuntimeError("Quest navigation test interrupted")
             self.caption = current
+        self.caption_misses = 0
         self.check_transition = False
         self.prompt = prompt
         # Only validated game frames. Keep review I/O outside the movement loop.
@@ -264,7 +282,8 @@ def _finish_straight(game, frame, speaker, objective):
     with ExitStack() as keys:
         walking = False
         while True:
-            if not read.prompt_open(frame) or read.prompt_title_ink(frame) != title:
+            if (getattr(game, "tracker_raised", None) is False or not read.prompt_open(frame)
+                    or read.prompt_title_ink(frame) != title):
                 return False
             heading = read.heading(frame, dim=True)
             if heading is None:
@@ -272,7 +291,7 @@ def _finish_straight(game, frame, speaker, objective):
                 walking = False
                 game.wait(.08)
                 frame = game.frame()
-                if read.talk_target(frame, objective) != speaker:
+                if getattr(game, "tracker_raised", None) is False or read.talk_target(frame, objective) != speaker:
                     return False
                 if read.heading(frame, dim=True) is None:
                     return True
@@ -316,18 +335,26 @@ def _follow_learned(game, objective):
                 previous_turn = 0
                 if not game.check_transition:
                     raise
+                game.wait(.08)
                 continue
             # Nearby objects and NPCs share the same scroll. Keep W and the
             # raised tracker on unrelated titles, even across scroll swaps.
             speaker = None
-            if read.prompt_open(frame) and not read.unrelated_prompt(frame, objective):
+            if (game.tracker_raised is None and read.prompt_open(frame)
+                    and not read.unrelated_prompt(frame, objective)):
                 keys.close()
                 moving = False
                 previous_turn = 0
                 speaker = read.talk_target(frame, objective)
             if speaker:
                 if speaker == candidate:
-                    if _finish_straight(game, frame, speaker, objective):
+                    try:
+                        finished = _finish_straight(game, frame, speaker, objective)
+                    except RouteLost:
+                        if not game.check_transition:
+                            raise
+                        finished = False
+                    if finished:
                         logger.info("Navigation verified %s and cleared tracker arrow", speaker)
                         return "arrived"
                     candidate = None
@@ -353,11 +380,12 @@ def _follow_learned(game, objective):
                         # Returning to an already reached distance isn't progress.
                         reference = current if reference is None else min(reference, current)
                         progress_check = stamp + 3
+            layout = {} if game.tracker_raised is None else {"raised": game.tracker_raised}
             if pending is None and stamp >= next_read:
                 exposure = stamp
-                pending = pool.submit(read.distance, frame)
+                pending = pool.submit(read.distance, frame, **layout)
                 next_read = stamp + .75
-            heading = read.heading(frame, dim=True)
+            heading = read.heading(frame, dim=True, **layout)
             if heading is not None:
                 game.hud_reading = reading
                 navigator.walk_seconds = game.walking_time(navigator.last, stamp)

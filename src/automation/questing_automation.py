@@ -85,7 +85,9 @@ class QuestGame(NavigationGame):
             return
         for delay in (.12, .18):
             self.wait(delay)
-            if not _can_exit(self.frame(), allow_talk=True, allow_chest=True):
+            # Passive interaction scrolls (including reagents) do not consume
+            # Ctrl+D. Still require a world view with no combat or open book.
+            if not _can_exit(self.frame(), allow_prompt=True):
                 return
         if any(win32api.GetAsyncKeyState(ord(k)) & 0x8000 for k in "WASD"):
             return

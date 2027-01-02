@@ -91,6 +91,59 @@ class PolicyTests(unittest.TestCase):
 
 
 class LearnedTrialTests(unittest.TestCase):
+    def test_tracker_moves_before_reagent_prompt_and_drops_before_it_closes(self):
+        game = FakeGame()
+        normal = game.frame().copy()
+        raised = normal.copy()
+        raised[889:1098] = normal[1140:1349]
+        raised[1140:1349] = 0
+        dropping = normal.copy()
+        dropping[1138:1302, 1400:2050] = talk_prompt()[1138:1302, 1400:2050]
+        self.assertTrue(trials.read.prompt_open(dropping))
+        self.assertFalse(trials.read.prompt_open(raised))
+        trial = trials.Trial(game, trials.read.caption(normal))
+        trial.learned = True
+        trial.stall_limit = 1
+        with patch.object(game, "frame", side_effect=[normal, raised, normal]), \
+                patch.object(trials.quest, "_can_exit", return_value=True), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(trials.read, "talk_target", side_effect=AssertionError), \
+                patch.object(LearnedNavigator, "step", side_effect=[(True, 0), (True, 0), RuntimeError("end")]), \
+                self.assertRaisesRegex(RuntimeError, "end"):
+            trials._follow_learned(trial, "talktotarget")
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+        with patch.object(game, "frame", return_value=dropping), \
+                patch.object(trials.quest, "_can_exit", return_value=True):
+            trial.frame()
+            self.assertIs(trial.tracker_raised, False)
+
+    def test_transient_caption_loss_releases_and_rechecks_but_changed_goal_stops(self):
+        game = FakeGame()
+        normal = game.frame().copy()
+        blank = normal.copy()
+        blank[1312:1349] = 0
+        trial = trials.Trial(game, trials.read.caption(normal))
+        trial.learned = True
+        trial.stall_limit = 1
+        frames = iter([normal, blank, normal, blank, blank, blank, blank])
+
+        def capture():
+            if trial.check_transition:
+                self.assertFalse(game.forward)
+            return next(frames)
+
+        with patch.object(game, "frame", side_effect=capture), \
+                patch.object(trials.quest, "_can_exit", return_value=True), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(trials.read, "objective", side_effect=["talktotarget", "talktoother"]), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step, \
+                self.assertRaisesRegex(RuntimeError, "original objective"):
+            trials._follow_learned(trial, "talktotarget")
+        self.assertEqual(step.call_count, 2)
+        self.assertEqual(game.keys, ["w", "w"])
+        self.assertFalse(game.forward)
+
     def test_finish_holds_only_forward_until_dim_arrow_disappears(self):
         game = FakeGame()
         prompt = talk_prompt()
@@ -209,8 +262,8 @@ class LearnedTrialTests(unittest.TestCase):
 
     def test_continuous_forward_and_release_before_confirming_talk(self):
         game = FakeGame()
-        # The raised caption first shifts, then settles as the prompt opens.
-        game.world[1065:1082, 1460:1920] = (0, 255, 255)
+        # The same caption is visible in the raised slot when the prompt opens.
+        game.world[1065:1082, 1490:1900] = (0, 255, 255)
 
         def speaker(*args):
             self.assertFalse(game.forward)

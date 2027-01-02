@@ -715,6 +715,7 @@ class TrialTests(unittest.TestCase):
 
     def test_only_final_quest_failure_requests_idle(self):
         for reason, expected in ((RuntimeError("Quest passage blocked"), 1),
+                                 (RuntimeError("Quest tracker could not confirm the original objective"), 1),
                                  (RuntimeError("Release the keyboard and try again."), 0),
                                  (quest.InputStop("F8"), 0),
                                  (RuntimeError("Quest navigation test interrupted"), 0)):
@@ -746,8 +747,8 @@ class TrialTests(unittest.TestCase):
         game = Mock(_forward=False)
         keys = Mock()
         keys.GetAsyncKeyState.return_value = 0
-        with patch.dict(sys.modules, {"win32api": keys}), \
-                patch("src.launcher_exit._press") as press, \
+        with patch("src.launcher_exit._press") as press, \
+                patch.dict(sys.modules, {"win32api": keys}), \
                 patch.object(quest, "_can_exit", side_effect=[True, False, True, True, True, True]):
             quest.QuestGame.idle_after_failure(game)
             press.assert_not_called()
@@ -755,6 +756,28 @@ class TrialTests(unittest.TestCase):
             quest.QuestGame.idle_after_failure(game)
             press.assert_not_called()
             keys.GetAsyncKeyState.return_value = 0
+            quest.QuestGame.idle_after_failure(game)
+            press.assert_called_once_with(game, "D", ctrl=True)
+
+    def test_idle_accepts_passive_reagent_but_never_combat(self):
+        import sys
+        from unittest.mock import Mock
+        game = Mock(_forward=False)
+        keys = Mock()
+        keys.GetAsyncKeyState.return_value = 0
+        with patch("src.launcher_exit._press") as press, \
+                patch.dict(sys.modules, {"win32api": keys}), \
+                patch.object(quest, "_world", return_value=True), \
+                patch.object(combat, "choosing", return_value=True) as fight, \
+                patch.object(quest.read, "dialogue_open", return_value=False), \
+                patch.object(quest.read, "prompt_open", return_value=True), \
+                patch.object(quest.read, "talk_hint", return_value=False), \
+                patch.object(quest.read, "chest_prompt", return_value=False), \
+                patch.object(quest.pve_reader, "book_open", return_value=False), \
+                patch.object(quest.pve_reader, "deck_open", return_value=False):
+            quest.QuestGame.idle_after_failure(game)
+            press.assert_not_called()
+            fight.return_value = False
             quest.QuestGame.idle_after_failure(game)
             press.assert_called_once_with(game, "D", ctrl=True)
 
