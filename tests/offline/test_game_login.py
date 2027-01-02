@@ -1,4 +1,5 @@
 """Run both game startup paths against a fake launcher, vault and keyboard."""
+from importlib import import_module
 from pathlib import Path
 import subprocess
 import sys
@@ -700,7 +701,7 @@ class GameLoginTests(unittest.TestCase):
     def test_fresh_and_open_clients_defer_play_to_the_selected_profile(self):
         enter = self.fresh_game("play_button")
         enter.run_wizard = "fire-adamraven"
-        with patch("src.automation.wizard_switch.enter_profile") as switch:
+        with patch.object(import_module("src.automation.wizard_switch"), "enter_profile") as switch:
             self.assertTrue(enter._handle_fresh_startup().success)
             self.assertEqual(switch.call_args.args[1], enter.run_wizard)
             self.assertFalse(switch.call_args.kwargs["already_playing"])
@@ -719,7 +720,7 @@ class GameLoginTests(unittest.TestCase):
                 self.gui.press.reset_mock()
                 enter = self.fresh_game(*intro, "play_button")
                 enter.run_wizard = "fire-adamraven"
-                with patch("src.automation.wizard_switch.enter_profile") as switch:
+                with patch.object(import_module("src.automation.wizard_switch"), "enter_profile") as switch:
                     result = enter.execute()
                 self.assertTrue(result.success, result.error)
                 switch.assert_called_once()
