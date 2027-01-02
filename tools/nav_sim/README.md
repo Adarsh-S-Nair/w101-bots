@@ -195,3 +195,37 @@ Across 80 separate seeds per layout starting at 17635000, arrivals increased
 from 503 to 511 out of 560 and patrol contacts dropped from 32 to 27. Mean
 backsteps rose from 2.93 to 3.15 and stationary time rose from 2.39 to 2.42
 seconds. The live checkpoint stayed unchanged.
+
+### Training for fewer direction changes
+
+`--steady` fits turn effort, stopping, reversal, distance progress, turn history,
+heading and curvature costs. It leaves patrol scoring and terrain weights
+fixed. Simulated episodes score arrivals, contacts, time, street exposure,
+backsteps and switches between left and right across intervening straight steps.
+
+When given `--recordings`, the trainer also replays each candidate on the
+archived sensor inputs and penalizes turning, opposing the previous command
+and losing forward motion. Each recording gets the same weight. Replay keeps
+camera motion and previous commands fixed, so a different action cannot tell
+us whether the wizard would have cleared a patrol. Evaluate those outcomes
+on separate worlds and keep recent comparison runs out of training.
+
+```powershell
+venv/Scripts/python.exe -m tools.train_live --steady --seed 18970000 --runs 28 --rounds 4 --output steady.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --model steady.npz --seed 17635000 --runs 80 --evaluate frontage promenade district avenue crossings slalom gallery --recordings validation.zip
+```
+
+The first recorded-motion experiment reduced left/right switches on the two
+comparison replays from 85 to 71 and 49 to 33. It also increased backsteps
+on the second recording from 22 to 28. Blending it equally with the
+simulation-trained candidate improved patrol avoidance but increased wall
+contacts. A subsequent joint terrain fit (seed 19430000, four rounds of 32)
+gave these results on fresh seeds starting at 20793000 across seven layouts.
+
+| Model | Arrivals / 336 | Patrol contacts | Wall contacts | Mean turn switches |
+| --- | ---: | ---: | ---: | ---: |
+| Existing live | 314 | 9 | 13 | 8.40 |
+| Joint refit | 300 | 12 | 24 | 6.88 |
+
+The live weights were retained. Optimizing switches globally can discourage
+a necessary correction at a corner or when a patrol changes direction.

@@ -12,7 +12,7 @@ import numpy as np
 from src.navigation.learned import LearnedNavigator
 from src.navigation.camera import FloorCamera
 from src.navigation.hud import HudPlanner, weights
-from src.navigation.horizon import BACK, BACK_SPEED, LIVE_WALK
+from src.navigation.horizon import BACK, BACK_SPEED, LIVE_WALK, LIVE_YAW
 from src.navigation.temporal import CENTER
 from tools.evaluate_policy import load_residual
 
@@ -54,6 +54,7 @@ def compare(path, params):
     neutral[12:14] = params[12:14].mean()
     report = Counter()
     last = None
+    last_turn = 0.
     for actual, ablated in zip(policy_steps(path, params), policy_steps(path, neutral)):
         _, s, action, _, planner = actual
         report["observations"] += 1
@@ -73,6 +74,14 @@ def compare(path, params):
             else:
                 report["unknown_ground_seconds"] += dt
         last = s["now"]
+        if s["reset"]:
+            last_turn = 0.
+        turn = LIVE_YAW[action]
+        report["turn_switches"] += int(turn*last_turn < 0)
+        if turn:
+            last_turn = turn
+        report["opposes_recorded_turn"] += int(turn*s["previous"] < 0)
+        report["straight_forward_choices"] += int(LIVE_WALK[action] and turn == 0)
         report["forward_choices"] += int(LIVE_WALK[action])
         report["retreat_choices"] += int(action == BACK)
     return {k: round(v, 2) for k, v in report.items()}

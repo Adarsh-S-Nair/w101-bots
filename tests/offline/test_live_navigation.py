@@ -19,7 +19,7 @@ from src.navigation.terrain import PATH, STREET
 from tools.nav_sim.live import Result, episode, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
-from tools.train_live import pace_utility, side_utility, train, utility
+from tools.train_live import pace_utility, replay_motion, side_utility, steady_utility, train, utility
 from tests.offline.test_questing import FakeGame
 
 
@@ -189,6 +189,46 @@ class NavigationTests(unittest.TestCase):
             train(pool, base, 600, 4, 2, output, pace=True)
             model = weights(output)
         self.assertEqual(np.flatnonzero(model != base).tolist(), [4, 5, 6, 14, 17])
+
+    def test_steady_training_pairs_replays_and_keeps_safety_costs(self):
+        base = weights(LIVE)
+        success = Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0.)
+        self.assertGreater(steady_utility(success), steady_utility(replace(success, switches=4)))
+        self.assertGreater(steady_utility(success), steady_utility(replace(success, outcome="encounter")))
+        pool = unittest.mock.Mock()
+        pool.map.side_effect = [[success]*32, [1., 2.]*8]
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"steady.npz"
+            train(pool, base, 600, 4, 1, output, steady=True, recordings=["a", "b"])
+            model = weights(output)
+        self.assertEqual(np.flatnonzero(model != base).tolist(), [4, 5, 6, 8, 9, 14, 16, 17])
+        fn, jobs = pool.map.call_args.args
+        self.assertIs(fn, replay_motion)
+        self.assertEqual([path for path, _ in jobs], ["a", "b"]*8)
+
+    def test_replay_motion_penalizes_turn_reversals_and_backsteps(self):
+        def measure(action, count=1):
+            samples = [(i, {"previous": 12}, action, None, None) for i in range(count)]
+            with patch("tools.replay_policy.policy_steps", return_value=samples):
+                return replay_motion(("clip", weights(LIVE)))
+
+        self.assertLess(measure(0), measure(BACK))
+        self.assertLess(measure(2), measure(1))
+        self.assertEqual(measure(1), measure(1, 3))
+
+    def test_replay_counts_turn_changes_across_straight_steps_but_not_resets(self):
+        def steps(*args):
+            for i, action in enumerate((1, 0, 2, BACK, 1)):
+                sample = dict(action=action, previous=0, reset=i in (0, 4), now=i, travel=0)
+                yield i, sample, action, None, planner
+
+        planner = unittest.mock.Mock()
+        planner.memory.seen = np.full((200, 200), -100.)
+        with patch("tools.replay_policy.policy_steps", side_effect=steps):
+            result = compare("clip", weights(LIVE))
+        self.assertEqual(result["turn_switches"], 1)
+        self.assertEqual(result["straight_forward_choices"], 1)
+        self.assertEqual(result["retreat_choices"], 1)
 
     def test_joint_training_pairs_new_streets_and_freezes_unrelated_weights(self):
         base = weights(LIVE)
