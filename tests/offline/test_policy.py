@@ -219,34 +219,24 @@ class LearnedTrialTests(unittest.TestCase):
         self.assertFalse(trial.check_transition)
         self.assertTrue(trials.read.same_caption(trial.caption, trials.read.caption(normal)))
 
-    def test_finish_holds_only_forward_until_dim_arrow_disappears(self):
+    def test_verified_prompt_stops_even_if_the_arrow_stays_visible(self):
         game = FakeGame()
         prompt = talk_prompt()
         with patch.object(game, "frame", return_value=prompt), \
-                patch.object(trials.quest, "_exit_hazard", return_value=False), \
-                patch.object(trials.read, "heading", side_effect=[0, 4, -3, None, None]) as heading, \
+                patch.object(trials.read, "heading", return_value=4), \
                 patch.object(trials.read, "talk_target", return_value="target"):
-            self.assertTrue(trials._finish_straight(game, prompt, "target", "talktotarget"))
-        self.assertTrue(all(c.kwargs["dim"] for c in heading.call_args_list))
-        self.assertEqual(game.keys, ["w"])
+            self.assertTrue(trials._confirm_arrival(game, prompt, "target", "talktotarget"))
+        self.assertFalse(game.keys)
         self.assertFalse(game.forward)
 
-    def test_finish_releases_on_changed_prompt_or_hazard_and_bounds_stuck_arrow(self):
+    def test_final_check_rejects_lost_or_changed_prompt(self):
+        game = FakeGame()
         prompt = talk_prompt()
-        for stop in ("lost", "hazard", "timeout"):
-            game = FakeGame()
-            with self.subTest(stop=stop), \
-                    patch.object(game, "frame", return_value=game.world if stop == "lost" else prompt), \
-                    patch.object(trials.read, "heading", return_value=0), \
-                    patch.object(trials.quest, "_exit_hazard", side_effect=lambda _: stop == "hazard" and game.forward):
-                if stop == "lost":
-                    self.assertFalse(trials._finish_straight(game, prompt, "target", "talktotarget"))
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "final approach"):
-                        trials._finish_straight(game, prompt, "target", "talktotarget")
-                self.assertEqual(game.keys, ["w"])
-                self.assertFalse(game.forward)
-                self.assertLess(game.now, 1.3)
+        for fresh in (game.world, prompt):
+            with patch.object(game, "frame", return_value=fresh), \
+                    patch.object(trials.read, "talk_target", return_value="another"):
+                self.assertFalse(trials._confirm_arrival(game, prompt, "target", "talktotarget"))
+            self.assertFalse(game.keys)
 
     def test_passes_unrelated_scroll_swaps_without_releasing_forward(self):
         game = FakeGame()
@@ -265,7 +255,7 @@ class LearnedTrialTests(unittest.TestCase):
         with patch.object(game, "frame", return_value=raised), \
                 patch.object(trials.read, "_prompt_text", side_effect=names), \
                 patch.object(trials.read, "talk_target", side_effect=confirm) as verify, \
-                patch.object(trials.read, "heading", side_effect=[0]*4+[None, None]), \
+                patch.object(trials.read, "heading", return_value=0), \
                 patch.object(trials.read, "distance", return_value=4), \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
             result = trials._follow_learned(trial, "talktocerennightchantinunicornway")

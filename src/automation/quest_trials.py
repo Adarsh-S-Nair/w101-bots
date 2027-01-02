@@ -295,36 +295,14 @@ class Trial:
                 self.inputs.append((key, start, self.clock()))
 
 
-def _finish_straight(game, frame, speaker, objective):
-    """Close the last gap after two matching talk reads, without using X."""
+def _confirm_arrival(game, frame, speaker, objective):
+    """Confirm the target with movement released, even if the arrow still shows."""
     title = read.prompt_title_ink(frame)
-    # Limit the final hold to about one talk range on foot. Release on
-    # the first missing arrow, before any slow OCR or confirmation wait.
-    deadline = game.clock() + 1.2
-    with ExitStack() as keys:
-        walking = False
-        while True:
-            if (getattr(game, "tracker_raised", None) is False or not read.prompt_open(frame)
-                    or read.prompt_title_ink(frame) != title):
-                return False
-            heading = read.heading(frame, dim=True)
-            if heading is None:
-                keys.close()
-                walking = False
-                game.wait(.08)
-                frame = game.frame()
-                if getattr(game, "tracker_raised", None) is False or read.talk_target(frame, objective) != speaker:
-                    return False
-                if read.heading(frame, dim=True) is None:
-                    return True
-                continue
-            if game.clock() >= deadline or abs(heading) >= 90 or quest._exit_hazard(frame):
-                raise RuntimeError("Quest final approach unverified")
-            if not walking:
-                keys.enter_context(game.pressed("w"))
-                walking = True
-            game.wait(.035)
-            frame = game.frame()
+    game.wait(.08)
+    fresh = game.frame()
+    return (getattr(game, "tracker_raised", None) is not False
+            and read.prompt_open(fresh) and read.prompt_title_ink(fresh) == title
+            and read.talk_target(fresh, objective) == speaker)
 
 
 def _follow_learned(game, objective):
@@ -372,14 +350,14 @@ def _follow_learned(game, objective):
             if speaker:
                 if speaker == candidate:
                     try:
-                        finished = _finish_straight(game, frame, speaker, objective)
+                        finished = _confirm_arrival(game, frame, speaker, objective)
                     except RouteLost:
                         if not game.check_transition:
                             raise
                         finished = False
                     if finished:
                         game.arrival_speaker = speaker
-                        logger.info("Navigation verified %s and cleared tracker arrow", speaker)
+                        logger.info("Navigation verified %s at the quest prompt", speaker)
                         return "arrived"
                     candidate = None
                     continue
