@@ -48,9 +48,9 @@ def verify(path):
 
 def stop_report(path, params, penalties=(), *, trace=False):
     """Rescore releases on fixed observations. Changes can overlap across inputs."""
-    from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE
+    from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE
 
-    if len(params) not in (CLEARANCE_SIZE, CONTINUITY_SIZE):
+    if len(params) not in (CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE):
         raise ValueError("Stop attribution needs a clearance model")
     scores, held, views = [], [], []
     for _, sample, _, values, _ in policy_steps(path, params):
@@ -67,7 +67,7 @@ def stop_report(path, params, penalties=(), *, trace=False):
                   pivots=int(((~LIVE_WALK[chosen]) & (LIVE_YAW[chosen] != 0)).sum()),
                   retreats=int((chosen == BACK).sum()))
     # Only the last-stage release cost changes. Reuse all trajectory scores.
-    current = params[-2] if len(params) == CONTINUITY_SIZE else 0.
+    current = params[CLEARANCE_SIZE] if len(params) >= CONTINUITY_SIZE else 0.
     for cost in penalties:
         action = (scores+(current-cost)*release).argmax(1)
         report[f"releases_at_{cost:g}"] = int((held & ~LIVE_WALK[action]).sum())

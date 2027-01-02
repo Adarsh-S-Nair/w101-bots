@@ -12,6 +12,40 @@ from tools.nav_sim.world import Box, Patrol, World, generate
 
 
 class NavigationSimulatorTests(unittest.TestCase):
+    def test_streets_have_separate_loops_with_clear_edges_and_optional_islands(self):
+        from tools.nav_sim.streets import street
+        from src.navigation.terrain import PATH
+        greens = set()
+        for family in ("boulevard", "dogleg", "switchback"):
+            for seed in range(10):
+                world = street(seed, family)
+                greens.add(bool(world.greens))
+                self.assertEqual(world.floor(*world.start), PATH)
+                self.assertEqual(world.floor(*world.goal), PATH)
+                self.assertEqual(len({mob.route for mob in world.patrols}), len(world.spine)-1)
+                for mob in world.patrols:
+                    ring = np.asarray(mob.route)
+                    angles = np.arange(32)*np.pi/16
+                    offsets = np.column_stack((np.cos(angles), np.sin(angles)))*mob.radius
+                    sweep = ring[:, None, :]+offsets
+                    np.testing.assert_array_equal(world.floor(sweep[..., 0], sweep[..., 1]), STREET)
+                    np.testing.assert_allclose(mob.at(0), mob.at(mob.distances[-1]/mob.speed), atol=1e-8)
+        self.assertEqual(greens, {True, False})
+
+    def test_same_street_with_and_without_visible_edges(self):
+        from tools.nav_sim.live import floor_variation
+        from tools.nav_sim.streets import street
+        from src.navigation.terrain import PATH
+        for family in ("dogleg", "switchback"):
+            a, b = street(324, family), street(324, family+"-bare")
+            self.assertEqual((a.start, a.goal, a.boxes, a.patrols), (b.start, b.goal, b.boxes, b.patrols))
+            ids = camera.render(a, a.start, a.yaw, 0.)
+            self.assertIn(PATH, ids)
+            floor_variation(ids, True, False)
+            self.assertNotIn(PATH, ids)
+            self.assertNotIn(STREET, ids)
+            self.assertEqual(b.floor(*b.start), PATH)
+
     def test_patrol_routes_stay_on_cobbles_and_clear_scenery(self):
         for seed in range(16):
             world = generate(seed)
@@ -85,6 +119,19 @@ class NavigationSimulatorTests(unittest.TestCase):
         self.assertEqual(trial.run(2, ticks=1).outcome, "timeout")
         blind = trial.run(2, noise=1, ticks=10)
         self.assertEqual(blind.distance, 0)
+
+    def test_live_replay_includes_both_surfaces_and_final_time(self):
+        from src.navigation.hud import LIVE, weights
+        with TemporaryDirectory() as directory:
+            path = Path(directory)/"street.html"
+            replay.write_street(path, 147810000, "dogleg", weights(LIVE))
+            data, _ = json.JSONDecoder().raw_decode(path.read_text(encoding="utf8").split("const data=", 1)[1])
+        self.assertEqual(set(data["modes"]), {"dogleg", "dogleg-bare"})
+        self.assertEqual(len(data["world"]["loops"]), 2)
+        for run in data["modes"].values():
+            self.assertAlmostEqual(run["frames"][-1]["time"], run["result"]["seconds"], delta=.051)
+            self.assertEqual(run["frames"][-1]["keys"], "Finished")
+            self.assertLessEqual(run["result"]["forward"], 100.)
 
     def test_replay_preserves_result_and_final_pose(self):
         with TemporaryDirectory() as directory:

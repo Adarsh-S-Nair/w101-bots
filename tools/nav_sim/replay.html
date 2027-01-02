@@ -36,14 +36,24 @@ p{color:#adbed0;line-height:1.55;margin:9px 0;font-size:14px}
 <script>
 const data=/*DATA*/, w=data.world, $=id=>document.getElementById(id);
 const mode=$('mode'), slider=$('slider'), ctx=$('map').getContext('2d');
-for(const name of Object.keys(data.modes))
+if(w.extent){
+  document.querySelector('h1').textContent='Patrol loops';
+  document.querySelector('section p').textContent='Blue follows the actual route. Dashed lines show each patrol loop. Red circles show encounter ranges. The gold flag marks the goal.';
+  document.querySelector('.detail').style.display='none';
+  document.querySelectorAll('section p')[1].textContent='Both tests use the same street. On the unmarked run the camera sees no surface boundaries. The gold outer strip is always shown on the map for comparison.';
+  mode.setAttribute('aria-label','Street markings');
+  for(const name of Object.keys(data.modes))
+    mode.add(new Option(name.endsWith('-bare')?'No visible sidewalk':'Visible sidewalk',name));
+}else for(const name of Object.keys(data.modes))
   mode.add(new Option(name==='reset'?'Reset after each step':'Remember terrain', name));
-mode.value=data.modes.memory?'memory':'reset';
+if(!w.extent)mode.value=data.modes.memory?'memory':'reset';
 let timer, frames;
 const paving=new Image();
 function draw(){
-  const n=+slider.value, f=frames[n], scale=640/(w.goal[1]+2);
-  $('clock').value=(data.dt*n).toFixed(1)+' / '+(data.dt*slider.max).toFixed(1)+' s';
+  const n=+slider.value, f=frames[n], scale=w.extent?640/Math.max(...w.extent.slice(2)):640/(w.goal[1]+2);
+  const time=i=>frames[i].time??data.dt*i;
+  $('clock').value=time(n).toFixed(1)+' / '+time(slider.max).toFixed(1)+' s';
+  if(w.extent)document.querySelectorAll('h2')[1].textContent='Camera / '+f.keys;
   $('camera').src='data:image/png;base64,'+f.camera;
   $('local').style.visibility=f.local?'visible':'hidden';
   if(f.local) $('local').src='data:image/png;base64,'+f.local;
@@ -54,6 +64,16 @@ function draw(){
     ctx.beginPath();for(const p of points)ctx.lineTo(...p);
     ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke();
   }
+  if(w.extent){
+    const [x,y,width,height]=w.extent;
+    ctx.setTransform(1,0,0,1,0,0);
+    rect(0,0,640,640,'#18222f');
+    ctx.setTransform(scale,0,0,-scale,320-scale*(x+width/2),320+scale*(y+height/2));
+    if(paving.naturalWidth)ctx.drawImage(paving,x,y,width,height);
+    ctx.setLineDash([.16,.11]);
+    for(const loop of w.loops)line([...loop,loop[0]],'#ffd4cc',.06);
+    ctx.setLineDash([]);
+  }else{
   rect(-9,-2,9,17,'#3f8d76');
   if(w.district && paving.naturalWidth)ctx.drawImage(paving,-10,w.district.middle-10,20,20);
   for(const [y,r] of w.roads){
@@ -67,6 +87,7 @@ function draw(){
       else if(b.height<1)dot([x,y],.09,'#a72d41');
       else{dot([x,y],.49,'#296740');dot([x-.04,y+.07],.37,'#7cb850')}
     }
+  }
   }
   for(const [i,p] of f.patrols.entries()){
     dot(p,w.patrols[i].radius,'#fb35354a');dot(p,.14,'#ff685c');
@@ -84,11 +105,18 @@ function draw(){
   dot(f.pos,.21,'#103148');dot(f.pos,.15,'#75deff');
   line([f.pos,[x+.4*Math.sin(a),y+.4*Math.cos(a)]],'#fff',.06);
 }
-function pause(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function pause(){clearTimeout(timer);timer=null;$('play').textContent='Play'}
 function reset(){
   pause();
   const batch=data.modes[mode.value], r=batch.result;
   frames=batch.frames;slider.max=frames.length-1;slider.value=0;
+  if(w.extent){
+    $('seed').textContent=data.layout+' / seed '+data.seed+' / '+data.model;
+    $('stats').innerHTML='<strong>'+r.outcome.toUpperCase()+'</strong><span>'+r.seconds+
+      ' s</span><span>'+r.forward+'% W held</span><span>'+r.side+'% on edge</span><span>'+
+      r.stops+' stops</span><span>'+r.switches+' turn reversals</span>';
+    draw();return;
+  }
   $('seed').textContent='Navigation lab  /  seed '+r.seed+'  /  noise '+data.noise;
   $('stats').innerHTML='<strong>'+r.outcome.toUpperCase()+'</strong><span>'+r.seconds+
     ' s</span><span>'+r.stops+' stops</span><span>'+r.turns+' turns</span><span>'+
@@ -100,9 +128,14 @@ $('play').onclick=()=>{
   if(timer){pause();return}
   if(+slider.value===+slider.max){slider.value=0;draw()}
   $('play').textContent='Pause';
-  timer=setInterval(()=>{slider.stepUp();draw();if(+slider.value===+slider.max)pause()},1000*data.dt);
+  function next(){
+    const i=+slider.value;
+    if(i>=+slider.max){pause();return}
+    timer=setTimeout(()=>{slider.stepUp();draw();next()},1000*(data.dt??frames[i+1].time-frames[i].time));
+  }
+  next();
 };
 reset();
-if(data.ground){paving.onload=draw;paving.src='data:image/jpeg;base64,'+data.ground}
+if(data.ground){paving.onload=draw;paving.src='data:image/'+(w.extent?'png':'jpeg')+';base64,'+data.ground}
 </script>
 </html>

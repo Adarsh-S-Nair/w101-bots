@@ -44,6 +44,10 @@ def render(world, pos, yaw, now):
     # Intersect each camera column with the box footprint, then clip the
     # vertical extent against the ground and the nearest preceding surface.
     for box, label in objects:
+        # A winding street may contain many building faces in other blocks.
+        if (box.left > pos[0]+world.sight or box.right < pos[0]-world.sight or
+                box.bottom > pos[1]+world.sight or box.top < pos[1]-world.sight):
+            continue
         a, b = (box.left-ox)*inv_x, (box.right-ox)*inv_x
         u, v = (box.bottom-oy)*inv_y, (box.top-oy)*inv_y
         near = np.maximum(.05, np.maximum(np.minimum(a, b), np.minimum(u, v)))

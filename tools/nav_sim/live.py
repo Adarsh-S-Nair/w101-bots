@@ -14,13 +14,14 @@ from tools.evaluate_policy import HudSensor, gallery, slalom
 from tools.fit_routes import training_world
 from tools.nav_sim.camera import render, sense
 from tools.nav_sim.recorded import apply_textures
+from tools.nav_sim.streets import STREETS, street as patrol_street
 from tools.nav_sim.trial import ARRIVAL, DT, bearing
 from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
 LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade", "parallel", "rear",
-           "unmarked", "pack", "intercept", "wall", "flush")
+           "unmarked", "pack", "intercept", "wall", "flush") + STREETS
 
 
 def frontage(seed):
@@ -65,6 +66,7 @@ class Result:
     travel: float = 0.
     backsteps: int = 0
     stops: int = 0
+    forward_time: float = 0.
 
 
 def avenue(seed):
@@ -223,14 +225,16 @@ def advance(pos, yaw, distance):
     return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
 
 
-def episode(job, *, bank=None):
+def episode(job, *, bank=None, record=None):
     seed, layout, params = job
     varied = layout.startswith("varied-")
     layout = layout.removeprefix("varied-")
     appearance = np.random.default_rng(seed+821)
-    unmarked = layout == "unmarked" or (varied and appearance.random() < .5)
+    unmarked = layout == "unmarked" or layout.endswith("-bare") or (varied and appearance.random() < .5)
     seams = layout == "pack" or (varied and not unmarked and appearance.random() < .65)
-    if layout in ("facing", "wall", "flush"):
+    if layout in STREETS:
+        world = patrol_street(seed, layout)
+    elif layout in ("facing", "wall", "flush"):
         # A side route may begin facing the boundary. Training uses uneven
         # building fronts. Evaluation uses a continuous wall beside a patrol.
         world = flank(seed) if layout == "facing" else curb_trial(seed, rear=False)
@@ -279,7 +283,7 @@ def episode(job, *, bank=None):
     miss = rng.uniform(.08, .32)
     blind = False
     previous = last_sign = switches = 0
-    now = stride = street = sidewalk = away = stationary = pitch = 0.
+    now = stride = street = sidewalk = away = stationary = pitch = forward_time = 0.
     moving = False
     outcome = "timeout"
     closest = math.inf
@@ -287,7 +291,7 @@ def episode(job, *, bank=None):
     paved_distance = travel_distance = 0.
     on_road = world.floor(*map(np.asarray, pos)) == STREET
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
-    for _ in range(140):
+    for _ in range(240 if layout in STREETS else 140):
         ids = render(world, pos, camera_yaw, now)
         if unmarked or seams:
             floor_variation(ids, unmarked, seams)
@@ -310,6 +314,8 @@ def episode(job, *, bank=None):
                                         travel*stride/DT, reading)
         turn = float(np.clip(LIVE_YAW[action], -34.5, 34.5))
         walk = bool(LIVE_WALK[action])
+        if record is not None:
+            record(world, now, pos, camera_yaw, ids, action)
         stops += int(moving and not walk)
         latency = rng.uniform(.12, .19)
         interval = latency+rng.uniform(.078, .12)+abs(turn)/150
@@ -332,6 +338,7 @@ def episode(job, *, bank=None):
             facing = direction+(180 if forward < 0 else 0)
             away += duration*(forward and abs(delta(bearing(np.subtract(world.goal, pos))-facing)) > 90)
             stationary += duration*(not forward)
+            forward_time += duration*(forward > 0)
             midpoint = advance(pos, direction, length*.5)
             surface = world.floor(*map(np.asarray, midpoint))
             entries += int(surface == STREET and not on_road)
@@ -357,6 +364,10 @@ def episode(job, *, bank=None):
         moving, previous = walk, turn
         yaw = delta(yaw+turn*gain)
         camera_yaw = delta(yaw-turn*gain*lag+rng.normal(0., 3.5))
+    if record is not None:
+        ids = render(world, pos, camera_yaw, now)
+        floor_variation(ids, unmarked, seams)
+        record(world, now, pos, camera_yaw, ids, None)
     progress = 1.-math.dist(pos, world.goal)/math.dist(world.start, world.goal)
     return Result(outcome, now, street, sidewalk, switches, away, stationary, progress,
-                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance, backsteps, stops)
+                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance, backsteps, stops, forward_time)

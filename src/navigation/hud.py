@@ -7,7 +7,7 @@ import numpy as np
 
 from src.navigation import clearance
 from src.navigation.engine import delta
-from src.navigation.horizon import BACK, DURATION, LIVE_PATH, LIVE_WALK, Horizon, MODEL as HORIZON_MODEL
+from src.navigation.horizon import BACK, DURATION, LIVE_PATH, LIVE_WALK, LIVE_YAW, Horizon, MODEL as HORIZON_MODEL
 from src.navigation.temporal import SpatialMemory, rotate
 
 # Approximate on-foot calibration: 10 tracker units/s, 1.4 camera baselines/s.
@@ -17,7 +17,8 @@ MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 LIVE = HORIZON_MODEL.with_name("hud_live.npz")
 CLEARANCE_SIZE = 34+clearance.SIZE
 CONTINUITY_SIZE = CLEARANCE_SIZE+2
-LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE, CONTINUITY_SIZE)
+DRIVE_SIZE = CONTINUITY_SIZE+4
+LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE)
 # The 125 continuations for a given first input share its initial velocity.
 _FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
 _VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
@@ -55,7 +56,7 @@ def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
     if (params.ndim != 1 or len(params) not in (12, 15, *LIVE_SIZES) or not np.isfinite(params).all()
-            or (len(params) == CONTINUITY_SIZE and (params[-2:] <= 0).any())
+            or (params[CLEARANCE_SIZE:] <= 0).any()
             or (params[:8] <= 0).any() or (params[10:34] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -125,6 +126,26 @@ class HudPose:
         return step
 
 
+_TURN = np.clip(LIVE_YAW/34.5, -1., 1.).astype(np.float32)
+
+
+class MotionHistory:
+    """Moving averages of executed inputs, shared by live scoring and replay."""
+    def __init__(self):
+        self.still = self.magnitude = self.direction = 0.
+
+    def update(self, running, previous, heading):
+        turn = max(-1., min(1., previous/34.5))
+        self.still = .75*self.still + .25*(not running)
+        self.magnitude = .75*self.magnitude + .25*abs(turn)
+        self.direction = .75*self.direction + .25*turn
+        # Opposing turns cancel in the signed mean but add in the magnitude.
+        alternating = max(0., self.magnitude-abs(self.direction))
+        along = progress_features(heading, 0.)[:, 3]
+        return np.column_stack((self.still*(~LIVE_WALK), alternating*np.abs(_TURN),
+                                self.magnitude*(_TURN*turn < 0), self.still*along)).astype(np.float32)
+
+
 class HudPlanner(Horizon):
     """Observation boundary shared by the launcher, archive replay and simulator."""
     label = "HUD "
@@ -136,7 +157,10 @@ class HudPlanner(Horizon):
         self.boundary = params[29:32] if len(params) >= 32 else None
         self.passing = params[32] if len(params) >= 33 else None
         self.contact = params[33:CLEARANCE_SIZE] if len(params) >= CLEARANCE_SIZE else None
-        self.stop_cost, self.contact_power = params[-2:] if len(params) == CONTINUITY_SIZE else (0., 2.)
+        self.stop_cost, self.contact_power = (params[CLEARANCE_SIZE:CONTINUITY_SIZE]
+                                              if len(params) >= CONTINUITY_SIZE else (0., 2.))
+        self.drive = params[CONTINUITY_SIZE:]
+        self.motion = MotionHistory()
         self.pose = HudPose()
         self.turn_history = 0.
         self.recent_reverse = 0.
@@ -197,6 +221,8 @@ class HudPlanner(Horizon):
         if self.running and self.stop_cost:
             # One transition cost for releasing W, independent of time spent stopped.
             scores -= self.stop_cost*(~LIVE_WALK)
+        if self.drive.size:
+            scores -= self.motion.update(self.running, previous_turn, heading-lead) @ self.drive
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid progress scores")
         return int(scores.argmax()), excluded, scores

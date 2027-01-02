@@ -19,7 +19,8 @@ from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
 from tools.nav_sim.live import Result, curb_trial, episode, floor_variation, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, stop_report, verify
-from tools.train_live import (boundary_utility, continuity_utility, decisive_utility, pace_utility, progress_loss,
+from tools.train_live import (boundary_utility, continuity_utility, decisive_utility, drive_clip, drive_loss,
+                              drive_utility, pace_utility, progress_loss,
                               progress_utility, replay_motion, side_utility, steady_utility, train, utility)
 from tests.offline.test_questing import FakeGame
 
@@ -45,7 +46,7 @@ class NavigationTests(unittest.TestCase):
         from tools.nav_sim.world import Box, World
 
         model = weights(LIVE)
-        self.assertEqual(len(model), hud.CONTINUITY_SIZE)
+        self.assertEqual(len(model), hud.DRIVE_SIZE)
         wall = Box(-3., .18, 3., .5, .41)
         for boxes, blocked in [((wall,), True), ((), False)]:
             world = World((0., 0.), (2., 0.), (), boxes, (), 0., 4., 1.)
@@ -94,9 +95,9 @@ class NavigationTests(unittest.TestCase):
                 planner.running = moving
                 return planner.observe(votes, FloorCamera(), 0., [], 0., 0., 0., None)[2]
             free = model.copy()
-            free[-2] = 0.
+            free[hud.CLEARANCE_SIZE] = 0.
             diff = scores(free)-scores(model)
-            np.testing.assert_allclose(diff, moving*model[-2]*(~LIVE_WALK), atol=1e-5)
+            np.testing.assert_allclose(diff, moving*model[hud.CLEARANCE_SIZE]*(~LIVE_WALK), atol=1e-5)
 
     def test_continuity_fit_charges_stops_and_keeps_perception_fixed(self):
         model = weights(LIVE)
@@ -111,7 +112,40 @@ class NavigationTests(unittest.TestCase):
             new = weights(output)
         self.assertEqual(new.size, hud.CONTINUITY_SIZE)
         self.assertTrue((new[-2:] > 0.).all())
-        np.testing.assert_array_equal(new[:-2], model[:-2])
+        np.testing.assert_array_equal(new[:-2], model[:hud.CLEARANCE_SIZE])
+
+    def test_repeated_pivots_and_alternating_turns_cost_more(self):
+        history = hud.MotionHistory()
+        once = history.update(False, 34.5, 0.)
+        repeated = history.update(False, -34.5, 0.)
+        self.assertGreater(repeated[10, 0], once[10, 0])
+        self.assertGreater(repeated[10, 1], once[10, 1])
+        self.assertGreater(repeated[2, 2], repeated[1, 2])
+        self.assertLess(repeated[0, 3], repeated[9, 3])
+        success = Result("arrived", 10., 0., 0., 0, 0., 0., 1., 0.)
+        for change in (dict(stops=1), dict(stationary=1.), dict(switches=2), dict(outcome="collision")):
+            self.assertLess(drive_utility(replace(success, **change)), drive_utility(success))
+
+    def test_drive_screen_matches_direct_scoring_and_keeps_planner_fixed(self):
+        model = weights(LIVE)
+        clip = (np.zeros((2, 13), np.float32), np.zeros((2, 13, 4), np.float32),
+                np.zeros((2, 13), np.float32))
+        scores, features, loss = clip
+        features[:, 0, 0] = 1.
+        scores[:, 0] = .5
+        loss[:, 0] = 1.
+        np.testing.assert_allclose(drive_loss(clip, np.array([[.1]*4, [.9]*4])), [1., .375])
+        success = Result("arrived", 10., 0., 0., 0, 0., 0., 1., 0.)
+        pool = unittest.mock.Mock()
+        pool.map.side_effect = [[clip], [success]*64]
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"drive.npz"
+            train(pool, model[:hud.CONTINUITY_SIZE], 37, 8, 1, output, drive=True, recordings=["clip"])
+            new = weights(output)
+        np.testing.assert_array_equal(new[:-4], model[:-4])
+        layouts = {job[1] for job in pool.map.call_args.args[1]}
+        self.assertIn("varied-boulevard", layouts)
+        self.assertFalse({"switchback", "dogleg"} & layouts)
 
     def test_edge_evidence_is_geometric_and_ignores_unknown_ground(self):
         from src.navigation.horizon import boundary_cost, surfaces
@@ -397,7 +431,11 @@ class NavigationTests(unittest.TestCase):
             trial.review(False)
             path = Path(folder)/"navigation"/"interrupted.zip"
             self.assertEqual(verify(path), 4)
-            report = stop_report(path, weights(LIVE), (0., 1.))
+            live = weights(LIVE)
+            scores, features, _ = drive_clip((path, live[:-4]))
+            np.testing.assert_allclose(scores-features @ live[-4:],
+                                       [s["scores"] for s, _ in trial.observations], atol=1e-5)
+            report = stop_report(path, live, (0., 1.))
             self.assertEqual(report["samples"], 4)
             self.assertLessEqual(report["releases_at_1"], report["releases_at_0"])
             summary = compare(path, weights(LIVE))

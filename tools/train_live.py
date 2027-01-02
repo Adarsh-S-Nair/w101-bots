@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE, LIVE, LIVE_SIZES, progress_features, weights
+from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE, LIVE, LIVE_SIZES, MotionHistory, progress_features, weights
 from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
 from tools.nav_sim.live import LAYOUTS, episode
 from tools.nav_sim.recorded import textures
@@ -80,6 +80,52 @@ def continuity_utility(row):
     return score - 3.*row.stops - 2.5*row.stationary
 
 
+def drive_utility(row):
+    """Charge off-W time, including pivots, and alternating steering on completed routes."""
+    if row.outcome != "arrived":
+        return 3*boundary_utility(row)
+    return (boundary_utility(row) - 9*row.stops - 11*row.stationary
+            - 5*row.switches - 7*row.backsteps - 3*row.away - 2*row.elapsed)
+
+
+def street_utility(row):
+    """Reward sustained travel on the physical outer strip even if visually hidden."""
+    if row.outcome != "arrived":
+        return drive_utility(row)
+    share = row.paved_distance/max(row.travel, 1e-6)
+    return drive_utility(row) + 70*share - 6*row.entries
+
+
+def drive_clip(job):
+    """Cache one exact set of base trajectory scores per training archive."""
+    from tools.replay_policy import policy_steps
+    path, base = job
+    rows = []
+    for _, sample, _, scores, planner in policy_steps(path, base):
+        if sample["reset"]:
+            motion = MotionHistory()
+        heading = sample["heading"]-planner.lead
+        features = motion.update(sample["running"], sample["previous"], heading)
+        turn = np.clip(LIVE_YAW/34.5, -1., 1.)
+        loss = (2.8*(~LIVE_WALK) + .45*abs(turn) + 1.2*(turn*sample["previous"] < 0)
+                + .8*progress_features(heading, 0.)[:, 3] + 2*(np.arange(len(turn)) == BACK))
+        rows.append((scores, features, loss))
+    return tuple(np.stack(values).astype(np.float32) for values in zip(*rows))
+
+
+def drive_loss(clip, candidates):
+    """Batch fixed-view comparisons. Penalize overriding strong base preferences."""
+    scores, features, loss = clip
+    loss = loss + 1.5*(scores.max(1, keepdims=True)-scores)**2
+    rows = np.arange(len(scores))
+    result = []
+    for block in np.array_split(candidates, max(1, (len(candidates)+63)//64)):
+        offsets = block @ features.reshape(-1, 4).T
+        actions = (scores-offsets.reshape(-1, *scores.shape)).argmax(2)
+        result.extend(loss[rows, actions].mean(1))
+    return np.array(result)
+
+
 def progress_clip(job):
     """Cache the frozen planner's scores and motion features once per archive."""
     from tools.replay_policy import policy_steps
@@ -118,15 +164,16 @@ def evaluate(pool, params, seed, runs, layouts):
         rows = pool.map(simulate, [(seed+j, name, params) for j in range(runs)], chunksize=1)
         print(name, dict(Counter(r.outcome for r in rows)),
               "arrivals without entering street", sum(r.outcome == "arrived" and r.entries == 0 for r in rows),
-              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel, backsteps, stops",
+              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel, backsteps, stops, W %",
               np.mean([[r.elapsed, r.street, r.sidewalk, r.switches, r.away, r.stationary,
-                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6), r.backsteps, r.stops]
+                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6), r.backsteps, r.stops,
+                        100*r.forward_time/max(r.elapsed, 1e-6)]
                        for r in rows], axis=0).round(2), flush=True)
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
           pace=False, steady=False, progress=False, decisive=False, boundary=False, passing=False,
-          contact=None, continuity=False, recordings=()):
+          contact=None, continuity=False, drive=False, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -138,7 +185,16 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread *= .55
     if len(model) > 23:
         spread = np.r_[spread, np.zeros(len(model)-23)]
-    if continuity:
+    if drive:
+        if len(model) not in (CONTINUITY_SIZE, DRIVE_SIZE) or not recordings:
+            raise ValueError("Drive training requires a continuity checkpoint and replay archives")
+        base = model[:CONTINUITY_SIZE]
+        drive_clips = pool.map(drive_clip, [(p, base) for p in recordings])
+        initial = model[CONTINUITY_SIZE:] if len(model) == DRIVE_SIZE else [1., .8, .5, .5]
+        start = np.r_[base, initial]
+        spread = np.zeros(len(start))
+        spread[CONTINUITY_SIZE:] = .85
+    elif continuity:
         if len(model) not in (CLEARANCE_SIZE, CONTINUITY_SIZE):
             raise ValueError("Stop training requires a clearance checkpoint")
         if len(model) == CLEARANCE_SIZE:
@@ -164,6 +220,11 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
             # and support filter after fitting moving-patrol exposure.
             spread *= .6
             spread[[0, 2, 29]] = [.45, .42, .75]
+    elif boundary and len(model) == DRIVE_SIZE:
+        # Retune geometric boundary response on unmarked streets. Keep the
+        # entire motion head, wall network and surface penalties fixed.
+        spread[:] = 0.
+        spread[[29, 30]] = [.4, 1.3]
     elif boundary:
         if len(model) not in (29, 32):
             raise ValueError("Boundary training needs a decisive or boundary checkpoint")
@@ -229,15 +290,13 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
     # The neural network after the cost vector contains signed, frozen weights.
     mean[10:34] = np.log(mean[10:34])
 
-    if len(start) == CONTINUITY_SIZE:
-        mean[-2:] = np.log(mean[-2:])
+    mean[CLEARANCE_SIZE:] = np.log(mean[CLEARANCE_SIZE:])
 
     def decode(x):
         params = x.astype(np.float32)
         params[:8] = np.exp(x[:8])
         params[10:34] = np.exp(x[10:34])
-        if len(start) == CONTINUITY_SIZE:
-            params[-2:] = np.exp(x[-2:])
+        params[CLEARANCE_SIZE:] = np.exp(x[CLEARANCE_SIZE:])
         params[15] = min(params[15], 1.)
         return params
 
@@ -246,8 +305,12 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         score = steady_utility if steady else pace_utility
     if boundary or passing or contact is not None:
         score = boundary_utility
+    if boundary and len(model) == DRIVE_SIZE:
+        score = street_utility
     if continuity:
         score = continuity_utility
+    if drive:
+        score = drive_utility
     if decisive:
         score = decisive_utility
     if progress:
@@ -259,7 +322,18 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         clips = pool.map(progress_clip, [(p, frozen) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        if continuity:
+        if drive:
+            # Screen 1,024 settings per round. Keep the incumbent, four
+            # replay finalists and three unfiltered exploratory candidates.
+            draws = rng.normal(mean[-4:], spread[-4:], (1024, 4))
+            costs = np.exp(draws).astype(np.float32)
+            losses = np.mean([drive_loss(clip, costs) for clip in drive_clips], axis=0)
+            population[1:5, -4:] = draws[np.argsort(losses)[:4]]
+            print("replay best", losses.min(), "median", np.median(losses), flush=True)
+        if drive:
+            layouts = ("varied-boulevard", "varied-boulevard", "varied-facing", "varied-boulevard",
+                       "varied-flank", "varied-boulevard", "varied-sweep", "varied-frontage")
+        elif continuity:
             layouts = ("varied-sweep", "varied-frontage", "varied-training", "crowded",
                        "varied-flank", "varied-facing", "varied-sweep", "varied-avenue")
         elif contact is not None:
@@ -271,6 +345,9 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         elif passing:
             layouts = ("varied-sweep", "varied-frontage", "varied-sweep", "crowded",
                        "varied-flank", "varied-training", "varied-sweep", "varied-avenue")
+        elif boundary and len(model) == DRIVE_SIZE:
+            layouts = ("boulevard-bare", "varied-facing", "boulevard-bare", "varied-boulevard",
+                       "varied-sweep", "boulevard-bare", "varied-flank", "boulevard-bare")
         elif boundary:
             layouts = ("varied-flank", "varied-training", "varied-frontage", "varied-avenue",
                        "varied-flank", "crowded", "varied-training")
@@ -284,6 +361,10 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
                 for p in population for j in range(runs)]
         rows = pool.map(simulate, jobs, chunksize=1)
         scores = np.array(list(map(score, rows))).reshape(len(population), runs)
+        if drive:
+            costs = np.exp(population[:, -4:]).astype(np.float32)
+            losses = np.mean([drive_loss(clip, costs) for clip in drive_clips], axis=0)
+            scores -= 90*losses[:, None]
         if progress and clips:
             penalty = [[progress_loss(clip, decode(p)) for clip in clips] for p in population]
             scores -= 32*np.mean(penalty, axis=1, keepdims=True)
@@ -320,6 +401,7 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--drive", action="store_true", help="Fit sustained forward motion and steering costs")
     mode.add_argument("--continuity", action="store_true", help="Fit release cost and wall confidence calibration")
     mode.add_argument("--contact", type=Path, help="Fit the cost of predicted forward contact")
     mode.add_argument("--passing", action="store_true", help="Fit continued motion risk near moving patrols")
@@ -348,4 +430,4 @@ if __name__ == "__main__":
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
                   recordings=args.recordings, progress=args.progress, decisive=args.decisive,
                   boundary=args.boundary, passing=args.passing,
-                  contact=contact, continuity=args.continuity)
+                  contact=contact, continuity=args.continuity, drive=args.drive)

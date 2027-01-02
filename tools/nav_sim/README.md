@@ -483,3 +483,65 @@ On the interrupted 533-decision recording, releases fell from 78 to 61
 and waits from 181 to 158. In the 85-view wall stall, forward choices
 rose from one to two. The comparison supports fewer interruptions, with
 a small combined loss of arrivals. It does not measure live travel time.
+
+## Patrol streets
+
+The street generator builds connected blocks with random orientation,
+width, lengths, turns, building heights and optional greens or statues
+between groups. Each block has one to four patrols following a local
+32-segment oval. Their swept encounter disks stay inside the central
+road. Both outside strips are clear of those disks. This is an assumption
+of this experiment, not a guarantee about a live area.
+
+Training uses boulevards with gradual turns. Doglegs and switchbacks have
+sharper corners and are reserved for evaluation. Each bare layout reuses
+the exact same map and actors but hides the street and sidewalk labels
+before sensing. The map view and scoring retain the true outer strips.
+Side travel is distance on those strips divided by total distance. W
+percentage is time moving forward, including input latency, divided by
+elapsed time. The policy has no access to map coordinates, street
+boundaries, true patrol routes or the scoring labels.
+
+The drive fit freezes the earlier planner and neural network. It replays
+each archive once, then scores 1,024 sets of four motion weights per round
+on the saved views in batches. Each clip has equal weight. The replay
+loss discourages waiting, turning back and overriding a strong base
+preference. Each round simulates the current parameters, four replay
+finalists and three other candidates on identical fresh maps. Arrival,
+encounters, wall hits, stationary time, W releases and turn reversals
+affect selection. The second fit changes only the obstacle support and
+edge affinity weights. It uses the physical side travel in the simulator
+reward even when the road texture is hidden.
+
+Use the previous live model from e5b99e7 as continuous.npz. The local
+training clips in order were the earlier interrupted approach, a successful
+arrival and a wall stall. The most recent interrupted approach was
+excluded. These recordings are local and are not committed.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_live --drive --model continuous.npz --seed 134731000 --runs 24 --rounds 3 --output loops.npz --recordings approach.zip arrival.zip stall.zip
+venv/Scripts/python.exe -m tools.train_live --boundary --model loops.npz --seed 153290000 --runs 16 --rounds 2 --output bends.npz --recordings approach.zip arrival.zip stall.zip
+venv/Scripts/python.exe -m tools.train_live --model bends.npz --seed 147810000 --runs 32 --evaluate dogleg dogleg-bare switchback switchback-bare --recordings validation.zip
+venv/Scripts/python.exe -m tools.nav_sim.replay --model bends.npz --seed 147810000 --layout switchback --output streets.html --recordings validation.zip
+~~~
+
+The replay opens locally. Select either surface variant and scrub to
+inspect actual controller decisions, visible classes before sensor noise
+and patrol positions. Omit --recordings for synthetic observations only.
+
+| Comparison | Model | Arrivals | Wall hits | Encounters |
+| --- | --- | ---: | ---: | ---: |
+| Paired streets | d9731d8d90 | 125/128 | 1 | 2 |
+| Paired streets | 65ff64cdc9 | 126/128 | 1 | 1 |
+| Earlier 14 layouts, seed 105720000 | d9731d8d90 | 416/448 | 12 | 20 |
+| Earlier 14 layouts, seed 105720000 | 65ff64cdc9 | 411/448 | 16 | 21 |
+
+After model selection, 24 new seeds per layout starting at 163248000
+produced 92 arrivals in 96 trials. Mean outer-strip travel was 98.7%
+with markings and 69.5% without. The two encounters happened on
+unmarked switchbacks. These are simulated surface classifications,
+with sampled sensor errors and a direct goal bearing. They do not
+reproduce every camera angle, real HUD interruption or visual error.
+On the reserved recording, 313 of 564 decisions selected W, up from
+232. Turn reversals fell from 121 to 75. Replay preserves the original
+view sequence, so this cannot establish a live completion rate.
