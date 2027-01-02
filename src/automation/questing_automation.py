@@ -572,10 +572,10 @@ def _approach_mob(game, caption, target, deadline, seen, tracker):
         _pursue(game, caption, target, pool, deadline, seen, tracker)
 
 
-def _can_exit(frame, *, allow_talk=False, allow_chest=False):
+def _can_exit(frame, *, allow_talk=False, allow_chest=False, allow_prompt=False):
     return (_world(frame) and not combat.choosing(frame) and not read.dialogue_open(frame)
             and not pve_reader.book_open(frame) and not pve_reader.deck_open(frame)
-            and (not read.prompt_open(frame) or (allow_talk and read.talk_hint(frame))
+            and (allow_prompt or not read.prompt_open(frame) or (allow_talk and read.talk_hint(frame))
                  or (allow_chest and read.chest_prompt(frame))))
 
 
@@ -934,7 +934,7 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
         if initial is not None:
             deadline += min(180, max(0, initial-80)*.8)
     recovered_at = None
-    chest_at = None
+    prompt_at = None
     while True:
         try:
             return _follow_route(game, caption, objective, stand_off, deadline)
@@ -945,20 +945,21 @@ def _follow_objective(game, caption, objective, *, stand_off=0):
                 raise
             game.wait(.35)
             frame = game.frame()
-            chest = read.chest_prompt(frame)
-            if read.prompt_open(frame) and not chest:
+            passing = read.prompt_open(frame) and (read.unrelated_prompt(frame, objective)
+                                                   or read.chest_prompt(frame))
+            if read.prompt_open(frame) and not passing:
                 return _verify_arrival(game, read.talk_target(frame, objective), objective)
             remaining = read.distance(frame)
-            if (not _can_exit(frame, allow_chest=chest) or read.objective(read.caption(frame)) != objective
+            if (not _can_exit(frame, allow_prompt=passing) or read.objective(read.caption(frame)) != objective
                     or remaining is None or remaining <= stand_off
                     or (recovered_at is not None and remaining > recovered_at-5)):
                 raise
-            # The chest scroll raises and lowers the helper on entry and
+            # A passive scroll raises and lowers the helper on entry and
             # exit. Both transitions release W and require a new view.
-            if chest:
-                if chest_at is not None and remaining > chest_at-5:
+            if passing:
+                if prompt_at is not None and remaining > prompt_at-5:
                     raise
-                chest_at = remaining
+                prompt_at = remaining
             else:
                 recovered_at = remaining
             caption = read.caption(frame)
@@ -973,7 +974,7 @@ def _verify_arrival(game, speaker, objective):
     raise RuntimeError("Quest talk unverified")
 
 
-def _survey_patrols(game, arrow, frame, heading, deadline):
+def _survey_patrols(game, arrow, frame, heading, deadline, objective=None):
     """Inspect both flanks at rest. Trial.frame guards the world and quest."""
     # Start on the nearer flank. Keep the original view as the center
     # when on paving so a diagonal arrow doesn't turn us off the path.
@@ -996,7 +997,8 @@ def _survey_patrols(game, arrow, frame, heading, deadline):
         game.wait(delay)
         view = game.frame()
         angle = read.heading(view)
-        if angle is None or (read.prompt_open(view) and not read.chest_prompt(view)):
+        if angle is None or (read.prompt_open(view) and not read.chest_prompt(view)
+                             and not (objective and read.unrelated_prompt(view, objective))):
             raise RuntimeError("Quest patrol scan lost the marker")
         return view, angle
 
@@ -1098,8 +1100,9 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             caption = current
         changed = False
         prompt = read.prompt_open(frame)
-        chest = prompt and arrow is not None and read.chest_prompt(frame)
-        if prompt and not chest and objective.startswith("talkto"):
+        passing = (prompt and arrow is not None
+                   and (read.unrelated_prompt(frame, objective) or read.chest_prompt(frame)))
+        if prompt and not passing and objective.startswith("talkto"):
             speaker = read.talk_target(frame, objective)
             if stand_off:
                 if speaker:
@@ -1245,7 +1248,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
         # Keep the arrow in control until the verified prompt or final
         # stand-off. Changing planners mid-approach can trigger a crossing
         # search even on the last few steps of a clear lawn.
-        if arrow is not None and (not prompt or chest):
+        if arrow is not None and (not prompt or passing):
             # Re-arm only after a walking leg and measured progress.
             if pivot_distance is not None and walked_since_pivot and distance <= pivot_distance-4:
                 pivot_distance = None
@@ -1264,7 +1267,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 arrow.on_bend = False
             if (not arrow.surveyed and not arrow.approaching and abs(angle) <= 120
                     and combat.any_rank(frame)):
-                _survey_patrols(game, arrow, frame, angle, deadline)
+                _survey_patrols(game, arrow, frame, angle, deadline, objective)
                 continue
             # A bend can briefly put the goal behind us. Look back along
             # the curb once the distance confirms we're walking away.
@@ -1287,7 +1290,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
                 arrow.start_candidate = None
             # Repeated failed probes need a different view, not another
             # identical stride. Allow one look per stretch of progress.
-            if (fresh and not chest and not arrow.pivot and distance > 18
+            if (fresh and not passing and not arrow.pivot and distance > 18
                     and (looked_at is None or distance <= looked_at-4)
                     and (stalled >= 2 or (steer is None and waiting_since is not None
                                          and now-waiting_since >= 3.))):
@@ -1348,7 +1351,7 @@ def _follow_route(game, caption, objective, stand_off, deadline):
             arrow.bend = steer
             logger.info("Quest arrow walking distance=%d heading=%.1f steer=%.1f", distance, angle, steer)
             _walk(game, caption, distance, deadline, stand_off=stand_off, route=arrow,
-                  leaving_prompt=chest, prompt_title=read.prompt_title_ink(frame) if chest else None)
+                  leaving_prompt=passing, prompt_title=read.prompt_title_ink(frame) if passing else None)
             walked_since_pivot = True
             # A fresh walking leg ends this wait. The progress and
             # overall time limits still bound repeated short strides.

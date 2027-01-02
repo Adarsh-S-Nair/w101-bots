@@ -307,6 +307,12 @@ def prompt_title_ink(frame):
     return _black(frame[1140:1175, 1400:1980]).tobytes()
 
 
+def unrelated_prompt(frame, objective):
+    """Fast rejection only. Never establish arrival from a cached title."""
+    name = _prompt_text(prompt_title_ink(frame), (35, 580))
+    return len(name) >= 3 and not objective.startswith("talkto" + name)
+
+
 def chest_prompt(frame):
     """A passive loot prompt, never permission to interact."""
     def text(patch):

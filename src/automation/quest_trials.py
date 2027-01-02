@@ -125,8 +125,7 @@ class Trial:
     def frame(self):
         frame = self.game.frame()
         stamp = self.clock()
-        if not (quest._can_exit(frame) or
-                (read.prompt_open(frame) and quest._world(frame) and not quest.combat.choosing(frame))):
+        if not quest._can_exit(frame, allow_prompt=True):
             if (self.current is not None and self.commands and not self.prompt
                     and frame.shape == self.current.shape
                     and quest.spellbook_scale(frame[1190:, 3160:]) is None
@@ -178,7 +177,7 @@ class Trial:
             if not quest._world(frame):
                 settled = 0
                 continue
-            if not quest._can_exit(frame):
+            if not quest._can_exit(frame, allow_prompt=self.learned):
                 break
             if (read.same_caption(self.caption, read.caption(frame))
                     and read.heading(frame) is not None and read.distance(frame) is not None):
@@ -269,6 +268,7 @@ def _follow_learned(game, objective):
     exposure = None
     distances = []
     stalls = 0
+    candidate = None
     moving = False
     previous_turn = 0
     # Release W before waiting for an outstanding OCR job, including on errors.
@@ -279,14 +279,28 @@ def _follow_learned(game, objective):
                 frame = game.frame()
             except RouteLost:
                 keys.close()
+                candidate = None
                 moving = False
                 previous_turn = 0
                 if not game.check_transition:
                     raise
                 continue
-            if read.prompt_open(frame):
+            # Nearby objects and NPCs share the same scroll. Keep W and the
+            # raised tracker on unrelated titles, even across scroll swaps.
+            speaker = None
+            if read.prompt_open(frame) and not read.unrelated_prompt(frame, objective):
                 keys.close()
-                return quest._verify_arrival(game, read.talk_target(frame, objective), objective)
+                moving = False
+                previous_turn = 0
+                speaker = read.talk_target(frame, objective)
+            if speaker:
+                if speaker == candidate:
+                    logger.info("Navigation verified talk prompt for %s", speaker)
+                    return "arrived"
+                candidate = speaker
+                game.wait(.14)
+                continue
+            candidate = None
             if pending is not None and pending.done():
                 distance = pending.result()
                 pending = None
@@ -343,7 +357,7 @@ def run_trials(game, runs, *, learned=False):
     """One route. The launcher count limits consecutive stalls during detours."""
     game.allowed_keys = ("w", "a", "d", "s") if learned else ("w", "a", "d")
     frame = game.frame()
-    if not quest._can_exit(frame) and not read.prompt_open(frame):
+    if not quest._can_exit(frame, allow_prompt=True):
         raise RuntimeError("Quest navigation test interrupted")
     caption = read.caption(frame)
     objective = read.objective(caption)

@@ -8,7 +8,7 @@ from src.navigation import patrol_body, policy
 from src.navigation.camera import FloorCamera
 from src.navigation.learned import LearnedNavigator
 from src.navigation.local_map import Track
-from tests.offline.test_questing import FakeGame
+from tests.offline.test_questing import FakeGame, talk_prompt
 from tools.train_policy import batch
 
 
@@ -91,6 +91,59 @@ class PolicyTests(unittest.TestCase):
 
 
 class LearnedTrialTests(unittest.TestCase):
+    def test_passes_unrelated_scroll_swaps_without_releasing_forward(self):
+        game = FakeGame()
+        raised = talk_prompt()
+        raised[:, 3160:] = game.world[:, 3160:]
+        trial = trials.Trial(game, trials.read.caption(raised))
+        trial.learned = True
+        trial.stall_limit = 1
+        names = ["oliviadawnwillow", "woodenchest", "mistwood", "worldgate",
+                 "cerennightchant", "cerennightchant"]
+
+        def confirm(frame, objective):
+            self.assertFalse(game.forward)
+            return "cerennightchant"
+
+        with patch.object(game, "frame", return_value=raised), \
+                patch.object(trials.read, "_prompt_text", side_effect=names), \
+                patch.object(trials.read, "talk_target", side_effect=confirm) as verify, \
+                patch.object(trials.read, "distance", return_value=4), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
+            result = trials._follow_learned(trial, "talktocerennightchantinunicornway")
+        self.assertEqual(result, "arrived")
+        self.assertEqual(verify.call_count, 2)
+        self.assertEqual(step.call_count, 4)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
+    def test_target_must_be_stable_even_when_the_scroll_never_closes(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        trial.stall_limit = 1
+        with patch.object(trial, "frame", return_value=talk_prompt()), \
+                patch.object(trials.read, "_prompt_text", return_value="target"), \
+                patch.object(trials.read, "talk_target", side_effect=["target", None, "target", "target"]), \
+                patch.object(trials.read, "distance", return_value=None), \
+                patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step:
+            self.assertEqual(trials._follow_learned(trial, "talktotarget"), "arrived")
+        self.assertEqual(step.call_count, 1)
+        self.assertEqual(game.keys, ["w"])
+        self.assertFalse(game.forward)
+
+    def test_passive_scroll_does_not_override_combat_or_open_book(self):
+        game = FakeGame()
+        trial = trials.Trial(game, trials.read.caption(game.frame()))
+        with patch.object(trials.read, "prompt_open", return_value=True), \
+                patch.object(trials.quest.combat, "choosing", return_value=True) as duel, \
+                patch.object(trials.quest.pve_reader, "book_open", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                trial.frame()
+            duel.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                trial.frame()
+        self.assertFalse(game.keys)
+
     def test_turn_context_uses_executed_commands_and_clears_on_wait(self):
         game = FakeGame()
         trial = trials.Trial(game, trials.read.caption(game.frame()))
