@@ -17,7 +17,7 @@ from src.navigation.temporal import CENTER
 from tools.evaluate_policy import load_residual
 
 
-def policy_steps(path, params=None):
+def policy_steps(path, params=None, *, omit_patrols=False):
     """Keep recorded sensors, camera motion and executed keys fixed."""
     planner = None
     with zipfile.ZipFile(path) as archive:
@@ -33,7 +33,7 @@ def policy_steps(path, params=None):
             votes = np.frombuffer(raw, "<f4").reshape(180, 430, 4)
             planner.running = s["running"]
             action, _, scores = planner.observe(
-                votes, FloorCamera(*s["camera"]), s["heading"], s["contacts"],
+                votes, FloorCamera(*s["camera"]), s["heading"], [] if omit_patrols else s["contacts"],
                 s["now"], s["previous"], s["travel"], s["reading"])
             yield i, s, action, scores, planner
 
@@ -44,6 +44,48 @@ def verify(path):
         if action != s["action"] or not np.allclose(scores, s["scores"], rtol=1e-6, atol=1e-6):
             raise ValueError(f"Policy mismatch at observation {i}, view {s['view']}")
     return i+1
+
+
+def stop_report(path, params, penalties=(), *, trace=False):
+    """Rescore releases on fixed observations. Changes can overlap across inputs."""
+    from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE
+
+    if len(params) not in (CLEARANCE_SIZE, CONTINUITY_SIZE):
+        raise ValueError("Stop attribution needs a clearance model")
+    scores, held, views = [], [], []
+    for _, sample, _, values, _ in policy_steps(path, params):
+        scores.append(values)
+        held.append(sample["running"])
+        views.append(sample["view"])
+    scores = np.stack(scores)
+    held = np.array(held)
+    release = held[:, None] & ~LIVE_WALK
+    chosen = scores.argmax(1)
+    waits = (~LIVE_WALK[chosen]) & (LIVE_YAW[chosen] == 0) & (chosen != BACK)
+    stopped = held & ~LIVE_WALK[chosen]
+    report = dict(samples=len(chosen), releases=int(stopped.sum()), waits=int(waits.sum()),
+                  pivots=int(((~LIVE_WALK[chosen]) & (LIVE_YAW[chosen] != 0)).sum()),
+                  retreats=int((chosen == BACK).sum()))
+    # Only the last-stage release cost changes. Reuse all trajectory scores.
+    current = params[-2] if len(params) == CONTINUITY_SIZE else 0.
+    for cost in penalties:
+        action = (scores+(current-cost)*release).argmax(1)
+        report[f"releases_at_{cost:g}"] = int((held & ~LIVE_WALK[action]).sum())
+    no_contact = params.copy()
+    no_contact[33] = 0.
+    alternatives = {}
+    for name, model, omit in (("contact", no_contact, False), ("patrols", params, True)):
+        actions = np.array([a for _, _, a, _, _ in policy_steps(path, model, omit_patrols=omit)])
+        alternatives[name] = LIVE_WALK[actions]
+        report[f"waits_to_forward_without_{name}"] = int((waits & LIVE_WALK[actions]).sum())
+        report[f"releases_to_forward_without_{name}"] = int((stopped & LIVE_WALK[actions]).sum())
+    if trace:
+        for i in np.flatnonzero(waits | stopped):
+            factors = [name for name, forward in alternatives.items() if forward[i]]
+            kind = "wait" if waits[i] else "retreat" if chosen[i] == BACK else "pivot"
+            reason = "would advance without " + " or ".join(factors) if factors else "no single cause identified"
+            print("view", views[i], kind, reason)
+    return report
 
 
 def compare(path, params):
@@ -151,10 +193,14 @@ if __name__ == "__main__":
     mode.add_argument("--horizon", action="store_true")
     mode.add_argument("--hud", action="store_true")
     mode.add_argument("--verify", action="store_true", help="Require recorded actions and scores to reproduce")
+    mode.add_argument("--stops", type=Path, help="Attribute waits and sweep release costs on a fixed replay")
     mode.add_argument("--compare", type=Path, help="Compare a live model with equal street/sidewalk costs")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     for path in args.archives:
+        if args.stops:
+            print(path.name, stop_report(path, weights(args.stops), (0., .25, .5, 1.), trace=args.trace))
+            continue
         if args.compare:
             print(path.name, compare(path, weights(args.compare)))
             continue

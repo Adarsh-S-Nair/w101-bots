@@ -16,7 +16,8 @@ BASE = HORIZON_MODEL.with_name("hud.npz")
 MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
 LIVE = HORIZON_MODEL.with_name("hud_live.npz")
 CLEARANCE_SIZE = 34+clearance.SIZE
-LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE)
+CONTINUITY_SIZE = CLEARANCE_SIZE+2
+LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE, CONTINUITY_SIZE)
 # The 125 continuations for a given first input share its initial velocity.
 _FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
 _VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
@@ -54,6 +55,7 @@ def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
     if (params.ndim != 1 or len(params) not in (12, 15, *LIVE_SIZES) or not np.isfinite(params).all()
+            or (len(params) == CONTINUITY_SIZE and (params[-2:] <= 0).any())
             or (params[:8] <= 0).any() or (params[10:34] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -133,7 +135,8 @@ class HudPlanner(Horizon):
         self.extras = params[8:]
         self.boundary = params[29:32] if len(params) >= 32 else None
         self.passing = params[32] if len(params) >= 33 else None
-        self.contact = params[33:] if len(params) == CLEARANCE_SIZE else None
+        self.contact = params[33:CLEARANCE_SIZE] if len(params) >= CLEARANCE_SIZE else None
+        self.stop_cost, self.contact_power = params[-2:] if len(params) == CONTINUITY_SIZE else (0., 2.)
         self.pose = HudPose()
         self.turn_history = 0.
         self.recent_reverse = 0.
@@ -190,7 +193,10 @@ class HudPlanner(Horizon):
                     scores -= self.passing*closing_risk(sweep, radii)**2
         if self.contact is not None:
             contact = clearance.risk(votes, camera, lead, self.running, self.contact[1:])
-            scores -= self.contact[0]*contact**2
+            scores -= self.contact[0]*contact**self.contact_power
+        if self.running and self.stop_cost:
+            # One transition cost for releasing W, independent of time spent stopped.
+            scores -= self.stop_cost*(~LIVE_WALK)
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid progress scores")
         return int(scores.argmax()), excluded, scores

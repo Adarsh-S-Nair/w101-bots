@@ -18,9 +18,9 @@ from src.navigation.learned import LearnedNavigator
 from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
 from tools.nav_sim.live import Result, curb_trial, episode, floor_variation, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
-from tools.replay_policy import compare, verify
-from tools.train_live import (boundary_utility, decisive_utility, pace_utility, progress_loss, progress_utility,
-                              replay_motion, side_utility, steady_utility, train, utility)
+from tools.replay_policy import compare, stop_report, verify
+from tools.train_live import (boundary_utility, continuity_utility, decisive_utility, pace_utility, progress_loss,
+                              progress_utility, replay_motion, side_utility, steady_utility, train, utility)
 from tests.offline.test_questing import FakeGame
 
 
@@ -45,18 +45,18 @@ class NavigationTests(unittest.TestCase):
         from tools.nav_sim.world import Box, World
 
         model = weights(LIVE)
-        self.assertEqual(len(model), hud.CLEARANCE_SIZE)
+        self.assertEqual(len(model), hud.CONTINUITY_SIZE)
         wall = Box(-3., .18, 3., .5, .41)
         for boxes, blocked in [((wall,), True), ((), False)]:
             world = World((0., 0.), (2., 0.), (), boxes, (), 0., 4., 1.)
             votes, _ = sense(render(world, world.start, 0., 0.), 0., np.random.default_rng(0), 0.)
             votes[:, 199:231] = 0.
-            risk = clearance.risk(votes, FloorCamera(), 0., False, model[34:])
+            risk = clearance.risk(votes, FloorCamera(), 0., False, model[34:hud.CLEARANCE_SIZE])
             np.testing.assert_array_equal(risk[~LIVE_WALK], 0.)
             self.assertEqual(bool(risk[0] > .5), blocked)
 
     def test_contact_cost_fit_preserves_signed_network_and_prior_controller(self):
-        base = weights(LIVE)
+        base = weights(LIVE)[:hud.CLEARANCE_SIZE]
         pool = unittest.mock.Mock()
         pool.map.return_value = [Result("arrived", 9., 0., 0., 0, 0., 0., 1., 0.)]*64
         with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
@@ -69,6 +69,49 @@ class NavigationTests(unittest.TestCase):
         layouts = {job[1] for job in pool.map.call_args.args[1]}
         self.assertIn("varied-facing", layouts)
         self.assertFalse({"wall", "flush"} & layouts)
+
+    def test_legacy_contact_defaults_and_invalid_continuity_checkpoint(self):
+        model = weights(LIVE)
+        legacy = HudPlanner(model[:hud.CLEARANCE_SIZE])
+        self.assertEqual((legacy.stop_cost, legacy.contact_power), (0., 2.))
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)/"invalid.npz"
+            for index in (-2, -1):
+                invalid = model.copy()
+                invalid[index] = 0.
+                np.savez(output, params=invalid)
+                with self.assertRaises(ValueError):
+                    weights(output)
+
+    def test_transition_cost_only_charges_when_releasing_forward(self):
+        from src.navigation.horizon import LIVE_WALK
+        from src.navigation.camera import FloorCamera
+        model = weights(LIVE)
+        votes = np.zeros((180, 430, 4), np.float32)
+        for moving in (False, True):
+            def scores(params):
+                planner = HudPlanner(params)
+                planner.running = moving
+                return planner.observe(votes, FloorCamera(), 0., [], 0., 0., 0., None)[2]
+            free = model.copy()
+            free[-2] = 0.
+            diff = scores(free)-scores(model)
+            np.testing.assert_allclose(diff, moving*model[-2]*(~LIVE_WALK), atol=1e-5)
+
+    def test_continuity_fit_charges_stops_and_keeps_perception_fixed(self):
+        model = weights(LIVE)
+        success = Result("arrived", 10., 0., 0., 0, 0., 0., 1., 0.)
+        for change in (dict(stops=3), dict(stationary=1.), dict(outcome="encounter")):
+            self.assertLess(continuity_utility(replace(success, **change)), continuity_utility(success))
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [success]*64
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"continuous.npz"
+            train(pool, model[:hud.CLEARANCE_SIZE], 67, 8, 1, output, continuity=True)
+            new = weights(output)
+        self.assertEqual(new.size, hud.CONTINUITY_SIZE)
+        self.assertTrue((new[-2:] > 0.).all())
+        np.testing.assert_array_equal(new[:-2], model[:-2])
 
     def test_edge_evidence_is_geometric_and_ignores_unknown_ground(self):
         from src.navigation.horizon import boundary_cost, surfaces
@@ -354,6 +397,9 @@ class NavigationTests(unittest.TestCase):
             trial.review(False)
             path = Path(folder)/"navigation"/"interrupted.zip"
             self.assertEqual(verify(path), 4)
+            report = stop_report(path, weights(LIVE), (0., 1.))
+            self.assertEqual(report["samples"], 4)
+            self.assertLessEqual(report["releases_at_1"], report["releases_at_0"])
             summary = compare(path, weights(LIVE))
             self.assertEqual(summary["changed_from_recording"], 0)
             self.assertEqual(summary["observations"], 4)

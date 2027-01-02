@@ -42,7 +42,14 @@ passing a patrol at constant separation from closing in on one.
 The same checkpoint includes a neural network that scores the chance
 of hitting a wall with each forward input, plus a learned cost for that
 prediction. It uses the current obstacle votes even if the local map
-has drifted. Travel still depends on key timing, so the planner can
+has drifted. The final two weights tune the cost of releasing W and
+how strongly uncertain wall predictions affect the score. This charges
+a stop once, while separate costs still apply for time spent waiting.
+Neither weight depends on the location or quest. Use
+`python -m tools.replay_policy --stops assets/navigation/hud_live.npz run.zip`
+to compare decisions with wall predictions or patrol tracks removed.
+
+Travel still depends on key timing, so the planner can
 overestimate movement when the wizard is stuck.
 
 These are estimates. The planner can miss enemies, misjudge walls or get

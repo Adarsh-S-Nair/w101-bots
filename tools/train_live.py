@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.navigation.hud import CLEARANCE_SIZE, LIVE, LIVE_SIZES, progress_features, weights
+from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE, LIVE, LIVE_SIZES, progress_features, weights
 from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
 from tools.nav_sim.live import LAYOUTS, episode
 from tools.nav_sim.recorded import textures
@@ -73,6 +73,13 @@ def boundary_utility(row):
             - 1.8*row.switches - 2.2*row.stationary - 4*row.away - 6*row.backsteps)
 
 
+def continuity_utility(row):
+    score = boundary_utility(row)
+    if row.outcome != "arrived":
+        return score
+    return score - 3.*row.stops - 2.5*row.stationary
+
+
 def progress_clip(job):
     """Cache the frozen planner's scores and motion features once per archive."""
     from tools.replay_policy import policy_steps
@@ -111,15 +118,15 @@ def evaluate(pool, params, seed, runs, layouts):
         rows = pool.map(simulate, [(seed+j, name, params) for j in range(runs)], chunksize=1)
         print(name, dict(Counter(r.outcome for r in rows)),
               "arrivals without entering street", sum(r.outcome == "arrived" and r.entries == 0 for r in rows),
-              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel, backsteps",
+              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel, backsteps, stops",
               np.mean([[r.elapsed, r.street, r.sidewalk, r.switches, r.away, r.stationary,
-                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6), r.backsteps]
+                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6), r.backsteps, r.stops]
                        for r in rows], axis=0).round(2), flush=True)
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
           pace=False, steady=False, progress=False, decisive=False, boundary=False, passing=False,
-          contact=None, recordings=()):
+          contact=None, continuity=False, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -131,7 +138,14 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread *= .55
     if len(model) > 23:
         spread = np.r_[spread, np.zeros(len(model)-23)]
-    if contact is not None:
+    if continuity:
+        if len(model) not in (CLEARANCE_SIZE, CONTINUITY_SIZE):
+            raise ValueError("Stop training requires a clearance checkpoint")
+        if len(model) == CLEARANCE_SIZE:
+            start = np.r_[start, .3, 4.]
+        spread = np.zeros(len(start))
+        spread[-2:] = [.55, .45]
+    elif contact is not None:
         if len(model) != 33 or contact.shape != (CLEARANCE_SIZE-34,) or not np.isfinite(contact).all():
             raise ValueError("Need a passing checkpoint and trained contact network")
         start = np.r_[start, 10., contact]
@@ -215,10 +229,15 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
     # The neural network after the cost vector contains signed, frozen weights.
     mean[10:34] = np.log(mean[10:34])
 
+    if len(start) == CONTINUITY_SIZE:
+        mean[-2:] = np.log(mean[-2:])
+
     def decode(x):
         params = x.astype(np.float32)
         params[:8] = np.exp(x[:8])
         params[10:34] = np.exp(x[10:34])
+        if len(start) == CONTINUITY_SIZE:
+            params[-2:] = np.exp(x[-2:])
         params[15] = min(params[15], 1.)
         return params
 
@@ -227,6 +246,8 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         score = steady_utility if steady else pace_utility
     if boundary or passing or contact is not None:
         score = boundary_utility
+    if continuity:
+        score = continuity_utility
     if decisive:
         score = decisive_utility
     if progress:
@@ -238,7 +259,10 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         clips = pool.map(progress_clip, [(p, frozen) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        if contact is not None:
+        if continuity:
+            layouts = ("varied-sweep", "varied-frontage", "varied-training", "crowded",
+                       "varied-flank", "varied-facing", "varied-sweep", "varied-avenue")
+        elif contact is not None:
             layouts = ("varied-facing", "varied-frontage", "varied-training", "varied-facing",
                        "varied-flank", "varied-sweep", "crowded", "varied-training")
         elif passing and len(model) == 33:
@@ -273,7 +297,14 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread = np.maximum(elite.std(0), .81*spread)
         successes = np.array([r.outcome == "arrived" for r in rows]).reshape(scores.shape)
         print(k, successes.sum(1), scores.mean(1).round(2), decode(mean).round(3), flush=True)
-        np.savez_compressed(output, params=decode(mean))
+        fitted = decode(mean)
+        if continuity:
+            # Shrink the update toward the previous checkpoint. A full step
+            # raised wall contacts on validation, especially during intercepts.
+            prior = model[-2:].astype(float) if len(model) == CONTINUITY_SIZE else np.array([0., 2.])
+            fitted[-2:] = prior + .25*(fitted[-2:]-prior)
+            print("release cost, contact exponent", fitted[-2:], flush=True)
+        np.savez_compressed(output, params=fitted)
 
 
 if __name__ == "__main__":
@@ -289,6 +320,7 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--continuity", action="store_true", help="Fit release cost and wall confidence calibration")
     mode.add_argument("--contact", type=Path, help="Fit the cost of predicted forward contact")
     mode.add_argument("--passing", action="store_true", help="Fit continued motion risk near moving patrols")
     mode.add_argument("--boundary", action="store_true", help="Fit geometric edge and group passing costs")
@@ -316,4 +348,4 @@ if __name__ == "__main__":
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
                   recordings=args.recordings, progress=args.progress, decisive=args.decisive,
                   boundary=args.boundary, passing=args.passing,
-                  contact=contact)
+                  contact=contact, continuity=args.continuity)

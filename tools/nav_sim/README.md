@@ -443,3 +443,43 @@ sliding or prolonged contact. On the 85 fixed observations starting
 at sample 71 in the recorded wall stall, forward choices fell from
 81 to 1, with 44 pivots and 40 waits. Replay cannot show the next
 view after a different action or establish that the wizard got free.
+
+## Stop attribution and continuity training
+
+A wait is one decision without movement or turning. A stop is a transition
+from W to a wait, pivot or retreat. A long pause can count as one stop
+and many waits. The new checkpoint appends two positive parameters to
+the contact model. One charges each stop and the other controls the
+exponent on predicted contact probability. The previous defaults were
+zero and two. The contact network and earlier movement weights stay frozen.
+
+Use lossless policy archives for attribution. The replay keeps camera
+and key history fixed. It separately removes the forward contact score
+and the patrol observations, so the reported effects can overlap. Use
+`--trace` for individual views. Several release costs can be evaluated
+using one set of trajectory scores. Only a new rollout can test what
+happens after changing a decision.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.replay_policy --stops contact-pass.npz --trace run.zip
+venv/Scripts/python.exe -m tools.train_live --continuity --model contact-pass.npz --seed 98331000 --runs 24 --rounds 3 --output continuous.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --model continuous.npz --seed 95234000 --runs 32 --evaluate frontage promenade district avenue crossings slalom gallery parallel rear unmarked pack intercept wall flush --recordings validation.zip
+~~~
+
+Training penalizes both release count and stationary duration on
+successful journeys. A full update raised wall hits from 14 to 30 on
+the first 448 routes. The exported model takes a quarter of the fitted
+change from the previous weights. Repeat the comparison on both models
+with the separate seed 105720000 for the second set.
+
+| First seed | Model | Arrivals | Wall hits | Encounters | Stops per route | Stationary seconds per route |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 95234000 | b44948e914 | 413/448 | 14 | 21 | 1.21 | 1.35 |
+| 95234000 | d9731d8d90 | 406/448 | 19 | 23 | 0.96 | 1.22 |
+| 105720000 | b44948e914 | 413/448 | 13 | 22 | 1.10 | 1.22 |
+| 105720000 | d9731d8d90 | 416/448 | 12 | 20 | 0.82 | 1.10 |
+
+On the interrupted 533-decision recording, releases fell from 78 to 61
+and waits from 181 to 158. In the 85-view wall stall, forward choices
+rose from one to two. The comparison supports fewer interruptions, with
+a small combined loss of arrivals. It does not measure live travel time.
