@@ -13,13 +13,14 @@ from src.navigation.temporal import SpatialMemory, rotate
 UNITS = 10/1.4
 BASE = HORIZON_MODEL.with_name("hud.npz")
 MODEL = HORIZON_MODEL.with_name("hud_paths.npz")
+LIVE = HORIZON_MODEL.with_name("hud_live.npz")
 
 
 @lru_cache(maxsize=2)
 def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
-    if (params.shape not in ((12,), (15,)) or not np.isfinite(params).all()
+    if (params.shape not in ((12,), (15,), (23,)) or not np.isfinite(params).all()
             or (params[:8] <= 0).any() or (params[10:] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -36,7 +37,7 @@ class HudPose:
         self.predicted = deque(maxlen=20)
         self.last = None
 
-    def update(self, now, heading, travel, reading):
+    def update(self, now, heading, travel, reading, lead=0.):
         """Propagate range and infer camera rotation including bearing parallax.
 
         reading is a newly available (capture time, integer distance), or None.
@@ -48,12 +49,12 @@ class HudPose:
             # Camera turn changes the midpoint travel vector, which changes
             # the line of sight. Refine that angle before accumulating yaw.
             for _ in range(2):
-                mid = math.radians(self.heading-turn/2)
+                mid = math.radians(self.heading-turn/2-lead)
                 ahead = before-travel*math.cos(mid)
                 side = travel*math.sin(mid)
                 turn = delta(self.heading-heading+math.degrees(math.atan2(side, ahead)))
             self.distance = math.hypot(ahead, side)
-        mid = math.radians(self.yaw+turn/2)
+        mid = math.radians(self.yaw+turn/2+lead)
         step = travel*math.sin(mid), travel*math.cos(mid)
         self.yaw = delta(self.yaw+turn)
         self.heading, self.last = heading, now
@@ -94,13 +95,19 @@ class HudPlanner(Horizon):
         self.extras = params[8:]
         self.pose = HudPose()
         self.turn_history = 0.
-        if len(params) == 15:
+        self.running = False
+        self.lead = 0.
+        if len(params) >= 15:
             self.memory = SpatialMemory(terrain=True)
 
     def observe(self, votes, camera, heading, contacts, now, previous_turn, travel, reading):
         # Summarize recently executed turns, including intervening straight steps.
         self.turn_history = .55*self.turn_history + .45*max(-34.5, min(34.5, previous_turn))
-        self.position += self.pose.update(now, heading, travel, reading)
+        lead = 0.
+        if len(self.extras) == 15:
+            lead = self.extras[7]*max(-34.5, min(34.5, previous_turn))
+        self.position += self.pose.update(now, heading, travel, reading, (self.lead+lead)/2)
+        self.lead = lead
         yaw = self.pose.yaw
         observations = []
         if contacts:

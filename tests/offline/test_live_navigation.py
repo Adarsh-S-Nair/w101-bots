@@ -1,0 +1,113 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import numpy as np
+
+from src.automation import quest_trials
+from src.navigation import nameplates
+from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIVE_PATH
+from src.navigation.hud import LIVE, weights
+from src.navigation.learned import LearnedNavigator
+from tools.nav_sim.live import episode
+from tools.replay_policy import verify
+from tools.train_live import utility
+from tests.offline.test_questing import FakeGame
+
+
+class NavigationTests(unittest.TestCase):
+    def test_run_fraction(self):
+        trial = quest_trials.Trial(FakeGame(), "")
+        trial.inputs = [("a", 0, .5), ("w", .1, .25), ("w", 1., 2.)]
+        trial.walk_start = 2.8
+        self.assertAlmostEqual(trial.walking_time(.2, 3.), 1.25)
+        self.assertAlmostEqual(trial.walking_time(1.9, 2.1), .1)
+        self.assertEqual(trial.walking_time(None, 3.), 0.)
+
+    def test_retreat_is_bounded_and_only_in_learned_trials(self):
+        trial = quest_trials.Trial(FakeGame(), "")
+        with self.assertRaises(RuntimeError):
+            trial.hold("s", BACK_SECONDS)
+        trial.learned = True
+        with trial.pressed("w"), self.assertRaises(RuntimeError):
+            trial.hold("s", BACK_SECONDS)
+        with self.assertRaises(RuntimeError):
+            trial.hold("s", 1.)
+        with self.assertRaises(RuntimeError):
+            trial.hold("x", BACK_SECONDS)
+        start = trial.clock()
+        trial.hold("s", BACK_SECONDS)
+        self.assertAlmostEqual(trial.walking_time(start, trial.clock()), -BACK_SPEED*BACK_SECONDS)
+
+    def test_new_policy_uses_actual_pulse_limits(self):
+        self.assertAlmostEqual(float(DURATION.min()), .24)
+        self.assertAlmostEqual(float(DURATION.max()), .48)
+        self.assertAlmostEqual(float(LIVE_PATH[0, 0, 1]), .24*1.4)
+
+    def test_policy_backstep_releases_w_before_s(self):
+        game = FakeGame()
+        trial = quest_trials.Trial(game, quest_trials.read.caption(game.frame()))
+        trial.learned = True
+        trial.stall_limit = 1
+        scores = np.zeros(BACK+1)
+        veto = np.zeros(BACK+1, bool)
+        choices = [(0, veto, scores), (BACK, veto, scores), RuntimeError("done")]
+        with patch.object(quest_trials.read, "heading", return_value=0), \
+                patch.object(quest_trials.read, "distance", return_value=None), \
+                patch("src.navigation.learned.segment", return_value=np.zeros((180, 430, 4), np.float32)), \
+                patch("src.navigation.hud.HudPlanner.observe", side_effect=choices), \
+                self.assertRaisesRegex(RuntimeError, "done"):
+            quest_trials._follow_learned(trial, "talktotarget")
+        self.assertEqual(game.keys, ["w", "s"])
+        self.assertFalse(game.forward)
+
+    def test_archive_round_trip_and_corruption(self):
+        trial = quest_trials.Trial(FakeGame(), "")
+        trial.samples = [(0., None, 0, b"masked thumbnail not used")]
+        trial.index = 0
+        navigator = LearnedNavigator(hud=True)
+        navigator.record_step = trial.record_step
+        navigator.walk_seconds = .23
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        votes = np.zeros((180, 430, 4), np.float32)
+        votes[50:120, :, 1] = .622328
+        votes[100:104, :140, 0] = .914
+        with patch("src.navigation.learned.segment", return_value=votes), \
+                patch("src.navigation.learned._ranks", return_value=[(756, 381, 29, 211)]):
+            for i, stamp in enumerate((10., 10.34, 10.83, 16.)):
+                navigator.step(frame, stamp, .371+11*i, bool(i), previous_turn=-12,
+                               reading=(stamp-.25, 200-i))
+        self.assertEqual([s["reset"] for s, _ in trial.observations], [True, False, False, True])
+        with tempfile.TemporaryDirectory() as folder, patch.object(quest_trials, "data_folder",
+                                                                  return_value=Path(folder)):
+            trial.review(False)
+            path = Path(folder)/"navigation"/"interrupted.zip"
+            self.assertEqual(verify(path), 4)
+            trial.observations[1][0]["scores"][0] += 10.
+            trial.review(False)
+            with self.assertRaisesRegex(ValueError, "observation 1"):
+                verify(path)
+            with ZipFile(path, "w") as archive:
+                archive.writestr("run.json", json.dumps(dict(views=[])))
+            with self.assertRaisesRegex(ValueError, "approximate"):
+                verify(path)
+
+    def test_fusion_respects_existing_and_overlapping_contacts(self):
+        peaks = [(1., 500, 404, 27), (.98, 490, 360, 28), (.87, 890, 300, 27)]
+        existing = [(506, 401, 28, 211)]
+        with patch.object(nameplates, "proposals", return_value=peaks):
+            ranks = list(nameplates.augment(np.zeros((2, 2, 3)), existing))
+        self.assertEqual(ranks, existing+[(490, 360, 28, 196)])
+
+    def test_training_uses_separate_world_families(self):
+        with patch("tools.nav_sim.live.generate", side_effect=AssertionError), \
+                patch("tools.nav_sim.live.slalom", side_effect=AssertionError), \
+                patch("tools.nav_sim.live.gallery", side_effect=AssertionError):
+            for i in (10, 11, 12):
+                job = i, "training", weights(LIVE)
+                row = episode(job)
+                self.assertEqual(episode(job), row)
+                self.assertTrue(np.isfinite(utility(row)))

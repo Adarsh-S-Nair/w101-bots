@@ -1,0 +1,131 @@
+"""Timing and visibility stress tests. Only sensor observations reach the planner."""
+from dataclasses import dataclass
+import math
+
+import numpy as np
+
+from src.navigation.camera import FloorCamera
+from src.navigation.engine import delta
+from src.navigation.hud import HudPlanner
+from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, LIVE_WALK, LIVE_YAW
+from src.navigation.terrain import PATH, STREET
+from tools.evaluate_policy import HudSensor, gallery, slalom
+from tools.fit_routes import training_world
+from tools.nav_sim.camera import render, sense
+from tools.nav_sim.trial import ARRIVAL, DT, bearing
+from tools.nav_sim.world import generate
+from tools.train_detours import corridor
+from tools.train_sidewalks import street_world
+
+LAYOUTS = ("crossings", "district", "slalom", "gallery")
+
+
+@dataclass(frozen=True)
+class Result:
+    outcome: str
+    elapsed: float
+    street: float
+    sidewalk: float
+    switches: int
+    away: float
+    stationary: float
+    progress: float
+    exposure: float
+
+
+def advance(pos, yaw, distance):
+    theta = math.radians(yaw)
+    return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
+
+
+def episode(job):
+    seed, layout, params = job
+    if layout == "training":
+        if seed % 5 == 1:
+            world = training_world(seed, dense=bool(seed % 2))
+        else:
+            world = corridor(seed) if seed % 5 else street_world(seed)
+    elif layout in ("slalom", "gallery"):
+        world = (gallery if layout == "gallery" else slalom)(seed)
+    else:
+        world = generate(seed, layout)
+    rng = np.random.default_rng(seed+534)
+    noise = np.random.default_rng(seed+194)
+    sensor = HudSensor(seed)
+    planner = HudPlanner(params)
+    pos, yaw, camera_yaw = world.start, world.yaw, world.yaw
+    # Two archived runs gave previous-pulse coefficients .68 and .73,
+    # median command latency .14s and median non-turn overhead .239s.
+    lag = rng.uniform(.55, .83)
+    gain = rng.uniform(.93, 1.07)
+    speed = rng.uniform(1.28, 1.52)
+    miss = rng.uniform(.08, .32)
+    blind = False
+    previous = last_sign = switches = 0
+    now = stride = street = sidewalk = away = stationary = pitch = 0.
+    moving = False
+    outcome = "timeout"
+    closest = math.inf
+    reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
+    for _ in range(140):
+        ids = render(world, pos, camera_yaw, now)
+        votes, contacts = sense(ids, 0., noise, .035)
+        # Same field of valid terrain votes as segment(learned_only=True).
+        votes[:50] = votes[150:] = 0
+        votes[50:150] *= .9
+        votes[50:150, :, STREET] += .1*votes[50:150, :, PATH]
+        # Short shared detection outages and individual missed/merged labels.
+        blind = rng.random() < (.43 if blind else .035)
+        contacts = [] if blind else [(x, y, r) for x, y, r in contacts if noise.random() >= miss]
+        pitch = .75*pitch+rng.normal(0., 6.)
+        camera = FloorCamera(FloorCamera().horizon+pitch)
+        heading = delta(bearing(np.subtract(world.goal, pos))-camera_yaw)
+        angle, travel, reading = sensor.sample(now, heading, math.dist(world.goal, pos), stride != 0, .055)
+        planner.running = moving
+        action, _, _ = planner.observe(votes, camera, angle, contacts, now, previous,
+                                        travel*stride/DT, reading)
+        turn = float(np.clip(LIVE_YAW[action], -34.5, 34.5))
+        walk = bool(LIVE_WALK[action])
+        latency = rng.uniform(.12, .19)
+        interval = latency+rng.uniform(.078, .12)+abs(turn)/150
+        switches += int(last_sign*turn < 0)
+        if turn:
+            last_sign = turn
+        # W stays in its old state during inference. Check both segments
+        # (including stationary time) against continuously moving patrols.
+        stride = 0.
+        segments = [(latency, moving, yaw)]
+        if action == BACK:
+            segments += [(BACK_SECONDS, -reverse_speed, yaw), (interval-latency, False, yaw)]
+        else:
+            segments.append((interval-latency, walk, yaw+turn*gain*.5))
+        for duration, forward, direction in segments:
+            length = duration*speed*forward
+            stride += duration*1.4*(-BACK_SPEED if forward < 0 else float(forward))
+            end = advance(pos, direction, length)
+            facing = direction+(180 if forward < 0 else 0)
+            away += duration*(forward and abs(delta(bearing(np.subtract(world.goal, pos))-facing)) > 90)
+            stationary += duration*(not forward)
+            surface = world.floor(np.asarray(pos[0]), np.asarray(pos[1]))
+            street += duration*(surface == STREET)
+            sidewalk += duration*(surface == PATH)
+            gap = min((p.clearance(pos, end, now, duration) for p in world.patrols), default=math.inf)
+            closest = min(closest, gap)
+            if gap <= 0:
+                outcome = "encounter"
+            elif any(b.intersects(pos, end) for b in world.boxes):
+                outcome = "collision"
+            elif math.dist(world.goal, end) <= ARRIVAL:
+                outcome = "arrived"
+            now += duration
+            pos = end
+            if outcome != "timeout":
+                break
+        if outcome != "timeout":
+            break
+        moving, previous = walk, turn
+        yaw = delta(yaw+turn*gain)
+        camera_yaw = delta(yaw-turn*gain*lag+rng.normal(0., 3.5))
+    progress = 1.-math.dist(pos, world.goal)/math.dist(world.start, world.goal)
+    return Result(outcome, now, street, sidewalk, switches, away, stationary, progress,
+                  math.exp(-max(0., closest)/.35))

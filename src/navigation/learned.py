@@ -1,6 +1,8 @@
 """Frame-to-action inference for the movement-only policy trial."""
+import numpy as np
+
 from src import quest_vision
-from src.navigation import patrol_body, policy
+from src.navigation import nameplates, patrol_body, policy
 from src.navigation.arrow import _ranks, patrol_zone
 from src.navigation.camera import FloorEstimator
 from src.navigation.engine import delta
@@ -22,8 +24,12 @@ class LearnedNavigator:
             if residual is not None:
                 raise ValueError("Residual belongs to base policy")
             if hud:
-                from src.navigation.hud import HudPlanner
-                self.planner = HudPlanner()
+                from src.navigation.hud import LIVE, HudPlanner, weights
+                checkpoint = weights(LIVE)
+                if len(checkpoint) != 23:
+                    raise RuntimeError("Quest live controller incompatible")
+                self.planner = HudPlanner(checkpoint)
+                nameplates.detector()
             elif horizon:
                 from src.navigation.horizon import Horizon
                 self.planner = Horizon()
@@ -42,18 +48,27 @@ class LearnedNavigator:
         self.patrols = self.planner.tracker if self.planner else Patrols()
         self.flow = self.heading = None
         self.last = None
+        self.record_step = self.walk_seconds = None
+        self.reverse = False
 
     def step(self, frame, now, heading, moving, *, previous_turn=0, reading=None):
+        reset = self.last is None
         if self.planner and self.last is not None and not 0 <= now-self.last <= TRACK_TTL:
             # Odometry can't align two views across a discontinuity.
             self.estimator = FloorEstimator()
-            self.planner = type(self.planner)()
+            if self.hud:
+                self.planner = type(self.planner)(np.r_[self.planner.params, self.planner.extras])
+            else:
+                self.planner = type(self.planner)()
             self.patrols = self.planner.tracker
             self.flow = None
+            reset = True
         camera = self.estimator.estimate(frame, now, moving)
         votes = segment(frame, observe=False, learned_only=True)
         travel = 0.
-        if moving and self.flow is not None:
+        if self.walk_seconds is not None and self.hud:
+            travel = 0. if reset else 1.4*self.walk_seconds
+        elif moving and self.flow is not None:
             dt = now-self.last
             change = delta(heading-self.heading)
             step = self.flow.advance(frame)
@@ -73,7 +88,8 @@ class LearnedNavigator:
         self.heading, self.last = heading, now
         observations, zones = [], []
         c, s = rotation(0 if self.hud else heading)
-        for x, y, h, width in _ranks(frame):
+        ranks = _ranks(frame)
+        for x, y, h, width in (nameplates.augment(frame, ranks) if self.hud else ranks):
             # When the body is hidden or clipped, retain the conservative
             # rank-only estimate. A detection miss never clears a hazard.
             _, anchor, row, radius = patrol_zone(x, y, h, width, camera=camera)
@@ -87,8 +103,16 @@ class LearnedNavigator:
             observations.append((lateral*c-forward*s, lateral*s+forward*c, radius))
             zones.append((x, anchor, row, radius))
         if self.hud:
+            self.planner.running = moving
             action, excluded, scores = self.planner.observe(
                 votes, camera, heading, observations, now, previous_turn, travel, reading)
+            if self.record_step is not None:
+                self.record_step(votes, dict(
+                    reset=reset, now=now, heading=float(heading), running=moving,
+                    previous=float(previous_turn), travel=float(travel), reading=reading,
+                    camera=[float(camera.horizon), float(camera.feet)],
+                    contacts=np.asarray(observations).tolist(), action=int(action), scores=scores.tolist(),
+                    params=np.r_[self.planner.params, self.planner.extras].tolist()))
         elif self.planner:
             action, excluded, scores = self.planner.decide(
                 votes, camera, heading, -heading, observations, now, previous_turn)
@@ -96,8 +120,13 @@ class LearnedNavigator:
             self.patrols.update(observations, now)
             action, excluded, scores = policy.decide(votes, camera, heading, self.patrols.tracks, now,
                                                      previous_turn=previous_turn, residual=self.residual)
-        yaw, advance = float(policy.YAW[action]), bool(policy.WALK[action])
-        label = "Move" if advance else "Turn" if yaw else "Wait"
+        if self.hud:
+            from src.navigation.horizon import BACK, LIVE_WALK, LIVE_YAW
+            self.reverse = action == BACK
+            yaw, advance = float(LIVE_YAW[action]), bool(LIVE_WALK[action])
+        else:
+            yaw, advance = float(policy.YAW[action]), bool(policy.WALK[action])
+        label = "Retreat" if self.reverse else "Move" if advance else "Turn" if yaw else "Wait"
         if excluded[scores.argmax()]:
             label += " (collision veto)"
         prefix = self.planner.label if self.planner else "ML "

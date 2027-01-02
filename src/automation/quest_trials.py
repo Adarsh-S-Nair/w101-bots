@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager
 import json
 from statistics import median
 import zipfile
+import zlib
 
 import cv2
 import numpy as np
@@ -11,6 +12,7 @@ import numpy as np
 from src.wizard_profiles import data_folder
 from src.automation import questing_automation as quest
 from src.navigation.ground import load_model
+from src.navigation.horizon import BACK_SECONDS, BACK_SPEED
 from src.navigation.passage import RouteLost
 from src.utils import quest_reader as read
 from src.utils.logger import logger
@@ -36,10 +38,28 @@ class Trial:
         self.decisions = []
         self.inputs = []
         self.distance = None
-        self.current = None
+        self.current = self.index = None
         self.next_sample = 0
         self.learned = False
         self.hud_reading = None
+        self.observations = []
+        self.walk_start = None
+
+    def record_step(self, votes, sample):
+        self.capture()
+        sample["view"] = self.index
+        sample["votes"] = f"policy/{len(self.observations):04}.f32.z"
+        self.observations.append((sample, zlib.compress(votes.astype("<f4", copy=False).tobytes(), 1)))
+
+    def walking_time(self, start, end):
+        """Signed W-equivalent seconds between camera exposures, including partial pulses."""
+        if start is None:
+            return 0.
+        seconds = sum(max(0., min(end, b)-max(start, a)) for k, a, b in self.inputs if k == "w")
+        seconds -= BACK_SPEED*sum(max(0., min(end, b)-max(start, a)) for k, a, b in self.inputs if k == "s")
+        if self.walk_start is not None:
+            seconds += max(0., end-max(start, self.walk_start))
+        return seconds
 
     def capture(self):
         if self.current is None or self.index is not None:
@@ -84,6 +104,11 @@ class Trial:
                     timeline.append([name, stamp, distance, command])
                 report = dict(arrived=arrived, views=timeline, commands=self.commands,
                               inputs=self.inputs, decisions=self.decisions)
+                if self.observations:
+                    report["policy"] = []
+                    for sample, blob in self.observations:
+                        archive.writestr(sample["votes"], blob)
+                        report["policy"].append(sample)
                 archive.writestr("run.json", json.dumps(report, default=int))
             temp.replace(path)
             logger.info("Navigation review saved views=%s decisions=%s", len(timeline), len(self.decisions))
@@ -206,7 +231,8 @@ class Trial:
         raise RuntimeError("Quest route unverified")
 
     def hold(self, key, seconds):
-        if key not in ("a", "d"):
+        retreat = self.learned and key == "s" and seconds == BACK_SECONDS and self.walk_start is None
+        if key not in ("a", "d") and not retreat:
             raise RuntimeError("Quest navigation test interrupted")
         self.commands.append((key, round(seconds, 3)))
         start = self.clock()
@@ -222,9 +248,11 @@ class Trial:
         self.commands.append(("w", round(self.clock(), 2)))
         with self.game.pressed(key):
             start = self.clock()
+            self.walk_start = start
             try:
                 yield
             finally:
+                self.walk_start = None
                 self.inputs.append((key, start, self.clock()))
 
 
@@ -233,7 +261,8 @@ def _follow_learned(game, objective):
     from src.navigation.learned import LearnedNavigator
 
     navigator = LearnedNavigator(hud=True)
-    logger.info("Quest movement policy=hud")
+    navigator.record_step = game.record_step
+    logger.info("Quest movement policy=hud_live")
     start = last_valid = next_read = game.clock()
     progress_check = start + 3
     pending = reference = reading = None
@@ -282,6 +311,7 @@ def _follow_learned(game, objective):
             heading = read.heading(frame, dim=True)
             if heading is not None:
                 game.hud_reading = reading
+                navigator.walk_seconds = game.walking_time(navigator.last, stamp)
                 forward, yaw = navigator.step(frame, stamp, heading, moving,
                                               previous_turn=previous_turn, reading=reading)
                 reading = None
@@ -300,7 +330,9 @@ def _follow_learned(game, objective):
                 else:
                     keys.close()
                 moving = forward
-            if yaw:
+            if navigator.reverse:
+                game.hold("s", BACK_SECONDS)
+            elif yaw:
                 game.hold("d" if yaw > 0 else "a", min(34.5, abs(yaw))/150)
             previous_turn = yaw
             game.wait(.05)
@@ -309,7 +341,7 @@ def _follow_learned(game, objective):
 
 def run_trials(game, runs, *, learned=False):
     """One route. The launcher count limits consecutive stalls during detours."""
-    game.allowed_keys = ("w", "a", "d")
+    game.allowed_keys = ("w", "a", "d", "s") if learned else ("w", "a", "d")
     frame = game.frame()
     if not quest._can_exit(frame) and not read.prompt_open(frame):
         raise RuntimeError("Quest navigation test interrupted")

@@ -4,12 +4,39 @@ from collections import Counter
 import json
 from pathlib import Path
 import zipfile
+import zlib
 
 import cv2 as cv
 import numpy as np
 
 from src.navigation.learned import LearnedNavigator
+from src.navigation.camera import FloorCamera
+from src.navigation.hud import HudPlanner
+from src.navigation.horizon import BACK_SPEED
 from tools.evaluate_policy import load_residual
+
+
+def verify(path):
+    """Re-execute every recorded input, even if a visual report was skipped."""
+    planner = None
+    with zipfile.ZipFile(path) as archive:
+        samples = json.loads(archive.read("run.json")).get("policy")
+        if not samples:
+            raise ValueError("No lossless policy inputs. Legacy JPEG replay is approximate.")
+        for i, s in enumerate(samples):
+            if s["reset"]:
+                planner = HudPlanner(np.asarray(s["params"], np.float32))
+            if planner is None:
+                raise ValueError("Missing initial policy state")
+            raw = zlib.decompress(archive.read(s["votes"]))
+            votes = np.frombuffer(raw, "<f4").reshape(180, 430, 4)
+            planner.running = s["running"]
+            action, _, scores = planner.observe(
+                votes, FloorCamera(*s["camera"]), s["heading"], s["contacts"],
+                s["now"], s["previous"], s["travel"], s["reading"])
+            if action != s["action"] or not np.allclose(scores, s["scores"], rtol=1e-6, atol=1e-6):
+                raise ValueError(f"Policy mismatch at observation {i}, view {s['view']}")
+    return len(samples)
 
 
 def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, horizon=False, hud=False, trace=False):
@@ -18,6 +45,7 @@ def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, ho
     with zipfile.ZipFile(path) as archive:
         run = json.loads(archive.read("run.json"))
         decisions = dict(run["decisions"])
+        retreats = [(a, b) for key, a, b in run["inputs"] if key == "s"]
         walks = [(a, b) for key, a, b in run["inputs"] if key == "w"]
         turns = [(a, min(34.5, 150*(b-a))*(-1 if key == "a" else 1))
                  for key, a, b in run["inputs"] if key in ("a", "d")]
@@ -43,14 +71,20 @@ def replay(path, limit=None, *, residual=None, temporal=False, rollout=False, ho
                     last_distance, last_read = distance, stamp
             if hud and "hud_reading" in decisions[i]:
                 reading = decisions[i]["hud_reading"]
+            if hud:
+                start = navigator.last if navigator.last is not None else stamp
+                forward_time = sum(max(0., min(b, stamp)-max(a, start)) for a, b in walks)
+                back_time = sum(max(0., min(b, stamp)-max(a, start)) for a, b in retreats)
+                navigator.walk_seconds = forward_time-BACK_SPEED*back_time
             advance, yaw = navigator.step(frame, stamp, heading, moving,
                                           previous_turn=previous, reading=reading)
+            action = "back" if navigator.reverse else "move" if advance else "pivot" if yaw else "wait"
             if trace:
                 ids = navigator.planner.ids if navigator.planner else None
-                print(i, "move" if advance else "pivot" if yaw else "wait", yaw, "track IDs", ids)
+                print(i, action, yaw, "track IDs", ids)
             counts["reversals"] += int(previous*yaw < 0)
             counts["walking_away"] += int(advance and abs(heading) > 90)
-            counts["move" if advance else "pivot" if yaw else "wait"] += 1
+            counts[action] += 1
             counts["frames"] += 1
             counts["with_tracks"] += bool(navigator.patrols.tracks)
             if limit and counts["frames"] >= limit:
@@ -68,9 +102,13 @@ if __name__ == "__main__":
     mode.add_argument("--rollout", action="store_true")
     mode.add_argument("--horizon", action="store_true")
     mode.add_argument("--hud", action="store_true")
+    mode.add_argument("--verify", action="store_true", help="Require recorded actions and scores to reproduce")
     parser.add_argument("--trace", action="store_true")
     args = parser.parse_args()
     for path in args.archives:
+        if args.verify:
+            print(path.name, verify(path), "verified")
+            continue
         print(path.name, replay(path, args.limit, residual=args.residual,
                                 temporal=args.temporal, rollout=args.rollout, horizon=args.horizon, hud=args.hud,
                                 trace=args.trace), flush=True)
