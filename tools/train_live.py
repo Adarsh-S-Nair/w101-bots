@@ -36,18 +36,25 @@ def side_utility(row):
             +9*share*(row.outcome == "arrived"))
 
 
+def pace_utility(row):
+    """Compare successful journeys on elapsed time and interruptions."""
+    if row.outcome != "arrived":
+        return side_utility(row)-20
+    return side_utility(row)-.45*row.elapsed-.65*row.stationary-.8*row.backsteps
+
+
 def evaluate(pool, params, seed, runs, layouts):
     for name in layouts:
         rows = pool.map(simulate, [(seed+j, name, params) for j in range(runs)], chunksize=1)
         print(name, dict(Counter(r.outcome for r in rows)),
               "arrivals without entering street", sum(r.outcome == "arrived" and r.entries == 0 for r in rows),
-              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel",
+              "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel, backsteps",
               np.mean([[r.elapsed, r.street, r.sidewalk, r.switches, r.away, r.stationary,
-                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6)]
+                        r.entries, 100*r.paved_distance/max(r.travel, 1e-6), r.backsteps]
                        for r in rows], axis=0).round(2), flush=True)
 
 
-def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False):
+def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False, pace=False):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -57,7 +64,14 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False):
                        .28, .10, .26, .22, .65, .12, .75, .7, .85, .85, .85, .9, .9])
     if len(model) == 23:
         spread *= .55
-    if joint:
+    if pace:
+        if len(model) != 23:
+            raise ValueError("Pace training needs a live checkpoint")
+        # Only turn effort, non-forward motion, reversal, history and curvature.
+        # Freeze perception, clearance, relative terrain and patrol costs.
+        spread[:] = 0.
+        spread[[4, 5, 6, 14, 17]] = [.8, 1.4, .75, .75, .8]
+    elif joint:
         if len(model) != 23:
             raise ValueError("Joint training needs a live checkpoint")
         # Wall cost and decay, street and sidewalk traversal costs.
@@ -81,12 +95,12 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False):
 
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        layouts = ("frontage", "avenue", "frontage", "training") if joint else (
+        layouts = ("frontage", "avenue", "frontage", "training") if joint or pace else (
             "avenue" if sides else "training",)
         jobs = [(seed+k*runs+j, layouts[j % len(layouts)], decode(p))
                 for p in population for j in range(runs)]
         rows = pool.map(simulate, jobs, chunksize=1)
-        score = side_utility if sides or joint else utility
+        score = pace_utility if pace else side_utility if sides or joint else utility
         scores = np.array(list(map(score, rows))).reshape(len(population), runs)
         elite = population[np.argsort(-scores.mean(1))[:3]]
         mean = .3*mean+.7*elite.mean(0)
@@ -107,6 +121,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sides", action="store_true", help="Refit terrain preferences on randomized avenues")
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
+    mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     parser.add_argument("--recordings", nargs="+", type=Path, help="Sample terrain noise from navigation archives")
     parser.add_argument("--evaluate", nargs="+", choices=LAYOUTS+("training", "avenue", "frontage"))
     args = parser.parse_args()
@@ -120,4 +135,5 @@ if __name__ == "__main__":
         if args.evaluate:
             evaluate(pool, model, args.seed, args.runs, args.evaluate)
         else:
-            train(pool, model, args.seed, args.runs, args.rounds, args.output, sides=args.sides, joint=args.joint)
+            train(pool, model, args.seed, args.runs, args.rounds, args.output,
+                  sides=args.sides, joint=args.joint, pace=args.pace)

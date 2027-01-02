@@ -180,3 +180,18 @@ separate from the earlier sensor benchmark.
 Promenade arrivals without entering the street rose from 53 to 89.
 Across all seven layouts, patrol contacts fell from 59 to 26 and wall
 contacts rose from 24 to 30. The baseline also had four timeouts.
+
+### Pace experiments
+
+Use `python -m tools.train_live --pace --model assets/navigation/hud_live.npz --output pace.npz`
+with the same training recordings as the joint experiment. This fits five motion
+costs while holding wall, terrain and patrol parameters fixed. Evaluation counts
+reverse pulses separately from stationary seconds. Compare checkpoints on
+identical held-out seeds and recordings. Check contacts and arrivals first,
+since a run that fails early can reduce the mean duration.
+
+The first pace experiment used five rounds of 32 worlds (seed 16560000).
+Across 80 separate seeds per layout starting at 17635000, arrivals increased
+from 503 to 511 out of 560 and patrol contacts dropped from 32 to 27. Mean
+backsteps rose from 2.93 to 3.15 and stationary time rose from 2.39 to 2.42
+seconds. The live checkpoint stayed unchanged.

@@ -19,7 +19,7 @@ from src.navigation.terrain import PATH, STREET
 from tools.nav_sim.live import Result, episode, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
-from tools.train_live import side_utility, train, utility
+from tools.train_live import pace_utility, side_utility, train, utility
 from tests.offline.test_questing import FakeGame
 
 
@@ -175,6 +175,20 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue((sensor[missing] == 0).all())
         self.assertTrue((sensor[..., STREET] == np.float32(.2)).any())
         self.assertTrue((sensor[..., PATH] == 1.).any())
+
+    def test_pace_training_penalizes_stops_and_freezes_perception_and_safety_weights(self):
+        success = Result("arrived", 10., 0., 5., 0, 0., 0., 1., 0.)
+        for change in (dict(backsteps=2), dict(stationary=1.), dict(elapsed=11.),
+                       dict(outcome="encounter"), dict(outcome="collision")):
+            self.assertGreater(pace_utility(success), pace_utility(replace(success, **change)))
+        base = weights(LIVE)
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [success]*32
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"pace.npz"
+            train(pool, base, 600, 4, 2, output, pace=True)
+            model = weights(output)
+        self.assertEqual(np.flatnonzero(model != base).tolist(), [4, 5, 6, 14, 17])
 
     def test_joint_training_pairs_new_streets_and_freezes_unrelated_weights(self):
         base = weights(LIVE)

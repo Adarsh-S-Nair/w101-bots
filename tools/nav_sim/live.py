@@ -61,6 +61,7 @@ class Result:
     entries: int = 0
     paved_distance: float = 0.
     travel: float = 0.
+    backsteps: int = 0
 
 
 def avenue(seed):
@@ -160,7 +161,7 @@ def episode(job, *, bank=None):
     moving = False
     outcome = "timeout"
     closest = math.inf
-    entries = 0
+    entries = backsteps = 0
     paved_distance = travel_distance = 0.
     on_road = world.floor(*map(np.asarray, pos)) == STREET
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
@@ -195,6 +196,7 @@ def episode(job, *, bank=None):
         stride = 0.
         segments = [(latency, moving, yaw)]
         if action == BACK:
+            backsteps += 1
             segments += [(BACK_SECONDS, -reverse_speed, yaw), (interval-latency, False, yaw)]
         else:
             segments.append((interval-latency, walk, yaw+turn*gain*.5))
@@ -232,4 +234,4 @@ def episode(job, *, bank=None):
         camera_yaw = delta(yaw-turn*gain*lag+rng.normal(0., 3.5))
     progress = 1.-math.dist(pos, world.goal)/math.dist(world.start, world.goal)
     return Result(outcome, now, street, sidewalk, switches, away, stationary, progress,
-                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance)
+                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance, backsteps)
