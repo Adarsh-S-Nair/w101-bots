@@ -28,6 +28,13 @@ step for a tracked Talk To objective use this same controller. Only full
 questing rechecks the speaker and objective and then starts dialogue.
 Other objective types keep their own handlers.
 
+The experimental journey controller uses `contact_zoom.xml.gz` for
+multi-scale body localization. The original controller keeps using
+`contact.xml.gz`. Train the new detector with
+`python -m tools.train_patrol bodies.json --generic` on local reviewed
+crops. The split is by encounter. Its estimated body bottom is a proxy
+for distance, and an occluded or overlapping label can still mislead it.
+
 Publish the tested weights at `assets/navigation/hud_live.npz`. Each new
 navigator reads this file once. Running routes keep their loaded weights.
 The launcher logs the first ten hex digits of SHA-256 over the little-endian

@@ -59,7 +59,7 @@ def paving(world, size=768):
     return result
 
 
-def district_map(world, seed):
+def district_map(world, seed, *, bare=False):
     """Illustrate the collision grid for inspection only, at three pixels per tile."""
     from src.navigation.terrain import GRASS, PATH, STREET
     from .streets import RESOLUTION
@@ -69,6 +69,8 @@ def district_map(world, seed):
     px = RESOLUTION*3
     rows, cols = world.tiles.shape
     labels = cv.resize(world.tiles, (cols*3, rows*3), interpolation=cv.INTER_NEAREST)
+    if bare:
+        labels.fill(GRASS)
     rgb = np.empty((*labels.shape, 3), np.uint8)
     # Draw in bands to bound peak memory even on the longest routes.
     x = np.arange(cols*3, dtype=np.float32)[None, :]/px
@@ -82,6 +84,8 @@ def district_map(world, seed):
         noise = np.where(ids == STREET, tiles(x, y, .32, .19), tiles(x, y, .58, .39))
         noise[ids == GRASS] = rng.normal(0, 8, (ids == GRASS).sum())
         rgb[i:i+96] = np.clip(base+noise[:, :, None], 0, 255)
+    if bare:
+        return rgb
     curb = cv.distanceTransform(np.uint8(labels == STREET), cv.DIST_L2, 5)
     rgb[(curb > 0) & (curb <= 5)] = (65, 106, 98)
     rgb[(curb > 0) & (curb < 2)] = (255, 213, 113)

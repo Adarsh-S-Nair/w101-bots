@@ -82,7 +82,7 @@ def _courts(distance, nodes, normals, boundary, origin, rng):
     return np.where(mask, distance, 0.)
 
 
-def street(seed, layout):
+def street(seed, layout, *, crowded=False):
     """Each long block has its own patrol group and clear ends for turns."""
     family = layout.removesuffix("-bare")
     rng = np.random.default_rng(seed+7101)
@@ -148,7 +148,7 @@ def street(seed, layout):
                    + minor*np.sin(theta[:, None])*across)
         route = tuple(map(tuple, ellipse))
         speed = rng.uniform(.42, 1.05)
-        count = rng.integers(1, 5)
+        count = rng.integers(4, 9) if crowded else rng.integers(1, 5)
         lap = sum(map(math.dist, route, route[1:]+route[:1]))
         for index in range(count):
             patrols.append(Patrol(0., 0., speed, lap*index/count, radius, route))

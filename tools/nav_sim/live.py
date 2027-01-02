@@ -67,6 +67,9 @@ class Result:
     backsteps: int = 0
     stops: int = 0
     forward_time: float = 0.
+    loops: float = 0.
+    regression: float = 0.
+    bumps: int = 0
 
 
 def avenue(seed):
@@ -274,7 +277,32 @@ def uncertain_contacts(contacts, rng):
     return result
 
 
-def episode(job, *, bank=None, record=None):
+def slide(boxes, start, end):
+    """Resolve solid contact along a segment, retaining only tangential motion.
+
+    Yield (endpoint, fraction of segment time) so a patrol can still hit
+    the player during approach, sliding, or a completely blocked movement.
+    """
+    if not any(box.intersects(start, end) for box in boxes):
+        return [(end, 1.)]
+    lo, hi = 0., 1.
+    x, y = start
+    dx, dy = end[0]-x, end[1]-y
+    for _ in range(14):
+        t = (lo+hi)*.5
+        mid = x+dx*t, y+dy*t
+        if any(box.intersects(start, mid) for box in boxes):
+            hi = t
+        else:
+            lo = t
+    at = x+dx*lo, y+dy*lo
+    for tangent in ((at[0], end[1]), (end[0], at[1])):
+        if tangent != at and not any(b.intersects(at, tangent) for b in boxes):
+            return [(at, lo), (tangent, 1.-lo)]
+    return [(at, lo), (at, 1.-lo)]
+
+
+def episode(job, *, bank=None, record=None, stress=False, supervise=None):
     seed, layout, params = job
     varied = layout.startswith("varied-")
     layout = layout.removeprefix("varied-")
@@ -284,7 +312,7 @@ def episode(job, *, bank=None, record=None):
     unmarked = layout == "unmarked" or layout.endswith("-bare") or (varied and appearance.random() < .5)
     seams = layout == "pack" or (varied and not unmarked and appearance.random() < .65)
     if layout in STREETS:
-        world = patrol_street(seed, layout)
+        world = patrol_street(seed, layout, crowded=stress)
     elif layout in ("facing", "wall", "flush"):
         # A side route may begin facing the boundary. Training uses uneven
         # building fronts. Evaluation uses a continuous wall beside a patrol.
@@ -320,6 +348,12 @@ def episode(job, *, bank=None, record=None):
         world = (gallery if layout == "gallery" else slalom)(seed)
     else:
         world = generate(seed, layout)
+    if stress:
+        # Wider sight lines expose more groups, even around the player.
+        # Camera occlusion still applies. The planner only sees detections.
+        scene = np.random.default_rng(seed+459)
+        world = replace(world, sight=max(world.sight, scene.uniform(6., 9.)),
+                        yaw=world.yaw+scene.uniform(-180, 180))
     rng = np.random.default_rng(seed+534)
     noise = np.random.default_rng(seed+194)
     texture_rng = np.random.default_rng(seed+911)
@@ -344,8 +378,11 @@ def episode(job, *, bank=None, record=None):
     on_road = world.floor(*map(np.asarray, pos)) == STREET
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
     limit = 480 if advanced else 240 if layout in STREETS else 140
+    trail = []
+    loops = net_turn = regression = 0.
+    bumps = stalled = 0
     for _ in range(limit):
-        ids = render(world, pos, camera_yaw, now)
+        ids = render(world, pos, camera_yaw, now, clip_walls=stress)
         if unmarked or seams:
             floor_variation(ids, unmarked, seams)
         votes, contacts = sense(ids, 0., noise, .035)
@@ -358,7 +395,7 @@ def episode(job, *, bank=None, record=None):
         # Short shared detection outages and individual missed/merged labels.
         blind = rng.random() < (.43 if blind else .035)
         contacts = [] if blind else [(x, y, r) for x, y, r in contacts if noise.random() >= miss]
-        if advanced:
+        if advanced or stress:
             contacts = uncertain_contacts(contacts, clutter)
         pitch = .75*pitch+rng.normal(0., 6.)
         camera = FloorCamera(FloorCamera().horizon+pitch)
@@ -366,7 +403,7 @@ def episode(job, *, bank=None, record=None):
         distance = math.dist(world.goal, pos)
         angle, travel, reading = sensor.sample(now, heading, distance, stride != 0, .055)
         remaining = distance*UNITS
-        if advanced and remaining < 10:
+        if (advanced or stress) and remaining < 10:
             angle = faded_tracker(angle, remaining, now, (seed % 2 == 0 and remaining > 5))
         if angle is None:
             # Missing HUD observations release movement. Never substitute
@@ -380,16 +417,29 @@ def episode(job, *, bank=None, record=None):
             planner.running = moving
             # Live navigation integrates actual key durations. Keep the
             # legacy flow noise on older benchmarks for comparability.
-            signed_travel = stride if advanced else travel*stride/DT
+            signed_travel = stride if advanced or stress else travel*stride/DT
             action, _, _ = planner.observe(votes, camera, angle, contacts, now, previous,
                                            signed_travel, reading)
             turn = float(np.clip(LIVE_YAW[action], -34.5, 34.5))
             walk = bool(LIVE_WALK[action])
+            if supervise is not None:
+                supervise(planner, world, now, pos, yaw, speed, gain)
+        if stress:
+            # Simulator-only reward. A detour can earn progress on the
+            # following segment. True positions never enter HudPlanner.
+            net_turn += turn
+            trail.append((now, pos, net_turn, travel_distance))
+            while now-trail[0][0] > 8.:
+                trail.pop(0)
+            _, old, spin, path = trail[0]
+            length = travel_distance-path
+            waste = (length-math.dist(pos, old))/(1.+length)
+            loops += max(0., waste)*(abs(net_turn-spin)/360)**2*abs(turn)/90
         if record is not None:
             record(world, now, pos, camera_yaw, ids, action, angle, contacts, votes)
         stops += int(moving and not walk)
         latency = rng.uniform(.12, .19)
-        if advanced:
+        if advanced or stress:
             # Occasional slow camera samples while the prior key is held.
             latency += clutter.uniform(.05, .18) if clutter.random() < .16 else 0.
         interval = latency+rng.uniform(.078, .12)+abs(turn)/150
@@ -414,24 +464,37 @@ def episode(job, *, bank=None, record=None):
             away += duration*(forward and abs(delta(bearing(np.subtract(world.goal, pos))-facing)) > 90)
             stationary += duration*(not forward)
             forward_time += duration*(forward > 0)
-            midpoint = advance(pos, direction, length*.5)
-            surface = world.floor(*map(np.asarray, midpoint))
-            entries += int(surface == STREET and not on_road)
-            on_road = surface == STREET
-            travel_distance += abs(length)
-            paved_distance += abs(length)*(surface == PATH)
-            street += duration*(surface == STREET)
-            sidewalk += duration*(surface == PATH)
-            gap = min((p.clearance(pos, end, now, duration) for p in world.patrols), default=math.inf)
-            closest = min(closest, gap)
-            if gap <= 0:
-                outcome = "encounter"
-            elif any(b.intersects(pos, end) for b in world.boxes):
+            parts = slide(world.boxes, pos, end) if stress else [(end, 1.)]
+            bumps += int(len(parts) > 1)
+            stalled = stalled+duration if len(parts) > 1 and math.dist(pos, parts[-1][0]) < .01 else 0.
+            for end, fraction in parts:
+                if not fraction:
+                    continue
+                dt = duration*fraction
+                length = math.dist(pos, end)
+                midpoint = ((pos[0]+end[0])/2, (pos[1]+end[1])/2)
+                regression += max(0., math.dist(world.goal, end)-math.dist(world.goal, pos))
+                surface = world.floor(*map(np.asarray, midpoint))
+                entries += int(surface == STREET and not on_road)
+                on_road = surface == STREET
+                travel_distance += length
+                paved_distance += length*(surface == PATH)
+                street += dt*(surface == STREET)
+                sidewalk += dt*(surface == PATH)
+                gap = min((p.clearance(pos, end, now, dt) for p in world.patrols), default=math.inf)
+                closest = min(closest, gap)
+                if gap <= 0:
+                    outcome = "encounter"
+                elif not stress and any(b.intersects(pos, end) for b in world.boxes):
+                    outcome = "collision"
+                elif math.dist(world.goal, end) <= ARRIVAL:
+                    outcome = "arrived"
+                now += dt
+                pos = end
+                if outcome != "timeout":
+                    break
+            if stalled > 3. and outcome == "timeout":
                 outcome = "collision"
-            elif math.dist(world.goal, end) <= ARRIVAL:
-                outcome = "arrived"
-            now += duration
-            pos = end
             if outcome != "timeout":
                 break
         if outcome != "timeout":
@@ -440,9 +503,10 @@ def episode(job, *, bank=None, record=None):
         yaw = delta(yaw+turn*gain)
         camera_yaw = delta(yaw-turn*gain*lag+rng.normal(0., 3.5))
     if record is not None:
-        ids = render(world, pos, camera_yaw, now)
+        ids = render(world, pos, camera_yaw, now, clip_walls=stress)
         floor_variation(ids, unmarked, seams)
         record(world, now, pos, camera_yaw, ids, None)
     progress = 1.-math.dist(pos, world.goal)/math.dist(world.start, world.goal)
     return Result(outcome, now, street, sidewalk, switches, away, stationary, progress,
-                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance, backsteps, stops, forward_time)
+                  math.exp(-max(0., closest)/.35), entries, paved_distance, travel_distance, backsteps, stops, forward_time,
+                  loops, regression, bumps)

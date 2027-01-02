@@ -20,14 +20,16 @@ class LearnedNavigator:
         self.planner = None
         # Load before any keys go down. No fallback to scripted steering.
         self.hud = hud
+        self.multiscale = False
         if temporal or rollout or horizon or hud:
             if residual is not None:
                 raise ValueError("Residual belongs to base policy")
             if hud:
-                from src.navigation.hud import LIVE, LIVE_SIZES, HudPlanner, model_id, weights
+                from src.navigation.hud import JOURNEY_SIZE, LIVE, LIVE_SIZES, HudPlanner, model_id, weights
                 checkpoint = weights(LIVE)
                 if len(checkpoint) not in LIVE_SIZES:
                     raise RuntimeError("Quest live controller incompatible")
+                self.multiscale = len(checkpoint) >= JOURNEY_SIZE
                 self.planner = HudPlanner(checkpoint)
                 self.model_id = model_id(checkpoint)
                 nameplates.detector()
@@ -42,7 +44,7 @@ class LearnedNavigator:
         else:
             policy.weights()
         forest()
-        self.detector = patrol_body.contact_model()
+        self.detector = patrol_body.contact_model(multiscale=self.multiscale)
         if self.detector is None or not self.detector.isTrained():
             raise RuntimeError("Quest patrol model unavailable")
         self.estimator = FloorEstimator()
@@ -100,7 +102,7 @@ class LearnedNavigator:
             _, anchor, row, radius = patrol_zone(x, y, h, width, camera=camera)
             patch = frame[y:y+520, x-120:x+120]
             if patch.shape == (520, 240, 3):
-                bottom, confidence = patrol_body.body_edge(patch, self.detector)
+                bottom, confidence = patrol_body.body_edge(patch, self.detector, multiscale=self.multiscale)
                 if confidence >= .5:
                     anchor = y+bottom
                     row = max(anchor+24, camera.horizon+6.2*h)

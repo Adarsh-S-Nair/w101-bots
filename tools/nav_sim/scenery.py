@@ -205,3 +205,48 @@ def figure(wizard):
         m.drum(0,0,.398,.057,.041,.046,dark)
         m.gem(0,.055,.316,.009,.011,dark)
     return m
+
+
+def streetscape(world, seed, extent):
+    """Chase camera scenery on the actual footprints of procedural streets."""
+    rng = random.Random(seed)
+    m = Mesh()
+    a, b, w, d = extent
+    m.quad((a,b,0), (a+w,b,0), (a+w,b+d,0), (a,b+d,0), IVORY, 3)
+    for box in world.boxes:
+        x, y = (box.left+box.right)/2, (box.bottom+box.top)/2
+        w, d, h = box.right-box.left, box.top-box.bottom, box.height
+        r = min(w,d)*.48
+        if d < .6 or h < .67:
+            m.block(x,y,0,w,d,h*.25,STONE,1)
+            m.drum(x,y,h*.25,r*.34,r*.2,h*.72,WOOD,8)
+            for i in range(6):
+                a = i*math.pi/3
+                m.gem(x+r*math.sin(a),y+r*math.cos(a),h,r*1.36,r*1.8,
+                      rng.choice(['508545','7cb338','a1be41','347441']))
+            continue
+        roof = rng.choice([JADE,'3d7491','b34b3c','297f76'])
+        if w < 1 and rng.random() < .18:
+            turret(m,x,y,r,h,roof)
+            continue
+        m.block(x,y,0,w,d,h,rng.choice(['d8bc91','c7ac8b','cfbb9d','9b9692']),1)
+        for z, color, depth in ((.06,STONE,.12),(h-.12,TRIM,.12),(h-.025,GOLD,.04)):
+            m.block(x,y,z,w+.035,d+.035,depth,color)
+        for i in range(5):
+            m.block(x,y,h+i*.074,w+.08-i*.13,d+.08-i*.13,.084,roof,2)
+        for axis in (0, 1):
+            for offset in np.arange(.32,(w,d)[axis],.65):
+                u = offset-(w,d)[axis]/2
+                for z in np.arange(.36,h-.22,.58):
+                    for inset, width, height, color in ((.014,.21,.32,TRIM),(.021,.16,.27,'ffea9f'),
+                                                        (.027,.016,.28,WOOD)):
+                        if axis:
+                            m.block(x,y+u,z-.15,w+inset,width,height,color)
+                        else:
+                            m.block(x+u,y,z-.15,width,d+inset,height,color)
+    x, y = world.goal
+    m.drum(x,y,0,.26,.24,.09,JADE)
+    m.drum(x,y,.09,.24,.23,.035,GOLD)
+    m.gem(x,y,.56,.15,.34,'79f8ff')
+    m.gem(x,y,1.,.08,.1,GOLD)
+    return m

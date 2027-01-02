@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2 as cv
 import numpy as np
 
-from src.navigation.patrol_body import (CONTACT_MODEL, KINDS, MODEL, OFFSETS, body_edge,
+from src.navigation.patrol_body import (KINDS, MODEL, OFFSETS, ZOOM_MODEL, body_edge,
                                         contact_features, features, locate)
 
 
@@ -29,13 +29,21 @@ def train(manifest, output, *, generic=False, hold_out=None):
             continue
         if split != "train" or (kind == "hidden") != (bottom == 0):
             raise ValueError(name)
-        for trial in range(6):
+        for trial in range(10 if generic else 6):
             factor = 1. if not trial else rng.uniform(.9, 1.15)
             dx = 0 if not trial else rng.uniform(-14, 14)
             transform = np.float32([[factor, 0, 120*(1-factor)+dx], [0, factor, 0]])
             sample = cv.warpAffine(patch, transform, (240, 520), borderMode=cv.BORDER_REPLICATE)
             if trial:
                 sample = cv.convertScaleAbs(sample, alpha=rng.uniform(.8, 1.2), beta=rng.uniform(-10, 10))
+            if generic and trial >= 6:
+                # Vary compression, partial occlusion and overlapping ranks
+                # without changing the target body or its ground truth.
+                low = cv.resize(sample, (120, 260), interpolation=cv.INTER_AREA)
+                sample = cv.resize(low, (240, 520))
+                if trial % 2:
+                    start = int(rng.integers(0, 40))
+                    sample[start:start+48] = np.roll(sample[:48], 47, axis=1)
             data = contact_features(sample) if generic else features(sample)
             error = abs(OFFSETS-bottom*factor)
             if bottom:
@@ -52,7 +60,7 @@ def train(manifest, output, *, generic=False, hold_out=None):
     forest = cv.ml.RTrees_create()
     forest.setMaxDepth(14)
     forest.setMinSampleCount(5)
-    forest.setTermCriteria((cv.TERM_CRITERIA_MAX_ITER, 32, 0))
+    forest.setTermCriteria((cv.TERM_CRITERIA_MAX_ITER, 80 if generic else 32, 0))
     if not forest.train(x, cv.ml.ROW_SAMPLE, y):
         raise RuntimeError("Patrol training failed")
     if output is not None:
@@ -73,7 +81,7 @@ def evaluate(forest, test):
 
 
 def evaluate_contacts(forest, test):
-    rows = [(kind, bottom, *body_edge(image, forest)) for image, kind, bottom in test]
+    rows = [(kind, bottom, *body_edge(image, forest, multiscale=True)) for image, kind, bottom in test]
     for kind in sorted({r[0] for r in rows}):
         group = [r for r in rows if r[0] == kind]
         error = [abs(y-p) for _, y, p, confidence in group if confidence >= .5]
@@ -91,6 +99,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.hold_out and (not args.generic or args.output or args.hold_out == "hidden"):
         parser.error("--hold-out requires --generic, a species name and no --output")
-    output = None if args.hold_out else args.output or (CONTACT_MODEL if args.generic else MODEL)
+    output = None if args.hold_out else args.output or (ZOOM_MODEL if args.generic else MODEL)
     scorer = evaluate_contacts if args.generic else evaluate
     scorer(*train(args.manifest, output, generic=args.generic, hold_out=args.hold_out))

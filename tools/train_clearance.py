@@ -54,10 +54,10 @@ def examples(seed, count, bank=None, *, challenge=False):
     return np.vstack(rows), np.array(labels, np.float32)
 
 
-def fit(x, y, seed, epochs=24):
+def fit(x, y, seed, epochs=24, *, network=net):
     """Adam on binary cross entropy. Split by scene before building action rows."""
     rng = np.random.default_rng(seed)
-    params = rng.normal(0., .1, net.SIZE).astype(np.float32)
+    params = rng.normal(0., .1, network.SIZE).astype(np.float32)
     m = np.zeros_like(params)
     v = np.zeros_like(params)
     step = 0
@@ -66,9 +66,9 @@ def fit(x, y, seed, epochs=24):
         for start in range(0, len(y), 256):
             idx = order[start:start+256]
             a = x[idx]
-            hidden, p = net.forward(a, params)
+            hidden, p = network.forward(a, params)
             error = (p-y[idx])/len(idx)
-            dh = (hidden>0)*error[:, None]*net.unpack(params)[2]
+            dh = (hidden>0)*error[:, None]*network.unpack(params)[2]
             grad = np.concatenate(((a.T @ dh).ravel(), dh.sum(0), hidden.T @ error, [error.sum()]))
             step += 1
             m = .9*m + .1*grad

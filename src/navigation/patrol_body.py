@@ -8,6 +8,7 @@ import numpy as np
 
 MODEL = Path(__file__).resolve().parents[2] / "assets/navigation/patrol-body.xml.gz"
 CONTACT_MODEL = MODEL.with_name("contact.xml.gz")
+ZOOM_MODEL = MODEL.with_name("contact_zoom.xml.gz")
 KINDS = ("hidden", "fairy", "pirate")
 OFFSETS = np.arange(84, 373, 8)
 
@@ -47,32 +48,56 @@ def locate(patch, forest):
     return KINDS[kind+1], int(OFFSETS[i]), float(scores[i, kind])
 
 
-@lru_cache(maxsize=1)
-def contact_model():
-    return cv.ml.RTrees_load(str(CONTACT_MODEL))
+@lru_cache(maxsize=2)
+def contact_model(*, multiscale=False):
+    return cv.ml.RTrees_load(str(ZOOM_MODEL if multiscale else CONTACT_MODEL))
 
 
 def contact_features(patch):
     """Contrast across a possible ground contact, invariant to channel order."""
     img = cv.resize(patch, (60, 130), interpolation=cv.INTER_AREA).astype(np.float32)
-    edge = cv.morphologyEx(img, cv.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).max(axis=2)
-    detail = np.abs(img - cv.blur(img, (11, 11))).max(axis=2)
-    vertical = np.abs(cv.Sobel(img, cv.CV_32F, 0, 1)).max(axis=2)
+
+    def strongest(rgb):
+        return np.maximum(np.maximum(rgb[..., 0], rgb[..., 1]), rgb[..., 2])
+
+    edge = strongest(cv.morphologyEx(img, cv.MORPH_GRADIENT, np.ones((3, 3), np.uint8)))
+    detail = strongest(np.abs(img - cv.blur(img, (11, 11))))
+    vertical = strongest(np.abs(cv.Sobel(img, cv.CV_32F, 0, 1)))
     channels = np.stack((edge, detail, vertical), axis=-1)
     y = np.rint(OFFSETS[:, None]*np.linspace(.50, 1.34, 36)/4).astype(int)
-    block = channels[y, 6:54].reshape(len(y), 9, 4, 6, 8, 3)
-    block = np.concatenate((block[:, :, :, :3], block[:, :, :, :2:-1]), axis=4)
-    mean = block.mean(axis=(2, 4))
-    peak = block.max(axis=(2, 4))
+    # Pool horizontal pairs once per source row. Each candidate
+    # reuses the same statistics at different vertical spacings.
+    block = channels[:, 6:54].reshape(130, 6, 8, 3)
+    bands = np.concatenate((block[:, :3], block[:, :2:-1]), axis=2)
+    bands = bands.transpose(0, 1, 3, 2).reshape(-1, 16)
+    rows = y.reshape(len(y), 9, 4)
+    mean = cv.reduce(bands, 1, cv.REDUCE_AVG).reshape(130, 3, 3)[rows].mean(axis=2)
+    peak = cv.reduce(bands, 1, cv.REDUCE_MAX).reshape(130, 3, 3)[rows].max(axis=2)
     # Compare the candidate silhouette to its sides and to the floor below.
     inputs = (mean, peak, mean-mean[:, :, :1], mean-mean[:, -2:].mean(axis=1, keepdims=True))
     return np.concatenate(inputs, axis=-1).reshape(len(y), -1)
 
 
-def body_edge(patch, forest):
+def body_edge(patch, forest, *, multiscale=False):
     """Visible body vs background at each offset, independent of species."""
-    votes = forest.getVotes(contact_features(patch), 0)[1:]
-    scores = cv.blur(votes[:, 1] / votes.sum(axis=1), (1, 3)).ravel()
+    if not multiscale:
+        votes = forest.getVotes(contact_features(patch), 0)[1:]
+        scores = cv.blur(votes[:, 1] / votes.sum(axis=1), (1, 3)).ravel()
+        i = scores.argmax()
+        return int(OFFSETS[i]), float(scores[i])
+    # Reproject votes from several small zoom changes into the same
+    # pixel coordinates. Isolated false edges are less stable under zoom.
+    small = cv.resize(patch, (60, 130), interpolation=cv.INTER_AREA)
+    scales = (1., .92, 1.08)
+    samples = [contact_features(small)]
+    for scale in scales[1:]:
+        transform = np.float32([[scale, 0, 30*(1-scale)], [0, scale, 0]])
+        zoom = cv.warpAffine(small, transform, (60, 130), borderMode=cv.BORDER_REPLICATE)
+        samples.append(contact_features(zoom))
+    votes = forest.getVotes(np.concatenate(samples), 0)[1:]
+    curves = (votes[:, 1]/votes.sum(axis=1)).reshape(len(scales), -1)
+    shared = [np.interp(OFFSETS*scale, OFFSETS, curve) for scale, curve in zip(scales, curves)]
+    scores = cv.blur(np.mean(shared, axis=0), (1, 3)).ravel()
     i = scores.argmax()
     return int(OFFSETS[i]), float(scores[i])
 

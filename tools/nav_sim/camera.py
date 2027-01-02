@@ -25,7 +25,7 @@ def rays(zoom):
     return horizontal, depth
 
 
-def render(world, pos, yaw, now):
+def render(world, pos, yaw, now, *, clip_walls=False):
     """Return visible class IDs. Each moving prism has its own instance ID."""
     q, depth = rays(world.zoom)
     s, c = math.sin(math.radians(yaw)), math.cos(math.radians(yaw))
@@ -51,6 +51,9 @@ def render(world, pos, yaw, now):
         a, b = (box.left-ox)*inv_x, (box.right-ox)*inv_x
         u, v = (box.bottom-oy)*inv_y, (box.top-oy)*inv_y
         near = np.maximum(.05, np.maximum(np.minimum(a, b), np.minimum(u, v)))
+        if clip_walls and label == BLOCKED:
+            # Cut away scenery between the chase camera and the player.
+            near = np.maximum(near, .92)
         far = np.minimum(np.maximum(a, b), np.maximum(u, v))
         cols = np.flatnonzero((far >= near) & ((near-1)**2+(q*near)**2 <= world.sight**2))
         if not len(cols):

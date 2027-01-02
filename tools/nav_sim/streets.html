@@ -30,8 +30,17 @@ footer{margin-top:16px;position:sticky;bottom:6px;box-shadow:0 5px 26px #1009077
 input{accent-color:#f7c65e;flex:1;min-width:70px}
 output{font-variant-numeric:tabular-nums}
 @media(max-width:760px){.panels{grid-template-columns:1fr}main{padding:12px}footer{padding:10px}h1{font-size:30px}}
+#watch{position:relative;margin:10px 0 16px;border:2px solid #a3753b;border-radius:11px;overflow:hidden}
+#watch img{image-rendering:auto;aspect-ratio:20/9;margin:0}
+#quest{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);width:12%;aspect-ratio:1.6;display:grid;place-items:center}
+#pointer{position:absolute;inset:0;margin:auto;width:82%;aspect-ratio:1;background:#ffe540;clip-path:polygon(50% 0,100% 48%,74% 48%,80% 97%,20% 97%,26% 48%,0 48%)}
+#distance{font:bold clamp(11px,1.2vw,17px) system-ui;color:#201708;z-index:1}
+main.scenic .panels{grid-template-columns:minmax(0,1fr) minmax(0,1.45fr)}
+main.scenic article{order:1}
+main.scenic #sensors{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){main.scenic .panels{grid-template-columns:1fr}}
 </style>
-<main>
+<main id="lab">
 <header><div><small id="meta"></small><h1 id="title"></h1></div>
 <select id="mode" aria-label="Street markings"></select></header>
 <div class="stats" id="stats"></div>
@@ -41,13 +50,17 @@ output{font-variant-numeric:tabular-nums}
 <p><b style="color:#76e7ff">Blue</b> tracks the wizard. <b style="color:#ff9289">Red</b> shows simulated pull zones.
 <b style="color:#fff">White diamonds</b> show where the planner was told mobs were. The gold arrow points toward the objective.</p>
 <p>Map markings stay visible for comparison. Only the simulated camera changes between runs.</p></article>
-<aside><h2>Simulated camera</h2>
-<img id="camera" alt="Visible classes before noise and missed detections">
-<p>Blue marks the wizard and red marks visible mobs. Walls and the wizard can block the view.</p>
+<aside>
+<section id="spectator" hidden><h2>Chase camera &nbsp; / &nbsp; spectator only</h2>
+<div id="watch"><img id="view" alt="Wizard moving through a simulated fantasy street">
+<div id="quest"><span id="pointer"></span><span id="distance"></span></div></div></section>
 <div class="row key"><span id="keys"></span><span id="arrow"></span><span id="hits"></span></div>
+<div id="sensors"><div><h2>Simulated camera</h2>
+<img id="camera" alt="Visible classes before noise and missed detections">
+<p>Blue marks the wizard and red marks visible mobs. Walls and the wizard can block the view.</p></div><div>
 <h2>Terrain seen by the planner</h2>
 <img id="terrain" alt="Most likely surface for each camera sample after noise">
-<p>Gold path · brown road · green grass · slate obstacle · dark unknown</p>
+<p>Gold path · brown road · green grass · slate obstacle · dark unknown</p></div></div>
 <p>The planner receives noisy surface votes, patrol estimates and tracker readings. It has no access to the overhead map or future movements.</p>
 </aside></div>
 <footer><button id="play">Play</button><input id="slider" aria-label="Decision" type="range" min="0" value="0">
@@ -70,6 +83,15 @@ function line(points,color,width){
 function draw(){
   const n=+slider.value, f=frames[n], [x,y]=f.pos, a=f.yaw*Math.PI/180;
   $('clock').value=f.time.toFixed(1)+' / '+frames.at(-1).time.toFixed(1)+' s';
+  $('lab').className=f.view?'scenic':'';
+  $('spectator').hidden=!f.view;
+  if(f.view){
+    $('view').src='data:image/jpeg;base64,'+f.view;
+    $('quest').style.visibility=f.heading==null?'hidden':'visible';
+    $('quest').style.opacity=Math.min(1,f.range/15);
+    $('pointer').style.transform='scaleY(.6) rotate('+f.heading+'deg)';
+    $('distance').textContent=f.range;
+  }
   $('camera').src='data:image/png;base64,'+f.camera;
   $('terrain').hidden=!f.terrain;
   $('terrain').style.visibility=f.terrain?'visible':'hidden';
@@ -116,7 +138,7 @@ function reset(){
   frames=batch.frames;slider.max=frames.length-1;slider.value=0;
   $('stats').innerHTML='<strong>'+r.outcome.toUpperCase()+'</strong><span>'+r.seconds+
     ' s</span><span>'+r.forward+'% W held</span><span>'+r.side+'% on edge</span><span>'+
-    r.stops+' stops</span><span>'+r.backsteps+' retreats</span><span>'+r.switches+' turn reversals</span>';
+    r.bumps+' wall contacts</span><span>'+r.stops+' stops</span><span>'+r.backsteps+' retreats</span><span>'+r.switches+' turn reversals</span>';
   draw();
 }
 mode.onchange=reset;slider.oninput=()=>{pause();draw()};

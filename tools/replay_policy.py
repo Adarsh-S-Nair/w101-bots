@@ -48,9 +48,9 @@ def verify(path):
 
 def stop_report(path, params, penalties=(), *, trace=False):
     """Rescore releases on fixed observations. Changes can overlap across inputs."""
-    from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE
+    from src.navigation.hud import CLEARANCE_SIZE, CONTINUITY_SIZE
 
-    if len(params) not in (CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE):
+    if len(params) not in LIVE_SIZES or len(params) < CLEARANCE_SIZE:
         raise ValueError("Stop attribution needs a clearance model")
     scores, held, views = [], [], []
     for _, sample, _, values, _ in policy_steps(path, params):

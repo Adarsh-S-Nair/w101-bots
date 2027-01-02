@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from src.navigation import clearance
+from src.navigation import clearance, exposure
 from src.navigation.engine import delta
 from src.navigation.horizon import BACK, DURATION, LIVE_PATH, LIVE_WALK, LIVE_YAW, Horizon, MODEL as HORIZON_MODEL
 from src.navigation.temporal import SpatialMemory, rotate
@@ -18,7 +18,9 @@ LIVE = HORIZON_MODEL.with_name("hud_live.npz")
 CLEARANCE_SIZE = 34+clearance.SIZE
 CONTINUITY_SIZE = CLEARANCE_SIZE+2
 DRIVE_SIZE = CONTINUITY_SIZE+4
-LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE)
+JOURNEY_SIZE = DRIVE_SIZE+4
+EXPOSURE_SIZE = JOURNEY_SIZE+1+exposure.SIZE
+LIVE_SIZES = (23, 27, 29, 32, 33, CLEARANCE_SIZE, CONTINUITY_SIZE, DRIVE_SIZE, JOURNEY_SIZE, EXPOSURE_SIZE)
 # The 125 continuations for a given first input share its initial velocity.
 _FIRST = slice(None, None, len(LIVE_PATH)//len(LIVE_WALK))
 _VELOCITY = LIVE_PATH[_FIRST, 0]/DURATION[_FIRST, :1]
@@ -56,7 +58,7 @@ def weights(path=MODEL):
     with np.load(path, allow_pickle=False) as data:
         params = data["params"]
     if (params.ndim != 1 or len(params) not in (12, 15, *LIVE_SIZES) or not np.isfinite(params).all()
-            or (params[CLEARANCE_SIZE:] <= 0).any()
+            or (params[CLEARANCE_SIZE:JOURNEY_SIZE+1] <= 0).any()
             or (params[:8] <= 0).any() or (params[10:34] <= 0).any()):
         raise ValueError("Invalid HUD model")
     params.flags.writeable = False
@@ -146,6 +148,37 @@ class MotionHistory:
                                 self.magnitude*(_TURN*turn < 0), self.still*along)).astype(np.float32)
 
 
+class JourneyHistory:
+    """Action features in a moving local frame. Never consumes true map positions."""
+    def __init__(self):
+        self.history = deque(maxlen=64)
+        self.spin = self.path = 0.
+
+    def update(self, now, pose, position, previous, travel, lead):
+        # Integrate executed motion, including commands spanning missed frames.
+        self.spin += previous/360.
+        self.path += abs(travel)
+        while self.history and now-self.history[0][0] > 8.:
+            self.history.popleft()
+        self.history.append((now, position.copy(), self.spin, self.path))
+        start = self.history[0]
+        turn = self.spin-start[2]
+        distance = self.path-start[3]
+        displacement = position-start[1]
+        # Excess path length and accumulated winding distinguish a loop
+        # from a useful turn around a corner. Allow either action at all times.
+        waste = (distance-np.linalg.norm(displacement))/(1.+distance)
+        winding = (abs(turn+_TURN*34.5/360.)-abs(turn))*10
+        aim = np.radians(pose.heading-lead)
+        progress = _VELOCITY @ np.array([np.sin(aim), np.cos(aim)], np.float32)
+        # Delayed OCR rate describes recent progress. A fresh goal direction
+        # still distinguishes walking away while holding W from advancing.
+        rate = pose.rate/1.5
+        return np.column_stack((winding*max(0., waste), -progress,
+                                np.maximum(-progress, 0.)*(1.-rate),
+                                -progress*max(0., waste))).astype(np.float32)
+
+
 class HudPlanner(Horizon):
     """Observation boundary shared by the launcher, archive replay and simulator."""
     label = "HUD "
@@ -159,7 +192,10 @@ class HudPlanner(Horizon):
         self.contact = params[33:CLEARANCE_SIZE] if len(params) >= CLEARANCE_SIZE else None
         self.stop_cost, self.contact_power = (params[CLEARANCE_SIZE:CONTINUITY_SIZE]
                                               if len(params) >= CONTINUITY_SIZE else (0., 2.))
-        self.drive = params[CONTINUITY_SIZE:]
+        self.drive = params[CONTINUITY_SIZE:DRIVE_SIZE]
+        self.journey = params[DRIVE_SIZE:JOURNEY_SIZE]
+        self.exposure = params[JOURNEY_SIZE:]
+        self.history = JourneyHistory()
         self.motion = MotionHistory()
         self.pose = HudPose()
         self.turn_history = 0.
@@ -223,6 +259,14 @@ class HudPlanner(Horizon):
             scores -= self.stop_cost*(~LIVE_WALK)
         if self.drive.size:
             scores -= self.motion.update(self.running, previous_turn, heading-lead) @ self.drive
+        if self.journey.size:
+            features = self.history.update(now, self.pose, self.position, previous_turn, travel, lead)
+            scores -= features @ self.journey
+        if self.exposure.size:
+            rows = exposure.features(self, now)
+            if rows is not None:
+                _, probability = exposure.forward(rows, self.exposure[1:])
+                scores -= self.exposure[0]*probability
         if not np.isfinite(scores).all():
             raise RuntimeError("Invalid progress scores")
         return int(scores.argmax()), excluded, scores

@@ -588,3 +588,126 @@ The 40 maps each ran with and without visible edges.
 | Terraces bare | 16/20 | 3 | 1 | 68.3% |
 | Gardens | 16/20 | 4 | 0 | 99.7% |
 | Gardens bare | 14/20 | 1 | 5 | 81.2% |
+
+
+## Crowded streets and journey checkpoints
+
+Use the optional ModernGL install above for `--scenic`. Both replays use the
+same seed and controller as the trials. The chase view draws the measured
+poses on the street geometry. The wizard, opponents and buildings are
+procedural spectator art. The arrow uses the noisy heading and the number
+shows rounded simulated distance. The policy sees the noisy terrain votes,
+estimated contacts and delayed tracker readings. It never sees the 3D
+spectator frames, map, other actors' true paths or the outcome labels.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.nav_sim.replay --stress --scenic --layout terraces --seed 173140000 --model assets/navigation/hud_journey.npz --output terraces.html --recordings validation.zip
+~~~
+
+For an individual trial set `--seed` to its map seed and `--texture-seed`
+to the first evaluation seed. The surface selector switches between two
+closed-loop runs. Hiding the road and paving leaves identical geometry
+and patrol motion. Inputs can diverge as soon as the controller moves.
+
+Stress trials vary spawn orientation through a full turn, use wider sight
+lines, simulate noisy, duplicate, merged and missing contact estimates and
+include lag and tracker fade. Loop streets have four to eight actors per
+block. The camera cuts away walls behind the player. A swept contact
+removes the blocked component of motion. Patrols keep moving during a
+slide. Stationary pushes and the route time limit can still end a trial.
+A clean arrival has zero wall contacts. Leave stress disabled to reproduce
+the old first-contact collision criterion.
+
+### Offline fitting
+
+The journey feature vector uses an eight-second history of signed turns,
+key travel, estimated displacement and HUD progress. The simulator scores
+wasted winding, distance lost even while pressing W, stops, edge travel,
+time and encounters. Cross-entropy search fits action costs on matching
+random scenes per candidate. The existing wall network stays frozen.
+No action is forced and no map-specific turn sequence is stored.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_journey --study logs/study --workers 10 --seed 266730000 --runs 12 --rounds 4 --cycles 3 --check-runs 20 --recordings train-a.zip train-b.zip --validation-recordings validation.zip
+~~~
+
+Use separate local policy archives for training and confirmation.
+With `--mine` a training map can appear once more in the next
+round if the current mean policy failed and a sibling arrived. At most
+one map per four fresh maps gets this extra trial. Development and
+confirmation maps are always excluded from the replay queue.
+The study uses randomized training families and fresh paired development
+maps to keep or reject each candidate. Each cycle has a separate screen
+on training families. The final evaluation runs once on all 24 layouts
+including the four training-family variants with unseen seeds. Each
+layout must exceed 90% individually. With 20 trials this requires 19
+arrivals per layout. The resulting counts are sample rates, with no
+guarantee for a new game zone. Settings, candidates, best.npz and
+results.json stay in the study directory. The launcher remains unchanged.
+
+The optional exposure network learns a probability for every input from
+relative predicted track gaps, uncertainty, age and observation counts.
+It samples free-space motion at five times up to 1.15 seconds. These
+labels are an approximation and ignore walls. The clearance network
+scores walls separately. Fit and calibrate on distinct development seeds.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_exposure --model logs/study/best.npz --seed 295310000 --runs 144 --output logs/exposure.npz --recordings train-a.zip train-b.zip
+venv/Scripts/python.exe -m tools.train_exposure --model logs/study/best.npz --calibrate logs/exposure.npz --seed 315010000 --runs 48 --output logs/candidate.npz --recordings train-a.zip train-b.zip
+venv/Scripts/python.exe -m tools.train_journey --evaluate --seed 342100000 --runs 20 --model logs/candidate.npz --recordings validation.zip
+~~~
+
+`--evaluate` defaults to the 20 held-out layout variants. For a specific
+subset name the layouts after the flag. The study and candidate fits never
+publish to the launcher. A changed contact detector needs its own real
+crop evaluation since the simulated sensor uses synthetic contacts.
+
+### Journey experiment results
+
+The bundled offline candidate `hud_journey.npz` (081d4c04a5) is the
+second-cycle winner on a 48-scene paired development comparison.
+The third cycle lost on fresh development scenes. The final evaluation
+used seeds 266730624 through 266730643 and separate terrain samples
+from hud-live-20270101-194129.zip. Mews and boulevard use training
+families with new seeds. The other families were excluded from fitting.
+Every row needs at least 19 arrivals to pass. Clean arrivals are a subset
+of arrivals. The experimental checkpoint failed the release criterion.
+
+| Layout | Arrivals / 20 | Clean | Pulls | Other failures |
+| --- | ---: | ---: | ---: | ---: |
+| crossings | 20 | 20 | 0 | 0 |
+| district | 17 | 14 | 3 | 0 |
+| slalom | 20 | 16 | 0 | 0 |
+| gallery | 17 | 17 | 3 | 0 |
+| promenade | 20 | 20 | 0 | 0 |
+| parallel | 20 | 19 | 0 | 0 |
+| rear | 19 | 19 | 1 | 0 |
+| unmarked | 20 | 20 | 0 | 0 |
+| pack | 20 | 18 | 0 | 0 |
+| intercept | 8 | 5 | 12 | 0 |
+| wall | 20 | 16 | 0 | 0 |
+| flush | 20 | 19 | 0 | 0 |
+| boulevard | 20 | 14 | 0 | 0 |
+| boulevard-bare | 18 | 12 | 2 | 0 |
+| dogleg | 19 | 15 | 1 | 0 |
+| dogleg-bare | 20 | 15 | 0 | 0 |
+| switchback | 20 | 19 | 0 | 0 |
+| switchback-bare | 19 | 14 | 1 | 0 |
+| mews | 20 | 11 | 0 | 0 |
+| mews-bare | 17 | 6 | 3 | 0 |
+| terraces | 20 | 8 | 0 | 0 |
+| terraces-bare | 13 | 6 | 7 | 0 |
+| gardens | 20 | 7 | 0 | 0 |
+| gardens-bare | 16 | 5 | 4 | 0 |
+
+The optional exposure head used 96,057 action labels from 144 training
+routes. On 36 separate routes its mean squared probability error was
+0.0120 versus 0.0128 for a constant predictor. On 48 paired development
+routes, the selected policy alone finished 45. Adding exposure costs
+of 2, 8 or 32 gave 45, 43 and 43. Calibration kept the policy alone.
+
+On 100 visible held-out body crops both detectors accepted 87 and
+localized 84 within 24 pixels. At the same confidence threshold the
+multi-scale detector accepted one of seven hidden crops, down from two.
+A 180-pixel outlier remained. These results measure image-space
+localization. Actual game distances still require calibration.

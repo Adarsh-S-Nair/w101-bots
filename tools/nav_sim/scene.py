@@ -4,7 +4,7 @@ import numpy as np
 import moderngl as gl
 
 from .atlas import paving
-from .scenery import figure, town
+from .scenery import figure, town, streetscape
 
 
 VERTEX = """
@@ -42,18 +42,21 @@ FRAGMENT = """
 uniform sampler2D ground;
 uniform sampler2DShadow shadow;
 uniform mat4 light;
-uniform float mid;
+uniform vec4 extent;
+uniform vec2 avatar;
 uniform vec3 eye;
-uniform vec3 actors[16];
+uniform vec3 actors[64];
 uniform int count;
 uniform float rings;
 in vec3 world, n, color;
 flat in int kind;
 out vec4 frag;
 void main(){
+    if(kind!=3 && dot(world.xy-eye.xy,avatar-eye.xy)<.88*dot(avatar-eye.xy,avatar-eye.xy)
+       && distance(world.xy,avatar)>.24) discard;
     vec3 base = color;
     if(kind==3){
-        base=texture(ground,(world.xy-vec2(0,mid))*.05+.5).rgb;
+        base=texture(ground,(world.xy-extent.xy)/extent.zw).rgb;
         for(int i=0;i<count;i++){
             float r=distance(world.xy,actors[i].xy);
             float bound = actors[i].z;
@@ -89,7 +92,7 @@ def camera(eye, aim, size, aspect, *, ortho=False):
     view = np.eye(4)
     view[:3,:3] = [x, np.cross(z, x), z]
     view[:3,3] = -view[:3,:3]@eye
-    projection = np.diag([1/(size*aspect), 1/size, -.05, 1.])
+    projection = np.diag([1/(size*aspect), 1/size, -.55/size, 1.])
     projection[2,3] = -1
     if not ortho:
         projection[2:] = [[0,0,-1.002,-.08008], [0,0,-1,0]]
@@ -97,7 +100,7 @@ def camera(eye, aim, size, aspect, *, ortho=False):
 
 
 class Scene:
-    def __init__(self, world, seed, size):
+    def __init__(self, world, seed, size, *, street_texture=None):
         self.world = world
         self.size = size
         self.ctx = c = gl.create_standalone_context()
@@ -109,22 +112,35 @@ class Scene:
             fragment_shader="#version 330\nvoid main(){}")
         self.screen = c.simple_framebuffer(size, samples=4)
         self.output = c.simple_framebuffer(size)
-        self.ground = c.texture((2048,2048), 3, paving(world,2048).tobytes())
+        self.street = street_texture is not None
+        if self.street:
+            from .streets import RESOLUTION
+            height, width = np.array(world.tiles.shape)/RESOLUTION
+            extent = (*world.origin, width, height)
+            mesh = streetscape(world, seed, extent)
+            texture = street_texture
+        else:
+            extent = (-10., world.district.middle-10., 20., 20.)
+            mesh = town(world,seed)
+            texture = paving(world,2048)
+        self.ground = c.texture(texture.shape[1::-1], 3, texture.tobytes())
         self.ground.build_mipmaps()
         self.ground.anisotropy = 8
         self.shadow = c.depth_texture((3072,3072))
         self.shadow.repeat_x = self.shadow.repeat_y = False
         self.shadow.compare_func = '<='
         self.shadow_fbo = c.framebuffer(depth_attachment=self.shadow)
-        mid = world.district.middle
-        lamp = camera((-6.6,mid-5.1,15), (0,mid,0), 11, 1, ortho=True)
+        x, y, width, height = extent
+        cx, cy = x+width/2, y+height/2
+        span = max(width, height)*.75
+        lamp = camera((cx-.44*span,cy-.34*span,span), (cx,cy,0), span*.74, 1, ortho=True)
         depth['light'].write(lamp)
         prog['light'].write(lamp)
-        prog['mid'].value = mid
+        prog['extent'].value = extent
         prog['ground'].value = 0
         prog['shadow'].value = 1
         self.objects = []
-        for mesh in (town(world,seed), figure(True), figure(False)):
+        for mesh in (mesh, figure(True), figure(False)):
             buf = c.buffer(mesh.vertices())
             self.objects.append(c.vertex_array(prog, [(buf,'3f 3f 3f f f',
                                  'point','normal','tone','material','joint')]))
@@ -142,15 +158,17 @@ class Scene:
         prog['camera'].write(camera(eye, aim, fov, self.size[0]/self.size[1]))
         prog['eye'].value = eye
         prog['rings'].value = rings
-        actors = np.zeros((16,3), 'f4')
+        actors = np.zeros((64,3), 'f4')
         actors[0,:2] = pos
         mobs = []
         for i,p in enumerate(self.world.patrols,1):
             x,y = p.at(now)
             dx,dy = np.subtract(p.at(now+.07),p.at(now-.07))
-            actors[i] = (x,y,p.radius)
+            if i < len(actors):
+                actors[i] = (x,y,p.radius)
             mobs.append((x,y,math.atan2(dx,dy),math.sin((now*p.speed+p.phase)*23)))
-        prog['count'].value = 1+len(mobs)
+        prog['count'].value = min(len(actors), 1+len(mobs))
+        prog['avatar'].value = pos if self.street else eye[:2]
         prog['actors'].write(actors.tobytes())
 
         def draw(index, x, y, angle, stride):
