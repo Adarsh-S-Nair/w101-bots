@@ -302,8 +302,9 @@ def _follow_learned(game, objective):
     candidate = None
     moving = False
     previous_turn = 0
-    # Release W before waiting for an outstanding OCR job, including on errors.
-    with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as keys:
+    # One distance OCR job and one terrain job at most. Release W before
+    # waiting for either worker on errors.
+    with ThreadPoolExecutor(max_workers=2) as pool, ExitStack() as keys:
         while game.clock() < start + 240:
             stamp = game.clock()
             try:
@@ -361,7 +362,7 @@ def _follow_learned(game, objective):
                 game.hud_reading = reading
                 navigator.walk_seconds = game.walking_time(navigator.last, stamp)
                 forward, yaw = navigator.step(frame, stamp, heading, moving,
-                                              previous_turn=previous_turn, reading=reading)
+                                              previous_turn=previous_turn, reading=reading, vision_pool=pool)
                 reading = None
             if heading is None or game.clock()-stamp > .4:
                 keys.close()

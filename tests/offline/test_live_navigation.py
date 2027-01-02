@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 import tempfile
@@ -23,6 +24,22 @@ from tests.offline.test_questing import FakeGame
 
 
 class NavigationTests(unittest.TestCase):
+    def test_parallel_perception_uses_same_frame_and_propagates_failures(self):
+        frame = np.zeros((1440, 3440, 3), np.uint8)
+        frame.flags.writeable = False
+        records = []
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            for worker in (None, pool):
+                navigator = LearnedNavigator(hud=True)
+                navigator.record_step = lambda votes, row: records.append((votes, row))
+                navigator.step(frame, 0., 25., False, vision_pool=worker)
+            np.testing.assert_array_equal(records[0][0], records[1][0])
+            self.assertEqual(records[0][1], records[1][1])
+            with patch("src.navigation.learned.segment", side_effect=RuntimeError("terrain lost")), \
+                    self.assertRaisesRegex(RuntimeError, "terrain lost"):
+                navigator.step(frame, .3, 18., True, vision_pool=pool)
+            self.assertEqual(len(records), 2)
+
     def test_run_fraction(self):
         trial = quest_trials.Trial(FakeGame(), "")
         trial.inputs = [("a", 0, .5), ("w", .1, .25), ("w", 1., 2.)]

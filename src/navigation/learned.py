@@ -51,7 +51,7 @@ class LearnedNavigator:
         self.record_step = self.walk_seconds = None
         self.reverse = False
 
-    def step(self, frame, now, heading, moving, *, previous_turn=0, reading=None):
+    def step(self, frame, now, heading, moving, *, previous_turn=0, reading=None, vision_pool=None):
         reset = self.last is None
         if self.planner and self.last is not None and not 0 <= now-self.last <= TRACK_TTL:
             # Odometry can't align two views across a discontinuity.
@@ -63,8 +63,12 @@ class LearnedNavigator:
             self.patrols = self.planner.tracker
             self.flow = None
             reset = True
+        # Terrain and patrol inference read the same capture independently.
+        # Join before planning so a slow frame can never reuse stale votes.
+        terrain = None
+        if vision_pool is not None:
+            terrain = vision_pool.submit(segment, frame, observe=False, learned_only=True)
         camera = self.estimator.estimate(frame, now, moving)
-        votes = segment(frame, observe=False, learned_only=True)
         travel = 0.
         if self.walk_seconds is not None and self.hud:
             travel = 0. if reset else 1.4*self.walk_seconds
@@ -102,6 +106,7 @@ class LearnedNavigator:
             lateral, forward = camera.ground(x, row)
             observations.append((lateral*c-forward*s, lateral*s+forward*c, radius))
             zones.append((x, anchor, row, radius))
+        votes = terrain.result() if terrain is not None else segment(frame, observe=False, learned_only=True)
         if self.hud:
             self.planner.running = moving
             action, excluded, scores = self.planner.observe(
