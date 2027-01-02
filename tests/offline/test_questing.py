@@ -354,6 +354,19 @@ class ConversationTests(unittest.TestCase):
         view[mask] = (106, 115, 102)
         self.assertIsNone(read._faded_heading(view, raised=True))
 
+    def test_faint_bobbing_arrow_after_scroll_clears(self):
+        frame = screen()
+        view = frame[1140:1310, 1560:1880]
+        for angle, shift in ((30, 4), (-52, -4), (0, 3), (88, 2), (-131, 0)):
+            with self.subTest(angle=angle):
+                view[:] = (81, 145, 99)
+                mask = hud(screen(), angle, 5)[1140:1310, 1560:1880, 2] > 0
+                view[np.roll(mask, shift, axis=0)] += np.array([0, 15, 26], np.uint8)
+                self.assertAlmostEqual(read.heading(frame), angle, delta=4)
+                view[:] = (81, 145, 99)
+                cv2.line(view, (0, 166), (319, 4), (65, 174, 163), 68)
+                self.assertIsNone(read.heading(frame, dim=True))
+
     def test_raised_faded_arrow_straddles_robe_and_grass(self):
         frame = talk_prompt()
         view = frame[889:1059, 1560:1880]

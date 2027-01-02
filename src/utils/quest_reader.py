@@ -794,6 +794,8 @@ def heading(frame, *, dim=False, raised=None):
             angle = _faded_heading(patch, raised=True, radius=radius, scale=scale)
             if angle is not None:
                 return angle
+    if angle is None:
+        angle = _translucent_heading(patch, raised)
     if angle is None and raised:
         # At interaction range the robe shows through the arrow. The two
         # horizontal shadow edges under its wings still identify straight ahead.
@@ -804,7 +806,7 @@ def heading(frame, *, dim=False, raised=None):
     return angle
 
 
-@lru_cache(maxsize=6)
+@lru_cache(maxsize=10)
 def _arrow_edges(radius=4, scale=1.):
     """Precompute paired samples just inside and outside each projected edge."""
     # Rotate the seven vertices in the plane of the HUD arrow before applying
@@ -862,6 +864,33 @@ def _faded_heading(patch, *, raised=False, radius=4, scale=1.):
         if not raised or np.mean(np.minimum(green, red)-blue > 40) < .80:
             return None
     return float(2*best - 180)
+
+
+def _translucent_heading(patch, raised):
+    """Read faint faces against colored scenery in either tracker slot."""
+    # The gold face boosts red more than green on grass, and both less
+    # on stone. Test the change in yellow across the outline instead of
+    # thresholding the absolute brightness of the face. The HUD bobs a
+    # few pixels independently of the fixed distance label.
+    blue, green, red = cv2.split(patch.astype(np.int16))
+    gold = np.minimum(green, red) - blue
+    best_score, angle = .76, None
+    for scale in ((1., .84, .92) if raised else (1.,)):
+        (iy, ix), (oy, ox) = _arrow_edges(7, scale)
+        for shift in (0, 4, -4):
+            inside = gold[iy+shift, ix]
+            support = np.clip(inside - gold[np.minimum(oy+shift, len(gold)-1), ox], 0, 18).mean(axis=2)/18
+            scores = support.mean(axis=1)
+            best = scores.argmax()
+            if (scores[best] > best_score and np.count_nonzero(support[best] > .45) >= 6
+                    and np.mean(inside[best] > 20) >= .8):
+                # Several adjacent headings can put every sample on the
+                # correct side. Center that plateau even across +/-180.
+                best_score = scores[best]
+                shifts = np.arange(-5, 6)
+                ties = shifts[scores[(best+shifts) % len(scores)] >= best_score-.045]
+                angle = float(2*((best+ties.mean()) % len(scores))-180)
+    return angle
 
 
 def _outline(face):
