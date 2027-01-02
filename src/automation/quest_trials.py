@@ -334,7 +334,7 @@ def _follow_learned(game, objective):
     game.expected_objective = objective
     navigator = LearnedNavigator(hud=True)
     navigator.record_step = game.record_step
-    logger.info("Quest movement policy=hud_live")
+    logger.info("Quest movement policy=hud_live version=%s", navigator.model_id)
     start = last_valid = next_read = game.clock()
     progress_check = start + 3
     pending = reference = reading = None

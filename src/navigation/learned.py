@@ -24,11 +24,12 @@ class LearnedNavigator:
             if residual is not None:
                 raise ValueError("Residual belongs to base policy")
             if hud:
-                from src.navigation.hud import LIVE, LIVE_SIZES, HudPlanner, weights
+                from src.navigation.hud import LIVE, LIVE_SIZES, HudPlanner, model_id, weights
                 checkpoint = weights(LIVE)
                 if len(checkpoint) not in LIVE_SIZES:
                     raise RuntimeError("Quest live controller incompatible")
                 self.planner = HudPlanner(checkpoint)
+                self.model_id = model_id(checkpoint)
                 nameplates.detector()
             elif horizon:
                 from src.navigation.horizon import Horizon

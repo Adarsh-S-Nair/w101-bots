@@ -320,6 +320,9 @@ def parse_event(line):
         return Event(kind, title, code, source, detail)
 
     name = r"([a-zA-Z0-9][a-zA-Z0-9 '.,()-]{0,89})"
+    model = re.fullmatch(r"Quest movement policy=hud_live version=([a-f0-9]{10})", line)
+    if model:
+        return event("info", "quest.learned", f"ML navigation {model[1]}", "Following Quest Helper")
     distance = re.fullmatch(r"Quest movement remaining=([0-9]{1,5})", line)
     if distance:
         return event("info", "quest.distance", f"Quest marker · {distance[1]} units away")

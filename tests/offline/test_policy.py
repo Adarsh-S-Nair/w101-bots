@@ -92,7 +92,9 @@ class PolicyTests(unittest.TestCase):
 
 class LearnedTrialTests(unittest.TestCase):
     def test_only_full_questing_interacts_after_learned_arrival(self):
+        from src.navigation import hud
         quest = trials.quest
+        expected = hud.model_id(hud.weights(hud.LIVE))
         for full in (False, True):
             game = FakeGame()
             game.allowed_keys = quest.QuestGame.allowed_keys
@@ -108,7 +110,8 @@ class LearnedTrialTests(unittest.TestCase):
                     patch.object(trials.read, "talk_target", return_value="zeke"), \
                     patch.object(trials.read, "heading", return_value=None), \
                     patch.object(trials.read, "distance", return_value=None), \
-                    patch("src.navigation.learned.LearnedNavigator") as navigator:
+                    patch("src.navigation.learned.LearnedNavigator", wraps=LearnedNavigator) as navigator, \
+                    patch.object(trials.logger, "info") as info:
                 if full:
                     quest.start_questing(game, steps=1)
                     dialogue.assert_called_once_with(game, "zeke")
@@ -120,6 +123,7 @@ class LearnedTrialTests(unittest.TestCase):
                     self.assertEqual(game.keys, [])
                     self.assertNotIn("x", game.allowed_keys)
                 navigator.assert_called_once_with(hud=True)
+                info.assert_any_call("Quest movement policy=hud_live version=%s", expected)
 
     def test_full_quest_handoff_rejects_a_changed_speaker_and_restores_keys(self):
         game = FakeGame()

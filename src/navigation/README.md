@@ -21,16 +21,27 @@ venv/Scripts/python.exe -m tools.wizard navigate ice-adamiceblade --learned
 The learned trial uses W, A and D and can briefly retreat with S.
 It continues past unrelated prompts, checks the talk target twice
 and never presses X. The usual identity, interruption and
-idle-on-failure guards apply. Normal Questing and ordinary navigation trials
-keep their existing controllers. The learned trial has no scripted route fallback.
+idle-on-failure guards apply. The learned trial has no scripted route fallback.
 
-The experimental `--learned` flag loads `assets/navigation/hud_live.npz`.
-The current 29 weights include separate costs for reversing and moving away
-from the objective. The planner also scores changes in separation during
-the next movement, including patrols recently seen outside the current view.
-This uses estimated camera motion and patrol forecasts. It cannot observe
-an unseen enemy or guarantee clearance. For training and comparisons see
-[the live simulator](../../tools/nav_sim/README.md#forward-motion-and-patrol-clearance).
+Both **Navigate to quest destination** and the **Start Questing** travel
+step for a tracked Talk To objective use this same controller. Only full
+questing rechecks the speaker and objective and then starts dialogue.
+Other objective types keep their own handlers.
+
+Publish the tested weights at `assets/navigation/hud_live.npz`. Each new
+navigator reads this file once. Running routes keep their loaded weights.
+The launcher logs the first ten hex digits of SHA-256 over the little-endian
+float32 weights. A change to the planner code alone does not change that ID.
+
+The 33 weights include costs for reversing, moving away from the objective,
+and approaching patrols, including recently observed ones outside the
+camera. The planner estimates boundaries from supported obstacle contacts
+and scores nearby visible ground separately from collision risk. A paved
+path has neutral cost. Forecasting a sustained movement helps distinguish
+passing a patrol at constant separation from closing in on one.
+These are estimates. The planner can miss enemies, misjudge walls or get
+pulled into a fight. For training and comparisons see
+[the live simulator](../../tools/nav_sim/README.md#boundary-and-patrol-training).
 Earlier checkpoints remain available for offline comparisons.
 
 The base policy scores 12 actions with three possible continuations each. At each

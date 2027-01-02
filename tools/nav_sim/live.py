@@ -2,13 +2,14 @@
 from dataclasses import dataclass, replace
 import math
 
+import cv2 as cv
 import numpy as np
 
 from src.navigation.camera import FloorCamera
 from src.navigation.engine import delta
 from src.navigation.hud import HudPlanner
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, LIVE_WALK, LIVE_YAW
-from src.navigation.terrain import PATH, STREET
+from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
 from tools.evaluate_policy import HudSensor, gallery, slalom
 from tools.fit_routes import training_world
 from tools.nav_sim.camera import render, sense
@@ -18,7 +19,8 @@ from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
-LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade", "parallel", "rear")
+LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade", "parallel", "rear",
+           "unmarked", "pack", "intercept")
 
 
 def frontage(seed):
@@ -146,6 +148,75 @@ def curb_trial(seed, *, rear):
                  rng.uniform(4., 5.5), rng.uniform(.96, 1.04), Promenade(length, width, 0.))
 
 
+def flank(seed):
+    """Train on variable-width passages with groups between the outer edges."""
+    rng = np.random.default_rng(seed+419)
+    world = frontage(seed)
+    street = world.district
+    sign = rng.choice((-1, 1))
+    x = street.offset+sign*(street.width+rng.uniform(-.45, .55))
+    start = (x, world.start[1])
+    goal = (street.offset+sign*(street.width+rng.uniform(-.7, .45)), world.goal[1])
+    yaw = (0 if start[1] == 0 else 180)+rng.uniform(-55., 55.)
+    patrols = []
+    for _ in range(rng.integers(2, 7)):
+        lane = rng.uniform(-.75, .75)*street.width
+        points = tuple((street.offset+lane+rng.uniform(-.45, .45), y)
+                       for y in np.linspace(1.7, max(goal[1], start[1])-1.7, 5))
+        patrols.append(Patrol(0., 0., rng.uniform(.35, 1.15), rng.uniform(0., 16.),
+                              rng.uniform(.72, 1.05), points))
+    return replace(world, start=start, goal=goal, yaw=yaw, patrols=tuple(patrols))
+
+
+def sweep(seed):
+    """Procedural training encounters with varying lateral incursion and timing."""
+    world = flank(seed)
+    rng = np.random.default_rng(seed+637)
+    x, y = world.start
+    sign = math.copysign(1., x-world.district.offset)
+    group = list(world.patrols[:rng.integers(0, 4)])
+    for _ in range(rng.integers(1, 3)):
+        speed = rng.uniform(.45, 1.2)
+        middle = rng.uniform(.26, .76)
+        at = y+middle*(world.goal[1]-y)
+        along = rng.uniform(-2., 2.)
+        inner = world.district.offset+sign*rng.uniform(-.4, .8)
+        outer = world.district.offset+sign*(world.district.width+rng.uniform(-.8, .6))
+        points = ((inner, at-along), (outer, at), (inner, at+along))
+        group.append(Patrol(0., 0., speed, rng.uniform(0., 5.), rng.uniform(.7, 1.), points))
+    return replace(world, patrols=tuple(group))
+
+
+def pack_trial(seed, *, intercept):
+    """Held-out approach to a group, optionally with one path crossing the edge."""
+    world = curb_trial(seed, rear=False)
+    rng = np.random.default_rng(seed+611)
+    x, length = world.goal
+    sign = math.copysign(1., x)
+    group = list(world.patrols)
+    for j in range(3):
+        lane = x-sign*rng.uniform(1.5, 2.8)
+        far = length-rng.uniform(.6, 1.4)
+        near = rng.uniform(1.4, 2.5)
+        mid = x if intercept and j == 0 else lane
+        route = ((lane, far), (mid, length*.52), (lane, near))
+        group.append(Patrol(0., 0., rng.uniform(.65, 1.05), rng.uniform(0., 1.),
+                            rng.uniform(.76, .97), route))
+    return replace(world, start=(x-sign*rng.uniform(.15, .8), 0.), patrols=tuple(group),
+                   yaw=rng.uniform(-45., 45.))
+
+
+def floor_variation(ids, unmarked, seams):
+    """Vary visual cues only. Collisions and scoring still use the physical world."""
+    if seams:
+        # Thin false obstacles along surface transitions.
+        road = (ids == STREET).astype(np.uint8)
+        edge = cv.morphologyEx(road, cv.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+        ids[(edge > 0) & ((ids == PATH) | (ids == STREET))] = BLOCKED
+    if unmarked:
+        ids[(ids == PATH) | (ids == STREET)] = GRASS
+
+
 def advance(pos, yaw, distance):
     theta = math.radians(yaw)
     return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
@@ -153,11 +224,22 @@ def advance(pos, yaw, distance):
 
 def episode(job, *, bank=None):
     seed, layout, params = job
-    if layout == "frontage":
+    varied = layout.startswith("varied-")
+    layout = layout.removeprefix("varied-")
+    appearance = np.random.default_rng(seed+821)
+    unmarked = layout == "unmarked" or (varied and appearance.random() < .5)
+    seams = layout == "pack" or (varied and not unmarked and appearance.random() < .65)
+    if layout == "sweep":
+        world = sweep(seed)
+    elif layout == "flank":
+        world = flank(seed)
+    elif layout in ("pack", "intercept"):
+        world = pack_trial(seed, intercept=layout == "intercept")
+    elif layout == "frontage":
         world = frontage(seed)
     elif layout == "avenue":
         world = avenue(seed)
-    elif layout == "promenade":
+    elif layout in ("promenade", "unmarked"):
         world = promenade(seed)
     elif layout in ("parallel", "rear"):
         world = curb_trial(seed, rear=layout == "rear")
@@ -196,6 +278,8 @@ def episode(job, *, bank=None):
     reverse_speed = np.random.default_rng(seed+28).uniform(.46, .94)
     for _ in range(140):
         ids = render(world, pos, camera_yaw, now)
+        if unmarked or seams:
+            floor_variation(ids, unmarked, seams)
         votes, contacts = sense(ids, 0., noise, .035)
         # Same field of valid terrain votes as segment(learned_only=True).
         votes[:50] = votes[150:] = 0

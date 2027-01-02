@@ -65,6 +65,14 @@ def decisive_utility(row):
             -1.1*row.switches-1.5*row.entries-.5*row.street)
 
 
+def boundary_utility(row):
+    """Prefer safe outer routes without rewarding any visual floor class."""
+    if row.outcome != "arrived":
+        return (-220 if row.outcome == "encounter" else -165) + 8*row.progress
+    return (50 - 30*row.exposure - 4*row.entries - 2.5*row.street - .7*row.elapsed
+            - 1.8*row.switches - 2.2*row.stationary - 4*row.away - 6*row.backsteps)
+
+
 def progress_clip(job):
     """Cache the frozen planner's scores and motion features once per archive."""
     from tools.replay_policy import policy_steps
@@ -110,7 +118,7 @@ def evaluate(pool, params, seed, runs, layouts):
 
 
 def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
-          pace=False, steady=False, progress=False, decisive=False, recordings=()):
+          pace=False, steady=False, progress=False, decisive=False, boundary=False, passing=False, recordings=()):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -122,7 +130,33 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         spread *= .55
     if len(model) > 23:
         spread = np.r_[spread, np.zeros(len(model)-23)]
-    if decisive:
+    if passing:
+        if len(model) not in (32, 33):
+            raise ValueError("Passing training needs a boundary checkpoint")
+        if len(model) == 32:
+            start = np.r_[start, 5.]
+        spread = np.zeros(len(start))
+        spread[[5, 12, 16, 19, 21, 22, 27, 28, 30, 31, 32]] = [
+            .45, .24, .6, .85, .65, .7, .65, .65, .7, .8, 1.1]
+        if len(model) == 33:
+            # Joint refinement on tight layouts. Reopen the wall response
+            # and support filter after fitting moving-patrol exposure.
+            spread *= .6
+            spread[[0, 2, 29]] = [.45, .42, .75]
+    elif boundary:
+        if len(model) not in (29, 32):
+            raise ValueError("Boundary training needs a decisive or boundary checkpoint")
+        if len(model) == 29:
+            start = np.r_[start, 2., 2., .85]
+            # Search parallel passing independently of contact penalties.
+            start[[4, 19, 21]] = [.2, .06, .32]
+        # Do not reward sidewalk appearance. Keep street evidence as a
+        # secondary feature, with randomized masking during training.
+        start[13] = 1.
+        spread = np.zeros(len(start))
+        spread[[4, 5, 6, 12, 14, 16, 17, 19, 21, 27, 29, 30, 31]] = [
+            .65, .55, .55, .28, .6, .45, .55, .85, .75, .55, 1., .95, .9]
+    elif decisive:
         if len(model) not in (27, 29):
             raise ValueError("Decisive training needs a progress checkpoint")
         if len(model) == 27:
@@ -182,6 +216,8 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
     score = side_utility if sides or joint else utility
     if steady or pace:
         score = steady_utility if steady else pace_utility
+    if boundary or passing:
+        score = boundary_utility
     if decisive:
         score = decisive_utility
     if progress:
@@ -193,7 +229,16 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False,
         clips = pool.map(progress_clip, [(p, frozen) for p in recordings or ()])
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        if decisive and len(model) == 29:
+        if passing and len(model) == 33:
+            layouts = ("varied-frontage", "varied-sweep", "varied-training", "varied-flank",
+                       "crowded", "varied-training", "varied-sweep", "varied-frontage")
+        elif passing:
+            layouts = ("varied-sweep", "varied-frontage", "varied-sweep", "crowded",
+                       "varied-flank", "varied-training", "varied-sweep", "varied-avenue")
+        elif boundary:
+            layouts = ("varied-flank", "varied-training", "varied-frontage", "varied-avenue",
+                       "varied-flank", "crowded", "varied-training")
+        elif decisive and len(model) == 29:
             layouts = ("training", "frontage", "training", "avenue", "training", "crowded")
         elif joint or pace or steady or progress or decisive:
             layouts = ("frontage", "avenue", "frontage", "training")
@@ -232,6 +277,8 @@ if __name__ == "__main__":
     mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
     mode.add_argument("--pace", action="store_true", help="Fit motion costs with patrol and terrain weights frozen")
     mode.add_argument("--steady", action="store_true", help="Fit progress and motion costs against repeated reversals")
+    mode.add_argument("--passing", action="store_true", help="Fit continued motion risk near moving patrols")
+    mode.add_argument("--boundary", action="store_true", help="Fit geometric edge and group passing costs")
     mode.add_argument("--decisive", action="store_true", help="Learn swept patrol clearance and forward commitment")
     mode.add_argument("--progress", action="store_true", help="Fit retreat history and projected progress costs")
     parser.add_argument("--recordings", nargs="+", type=Path,
@@ -250,4 +297,5 @@ if __name__ == "__main__":
         else:
             train(pool, model, args.seed, args.runs, args.rounds, args.output,
                   sides=args.sides, joint=args.joint, pace=args.pace, steady=args.steady,
-                  recordings=args.recordings, progress=args.progress, decisive=args.decisive)
+                  recordings=args.recordings, progress=args.progress, decisive=args.decisive,
+                  boundary=args.boundary, passing=args.passing)

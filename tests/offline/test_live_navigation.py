@@ -11,20 +11,114 @@ import zlib
 import numpy as np
 
 from src.automation import quest_trials
-from src.navigation import nameplates
+from src.navigation import hud, nameplates
 from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIVE_PATH
 from src.navigation.hud import LIVE, HudPlanner, closing_risk, progress_features, weights
 from src.navigation.learned import LearnedNavigator
-from src.navigation.terrain import PATH, STREET
-from tools.nav_sim.live import Result, curb_trial, episode, frontage, promenade
+from src.navigation.terrain import BLOCKED, GRASS, PATH, STREET
+from tools.nav_sim.live import Result, curb_trial, episode, floor_variation, frontage, promenade
 from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
-from tools.train_live import (decisive_utility, pace_utility, progress_loss, progress_utility,
+from tools.train_live import (boundary_utility, decisive_utility, pace_utility, progress_loss, progress_utility,
                               replay_motion, side_utility, steady_utility, train, utility)
 from tests.offline.test_questing import FakeGame
 
 
 class NavigationTests(unittest.TestCase):
+    def test_new_run_reloads_replaced_live_model_without_changing_active_policy(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(hud, "LIVE", Path(folder)/"live.npz"):
+            params = weights(LIVE).copy()
+            np.savez(hud.LIVE, params=params)
+            first = LearnedNavigator(hud=True)
+            params[4] *= 1.25
+            np.savez(hud.LIVE, params=params)
+            second = LearnedNavigator(hud=True)
+            self.assertNotEqual(first.model_id, second.model_id)
+            self.assertEqual(second.model_id, hud.model_id(params))
+            self.assertNotEqual(first.planner.params[4], second.planner.params[4])
+
+    def test_edge_evidence_is_geometric_and_ignores_unknown_ground(self):
+        from src.navigation.horizon import boundary_cost, surfaces
+        votes = np.zeros((40, 40, 4), np.float32)
+        votes[:, :, GRASS] = 1.
+        votes[18:20, :16] = votes[:20, 24:] = [1., 0., 0., 0.]
+        support = surfaces(votes, 4.)
+        self.assertLess(support[19, 8, BLOCKED], .5)
+        self.assertGreater(support[19, 32, BLOCKED], .5)
+        self.assertEqual(surfaces(votes)[19, 8, BLOCKED], 1.)
+        with np.errstate(over="raise"):
+            cost = boundary_cost(np.array([.6, 2., .6, np.finfo(np.float32).max], np.float32),
+                                 np.array([True, True, False, True]), 2.)
+        self.assertLess(cost[0], cost[1])
+        np.testing.assert_array_equal(cost[2:], [0., 0.])
+
+    def test_unmarked_floor_preserves_real_obstacles_and_patrol_occlusion(self):
+        ids = np.array([[BLOCKED, STREET, PATH, GRASS, 4, 5, 6, 7]], np.uint8)
+        floor_variation(ids, True, False)
+        np.testing.assert_array_equal(ids, [[BLOCKED, GRASS, GRASS, GRASS, 4, 5, 6, 7]])
+
+    def test_boundary_training_keeps_contact_costs_and_reserves_evaluation_maps(self):
+        base = weights(LIVE)[:29]
+        success = Result("arrived", 9., 0., 0., 0, 0., 0., 1., 0.)
+        for change in (dict(street=1.), dict(entries=1), dict(exposure=.6), dict(outcome="encounter")):
+            self.assertLess(boundary_utility(replace(success, **change)), boundary_utility(success))
+        self.assertEqual(boundary_utility(replace(success, sidewalk=9.)), boundary_utility(success))
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [success]*56
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"metrics.npz"
+            train(pool, base, 123, 7, 1, output, boundary=True)
+            params = weights(output)
+        self.assertEqual(params.shape, (32,))
+        self.assertEqual(params[13], 1.)
+        np.testing.assert_array_equal(params[:4], base[:4])
+        layouts = {job[1] for job in pool.map.call_args.args[1]}
+        self.assertIn("varied-flank", layouts)
+        self.assertFalse({"pack", "intercept", "unmarked", "parallel", "rear"} & layouts)
+
+    def test_passing_training_keeps_path_neutral_and_uses_fresh_crossings(self):
+        params = weights(LIVE)[:32]
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [Result("arrived", 8., 0., 0., 0, 0., 0., 1., 0.)]*64
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"passing.npz"
+            for seed in (200, 300):
+                train(pool, params, seed, 8, 1, output, passing=True)
+                params = weights(output)
+                self.assertEqual(params.shape, (33,))
+                self.assertEqual(params[13], 1.)
+                jobs = pool.map.call_args.args[1]
+                self.assertEqual([s for s, _, _ in jobs], list(range(seed, seed+8))*8)
+                layouts = {job[1] for job in jobs}
+                self.assertIn("varied-sweep", layouts)
+                self.assertFalse({"pack", "intercept", "unmarked", "parallel", "rear"} & layouts)
+
+    def test_continued_velocity_penalizes_intercept_but_not_parallel_motion(self):
+        base = np.r_[weights(LIVE)[:29], 3., 2., .8]
+        def forward_score(params, start, end):
+            planner = HudPlanner(params)
+            planner.tracker.tracks = [unittest.mock.Mock(radius=1.)]
+            scores = np.zeros(BACK+1, np.float32)
+
+            def predict(now, times):
+                points = np.tile(np.array(start, np.float32), (1, len(times), 1))
+                if planner.passing is not None:
+                    points[:, -1] = end
+                return points, None
+
+            with patch.object(planner.tracker, "predict", side_effect=predict), \
+                    patch.object(planner, "decide", return_value=(0, None, scores)):
+                return planner.observe(None, None, 0., [], 0., 0., 0., None)[2][0]
+
+        passed = np.r_[base, 5.]
+        for start, end, crossing in [((1.3, 0.), (1.3, 1.68), False),
+                                     ((1.3, 1.68), (0., 1.68), True)]:
+            difference = forward_score(base, start, end)-forward_score(passed, start, end)
+            if crossing:
+                self.assertGreater(difference, 4.)
+            else:
+                self.assertAlmostEqual(difference, 0.)
+
     def test_closing_risk_checks_entire_sweep_and_tracks_behind(self):
         # Equal endpoint ranges can hide a crossing. A lateral pass at fixed
         # separation, or moving away, should add no closing cost.

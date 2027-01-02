@@ -211,6 +211,8 @@ class QuestVisionTests(unittest.TestCase):
                             "Quest route unverified")
         self.assertEqual((event.level, event.code), ("error", "quest.route_unknown"))
         self.assertEqual(parse_event("Quest movement policy=hud_live").code, "quest.learned")
+        event = parse_event("Quest movement policy=hud_live version=abcde12345")
+        self.assertEqual((event.code, event.title), ("quest.learned", "ML navigation abcde12345"))
         self.assertEqual(parse_event("Quest tracker could not confirm the original objective").code,
                          "quest.tracker_lost")
         self.assertEqual(parse_event("Quest movement test finished").code, "quest.navigation_end")

@@ -81,7 +81,7 @@ def sample_times(values):
     return values[LOWER]+(values[LOWER+1]-values[LOWER])*FRACTION
 
 
-def surfaces(votes):
+def surfaces(votes, support=0.):
     """Only a supported lower edge measures a wall. The rest occludes the floor."""
     wall = votes[..., BLOCKED] >= .5
     free = (votes.sum(-1) > 0) & ~wall
@@ -90,7 +90,21 @@ def surfaces(votes):
     band = cv.dilate(supported.astype(np.uint8), np.ones((4, 1), np.uint8))
     out = votes.copy()
     out[wall & (band == 0)] = 0
+    if support:
+        # A ground seam and a solid structure can have identical bottom
+        # pixels. Estimate vertical support above each projected contact.
+        strength = cv.blur(votes[..., BLOCKED], (5, 9), anchor=(2, 8))
+        out[..., BLOCKED] *= (1.+support*strength)/(1.+support)
     return out
+
+
+def boundary_cost(distance, observed, affinity):
+    """Continuous proximity to a measured boundary, independent of ground labels."""
+    # The existing wall collision term remains separate. Only observed
+    # ground gets a discount, bounded to keep travel costs positive.
+    # With no contacts OpenCV returns a float sentinel beyond the grid.
+    distance = np.minimum(distance, 16.)
+    return -(affinity/(1.+affinity))*np.exp(-.5*distance**2)*observed
 
 
 def backup(v, cost):
@@ -121,13 +135,14 @@ class Horizon(RolloutPlanner):
         self.params = weights() if params is None else np.asarray(params, np.float32)
 
     def decide(self, votes, camera, heading, yaw, observations, now, previous_turn=0, *,
-               depth=None, progress=0., extras=None, turn_history=0.):
+               depth=None, progress=0., extras=None, turn_history=0., boundary=None):
         wall_gain, mob_gain, wp, mp, rotation, idle, change, revisit = self.params
         if extras is not None:
             gain, rate, uncertainty_scale, radius_scale = extras[:4]
         obs = [(x+self.position[0], y+self.position[1], r) for x, y, r in observations]
         self.ids = self.tracker.update(obs, now, self.position)
-        offset = self.memory.update(self.position, yaw, now, camera, surfaces(votes))
+        filtered = surfaces(votes, boundary[0]) if boundary is not None else surfaces(votes)
+        offset = self.memory.update(self.position, yaw, now, camera, filtered)
         contact = (self.memory.blocked >= .5) & (now-self.memory.seen <= 10.)
         distance = cv.distanceTransform((~contact).astype(np.uint8), cv.DIST_L2, 5)*CELL
         wall = wall_gain*(self.wall[bin_distance(distance)]/1.35)**wp
@@ -139,6 +154,8 @@ class Horizon(RolloutPlanner):
             observed = (now-self.memory.seen <= 6.) & ~contact
             evidence = self.memory.floor @ (extras[4:6]-1)
             terrain = cv.GaussianBlur(evidence*observed, (11, 11), 2.)
+            if boundary is not None:
+                terrain += (1.+terrain)*boundary_cost(distance, observed, boundary[1])
         goal_angle = np.radians(heading+yaw)
         if depth is None:
             depth = self.bearings.estimate(self.position, goal_angle)
@@ -191,6 +208,11 @@ class Horizon(RolloutPlanner):
                     prob = self.patrol[bin_sigma(sample_times(std)), bin_distance(dt/scale)]
                     np.maximum(risk, mob_gain*(prob/1.35)**mp, out=risk)
                     np.maximum(exposure, np.exp(-dt/track.radius), out=exposure)
+                    if boundary is not None:
+                        # A route can clear the nearest body but go between
+                        # several others. Integrate predicted group exposure
+                        # over the time spent moving or waiting on each leg.
+                        local += boundary[2]*DURATION*np.exp(-.5*(dt/track.radius)**2)
                     facing = (dx*sin+dy*cos)/(dt+.01)
                     visibility += (1-facing)/(1+dt*dt)
                 else:

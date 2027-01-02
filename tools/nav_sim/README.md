@@ -328,3 +328,70 @@ from 14 to 13 and arrivals from 236 to 234 of 270. Wall collisions increased
 from 20 to 23. The selected fit finished all 30 parallel routes without
 reversing. Rear pursuit arrivals rose from 19 to 24, while staggered-wall
 arrivals fell from 22 to 16.
+
+## Boundary and patrol training
+
+The 33-weight controller uses a hand-designed trajectory planner with
+costs learned by cross-entropy search. Four added weights control support
+for projected obstacles, preference for observed ground near boundaries,
+exposure to multiple patrols and the cost of sustained closing motion.
+The last feature estimates how much closer the chosen velocity would
+bring the wizard to each patrol in 1.2 seconds. Parallel motion at
+constant separation adds no closing cost. Contact risk still applies.
+
+Training penalizes time and entries into the central road, encounters,
+collisions, stops and reversals. Path appearance has neutral traversal
+cost. Street evidence is still available when visible. On varied layouts,
+half the time the sensor sees grass in place of both road and path.
+Other trials can include false obstacle strips at surface transitions.
+Ground truth stays unchanged for scoring. The layout generator varies
+widths, starting headings, direction, wall positions, posts, patrol
+groups and lateral crossings. Recorded terrain patches add correlated
+sensor noise. No quest name, route, absolute coordinate or recorded
+steering command goes into the fit.
+
+Use the 29-weight checkpoint from 3d7a3b1 as previous.npz. The first
+stage uses 28 worlds per generation and the next two use 32. Each
+generation evaluates eight candidates on the same worlds. Training
+uses three local archives for sensor noise and evaluation uses a
+separate archive. Substituting other recordings changes the results.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_live --boundary --model previous.npz --seed 51632000 --runs 28 --rounds 5 --output edges.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --passing --model edges.npz --seed 63481000 --runs 32 --rounds 4 --output passing.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --passing --model passing.npz --seed 66249000 --runs 32 --rounds 3 --output refined.npz --recordings train1.zip train2.zip train3.zip
+venv/Scripts/python.exe -m tools.train_live --model assets/navigation/hud_live.npz --seed 77134000 --runs 40 --evaluate frontage promenade district avenue crossings slalom gallery parallel rear unmarked pack intercept --recordings validation.zip
+~~~
+
+The unmarked layout hides the floor classes on curved roads. Pack
+adds parallel patrols and false obstacle strips. Intercept instead
+sends a patrol across the wizard's side of the road. These are
+evaluation layouts. Development used 32 seeds starting at 56213000.
+
+We selected passing.npz (cf1018671a). On the development runs it
+reduced encounters from 31 to 27 but increased wall hits from 11 to
+18. The extra refinement had 20 wall hits and only 11 intercept
+arrivals compared with 13 for passing.npz.
+
+The following comparison uses 40 fresh seeds per layout starting at
+77134000 with the same validation recording for both models. Time and
+switch counts are means across all attempts, including failures.
+
+| Measure | Previous | Selected |
+| --- | ---: | ---: |
+| Arrivals across 480 runs | 419 | 431 |
+| Encounters | 37 | 32 |
+| Wall hits | 24 | 17 |
+| Seconds in road | 1.53 | 1.13 |
+| Seconds stopped | 1.95 | 0.86 |
+| Turn direction changes | 8.82 | 4.84 |
+| Seconds in road on unmarked curves | 7.79 | 4.10 |
+| Seconds stopped beside parallel patrol | 1.51 | 0.27 |
+| Seconds stopped beside group | 1.87 | 0.48 |
+
+Both parallel and pack finished 40/40 with the selected model.
+Intercept arrivals rose from 15 to 21, with 14 encounters still
+remaining. Staggered-wall arrivals fell from 32 to 31 and gallery
+arrivals from 34 to 32. These trials simulate imperfect observations
+and variable latency. They cannot establish performance on game pixels
+in a new zone or prove that a route along any boundary is safe.
