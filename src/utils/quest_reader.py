@@ -787,8 +787,11 @@ def heading(frame, *, dim=False, raised=None):
         # Translucent wings over a robe can put the narrow sample pair
         # on the same side of the edge. Retry across a wider band, with
         # the same shape, contrast and color requirements for any scroll.
-        for radius in (6, 8):
-            angle = _faded_heading(patch, raised=True, radius=radius)
+        # The raised arrow can also be narrower and taller. On sideways
+        # headings the tail then misses the normal outline by 20+ pixels.
+        # Reproject the whole silhouette, retaining the edge and color tests.
+        for radius, scale in ((6, 1.), (8, 1.), (5, .84), (5, .92)):
+            angle = _faded_heading(patch, raised=True, radius=radius, scale=scale)
             if angle is not None:
                 return angle
     if angle is None and raised:
@@ -801,8 +804,8 @@ def heading(frame, *, dim=False, raised=None):
     return angle
 
 
-@lru_cache(maxsize=3)
-def _arrow_edges(radius=4):
+@lru_cache(maxsize=6)
+def _arrow_edges(radius=4, scale=1.):
     """Precompute paired samples just inside and outside each projected edge."""
     # Rotate the seven vertices in the plane of the HUD arrow before applying
     # perspective. The end closest to the camera is wider than the far end.
@@ -811,7 +814,8 @@ def _arrow_edges(radius=4):
                      (-48, -120), (-37, 24), (-76, 24)]).T
     right = x*np.cos(angles) + y*np.sin(angles)
     ahead = y*np.cos(angles) - x*np.sin(angles)
-    projected = np.stack((right, -.47*ahead), axis=-1)
+    slope = .47 if scale == 1. else .52
+    projected = np.stack((scale*right, -slope*ahead), axis=-1)
     points = projected / (1 + .00155*ahead[..., None]) + (160, 80)
     edges = np.roll(points, -1, axis=1) - points
     inward = np.stack((-edges[..., 1], edges[..., 0]), axis=-1)
@@ -826,11 +830,11 @@ def _arrow_edges(radius=4):
     return indices(radius), indices(-radius)
 
 
-def _faded_heading(patch, *, raised=False, radius=4):
+def _faded_heading(patch, *, raised=False, radius=4, scale=1.):
     # A gold stripe can join the arrow to the floor or split it in two.
     # Score contrast across the expected edges instead of requiring a single
     # connected region. Cap each sample so one bright stripe cannot dominate.
-    inside, outside = _arrow_edges(radius)
+    inside, outside = _arrow_edges(radius, scale)
     green = patch[:, :, 1].astype(np.int16)
     contrast = green[inside] - green[outside]
     support = np.clip(contrast, 0, 36).mean(axis=2) / 36
@@ -943,6 +947,21 @@ def distance(frame, *, raised=None):
             text = _read(digits[0], 7)
             if len(text) == 1 and text in "123456" and text == _read(digits[0], 8):
                 return int(text)
+        if raised and digits is None:
+            # Dark folds in the robe can join the digit vertically. Recover
+            # loss of yellow saturation across the complete label, keeping
+            # the same single-glyph geometry and two independent OCR reads.
+            blue, green, red = cv2.split(patch)
+            chroma = cv2.subtract(cv2.min(green, red), blue)
+            kernel = np.ones((9, 9), np.uint8)
+            dark = cv2.morphologyEx(chroma, cv2.MORPH_BLACKHAT, kernel)
+            ink = cv2.inRange(dark, 30, 255)
+            ink = cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+            digits = _digits(ink)
+            if digits and digits[1] == 1:
+                text = _read(digits[0], 7)
+                if len(text) == 1 and text in "123456789" and text == _read(digits[0], 8):
+                    return int(text)
     return None
 
 

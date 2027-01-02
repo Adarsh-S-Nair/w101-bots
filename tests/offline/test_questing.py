@@ -368,6 +368,21 @@ class ConversationTests(unittest.TestCase):
                 self.assertAlmostEqual(read.heading(frame, dim=True), angle, delta=3)
                 self.assertAlmostEqual(read.heading(frame, raised=True), angle, delta=3)
 
+    def test_raised_arrow_rotating_across_robe_at_interaction_range(self):
+        frame = talk_prompt()
+        view = frame[889:1059, 1560:1880]
+        # Narrower side projection and taller wings than the normal HUD.
+        for angle in (-105, -76, -60, -46, 46, 60, 76, 105):
+            with self.subTest(angle=angle):
+                view[:] = (79, 143, 105)
+                view[:, 110:210] = (29, 55, 21)
+                self.assertIsNone(read.heading(frame, dim=True))
+                arrow = hud(screen(), angle, 5)[1140:1310, 1560:1880, 2]
+                mask = cv2.warpAffine(arrow, np.float32([[.85, 0, 24], [0, 1.1, -8]]),
+                                      (320, 170)) > 128
+                view[mask] += np.array([0, 52, 75], np.uint8)
+                self.assertAlmostEqual(read.heading(frame, dim=True), angle, delta=5)
+
     def test_peripheral_marker_needs_arrow_agreement_and_unique_badge(self):
         image = talk_prompt()
         image[889:1059, 1560:1880] = hud(screen(), -72, 5)[1140:1310, 1560:1880]
