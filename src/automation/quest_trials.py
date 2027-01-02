@@ -32,7 +32,9 @@ class Trial:
         self.clock = game.clock
         self.prompt = None
         self.check_transition = False
-        self.caption_misses = 0
+        self.caption_lost_at = None
+        self.next_caption_ocr = 0.
+        self.expected_objective = None
         self.tracker_raised = None
         self.commands = []
         self.reported = None
@@ -124,6 +126,29 @@ class Trial:
             self.reported = distance
             logger.info("Quest movement remaining=%s", distance)
 
+    def _recover_caption(self, frame, prompt, current, stamp):
+        # The X glyph and helper do not necessarily move together. Accept
+        # the original text in either slot, never the identity of the NPC.
+        alternate = read.caption(frame, raised=not prompt)
+        if read.same_caption(self.caption, alternate):
+            self.tracker_raised = not prompt
+            return
+        if self.caption_lost_at is None:
+            self.caption_lost_at = stamp
+            self.next_caption_ocr = stamp + .24
+            self.check_transition = True
+            logger.info("Quest helper temporarily obscured, pausing movement")
+        elapsed = stamp-self.caption_lost_at
+        if stamp >= self.next_caption_ocr:
+            self.next_caption_ocr = stamp + .25
+            for raised, mask in ((prompt, current), (not prompt, alternate)):
+                if self.expected_objective and read.objective(mask) == self.expected_objective:
+                    self.tracker_raised = raised if raised != prompt else None
+                    return
+        if elapsed >= 2.:
+            raise RuntimeError("Quest tracker could not confirm the original objective")
+        raise RouteLost("Quest helper settling")
+
     def frame(self):
         frame = self.game.frame()
         stamp = self.clock()
@@ -137,21 +162,12 @@ class Trial:
             logger.info("Navigation stopped outside unobstructed world view")
             raise RuntimeError("Quest navigation test interrupted")
         prompt = read.prompt_open(frame)
-        current = read.caption(frame)
+        current = read.caption(frame, raised=prompt)
         self.tracker_raised = None
         matches = read.same_caption(self.caption, current)
         if self.learned and not matches:
-            # The helper and the X glyph can animate on different frames.
-            # Only follow a displaced arrow if the same objective moved with it.
-            alternate = read.caption(frame, raised=not prompt)
-            if read.same_caption(self.caption, alternate):
-                self.tracker_raised = not prompt
-                matches = True
-            elif self.caption_misses < 3:
-                self.caption_misses += 1
-                self.check_transition = True
-                raise RouteLost("Quest helper settling")
-        if not matches:
+            self._recover_caption(frame, prompt, current, stamp)
+        elif not matches:
             # The helper text moves when a talk prompt changes. Release
             # movement first. Only accept a settled frame of the same quest.
             if not self.check_transition and self.prompt is not None and prompt != self.prompt:
@@ -160,11 +176,11 @@ class Trial:
             expected = read.objective(self.caption) if self.check_transition else None
             if not expected or read.objective(current) != expected:
                 logger.info("Navigation stopped on changed quest caption")
-                if self.learned:
-                    raise RuntimeError("Quest tracker could not confirm the original objective")
                 raise RuntimeError("Quest navigation test interrupted")
             self.caption = current
-        self.caption_misses = 0
+        if self.caption_lost_at is not None:
+            logger.info("Quest helper recovered after %.2fs", stamp-self.caption_lost_at)
+            self.caption_lost_at = None
         self.check_transition = False
         self.prompt = prompt
         # Only validated game frames. Keep review I/O outside the movement loop.
@@ -203,6 +219,7 @@ class Trial:
                 if settled == 2:
                     self.current = None
                     self.reported = self.distance = None
+                    self.caption_lost_at = None
                     self.check_transition = False
                     logger.info("Navigation verified quest after zone change")
                     return
@@ -309,6 +326,7 @@ def _follow_learned(game, objective):
     """The learned HUD controller chooses actions within the trial guards."""
     from src.navigation.learned import LearnedNavigator
 
+    game.expected_objective = objective
     navigator = LearnedNavigator(hud=True)
     navigator.record_step = game.record_step
     logger.info("Quest movement policy=hud_live")

@@ -126,7 +126,7 @@ class LearnedTrialTests(unittest.TestCase):
         trial = trials.Trial(game, trials.read.caption(normal))
         trial.learned = True
         trial.stall_limit = 1
-        frames = iter([normal, blank, normal, blank, blank, blank, blank])
+        frames = iter([normal] + [blank]*8 + [normal] + [blank]*30)
 
         def capture():
             if trial.check_transition:
@@ -136,13 +136,37 @@ class LearnedTrialTests(unittest.TestCase):
         with patch.object(game, "frame", side_effect=capture), \
                 patch.object(trials.quest, "_can_exit", return_value=True), \
                 patch.object(trials.read, "distance", return_value=None), \
-                patch.object(trials.read, "objective", side_effect=["talktotarget", "talktoother"]), \
+                patch.object(trials.read, "objective", return_value="talktoother"), \
                 patch.object(LearnedNavigator, "step", return_value=(True, 0)) as step, \
                 self.assertRaisesRegex(RuntimeError, "original objective"):
             trials._follow_learned(trial, "talktotarget")
         self.assertEqual(step.call_count, 2)
         self.assertEqual(game.keys, ["w", "w"])
         self.assertFalse(game.forward)
+
+    def test_recover_original_text_in_other_slot_after_prompt_flicker(self):
+        game = FakeGame()
+        normal = game.frame().copy()
+        trial = trials.Trial(game, trials.read.caption(normal))
+        trial.learned = True
+        trial.expected_objective = "talktotarget"
+        missing = normal.copy()
+        missing[1312:1349] = 0
+        raised = missing.copy()
+        raised[1061:1098] = normal[1312:1349]
+        raised[1061:1098, 1490:1600] = 0  # partial mask needs OCR
+        with patch.object(game, "frame", side_effect=[missing, missing, raised]), \
+                patch.object(trials.quest, "_can_exit", return_value=True), \
+                patch.object(trials.read, "prompt_open", side_effect=[True, False, False]), \
+                patch.object(trials.read, "objective", side_effect=[None, "talktotarget"]):
+            for _ in range(2):
+                with self.assertRaises(trials.RouteLost):
+                    trial.frame()
+                game.wait(.16)
+            self.assertIs(trial.frame(), raised)
+        self.assertIs(trial.tracker_raised, True)
+        self.assertFalse(trial.check_transition)
+        self.assertTrue(trials.read.same_caption(trial.caption, trials.read.caption(normal)))
 
     def test_finish_holds_only_forward_until_dim_arrow_disappears(self):
         game = FakeGame()
