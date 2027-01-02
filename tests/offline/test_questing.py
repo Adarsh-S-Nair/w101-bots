@@ -354,6 +354,20 @@ class ConversationTests(unittest.TestCase):
         view[mask] = (106, 115, 102)
         self.assertIsNone(read._faded_heading(view, raised=True))
 
+    def test_raised_faded_arrow_straddles_robe_and_grass(self):
+        frame = talk_prompt()
+        view = frame[889:1059, 1560:1880]
+        for angle in (-24, 24, -40, 40):
+            with self.subTest(angle=angle):
+                view[:] = (81, 145, 99)
+                view[:, 108:220] = (25, 42, 19)
+                self.assertIsNone(read.heading(frame, dim=True))
+                mask = hud(screen(), angle, 7)[1140:1310, 1560:1880, 2] > 0
+                view[np.roll(mask, 5, axis=0)] += np.array([0, 68, 84], np.uint8)
+                self.assertIsNone(read._faded_heading(view, raised=True))
+                self.assertAlmostEqual(read.heading(frame, dim=True), angle, delta=3)
+                self.assertAlmostEqual(read.heading(frame, raised=True), angle, delta=3)
+
     def test_peripheral_marker_needs_arrow_agreement_and_unique_badge(self):
         image = talk_prompt()
         image[889:1059, 1560:1880] = hud(screen(), -72, 5)[1140:1310, 1560:1880]

@@ -155,7 +155,7 @@ def peripheral_marker(frame):
     if not prompt_open(frame):
         return None
     patch = frame[889:1059, 1560:1880].astype(np.int16)
-    inside, outside = _arrow_edges()
+    inside, outside = _arrow_edges(4)
     diff = patch[inside]-patch[outside]
     gold = np.minimum(diff[:, :, :, 1], diff[:, :, :, 2])-diff[:, :, :, 0]
     support = np.clip(gold, 0, 30).mean(axis=2)/30
@@ -784,6 +784,14 @@ def heading(frame, *, dim=False, raised=None):
         gold = (np.minimum(green, red) - blue > 22) & (np.abs(green - red) < 15)
         angle = _outline(np.uint8(gold) * 255)
     if angle is None and raised:
+        # Translucent wings over a robe can put the narrow sample pair
+        # on the same side of the edge. Retry across a wider band, with
+        # the same shape, contrast and color requirements for any scroll.
+        for radius in (6, 8):
+            angle = _faded_heading(patch, raised=True, radius=radius)
+            if angle is not None:
+                return angle
+    if angle is None and raised:
         # At interaction range the robe shows through the arrow. The two
         # horizontal shadow edges under its wings still identify straight ahead.
         green = frame[951:967, :, 1].astype(np.int16)
@@ -793,8 +801,8 @@ def heading(frame, *, dim=False, raised=None):
     return angle
 
 
-@lru_cache(maxsize=1)
-def _arrow_edges():
+@lru_cache(maxsize=3)
+def _arrow_edges(radius=4):
     """Precompute paired samples just inside and outside each projected edge."""
     # Rotate the seven vertices in the plane of the HUD arrow before applying
     # perspective. The end closest to the camera is wider than the far end.
@@ -815,14 +823,14 @@ def _arrow_edges():
         positions = np.rint(samples + offset*inward[:, :, None, :]).astype(np.intp)
         return positions[..., 1], positions[..., 0]
 
-    return indices(4), indices(-4)
+    return indices(radius), indices(-radius)
 
 
-def _faded_heading(patch, *, raised=False):
+def _faded_heading(patch, *, raised=False, radius=4):
     # A gold stripe can join the arrow to the floor or split it in two.
     # Score contrast across the expected edges instead of requiring a single
     # connected region. Cap each sample so one bright stripe cannot dominate.
-    inside, outside = _arrow_edges()
+    inside, outside = _arrow_edges(radius)
     green = patch[:, :, 1].astype(np.int16)
     contrast = green[inside] - green[outside]
     support = np.clip(contrast, 0, 36).mean(axis=2) / 36
