@@ -55,6 +55,15 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(bot_command("farming", "Already in game"), base)
         self.assertEqual(bot_command("farming", "Game startup only"), base + ["--core-only"])
 
+    def test_launcher_delegates_focus_only_to_the_game_worker(self):
+        with patch("src.launcher.subprocess.Popen") as spawn, patch("src.launcher.threading.Thread"), \
+                patch("src.launcher.sys.platform", "win32"), patch("ctypes.windll", create=True) as dll:
+            spawn.return_value.pid = 83
+            start_process(bot_command("trivia"), Queue())
+            dll.user32.AllowSetForegroundWindow.assert_not_called()
+            start_process(bot_command("questing"), Queue())
+            dll.user32.AllowSetForegroundWindow.assert_called_once_with(83)
+
     def test_only_known_settings_persist(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp, "data", "prefs.json")

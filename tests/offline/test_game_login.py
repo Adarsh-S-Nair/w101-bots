@@ -504,6 +504,37 @@ class GameLoginTests(unittest.TestCase):
         self.win.IsIconic.return_value = False
         self.win.EnumWindows.side_effect = lambda callback, windows: callback(42, windows)
 
+    def test_client_startup_uses_pid_fallback_when_foreground_request_denied(self):
+        self.background_patcher()
+        self.processes("WizardGraphicalClient.exe")
+        self.win.error = OSError
+        self.win.SetForegroundWindow.side_effect = OSError()
+        self.win.IsWindowVisible.side_effect = [False]*9 + [True]*4
+        com, client = Mock(), Mock()
+        shell = client.Dispatch.return_value
+        shell.AppActivate.side_effect = lambda pid: setattr(self.win.GetForegroundWindow, "return_value", 42)
+        with patch.dict(sys.modules, {"pythoncom": com, "win32com.client": client}):
+            self.assertTrue(GameSession("client", 10).activate())
+        client.Dispatch.assert_called_once_with("WScript.Shell")
+        shell.AppActivate.assert_called_once_with(10)
+        com.CoUninitialize.assert_called_once_with()
+        self.win.SetForegroundWindow.assert_called_once_with(42)
+        self.gui.press.assert_not_called()
+
+    def test_client_focus_retry_requires_foreground_and_stops_on_session_change(self):
+        self.background_patcher()
+        self.processes("WizardGraphicalClient.exe")
+        with patch("src.utils.game_session._activate_client_pid", return_value=True) as activate:
+            self.assertFalse(GameSession("client", 10).activate())
+            activate.assert_called_once_with(10)
+            self.assertEqual(self.win.SetForegroundWindow.call_count, 2)
+            activate.reset_mock()
+            self.processes("WizardGraphicalClient.exe", "WizardGraphicalClient.exe")
+            self.assertFalse(GameSession("client", 10).activate())
+            activate.assert_not_called()
+        self.gui.press.assert_not_called()
+        self.gui.click.assert_not_called()
+
     def test_fresh_idle_launch_activates_late_patcher_and_rechecks_form(self):
         self.background_patcher()
         self.win.IsWindowVisible.side_effect = [False, True]

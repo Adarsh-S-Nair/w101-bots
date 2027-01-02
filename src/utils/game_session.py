@@ -76,7 +76,7 @@ class GameSession:
         window = win32gui.GetForegroundWindow()
         return bool(window and win32process.GetWindowThreadProcessId(window)[1] == self.pid)
 
-    def request_foreground(self, requested):
+    def request_foreground(self, requested, *, via_shell=False):
         """Ask once per visible window. The caller must still verify foreground ownership."""
         import win32con
         import win32gui
@@ -96,7 +96,11 @@ class GameSession:
         try:
             if win32gui.IsIconic(window):
                 win32gui.ShowWindow(window, win32con.SW_RESTORE)
-            win32gui.SetForegroundWindow(window)
+            if via_shell:
+                # Resolve by numeric PID only, never a partial window title.
+                _activate_client_pid(self.pid)
+            else:
+                win32gui.SetForegroundWindow(window)
         except win32gui.error:
             pass  # Windows may require the user to bring the game forward.
         return True
@@ -104,12 +108,41 @@ class GameSession:
     def activate(self):
         """Restore an existing client, including a minimized or still-loading one."""
         requested = set()
-        for _ in range(40):
+        first_request = None
+        for poll in range(40):
             if self.in_front():
                 return True
-            self.request_foreground(requested)
+            # Retry only during client startup. Keep patcher activation single-shot
+            # and never reclaim focus from a running task's input guard.
+            elapsed = poll-first_request if first_request is not None else 0
+            retry = self.kind == "client" and elapsed in (2, 8)
+            if retry:
+                if detect_game() != self:
+                    return False
+                requested.clear()
+            sent = self.request_foreground(requested, via_shell=retry and elapsed == 2)
+            if sent and first_request is None:
+                first_request = poll
             time.sleep(0.25)
-        return False
+        return self.in_front()
+
+
+def _activate_client_pid(pid):
+    """Ask the desktop shell once. Only in_front() can confirm success."""
+    try:
+        import pythoncom
+        from win32com.client import Dispatch
+    except ImportError:
+        return
+    try:
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+        try:
+            Dispatch("WScript.Shell").AppActivate(int(pid))
+        finally:
+            pythoncom.CoUninitialize()
+    except (pythoncom.com_error, OSError, AttributeError):
+        # Shell automation can be unavailable. The native retry still runs.
+        pass
 
 
 def game_area(session):

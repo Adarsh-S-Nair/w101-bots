@@ -71,6 +71,12 @@ def start_process(command, output, *, trivia_started=None):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
+    # A foreground launcher can pass activation rights to the new game
+    # worker. The worker still checks the client PID before sending input.
+    if sys.platform == "win32" and "--type" in command and "trivia" not in command:
+        import ctypes
+        ctypes.windll.user32.AllowSetForegroundWindow(process.pid)
+
     def read_output():
         with process.stdout:
             for line in process.stdout:
