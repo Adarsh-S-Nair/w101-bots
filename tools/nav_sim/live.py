@@ -12,12 +12,39 @@ from src.navigation.terrain import PATH, STREET
 from tools.evaluate_policy import HudSensor, gallery, slalom
 from tools.fit_routes import training_world
 from tools.nav_sim.camera import render, sense
+from tools.nav_sim.recorded import apply_textures
 from tools.nav_sim.trial import ARRIVAL, DT, bearing
 from tools.nav_sim.world import Box, Patrol, World, generate
 from tools.train_detours import corridor
 from tools.train_sidewalks import street_world
 
 LAYOUTS = ("crossings", "district", "slalom", "gallery", "promenade")
+
+
+def frontage(seed):
+    """Training streets with buildings close to paving and occasional posts."""
+    world = street_world(seed)
+    rng = np.random.default_rng(seed+197)
+    street = replace(world.district, bend=0., width=rng.uniform(1.4, 3.3))
+    length = max(world.goal[1], world.start[1])
+    boxes = []
+    for sign in (-1, 1):
+        curb = street.offset+sign*street.width
+        for y in np.arange(-1., length+1., 2.):
+            x = curb+sign*rng.uniform(.73, 1.6)
+            left, right = sorted((x, x+sign*1.))
+            boxes.append(Box(left, y, right, y+2., rng.uniform(.45, 2.)))
+        if rng.random() < .6:
+            x = curb+sign*rng.uniform(-.3, .5)
+            y = rng.uniform(2., length-2.)
+            boxes.append(Box(x-.1, y-.1, x+.1, y+.1, 1.2))
+    def endpoint(point):
+        x, y = point
+        side = math.copysign(1., x-world.district.center(y))
+        return street.offset+side*(street.width+rng.uniform(-.4, .54)), y
+
+    return replace(world, start=endpoint(world.start), goal=endpoint(world.goal),
+                   boxes=tuple(boxes), district=street)
 
 
 @dataclass(frozen=True)
@@ -98,9 +125,11 @@ def advance(pos, yaw, distance):
     return pos[0]+distance*math.sin(theta), pos[1]+distance*math.cos(theta)
 
 
-def episode(job):
+def episode(job, *, bank=None):
     seed, layout, params = job
-    if layout == "avenue":
+    if layout == "frontage":
+        world = frontage(seed)
+    elif layout == "avenue":
         world = avenue(seed)
     elif layout == "promenade":
         world = promenade(seed)
@@ -115,6 +144,7 @@ def episode(job):
         world = generate(seed, layout)
     rng = np.random.default_rng(seed+534)
     noise = np.random.default_rng(seed+194)
+    texture_rng = np.random.default_rng(seed+911)
     sensor = HudSensor(seed)
     planner = HudPlanner(params)
     pos, yaw, camera_yaw = world.start, world.yaw, world.yaw
@@ -141,6 +171,8 @@ def episode(job):
         votes[:50] = votes[150:] = 0
         votes[50:150] *= .9
         votes[50:150, :, STREET] += .1*votes[50:150, :, PATH]
+        if bank is not None:
+            apply_textures(votes, bank, texture_rng)
         # Short shared detection outages and individual missed/merged labels.
         blind = rng.random() < (.43 if blind else .035)
         contacts = [] if blind else [(x, y, r) for x, y, r in contacts if noise.random() >= miss]

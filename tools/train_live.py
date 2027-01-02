@@ -8,6 +8,19 @@ import numpy as np
 
 from src.navigation.hud import LIVE, weights
 from tools.nav_sim.live import LAYOUTS, episode
+from tools.nav_sim.recorded import textures
+
+
+_bank = None
+
+
+def init_worker(bank):
+    global _bank
+    _bank = bank
+
+
+def simulate(job):
+    return episode(job, bank=_bank)
 
 
 def utility(row):
@@ -25,7 +38,7 @@ def side_utility(row):
 
 def evaluate(pool, params, seed, runs, layouts):
     for name in layouts:
-        rows = pool.map(episode, [(seed+j, name, params) for j in range(runs)], chunksize=1)
+        rows = pool.map(simulate, [(seed+j, name, params) for j in range(runs)], chunksize=1)
         print(name, dict(Counter(r.outcome for r in rows)),
               "arrivals without entering street", sum(r.outcome == "arrived" and r.entries == 0 for r in rows),
               "time, street, sidewalk, switches, away, stationary, entries, sidewalk % of travel",
@@ -34,7 +47,7 @@ def evaluate(pool, params, seed, runs, layouts):
                        for r in rows], axis=0).round(2), flush=True)
 
 
-def train(pool, model, seed, runs, rounds, output, *, sides=False):
+def train(pool, model, seed, runs, rounds, output, *, sides=False, joint=False):
     """Paired worlds within each generation. Fresh geometry across generations."""
     rng = np.random.default_rng(seed)
     start = np.r_[model, .70, .06, .035, .2, .25, .75, 1.8, 1.2] if len(model) == 15 else model.copy()
@@ -44,7 +57,13 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False):
                        .28, .10, .26, .22, .65, .12, .75, .7, .85, .85, .85, .9, .9])
     if len(model) == 23:
         spread *= .55
-    if sides:
+    if joint:
+        if len(model) != 23:
+            raise ValueError("Joint training needs a live checkpoint")
+        # Wall cost and decay, street and sidewalk traversal costs.
+        spread[:] = 0.
+        spread[[0, 2, 12, 13]] = [.72, .50, .47, .47]
+    elif sides:
         if len(model) != 23:
             raise ValueError("Side training needs a live checkpoint")
         # Refit only the two traversal costs, with symmetric exploration.
@@ -62,10 +81,13 @@ def train(pool, model, seed, runs, rounds, output, *, sides=False):
 
     for k in range(rounds):
         population = np.vstack([mean, rng.normal(mean, spread, (7, len(mean)))])
-        jobs = [(seed+k*runs+j, "avenue" if sides else "training", decode(p))
+        layouts = ("frontage", "avenue", "frontage", "training") if joint else (
+            "avenue" if sides else "training",)
+        jobs = [(seed+k*runs+j, layouts[j % len(layouts)], decode(p))
                 for p in population for j in range(runs)]
-        rows = pool.map(episode, jobs, chunksize=1)
-        scores = np.array(list(map(side_utility if sides else utility, rows))).reshape(len(population), runs)
+        rows = pool.map(simulate, jobs, chunksize=1)
+        score = side_utility if sides or joint else utility
+        scores = np.array(list(map(score, rows))).reshape(len(population), runs)
         elite = population[np.argsort(-scores.mean(1))[:3]]
         mean = .3*mean+.7*elite.mean(0)
         spread = np.maximum(elite.std(0), .81*spread)
@@ -82,16 +104,20 @@ if __name__ == "__main__":
     parser.add_argument("--model", type=Path, default=LIVE)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--sides", action="store_true", help="Refit terrain preferences on randomized avenues")
-    parser.add_argument("--evaluate", nargs="+", choices=LAYOUTS+("training", "avenue"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sides", action="store_true", help="Refit terrain preferences on randomized avenues")
+    mode.add_argument("--joint", action="store_true", help="Fit wall clearance and ground costs together")
+    parser.add_argument("--recordings", nargs="+", type=Path, help="Sample terrain noise from navigation archives")
+    parser.add_argument("--evaluate", nargs="+", choices=LAYOUTS+("training", "avenue", "frontage"))
     args = parser.parse_args()
     if min(args.rounds, args.runs, args.workers) < 1:
         parser.error("Use positive rounds, runs and workers")
     if not args.evaluate and not args.output:
         parser.error("Training requires --output")
-    with Pool(args.workers) as pool:
+    bank = textures(args.recordings, args.seed) if args.recordings else None
+    with Pool(args.workers, initializer=init_worker, initargs=(bank,)) as pool:
         model = weights(args.model)
         if args.evaluate:
             evaluate(pool, model, args.seed, args.runs, args.evaluate)
         else:
-            train(pool, model, args.seed, args.runs, args.rounds, args.output, sides=args.sides)
+            train(pool, model, args.seed, args.runs, args.rounds, args.output, sides=args.sides, joint=args.joint)

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
+import zlib
 
 import numpy as np
 
@@ -14,7 +15,8 @@ from src.navigation.horizon import BACK, BACK_SECONDS, BACK_SPEED, DURATION, LIV
 from src.navigation.hud import LIVE, weights
 from src.navigation.learned import LearnedNavigator
 from src.navigation.terrain import PATH, STREET
-from tools.nav_sim.live import Result, episode, promenade
+from tools.nav_sim.live import Result, episode, frontage, promenade
+from tools.nav_sim.recorded import apply_textures, textures
 from tools.replay_policy import compare, verify
 from tools.train_live import side_utility, train, utility
 from tests.offline.test_questing import FakeGame
@@ -136,6 +138,46 @@ class NavigationTests(unittest.TestCase):
         self.assertGreater(side_utility(success), side_utility(replace(success, entries=2)))
         self.assertAlmostEqual(side_utility(success), side_utility(replace(success, sidewalk=8.)))
         self.assertGreater(side_utility(success), side_utility(replace(success, outcome="encounter")))
+
+    def test_recorded_noise_uses_only_votes_and_preserves_sensor_mask(self):
+        votes = np.zeros((180, 430, 4), "<f4")
+        votes[50:150, :, PATH] = .8
+        votes[50:150, :, STREET] = .2
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"trial.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("run.json", json.dumps({"policy": [{"votes": "frame"}]}))
+                archive.writestr("frame", zlib.compress(votes.tobytes()))
+            bank = textures([path], 10)
+        self.assertTrue((bank[STREET, :, :, STREET] == 1.).all())
+        sensor = np.zeros_like(votes)
+        sensor[50:150, :, PATH] = 1.
+        sensor[80:144, 199:231] = 0.
+        missing = sensor.sum(-1) == 0
+        apply_textures(sensor, bank, np.random.default_rng(13))
+        self.assertTrue((sensor[missing] == 0).all())
+        self.assertTrue((sensor[..., STREET] == np.float32(.2)).any())
+        self.assertTrue((sensor[..., PATH] == 1.).any())
+
+    def test_joint_training_pairs_new_streets_and_freezes_unrelated_weights(self):
+        base = weights(LIVE)
+        pool = unittest.mock.Mock()
+        pool.map.return_value = [Result("arrived", 1., 0., 0., 0, 0., 0., 1., 0.)]*32
+        with tempfile.TemporaryDirectory() as folder, patch("builtins.print"):
+            output = Path(folder)/"joint.npz"
+            train(pool, base, 600, 4, 2, output, joint=True)
+            model = weights(output)
+        self.assertEqual(set(np.flatnonzero(model != base)), {0, 2, 12, 13})
+        for k, call in enumerate(pool.map.call_args_list):
+            jobs = call.args[1]
+            self.assertEqual([s for s, _, _ in jobs], list(range(600+4*k, 604+4*k))*8)
+            self.assertEqual({layout for _, layout, _ in jobs}, {"avenue", "training", "frontage"})
+
+    def test_frontage_has_clear_endpoints(self):
+        for seed in range(100):
+            world = frontage(seed)
+            for pos in (world.start, world.goal):
+                self.assertFalse(any(b.intersects(pos, pos) for b in world.boxes))
 
     def test_side_training_freezes_nonterrain_weights_and_pairs_scenarios(self):
         base = weights(LIVE)

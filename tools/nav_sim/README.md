@@ -82,7 +82,7 @@ Run the separate variable-time benchmark from the repository root.
 venv/Scripts/python.exe -m tools.train_live --evaluate slalom gallery crossings district --seed 8462000 --runs 250
 ~~~
 
-The frozen checkpoint completed 953 of these 1,000 episodes. Each layout uses
+The checkpoint at `5b44dde` completed 953 of these 1,000 episodes. Each layout uses
 the same 250 fresh seed numbers. An arrival requires getting within 0.32
 camera baselines before contact with any wall or patrol, within 140 decisions.
 
@@ -135,3 +135,48 @@ boundaries and recorded parameters. It checks each action and score vector
 against the installed planner and motion models. Older JPEG archives support
 approximate replay with `--hud`. Replaying fixed views cannot show where a
 different action would have taken the wizard.
+
+## Joint clearance and sidewalk training
+
+Save the starting checkpoint separately. Split archives by whole session
+before training and use fresh scenario seeds for testing. The following
+experiment started from the sidewalk model at `ca8e8ca`.
+
+~~~powershell
+venv/Scripts/python.exe -m tools.train_live --model baseline.npz --joint --runs 36 --rounds 6 --seed 13120000 --output candidate.npz --recordings first.zip second.zip third.zip
+venv/Scripts/python.exe -m tools.train_live --model candidate.npz --runs 100 --seed 14270000 --evaluate frontage promenade district avenue crossings slalom gallery --recordings held-out.zip
+venv/Scripts/python.exe -m tools.replay_policy --compare candidate.npz held-out.zip
+~~~
+
+Repeat the evaluation command with the baseline for a paired comparison.
+`--joint` varies the scale and decay of the wall penalty alongside street
+and sidewalk costs. Each generation mixes streets with buildings close to
+the curb, varied avenues and the original training layouts. The unknown
+weights are fitted from journey outcomes. No game actions supply labels.
+
+`--recordings` samples patches of the terrain classifier's votes and
+places them on matching simulated surfaces. The dominant class is only
+an estimate. This captures local ambiguity but misses systematic errors
+where the classifier confidently labels an entire surface incorrectly.
+Compare arrival, collision and encounter counts as well as street entries
+and sidewalk distance. On the promenade, the entire route is possible on
+one sidewalk. Elsewhere crossings may be necessary.
+
+With 338 training observations and a separate 86-observation recording for
+evaluation, the paired test gave the counts below. Each row uses 100 seeds.
+These tests add recorded noise to synthetic scenes, so their scores are
+separate from the earlier sensor benchmark.
+
+| Layout | Baseline arrivals | Joint arrivals | Joint patrol contacts | Joint wall contacts |
+| --- | ---: | ---: | ---: | ---: |
+| Frontage | 90 | 87 | 4 | 9 |
+| Promenade | 100 | 100 | 0 | 0 |
+| District | 89 | 95 | 0 | 5 |
+| Avenue | 94 | 95 | 4 | 1 |
+| Crossings | 93 | 96 | 2 | 2 |
+| Staggered walls | 65 | 76 | 12 | 12 |
+| Gallery | 82 | 95 | 4 | 1 |
+
+Promenade arrivals without entering the street rose from 53 to 89.
+Across all seven layouts, patrol contacts fell from 59 to 26 and wall
+contacts rose from 24 to 30. The baseline also had four timeouts.
